@@ -10,11 +10,14 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from alphonse.agent_v2.core.intelligence.simple_loop.gmail_digest import GMAIL_DIGEST_MAX_SOURCES
 from alphonse.agent_v2.core.questions import QuestionInterrupt
 
 
 A2UI_VERSION = "v0.9.1"
 ALPHONSE_DESKTOP_CATALOG_ID = "alphonse.desktop.catalog.v2"
+# Four nodes per source, 12 twelve-node actions, and room for their card wrappers.
+MAX_PRIVATE_GMAIL_COMPONENTS = GMAIL_DIGEST_MAX_SOURCES * 4 + 160
 SUPPORTED_COMPONENTS = frozenset({"Card", "Row", "Column", "List", "Text", "Button", "TextInput", "Status", "Divider", "Icon", "CheckBox", "ChoicePicker", "DateTimeInput", "Table", "Disclosure", "Markdown", "EmailCitation"})
 SUPPORTED_ICONS = frozenset({"check", "info", "warning", "error", "calendar", "clock", "list", "progress"})
 
@@ -278,6 +281,8 @@ def validate_envelope(message: dict[str, Any]) -> None:
         components = payload.get("components")
         if not isinstance(components, list) or not components:
             raise ValueError("a2ui_components_required")
+        if str(payload["surfaceId"]).startswith("private-gmail:") and len(components) > MAX_PRIVATE_GMAIL_COMPONENTS:
+            raise ValueError("a2ui_private_gmail_components_exceeded")
         identifiers: set[str] = set()
         for component in components:
             if not isinstance(component, dict):
@@ -294,7 +299,7 @@ def validate_envelope(message: dict[str, Any]) -> None:
             if kind == "Markdown" and (not isinstance(component.get("text"), str) or len(component["text"]) > 4000):
                 raise ValueError("a2ui_markdown_invalid")
             if kind == "EmailCitation" and (type(component.get("sourceNumber")) is not int
-                    or not 1 <= component["sourceNumber"] <= 20):
+                    or not 1 <= component["sourceNumber"] <= GMAIL_DIGEST_MAX_SOURCES):
                 raise ValueError("a2ui_email_citation_invalid")
             if kind in {"TextInput", "CheckBox", "DateTimeInput", "ChoicePicker"}:
                 value = component.get("value")

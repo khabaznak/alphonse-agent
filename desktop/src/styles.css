@@ -1936,10 +1936,13 @@ button.mockup-skill-card > p { flex: 1; }
 .conversation-draft-review { margin: 8px 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); font-size: 12px; }
 .conversation-draft-review button { margin-left: 4px; }
 .conversation-work-log { align-self: flex-start; max-width: min(42rem, 90%); margin: .25rem 0 .75rem; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.conversation-gmail-progress { align-self: flex-start; display: grid; gap: 2px; max-width: min(42rem, 90%); margin: .25rem 0; color: var(--muted); font-size: .85rem; }
+.conversation-gmail-progress strong { color: var(--text); font-weight: 650; }
 .conversation-work-log summary { cursor: pointer; font-weight: 600; }
 .conversation-work-log ol { padding-left: 1.4rem; margin: .5rem 0; }
 .conversation-work-log li { margin: .25rem 0; }
 .conversation-work-log small { display: block; }
+.conversation-work-log > summary + small { margin-block-start: .35rem; }
 .conversation-work-log summary:focus-visible, .conversation-failure button:focus-visible, .owner-recovery button:focus-visible, .owner-recovery li:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 
 /* Keep the conversation and At hand independently visible at compact widths. */

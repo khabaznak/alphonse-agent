@@ -10,7 +10,10 @@ import pytest
 from alphonse.agent_v2.accounts import AccountHandle, AccountSession, GMAIL_CONTENT_OPERATION
 from alphonse.agent_v2.integrations.acquisition import ReadContext, ReadLimits, CursorExpired
 from alphonse.agent_v2.integrations.content import normalize_mime
-from alphonse.agent_v2.integrations.gmail import GmailAdapter, GmailHTTPError, GmailSearchDiagnostics, GmailTransport, ALL_MAIL
+from alphonse.agent_v2.integrations.gmail import (
+    ALL_MAIL,
+    GmailAdapter, GmailHTTPError, GmailReadContext, GmailSearchDiagnostics, GmailTransport,
+)
 from alphonse.agent_v2.integrations.google_mcp import GoogleMcpError
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
 
@@ -331,6 +334,264 @@ def mcp_inbox_search(f, wire, *, pages=5, items=20, query='', guard=lambda: None
     result = adapter.search_label(context, query=query, since=NOW - timedelta(days=2), until=NOW,
                                   diagnostics=diagnostics)
     return result, diagnostics
+
+
+def mcp_window_review(f, wire, *, items=300, pages=30,
+                      bytes_limit=2 * 1024 * 1024, clock=lambda: NOW, guard=lambda: None,
+                      on_batch_progress=None, on_bytes=lambda _: None):
+    context = GmailReadContext(f.context.session,
+        replace(f.context.grant, operation=GMAIL_CONTENT_OPERATION, resources=('INBOX',)),
+        f.context.deadline, ReadLimits(pages, items, bytes_limit), guard=guard, on_bytes=on_bytes,
+        window_review=True, on_batch_progress=on_batch_progress)
+    adapter = GmailAdapter(f.oauth, transport=GmailTransport(wire), clock=clock)
+    diagnostics = GmailSearchDiagnostics()
+    result = adapter.search_label(context, query='', since=NOW - timedelta(days=2), until=NOW,
+                                  diagnostics=diagnostics)
+    return result, diagnostics
+
+
+def window_message(identity):
+    return dict(mcp_message(identity, labels=('INBOX',)), subject='Workshop',
+                snippet=f'Gmail snippet {identity}', sender='person@example.invalid')
+
+
+def test_window_review_discovers_both_pages_before_bounded_plain_enrichment(setup):
+    candidates = [window_message(f'fixture-{n}') for n in range(28)]
+    enrichment = [response for message in candidates[:20] for response in (
+        message, dict(message, plaintextBody='Plain detail.', htmlBody='<private-html/>'))]
+    wire = McpWire(mcp_inbox_page(*candidates[:20], nextPageToken='second'),
+                   mcp_inbox_page(*candidates[20:]), *enrichment)
+    result, diagnostics = mcp_window_review(setup, wire)
+
+    assert result.complete and result.coverage_complete
+    assert len(result.records) == 28
+    assert [record.preview_only for record in result.records] == [False] * 20 + [True] * 8
+    assert diagnostics.counts['pages_checked'] == 2
+    assert diagnostics.counts['previews_verified'] == 28
+    assert diagnostics.counts['preview_only_records'] == 8
+    assert diagnostics.counts['records_enriched'] == 20
+    assert [tool for tool, _ in wire.calls[:2]] == ['search_threads', 'search_threads']
+    assert all(request['arguments']['view'] == 'THREAD_VIEW_MINIMAL' for _, request in wire.calls[:2])
+    assert all(request['arguments']['pageSize'] == 20 for _, request in wire.calls[:2])
+    assert wire.calls[1][1]['arguments']['pageToken'] == 'second'
+    assert [args['arguments']['messageFormat'] for _, args in wire.calls[2:]] == ['METADATA_ONLY', 'PLAIN_TEXT'] * 20
+    assert b'private-html' not in result.records[0].mime
+    assert normalize_mime(result.records[0].mime, max_bytes=10_000)['parts'][0]['text'].strip() == 'Plain detail.'
+    assert normalize_mime(result.records[-1].mime, max_bytes=10_000)['parts'][0]['text'].strip() == 'Gmail snippet fixture-27'
+
+
+def test_window_review_minimal_resolves_exact_scope_before_any_body_read(setup):
+    candidate = window_message('repair')
+    moved = window_message('moved')
+    unknown = window_message('unknown')
+    replies = [
+        mcp_inbox_page({'id': 'repair'}, moved, {'id': 'unknown'}),
+        candidate, dict(unknown, id='different'),
+        candidate, dict(candidate, plaintextBody='First workshop starts at noon.'),
+        dict(moved, labelIds=['SENT']),
+    ]
+    wire = McpWire(*replies)
+    result, diagnostics = mcp_window_review(setup, wire)
+
+    assert result.complete and not result.coverage_complete
+    assert [record.source_id for record in result.records] == ['repair']
+    assert diagnostics.coverage_gaps['preview_discovery_incomplete'] == 1
+    assert diagnostics.rejections['gmail_identity_mismatch'] == 1
+    assert diagnostics.rejections['gmail_message_outside_scope'] == 1
+    assert [args['arguments'] for tool, args in wire.calls if tool == 'get_message'] == [
+        {'messageId': 'repair', 'messageFormat': 'MINIMAL'},
+        {'messageId': 'unknown', 'messageFormat': 'MINIMAL'},
+        {'messageId': 'repair', 'messageFormat': 'METADATA_ONLY'},
+        {'messageId': 'repair', 'messageFormat': 'PLAIN_TEXT'},
+        {'messageId': 'moved', 'messageFormat': 'METADATA_ONLY'},
+    ]
+
+
+@pytest.mark.parametrize('extra_in_scope', [False, True])
+def test_window_review_keeps_all_in_scope_members_and_bounds_preview_headers(setup, extra_in_scope):
+    first = dict(window_message('first'), subject='Workshop\r\n notes ' + 'é' * 4000)
+    extra = dict(window_message('extra'), labelIds=['INBOX'] if extra_in_scope else ['SENT'])
+    page = {'threads': [{'id': 'mixed', 'messageCount': 2, 'messages': [first, extra]}]}
+    wire = McpWire(page, GoogleMcpError(504, 'deadline'))
+    result, diagnostics = mcp_window_review(setup, wire, items=1)
+
+    assert result.complete and result.coverage_complete
+    assert diagnostics.coverage_gaps['item_budget'] == 0
+    assert [record.source_id for record in result.records] == (['first', 'extra'] if extra_in_scope else ['first'])
+    assert all(record.preview_only for record in result.records)
+    assert len(result.records[0].mime) < 10_000
+    assert normalize_mime(result.records[0].mime, max_bytes=10_000)['parts'][0]['text'].strip() == 'Gmail snippet first'
+    assert wire.calls[0][1]['arguments']['pageSize'] == 1
+    assert wire.calls[1][1]['arguments'] == {'messageId': 'first', 'messageFormat': 'METADATA_ONLY'}
+
+
+def test_legacy_label_search_keeps_its_limits(setup):
+    wire = McpWire()
+    with pytest.raises(PermissionError, match='gmail_label_search_scope_denied'):
+        mcp_inbox_search(setup, wire, items=21)
+    with pytest.raises(PermissionError, match='gmail_label_search_scope_denied'):
+        mcp_inbox_search(setup, wire, pages=6)
+    assert not wire.calls
+
+
+def test_window_review_commits_seven_pages_and_121_previews_before_optional_details(setup):
+    candidates = [window_message(f'fixture-{number}') for number in range(121)]
+    pages = [mcp_inbox_page(*candidates[offset:offset + 20],
+                            nextPageToken=f'following-{offset + 20}') for offset in range(0, 120, 20)]
+    pages.append(mcp_inbox_page(*candidates[120:]))
+    details = [response for candidate in candidates[:20] for response in (
+        candidate, dict(candidate, plaintextBody='Plain detail.'))]
+    wire = McpWire(*pages, *details)
+    progress, debits = [], []
+
+    result, diagnostics = mcp_window_review(setup, wire, on_bytes=debits.append,
+                                           on_batch_progress=lambda *counts: progress.append(counts))
+
+    assert result.complete and result.coverage_complete
+    assert len(result.records) == 121 and sum(record.preview_only for record in result.records) == 101
+    assert progress == [(page, min(page * 20, 121)) for page in range(1, 8)]
+    assert [tool for tool, _ in wire.calls[:7]] == ['search_threads'] * 7
+    base = wire.calls[0][1]['arguments']
+    for page, (_, request) in enumerate(wire.calls[:7]):
+        assert request['arguments'] == ({**base, 'pageToken': f'following-{page * 20}'} if page else base)
+        assert request['max_bytes'] == 2 * 1024 * 1024
+    assert wire.calls[7][1]['max_bytes'] == 2 * 1024 * 1024
+    assert result.bytes_read == diagnostics.counts['bytes_read'] == sum(debits)
+    assert result.bytes_read == sum(len(json.dumps(reply).encode()) for reply in pages + details)
+
+
+@pytest.mark.parametrize('stop', [False, True])
+def test_window_review_continues_after_both_former_caps(setup, stop):
+    candidates = [window_message(f'fixture-{number}') for number in range(311)]
+    pages = [mcp_inbox_page(*candidates[offset:offset + 10], nextPageToken=f'next-{offset + 10}')
+             for offset in range(0, 310, 10)]
+    last = mcp_inbox_page(candidates[-1])
+    wire = McpWire(*pages, GoogleMcpError(504, 'deadline') if stop else last,
+                   GoogleMcpError(504, 'deadline'))  # Optional enrichment.
+    progress = []
+
+    result, diagnostics = mcp_window_review(setup, wire, on_batch_progress=lambda *counts: progress.append(counts))
+
+    assert result.complete is not stop
+    assert diagnostics.counts['pages_checked'] == 32 - stop
+    assert diagnostics.coverage_gaps['page_budget'] == 0
+    assert diagnostics.coverage_gaps['candidate_budget'] == 0
+    assert diagnostics.coverage_gaps['item_budget'] == 0
+    assert diagnostics.stopped_reason == ('gmail_deadline' if stop else None)
+    assert progress == ([(index, index * 10) for index in range(1, 32)] + ([] if stop else [(32, 311)]))
+    assert [record.source_id for record in result.records] == [message['id'] for message in candidates[:311 - stop]]
+    assert all(record.preview_only for record in result.records)
+    original_query = wire.calls[0][1]['arguments']
+    for index, (tool, call) in enumerate(wire.calls[:32]):
+        assert tool == 'search_threads'
+        assert call['arguments'] == ({**original_query, 'pageToken': f'next-{index * 10}'} if index else original_query)
+        assert call['max_bytes'] == 2 * 1024 * 1024
+
+
+def test_window_review_continues_after_one_oversized_candidate_in_a_checked_batch(setup):
+    first, second = (window_message(name) for name in ('first', 'second'))
+    limit = 2 * 1024 * 1024
+    charge = limit + 1024
+    first_page = mcp_inbox_page({'id': 'oversize'}, first, nextPageToken='provider-next')
+    second_page = mcp_inbox_page(second)
+    detail = [first, dict(first, plaintextBody='First detail.'), second, dict(second, plaintextBody='Second detail.')]
+    wire = McpWire(first_page, GoogleMcpError(413, 'bytes_budget', bytes_received=charge), second_page, *detail)
+    result, diagnostics = mcp_window_review(setup, wire)
+
+    assert result.complete and not result.coverage_complete
+    assert [record.source_id for record in result.records] == ['first', 'second']
+    assert diagnostics.coverage_gaps['discovery_batch_byte_limit'] == 1
+    assert diagnostics.coverage_gaps['preview_discovery_incomplete'] == 1
+    assert diagnostics.stopped_reason is None
+    assert wire.calls[1][1]['arguments']['messageFormat'] == 'MINIMAL'
+    assert wire.calls[2][1]['arguments'] == {**wire.calls[0][1]['arguments'], 'pageToken': 'provider-next'}
+    assert wire.calls[2][1]['max_bytes'] == limit
+    assert diagnostics.counts['discovery_bytes_read'] == charge + sum(
+        len(json.dumps(page).encode()) for page in (first_page, second_page))
+    assert result.bytes_read == diagnostics.counts['discovery_bytes_read'] + diagnostics.counts['detail_bytes_read']
+
+
+def test_window_review_does_not_reset_deadline_between_batches(setup):
+    first = window_message('first')
+    wire = McpWire(mcp_inbox_page(first, nextPageToken='next'))
+    current = NOW
+    progress = []
+
+    def advance_after_commit(pages, messages):
+        nonlocal current
+        progress.append((pages, messages))
+        current = setup.context.deadline
+
+    result, diagnostics = mcp_window_review(setup, wire, clock=lambda: current,
+                                           on_batch_progress=advance_after_commit)
+
+    assert not result.complete and [record.source_id for record in result.records] == ['first']
+    assert result.records[0].preview_only
+    assert progress == [(1, 1)] and len(wire.calls) == 1
+    assert diagnostics.stopped_reason == 'gmail_deadline'
+    assert diagnostics.coverage_gaps['pagination_interrupted'] == 1
+
+
+def test_window_review_checks_revocation_after_progress_before_next_batch(setup):
+    wire = McpWire(mcp_inbox_page(window_message('first'), nextPageToken='next'))
+
+    def revoke_after_commit(_pages, _messages):
+        setup.oauth.revoked = True
+
+    with pytest.raises(PermissionError):
+        mcp_window_review(setup, wire, on_batch_progress=revoke_after_commit)
+    assert len(wire.calls) == 1
+
+
+def test_window_review_still_stops_an_opaque_pagination_cycle(setup):
+    wire = McpWire({'nextPageToken': 'first'}, {'nextPageToken': 'second'}, {'nextPageToken': 'first'})
+    progress = []
+    result, diagnostics = mcp_window_review(setup, wire, on_batch_progress=lambda *counts: progress.append(counts))
+
+    assert not result.complete and result.records == ()
+    assert diagnostics.coverage_gaps['pagination_interrupted'] == 1
+    assert progress == [(1, 0), (2, 0), (3, 0)] and len(wire.calls) == 3
+
+
+def test_window_review_keeps_preview_and_debits_oversize_before_enriching_next(setup):
+    first, second = (window_message(name) for name in ('first', 'second'))
+    consumed = 192 * 1024 + 2048
+    wire = McpWire(mcp_inbox_page(first, second), first, GoogleMcpError(413, 'bytes_budget', bytes_received=consumed),
+                   second, dict(second, plaintextBody='Second item detail.'))
+    result, diagnostics = mcp_window_review(setup, wire)
+
+    assert result.complete and result.coverage_complete
+    assert [record.preview_only for record in result.records] == [True, False]
+    assert diagnostics.rejections['gmail_enrichment_size_limit'] == 1
+    first_metadata, first_body, second_metadata = [data for _, data in wire.calls[1:4]]
+    assert first_body['max_bytes'] == 192 * 1024
+    assert second_metadata['max_bytes'] == first_metadata['max_bytes'] - len(json.dumps(first).encode()) - consumed
+    assert result.bytes_read >= consumed
+
+
+@pytest.mark.parametrize('stage', ['discovery', 'enrichment'])
+def test_window_review_deadline_preserves_previews_and_identifies_discovery_gaps(setup, stage):
+    first, second = (window_message(name) for name in ('first', 'second'))
+    timeout = GoogleMcpError(504, 'deadline')
+    if stage == 'discovery':
+        wire = McpWire(mcp_inbox_page(first, nextPageToken='second'), timeout)
+    else:
+        wire = McpWire(mcp_inbox_page(first, second), first, timeout)
+    result, diagnostics = mcp_window_review(setup, wire)
+
+    assert result.complete == (stage == 'enrichment')
+    assert all(record.preview_only for record in result.records)
+    assert len(result.records) == (1 if stage == 'discovery' else 2)
+    assert diagnostics.coverage_gaps['pagination_interrupted'] == int(stage == 'discovery')
+    assert diagnostics.rejections['gmail_enrichment_incomplete'] == int(stage == 'enrichment')
+
+
+def test_window_review_denied_enrichment_fences_already_discovered_previews(setup):
+    first = window_message('first')
+    wire = McpWire(mcp_inbox_page(first), first, GoogleMcpError(403, 'request_failed'))
+    with pytest.raises(CheckStopped, match='gmail_read_denied') as blocked:
+        mcp_window_review(setup, wire)
+    assert blocked.value.outcome == 'blocked'
 
 
 @pytest.mark.parametrize('omissions', [False, True])

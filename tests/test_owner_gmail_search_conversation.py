@@ -73,7 +73,7 @@ class ScriptedSummary:
                                usage={'input_tokens': 100, 'output_tokens': 45})
 
 
-@pytest.mark.parametrize('case', ['refined_match', 'duplicate', 'ungranted', 'partial', 'exhausted', 'revoked'])
+@pytest.mark.parametrize('case', ['refined_match', 'duplicate', 'ungranted', 'partial', 'exhausted', 'revoked', 'widen'])
 def test_empty_search_refinement_is_scoped_and_summary_stays_tool_free(f, tmp_path, case):
     seed_mail(f)
     grant_content(f, grant_id='workshop-label', resource='Label_42', label_name='Family/Workshop')
@@ -98,9 +98,12 @@ def test_empty_search_refinement_is_scoped_and_summary_stays_tool_free(f, tmp_pa
             call = len(self.prompts)
             self.prompts.append(request.prompt)
             followup = {'duplicate': {'query': ' pottery workshop ', 'label': 'Inbox', 'lookback_days': 90},
-                        'ungranted': {'query': 'workshop', 'label': 'Hidden label'}}
+                        'ungranted': {'query': 'workshop', 'label': 'Hidden label'},
+                        'widen': {'query': 'workshop', 'label': 'Family/Workshop', 'lookback_days': 90}}
             if call == 0:
                 args = {'query': 'pottery workshop'}
+                if case == 'widen':
+                    args['lookback_days'] = 3
             elif call == 1 and case != 'partial':
                 args = followup.get(case, {'query': 'workshop', 'label': 'Family/Workshop'})
             elif call == 2 and case == 'exhausted':
@@ -130,7 +133,7 @@ def test_empty_search_refinement_is_scoped_and_summary_stays_tool_free(f, tmp_pa
             assert '"match_count": 0' in provider.prompts[1] and '"query": "pottery workshop"' in provider.prompts[1]
         assert (BODY in provider.prompts[-1]) == match
         assert all(BODY not in prompt for prompt in provider.prompts[:-1])
-        if case not in {'duplicate', 'ungranted'}:
+        if case not in {'duplicate', 'ungranted', 'widen'}:
             assert OWNER_GMAIL_SEARCH_TOOL_ID not in provider.prompts[-1]
         if case == 'revoked':
             f.accounts.revoke_grant(f.owner, grant_id='workshop-label', expected_revision=1)
@@ -162,7 +165,8 @@ def test_mcp_reports_provider_omissions_and_checked_pages_in_private_gmail_draft
     if later_match:
         first['nextPageToken'] = 'disposable-page-token'
         metadata = {key: value for key, value in inbox_fixture().responses[-1].items() if key != 'payload'}
-        responses.extend([{'threads': [{'messageCount': 1, 'messages': [metadata]}]}, metadata,
+        preview = dict(metadata, subject=SUBJECT, snippet='Workshop update preview.')
+        responses.extend([{'threads': [{'messageCount': 1, 'messages': [preview]}]}, metadata,
                           dict(metadata, subject=SUBJECT, sender='workshop@example.invalid', plaintextBody=BODY)])
     wire = McpWire(*responses)
     provider = ScriptedSummary(summary=SUMMARY + ' [1]')
@@ -174,8 +178,8 @@ def test_mcp_reports_provider_omissions_and_checked_pages_in_private_gmail_draft
         draft = daemon.take_owner_desktop_draft(mid)
         components = draft['private_a2ui'][1]['updateComponents']['components']
         texts = {item.get('text') for item in components}
-        scope = ('1 message reviewed · Past 90 days · 2 Gmail pages checked' if later_match else
-                 '0 messages reviewed · Past 90 days · 1 Gmail page checked')
+        scope = ('1 message reviewed so far within the past 90 days · 2 Gmail pages checked' if later_match else
+                 '0 messages reviewed so far within the past 90 days · 1 Gmail page checked')
         omission = 'Google reported withholding 8 matching threads under a data protection policy.'
         assert {scope, omission} <= texts and all(text in draft['message'] for text in (scope, omission))
         assert 'Partial coverage' not in texts and 'No messages matched this search within the selected date range.' not in texts
@@ -207,7 +211,7 @@ def test_mcp_reports_provider_omissions_and_checked_pages_in_private_gmail_draft
     (90, None, None),
     (90, GoogleMcpError(503, 'unavailable'), 'Gmail access was temporarily unavailable. Try again in a moment.'),
     (90, GoogleMcpError(504, 'deadline'),
-     'The Gmail review reached its time limit. Try a shorter date range or a more specific search.'),
+     'The Gmail review reached its time limit. The remaining matches in this date range are unverified.'),
 ])
 def test_review_reports_date_scope_and_verified_stops_in_desktop(f, tmp_path, days, stop, notice):
     connect(f)
@@ -217,12 +221,13 @@ def test_review_reports_date_scope_and_verified_stops_in_desktop(f, tmp_path, da
     metadata['labelIds'] = ['Label_42']
     older = dict(metadata, id='outside-date-window', internalDate=str(int(
         (datetime.now(timezone.utc) - timedelta(days=days + 1)).timestamp() * 1000)))
-    page = {'threads': [{'messageCount': 1, 'messages': [member]} for member in (metadata, older)]}
-    responses = [{'labels': [{'labelId': 'Label_42', 'name': label}]}, page,
-                 metadata, dict(metadata, subject=SUBJECT, plaintextBody=BODY), older]
+    preview = dict(metadata, subject=SUBJECT, snippet=BODY)
+    page = {'threads': [{'messageCount': 1, 'messages': [member]} for member in (preview, older)]}
+    responses = [{'labels': [{'labelId': 'Label_42', 'name': label}]}, page]
     if stop:
         page['threads'].append({'messageCount': 1, 'messages': [dict(metadata, id='unavailable')]})
         responses.append(stop)
+    responses.extend([metadata, dict(metadata, subject=SUBJECT, plaintextBody=BODY)])
     wire = McpWire(*responses)
     provider = ScriptedSummary(summary=SUMMARY + ' [1]', arguments={'query': '', 'label': label, 'lookback_days': days})
 
@@ -237,13 +242,14 @@ def test_review_reports_date_scope_and_verified_stops_in_desktop(f, tmp_path, da
         draft = client.request('experimental_owner_take_draft', message_id=mid)
         components = draft['private_a2ui'][1]['updateComponents']['components']
         by_id = {item['id']: item for item in components}
-        assert by_id['scope']['text'] == f'1 message reviewed · Past {days} days · 1 Gmail page checked'
+        scope = (f'1 message reviewed so far within the past {days} days' if stop else f'1 message reviewed · Past {days} days')
+        assert by_id['scope']['text'].startswith(f'{scope} · 1 Gmail page checked')
         assert SUMMARY in draft['message'] and 'could not finish' not in draft['message']
         assert ('gmail_coverage' in by_id) is bool(notice)
         if notice:
             assert by_id['gmail_coverage_1']['text'] == notice and notice in draft['message']
-        assert [attrs['arguments']['messageFormat'] for tool, attrs in wire.calls if tool == 'get_message'
-                and attrs['arguments']['messageId'] == older['id']] == ['METADATA_ONLY']
+        assert not any(tool == 'get_message' and attrs['arguments']['messageId'] == older['id']
+                       for tool, attrs in wire.calls)
         assert 'outside-date-window' not in draft['message']
         client.request('experimental_owner_ack_draft', message_id=mid,
                        acknowledgement_token=draft['acknowledgement_token'])

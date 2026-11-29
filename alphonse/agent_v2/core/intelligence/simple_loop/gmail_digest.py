@@ -4,7 +4,8 @@ from datetime import date
 import json
 import re
 
-_CITATION = re.compile(r"(?<![\\\[])\[([1-9]|1[0-9]|20)\](?:\(#source-\1\)|(?![\[(]))")
+GMAIL_DIGEST_MAX_SOURCES = 300
+_CITATION = re.compile(r"(?<![\\\[])\[([1-9][0-9]{0,2})\](?:\(#source-\1\)|(?![\[(]))")
 
 
 @dataclass(frozen=True)
@@ -28,6 +29,7 @@ class GmailDigest:
         return set(self.source_order(count))
 
     def source_order(self, count: int) -> tuple[int, ...]:
+        count = min(count, GMAIL_DIGEST_MAX_SOURCES)
         citations = []
         for action in self.actions:
             citations.extend(action.sources)
@@ -50,6 +52,7 @@ class GmailDigest:
 
 def parse_gmail_digest(text: str, count: int) -> GmailDigest:
     """Keep supported rows and exact source numbers. Older replies are Markdown."""
+    count = min(count, GMAIL_DIGEST_MAX_SOURCES)
     candidate = text.strip()
     if candidate.startswith('```json\n') and candidate.endswith('\n```'):
         candidate = candidate[len('```json\n'):-len('\n```')].strip()

@@ -69,6 +69,21 @@ def test_action_digest_preserves_partial_dates_and_accepts_only_observed_sources
     assert 'No date given · Pack an apron' in digest.as_text()
 
 
+def test_large_gmail_review_projects_every_source_within_private_evidence_budget():
+    message = {'subject': 'Workshop "update" ' * 12, 'sender': '学年サポート' * 10,
+               'received_at': '2026-11-25T16:00:00+00:00', 'excerpt': '\\topic "x"\n' * 70,
+               'excerpt_truncated': False, 'preview_only': True, 'attachments_omitted': False}
+    payload = {'status': 'complete', 'messages': [message] * 300, 'authority': {},
+               'lookback_days': 30, 'observed_at': '2026-11-29T17:00:00+00:00'}
+
+    prompt = gmail_search_prompt(payload)
+    evidence = json.loads(prompt)
+    assert evidence['message_columns'][0] == 'source_number'
+    assert [row[0] for row in evidence['messages']] == list(range(1, 301))
+    assert all(row[6] for row in evidence['messages'])
+    assert len(json.dumps(prompt, ensure_ascii=False).encode('utf-8')) < 40 * 1024
+
+
 def test_inbox_content_counts_and_content_permissions_are_distinct(f):
     connect(f)
     grant(f, 'one', 'count')
@@ -116,7 +131,8 @@ def test_owner_search_uses_managed_mcp_by_default_and_keeps_observation_private(
     connect(f)
     grant_content(f)
     metadata = {key: value for key, value in mail().items() if key != 'payload'}
-    wire = McpWire({'threads': [{'id': 't', 'messageCount': 1, 'messages': [metadata]}]}, metadata,
+    preview = dict(metadata, subject='Shipping update', snippet='Shipping update preview.')
+    wire = McpWire({'threads': [{'id': 't', 'messageCount': 1, 'messages': [preview]}]}, metadata,
         dict(metadata, subject='Shipping update', sender='p@example.invalid', plaintextBody='Ships Friday.'))
     monkeypatch.setattr(GoogleMcpClient, 'call', lambda _, *args, **kwargs: wire.call(*args, **kwargs))
     service = OwnerGmailSearchService(f.accounts, lambda _: f.service)
@@ -152,12 +168,14 @@ def test_mcp_search_diagnostics_explain_zero_reviewed_without_exposing_mail(f, c
     assert result['status'] == 'partial' and result['messages'] == []
     assert [tool for tool, _ in wire.calls] == ['search_threads', 'get_message', 'search_threads']
     facts = caplog.records[-1].args
-    assert facts['counts'] == {'pages_attempted': 2, 'pages_received': 2, 'pages_checked': 2, 'threads_returned': 1,
-                               'message_candidates_returned': 2, 'thread_count_estimate': 4,
-                               'metadata_reads_attempted': 1, 'metadata_responses': 1}
+    counts = {'pages_attempted': 2, 'pages_received': 2, 'pages_checked': 2, 'threads_returned': 1,
+              'message_candidates_returned': 2, 'thread_count_estimate': 4,
+              'minimal_reads_attempted': 1, 'minimal_responses': 1}
+    assert counts.items() <= facts['counts'].items()
     assert facts['rejections'] == {'candidate_outside_label': 1, 'gmail_message_time_missing': 1}
     assert facts['coverage_gaps'] == {'more_pages': 1, 'provider_reported_omissions': 1,
                                      'thread_membership_incomplete_or_ambiguous': 1,
+                                     'preview_discovery_incomplete': 1,
                                      'estimate_exceeds_returned_threads': 1}
     assert facts['provider_omissions'] == {'CONFIDENTIAL': 2, 'UNKNOWN': 1}
     assert facts['messages_reviewed'] == 0

@@ -1,7 +1,7 @@
 """Bounded, stateless transport for the official Google Workspace MCP servers."""
 from collections.abc import Callable
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import re
 
@@ -14,6 +14,7 @@ _VERSION = '2026-07-28'
 _TOOL_NAME = re.compile(r'[a-z][a-z0-9_]{0,63}')
 _INTERACTIVE_GMAIL_TOOLS = frozenset(('search_threads', 'get_message', 'list_labels'))
 _APPROVAL_CHOICES = frozenset(('ALLOW_ONCE', 'ALLOW_TOOL_ALWAYS', 'DENY_ONCE'))
+_TRANSIENT_STATUS = frozenset((500, 502, 503, 504))
 _STATUS = {
     'UNAUTHENTICATED': 401,
     'PERMISSION_DENIED': 403,
@@ -28,13 +29,15 @@ _STATUS = {
 class GoogleMcpError(Exception):
     """A safe failure. Provider text, content, and continuation state stay private."""
 
-    def __init__(self, status: int, reason: str = 'request_failed'):
+    def __init__(self, status: int, reason: str = 'request_failed', *, retryable: bool = False, bytes_received: int = 0):
         self.status = status
         self.reason = reason
+        self.retryable = retryable
+        self.bytes_received = bytes_received
         super().__init__(reason)
 
 
-def _error(wire, http_status):
+def _error(wire, http_status, *, malformed=False):
     if not isinstance(wire, dict):
         wire = {}
     error = wire.get('error')
@@ -49,9 +52,11 @@ def _error(wire, http_status):
     structured = meta.get('google.com/error') if isinstance(meta, dict) else None
     if not isinstance(structured, dict):
         structured = error if isinstance(error, dict) else {}
-    status = structured.get('code')
-    if type(status) is not int or not 400 <= status <= 599:
-        status = _STATUS.get(str(structured.get('status')), http_status if http_status >= 400 else 502)
+    explicit_status = structured.get('code')
+    symbolic_status = str(structured.get('status'))
+    if type(explicit_status) is not int or not 400 <= explicit_status <= 599:
+        explicit_status = _STATUS.get(symbolic_status)
+    status = explicit_status or (http_status if http_status >= 400 else 502)
     details = structured.get('details')
     if isinstance(details, list) and any(isinstance(item, dict) and
             item.get('reason') in ('SERVICE_DISABLED', 'accessNotConfigured') for item in details):
@@ -67,26 +72,42 @@ def _error(wire, http_status):
                 return GoogleMcpError(403, 'service_disabled')
             if diagnostic.rstrip('.') in {'requested entity was not found', 'not found'}:
                 return GoogleMcpError(404, 'not_found')
-    return GoogleMcpError(status, 'unavailable' if status == 429 or status >= 500 else 'request_failed')
+    retryable = not malformed and status in _TRANSIENT_STATUS and (
+        http_status in _TRANSIENT_STATUS
+        or (http_status == 200 and (explicit_status in _TRANSIENT_STATUS or symbolic_status == 'INTERNAL')))
+    return GoogleMcpError(status, 'unavailable' if status == 429 or status >= 500 else 'request_failed',
+                          retryable=retryable)
 
 
 def _remaining(deadline):
     remaining = (deadline - datetime.now(timezone.utc)).total_seconds()
     if remaining <= 0:
-        raise GoogleMcpError(504, 'deadline')
+        raise GoogleMcpError(504, 'deadline', retryable=True)
     return remaining
 
 
-def _read(response, deadline, max_bytes):
-    received = 0
+class _ResponseBudget:
+    def __init__(self, limit):
+        self.limit = limit
+        self.received = 0
+
+    def charge(self, size):
+        self.received += size
+        if self.received > self.limit:
+            raise GoogleMcpError(413, 'bytes_budget', bytes_received=self.received)
+
+    def require_available(self):
+        if self.received >= self.limit:
+            raise GoogleMcpError(413, 'bytes_budget', bytes_received=self.received)
+
+
+def _read(response, deadline, budget):
     buffer = bytearray()
     data = []
     event_stream = response.headers.get('Content-Type', '').split(';', 1)[0].strip() == 'text/event-stream'
     for chunk in response.iter_content(chunk_size=8192):
+        budget.charge(len(chunk))
         _remaining(deadline)
-        received += len(chunk)
-        if received > max_bytes:
-            raise GoogleMcpError(413, 'bytes_budget')
         buffer.extend(chunk)
         if event_stream:
             while (newline := buffer.find(b'\n')) >= 0:
@@ -98,11 +119,11 @@ def _read(response, deadline, max_bytes):
                     envelope = json.loads(b'\n'.join(data))
                     data.clear()
                     if isinstance(envelope, dict) and 'id' in envelope:
-                        return envelope, received
+                        return envelope
     _remaining(deadline)
     if event_stream:
         raise GoogleMcpError(502, 'response_invalid')
-    return json.loads(buffer) if buffer else {}, received
+    return json.loads(buffer) if buffer else {}
 
 
 def _approval_form(result):
@@ -132,11 +153,12 @@ def _approval_form(result):
     return state, supported
 
 
-def _request(endpoint, headers, request_id, params, deadline, max_bytes):
+def _request(endpoint, headers, request_id, params, deadline, budget):
     import requests
 
     envelope = {'jsonrpc': '2.0', 'id': request_id, 'method': 'tools/call', 'params': params}
     active_deadline = deadline() if callable(deadline) else deadline
+    budget.require_available()
     status = 0
     try:
         with requests.Session() as session:
@@ -147,30 +169,67 @@ def _request(endpoint, headers, request_id, params, deadline, max_bytes):
                 status = response.status_code
                 if 300 <= status < 400:
                     raise GoogleMcpError(502, 'redirect_denied')
-                wire, size = _read(response, active_deadline, max_bytes)
-    except requests.RequestException:
-        raise GoogleMcpError(503, 'unavailable') from None
+                wire = _read(response, active_deadline, budget)
+    except requests.RequestException as exc:
+        retryable = (status in (0, 200) or status in _TRANSIENT_STATUS) and not isinstance(
+            exc, requests.exceptions.SSLError) and isinstance(exc, (
+                requests.exceptions.Timeout, requests.exceptions.ConnectionError, requests.exceptions.ChunkedEncodingError))
+        raise GoogleMcpError(503, 'unavailable', retryable=retryable) from None
+    except GoogleMcpError as exc:
+        if exc.retryable and status not in (0, 200) and status not in _TRANSIENT_STATUS:
+            raise GoogleMcpError(exc.status, exc.reason) from None
+        raise
     except (ValueError, UnicodeError):
         if status >= 400:
-            raise _error({}, status) from None
+            raise _error({}, status, malformed=True) from None
         raise GoogleMcpError(502, 'response_invalid') from None
     if status != 200:
         raise _error(wire, status)
     if (not isinstance(wire, dict) or wire.get('jsonrpc') != '2.0'
             or type(wire.get('id')) is not int or wire['id'] != request_id):
         raise GoogleMcpError(502, 'response_invalid')
-    return wire, size
+    return wire
+
+
+def _initial_search(endpoint, headers, params, deadline, budget, guard, on_retry):
+    active_deadline = deadline() if callable(deadline) else deadline
+    now = datetime.now(timezone.utc)
+    first_deadline = now + min(timedelta(seconds=10), (active_deadline - now) / 2)
+    try:
+        wire = _request(endpoint, headers, 1, params, first_deadline, budget)
+        result = wire.get('result')
+        if ('error' in wire and 'result' not in wire
+                or 'error' not in wire and isinstance(result, dict) and result.get('isError') is True):
+            error = _error(wire, 200)
+            if error.retryable:
+                raise error
+        return wire, 1
+    except GoogleMcpError as exc:
+        if not exc.retryable:
+            raise
+        budget.require_available()
+        _remaining(deadline() if callable(deadline) else deadline)
+    if guard is not None:
+        guard()
+    on_retry()
+    if guard is not None:
+        guard()
+    return _request(endpoint, headers, 2, params, deadline, budget), 2
 
 
 class GoogleMcpClient:
     def call(self, product, tool, arguments, *, token, deadline: datetime | Callable[[], datetime],
-             max_bytes, guard=None, approval: Callable[[tuple[str, ...]], str] | None = None):
+             max_bytes, guard=None, approval: Callable[[tuple[str, ...]], str] | None = None,
+             on_initial_search_retry: Callable[[], object] | None = None):
         """Call a reviewed operation, with one opt-in replay for a Gmail read."""
         if (product not in _ENDPOINTS or not isinstance(tool, str) or not _TOOL_NAME.fullmatch(tool)
                 or not isinstance(arguments, dict) or not isinstance(token, str) or not token
                 or type(max_bytes) is not int or max_bytes <= 0
                 or approval is not None and (
-                    not callable(approval) or product != 'gmail' or tool not in _INTERACTIVE_GMAIL_TOOLS)):
+                    not callable(approval) or product != 'gmail' or tool not in _INTERACTIVE_GMAIL_TOOLS)
+                or on_initial_search_retry is not None and (
+                    not callable(on_initial_search_retry) or approval is None
+                    or tool != 'search_threads' or 'pageToken' in arguments)):
             raise GoogleMcpError(400, 'request_invalid')
         params = {'name': tool, 'arguments': deepcopy(arguments) if approval is not None else arguments,
                   '_meta': {
@@ -187,12 +246,17 @@ class GoogleMcpClient:
         if guard is not None:
             guard()
         endpoint = _ENDPOINTS[product]
-        wire, size = _request(endpoint, headers, 1, params, deadline, max_bytes)
+        budget = _ResponseBudget(max_bytes)
+        if on_initial_search_retry is None:
+            request_id = 1
+            wire = _request(endpoint, headers, request_id, params, deadline, budget)
+        else:
+            wire, request_id = _initial_search(
+                endpoint, headers, params, deadline, budget, guard, on_initial_search_retry)
         result = wire.get('result')
         if (approval is not None and 'error' not in wire and isinstance(result, dict)
                 and not result.get('isError') and result.get('resultType') == 'input_required'):
-            if size >= max_bytes:
-                raise GoogleMcpError(413, 'bytes_budget')
+            budget.require_available()
             state, choices = _approval_form(result)
             if guard is not None:
                 guard()
@@ -204,10 +268,9 @@ class GoogleMcpClient:
             retry = dict(params, requestState=state, inputResponses={'approval_choice': {
                 'action': 'accept', 'content': {'approval_choice': choice},
             }})
-            wire, retry_size = _request(endpoint, headers, 2, retry, deadline, max_bytes - size)
+            wire = _request(endpoint, headers, request_id + 1, retry, deadline, budget)
             if choice == 'DENY_ONCE':
                 raise GoogleMcpError(409, 'approval_denied')
-            size += retry_size
             result = wire.get('result')
         if ('error' in wire or not isinstance(result, dict) or result.get('isError')
                 or result.get('resultType') == 'input_required'):
@@ -217,4 +280,4 @@ class GoogleMcpClient:
             raise GoogleMcpError(502, 'response_invalid')
         if guard is not None:
             guard()
-        return payload, size
+        return payload, budget.received

@@ -41,6 +41,7 @@ class SourceRecord:
     mime: bytes
     safe_url: str = ''
     deleted: bool = False
+    preview_only: bool = False
 
 
 @dataclass(frozen=True)

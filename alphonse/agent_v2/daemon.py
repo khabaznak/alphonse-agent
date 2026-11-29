@@ -167,7 +167,7 @@ def _owner_public_failure_code(error: object, *, cancelled: bool = False) -> str
     Unknown exception strings are deliberately never returned to the client.
     A failure status does not imply an in-flight claim or effect was settled.
     """
-    from .core.intelligence.simple_loop.owner_failure_diagnostics import public_failure_code
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_diagnostics import public_failure_code
     return public_failure_code(error, cancelled=cancelled)
 
 
@@ -1045,7 +1045,7 @@ class V2Daemon:
         if message_id in getattr(self, '_continuation_failed_reclaims', set()):
             return 'failed'
         try:
-            from .core.intelligence.simple_loop.owner_continuation_detached import open_detached_paused_checkpoint
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_detached import open_detached_paused_checkpoint
             paused = open_detached_paused_checkpoint(self.runtime.queue,
                 self.runtime.processor.owner_read_candidate.atomic_checkpoints, message_id)
             with paused._transaction() as conn:
@@ -1103,7 +1103,7 @@ class V2Daemon:
                 if self._owner_statuses.get(message_id) == 'failed':
                     result['failure_code'] = self._owner_failure_codes.get(message_id, 'needs_attention')
         if status in {'failed', 'unavailable'}:
-            from .core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
             recovery = stored_owner_failure_recoveries(self.runtime.queue, message_id=message_id).get(message_id)
             if recovery is not None and (status == 'unavailable' or result.get('failure_code') == recovery['failure_code']):
                 result.update(recovery, status='failed')
@@ -1123,8 +1123,10 @@ class V2Daemon:
         Same-UID processes have the same authority as Desktop in local mode.
         A continuation choice never comes from the model or a client actor ID.
         """
-        from .core.intelligence.simple_loop.owner_continuation_detached import open_detached_paused_checkpoint
-        from .core.intelligence.simple_loop.owner_continuation_question import _paused, start_question, valid_question, render_window_question
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_detached import open_detached_paused_checkpoint
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_question import (
+            _paused, render_window_question, start_question, valid_question,
+        )
         processor = self.runtime.processor.owner_read_candidate
         queue = self.runtime.queue
         with queue._connect() as conn:
@@ -1164,10 +1166,10 @@ class V2Daemon:
 
     def owner_continuation_choose(self, message_id: str, checkpoint_version: int, approve: bool) -> dict[str, str]:
         """Atomically acknowledge the displayed question and record the local choice."""
-        from .core.intelligence.simple_loop.owner_continuation_detached import open_detached_paused_checkpoint
-        from .core.intelligence.simple_loop.owner_continuation_question import _paused, valid_question
-        from .core.intelligence.simple_loop.owner_atomic_checkpoint import _decision_digest
-        from .core.intelligence.simple_loop.single_loop_checkpoint import CheckpointConflict
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import _decision_digest
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_detached import open_detached_paused_checkpoint
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_question import _paused, valid_question
+        from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_checkpoint import CheckpointConflict
         if (not isinstance(message_id, str) or re.fullmatch(r'[0-9a-f]{32}', message_id) is None
                 or type(checkpoint_version) is not int or checkpoint_version < 1 or type(approve) is not bool):
             raise ValueError('owner_continuation_choice_unavailable')
@@ -1425,7 +1427,7 @@ class V2Daemon:
                     local = exists and conn.execute('SELECT 1 FROM v2_trusted_owner_ingress WHERE message_id=? AND owner_id=?',
                         (active.message_id, active.user_id)).fetchone()
                 if local:
-                    from .core.intelligence.simple_loop.owner_continuation_detached import persist_continuation_cancellation
+                    from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_detached import persist_continuation_cancellation
                     persist_continuation_cancellation(self.runtime.queue, active.message_id, active.user_id)
             except Exception:
                 audit_id = self.kill_switch_audit.record(actor_user_id=actor, source=source_value, active=active, status='cancel_unconfirmed')
@@ -2688,12 +2690,12 @@ class V2Daemon:
         timeline = self.runtime.conversation_store.list_between(owner_user_id=normalized_user, start_utc=start.isoformat(), end_utc=end.isoformat())
         private_cards = {}
         if include_verified_private_cards and self.experimental_owner_only and user == normalized_user:
-            from .core.intelligence.simple_loop.owner_private_history import private_cards_for_desktop_history
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_private_history import private_cards_for_desktop_history
             private_cards = private_cards_for_desktop_history(
                 self.runtime.queue, owner=normalized_user, events=timeline, timezone_name=zone.key)
         recoveries = {}
         if self.experimental_owner_only:
-            from .core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
             recoveries = stored_owner_failure_recoveries(self.runtime.queue, actor=normalized_user,
                                                         start=start.isoformat(), end=end.isoformat())
         messages: dict[str, dict[str, Any]] = {}

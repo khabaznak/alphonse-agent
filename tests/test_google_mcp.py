@@ -4,6 +4,7 @@ import json
 import pytest
 import requests
 
+from alphonse.agent_v2.integrations import google_mcp
 from alphonse.agent_v2.integrations.google_mcp import GoogleMcpClient, GoogleMcpError
 
 
@@ -109,14 +110,18 @@ class ScriptedSession(Session):
     def post(self, url, **kwargs):
         assert self.trust_env is False
         self.calls.append((url, kwargs))
-        return next(self.responses)
+        response = next(self.responses)
+        if isinstance(response, Exception):
+            raise response
+        return response
 
 
-def read_gmail(session, monkeypatch, *, approval, budget=4096, deadline=None, guard=None, arguments=None):
+def read_gmail(session, monkeypatch, *, approval, budget=4096, deadline=None, guard=None, arguments=None,
+               on_initial_search_retry=None):
     monkeypatch.setattr(requests, 'Session', lambda: session)
     return GoogleMcpClient().call('gmail', 'search_threads', {'query': 'synthetic'} if arguments is None else arguments,
         token='disposable', deadline=deadline or datetime.now(timezone.utc) + timedelta(seconds=5),
-        max_bytes=budget, guard=guard, approval=approval)
+        max_bytes=budget, guard=guard, approval=approval, on_initial_search_retry=on_initial_search_retry)
 
 
 @pytest.mark.parametrize('choice', ['ALLOW_ONCE', 'ALLOW_TOOL_ALWAYS'])
@@ -213,3 +218,132 @@ def test_gmail_approval_challenge_counts_towards_response_budget(monkeypatch):
         read_gmail(session, monkeypatch, approval=lambda _: 'ALLOW_ONCE',
                    budget=len(challenge) + len(complete) - 1)
     assert len(session.calls) == 2
+
+
+@pytest.mark.parametrize('first', [
+    Response(b'{}', status=503),
+    Response(envelope({'isError': True, '_meta': {'google.com/error': {'status': 'UNAVAILABLE'}}})),
+    requests.exceptions.ConnectTimeout(),
+])
+def test_gmail_initial_search_retries_only_once_using_original_arguments(monkeypatch, first):
+    completion = envelope({'structuredContent': {'threads': []}}, request_id=2)
+    session = ScriptedSession(first, Response(completion))
+    events = []
+    arguments = {'query': 'in:inbox after:2026/11/29'}
+
+    def retrying():
+        events.append('retrying')
+        arguments['query'] = 'must not be replayed'
+
+    assert read_gmail(session, monkeypatch, approval=lambda _: pytest.fail('unexpected approval'),
+                      guard=lambda: events.append('guard'), arguments=arguments,
+                      on_initial_search_retry=retrying) == (
+                          {'threads': []}, len(completion) + (len(first.content) if isinstance(first, Response) else 0))
+    assert events == ['guard', 'guard', 'retrying', 'guard', 'guard']
+    original, retry = [kwargs['json'] for _, kwargs in session.calls]
+    assert original['params'] == retry['params']
+    assert original['params']['arguments'] == {'query': 'in:inbox after:2026/11/29'}
+    assert original['id'] == 1 and retry['id'] == 2
+
+
+@pytest.mark.parametrize(('remaining', 'first_timeout'), [(8, 4), (40, 10)])
+def test_gmail_initial_search_stops_slow_stream_early_and_keeps_overall_time(monkeypatch, remaining, first_timeout):
+    clock = [datetime(2026, 11, 29, 12, tzinfo=timezone.utc)]
+    deadline = clock[0] + timedelta(seconds=remaining)
+    failed_bytes = b': one\n\n: two\n\n'
+
+    class TestClock:
+        @staticmethod
+        def now(_):
+            return clock[0]
+
+    class SlowSse(Response):
+        def iter_content(self, chunk_size):
+            yield b': one\n\n'
+            clock[0] += timedelta(seconds=first_timeout)
+            yield b': two\n\n'
+
+    monkeypatch.setattr(google_mcp, 'datetime', TestClock)
+    completion = envelope({'structuredContent': {'threads': []}}, request_id=2)
+    session = ScriptedSession(SlowSse(b'', content_type='text/event-stream'), Response(completion))
+    assert read_gmail(session, monkeypatch, approval=lambda _: pytest.fail('unexpected approval'),
+                      deadline=deadline, budget=len(failed_bytes) + len(completion),
+                      on_initial_search_retry=lambda: None) == ({'threads': []}, len(failed_bytes) + len(completion))
+    first, second = [kwargs for _, kwargs in session.calls]
+    assert first['timeout'] == first_timeout and second['timeout'] == min(20, remaining - first_timeout)
+
+
+def test_gmail_initial_search_shares_budget_with_failed_stream_and_approval_rounds(monkeypatch):
+    class BrokenSse(Response):
+        def iter_content(self, chunk_size):
+            yield from super().iter_content(chunk_size)
+            raise requests.exceptions.ChunkedEncodingError()
+
+    broken = b': partial heartbeat\n\n'
+    challenge = envelope(approval_result(), request_id=2)
+    complete = envelope({'structuredContent': {'threads': []}}, request_id=3)
+    exact_budget = len(broken) + len(challenge) + len(complete)
+    for budget in (exact_budget, exact_budget - 1):
+        session = ScriptedSession(BrokenSse(broken, content_type='text/event-stream'),
+                                  Response(challenge), Response(complete))
+        if budget == exact_budget:
+            assert read_gmail(session, monkeypatch, approval=lambda _: 'ALLOW_ONCE',
+                              budget=budget, on_initial_search_retry=lambda: None) == ({'threads': []}, exact_budget)
+        else:
+            with pytest.raises(GoogleMcpError, match='bytes_budget'):
+                read_gmail(session, monkeypatch, approval=lambda _: 'ALLOW_ONCE',
+                          budget=budget, on_initial_search_retry=lambda: None)
+        assert [kwargs['json']['id'] for _, kwargs in session.calls] == [1, 2, 3]
+
+
+@pytest.mark.parametrize(('first', 'budget', 'reason'), [
+    (Response(b'{}', status=429), 4096, 'unavailable'),
+    (Response(b'{}', status=403), 4096, 'request_failed'),
+    (Response(b'Malformed proxy response', status=503), 4096, 'unavailable'),
+    (Response(b'{"jsonrpc":"2.0","id":1,"error":{"code":-32603}}'), 4096, 'unavailable'),
+    (Response(b'not JSON'), 4096, 'response_invalid'),
+    (Response(b'{}', status=503), 1, 'bytes_budget'),
+    (Response(b'{}', status=503), 2, 'bytes_budget'),
+])
+def test_gmail_initial_search_refuses_nonretryable_failures(monkeypatch, first, budget, reason):
+    session = ScriptedSession(first)
+    with pytest.raises(GoogleMcpError, match=reason):
+        read_gmail(session, monkeypatch, approval=lambda _: pytest.fail('unexpected approval'), budget=budget,
+                   on_initial_search_retry=lambda: pytest.fail('unexpected retry'))
+    assert len(session.calls) == 1
+
+
+def test_gmail_initial_search_has_no_retry_after_an_approval_choice(monkeypatch):
+    session = ScriptedSession(Response(envelope(approval_result())), Response(b'{}', status=503))
+    with pytest.raises(GoogleMcpError, match='unavailable'):
+        read_gmail(session, monkeypatch, approval=lambda _: 'ALLOW_ONCE',
+                   on_initial_search_retry=lambda: pytest.fail('must not retry an approval replay'))
+    assert len(session.calls) == 2
+
+
+def test_gmail_initial_search_rechecks_authority_before_retrying(monkeypatch):
+    session = ScriptedSession(Response(b'{}', status=503))
+
+    def guard():
+        if session.calls:
+            raise PermissionError('revoked after initial page')
+
+    with pytest.raises(PermissionError, match='revoked after initial page'):
+        read_gmail(session, monkeypatch, approval=lambda _: pytest.fail('unexpected approval'), guard=guard,
+                   on_initial_search_retry=lambda: pytest.fail('must not signal retry after revocation'))
+    assert len(session.calls) == 1
+
+
+@pytest.mark.parametrize(('product', 'tool', 'arguments', 'approval'), [
+    ('gmail', 'search_threads', {'pageToken': 'unused'}, lambda _: 'ALLOW_ONCE'),
+    ('gmail', 'search_threads', {}, None),
+    ('gmail', 'get_message', {}, lambda _: 'ALLOW_ONCE'),
+    ('gmail', 'send_message', {}, None),
+    ('calendar', 'list_events', {}, None),
+])
+def test_initial_search_retry_is_opt_in_for_gmail_first_page_only(monkeypatch, product, tool, arguments, approval):
+    monkeypatch.setattr(requests, 'Session', lambda: pytest.fail('unexpected network call'))
+    with pytest.raises(GoogleMcpError, match='request_invalid'):
+        GoogleMcpClient().call(product, tool, arguments, token='disposable', approval=approval,
+             deadline=datetime.now(timezone.utc) + timedelta(seconds=8), max_bytes=4096,
+             on_initial_search_retry=lambda: pytest.fail('unexpected retry'))
