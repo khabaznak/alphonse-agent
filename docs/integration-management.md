@@ -111,16 +111,24 @@ tool, and ask for a current reading in Desktop Conversation. The local daemon
 connects from the same network as Home Assistant. OAuth credentials remain in
 the daemon's existing credential vault.
 
-This flow currently supports public endpoints and OAuth with a same-origin
-authorization server and a public client. Alphonse offers only tools the
+For a server that accepts a supplied access token, paste the raw token into
+**Bearer token** in the setup form. Use **Set bearer token** or **Replace
+bearer token** on an existing connection. Alphonse verifies the token during
+tool discovery and stores it in its credential vault when you save tool
+access. The field stays blank when reopened. If the server rejects the stored
+token later, reconnect with a replacement. Use HTTPS when available.
+
+This flow supports public endpoints, supplied bearer tokens, and OAuth with a
+same-origin authorization server and a public client. Alphonse offers only tools the
 server declares read-only and whose argument schemas it can validate. Use a
 provider account and server configuration with the intended permissions. A
 tool's read-only annotation comes from the server. Removing the connection
 revokes its local grant and cleans up local credentials. Provider-side consent
 can be revoked in the provider's settings.
 
-The disposable Home Assistant tests cover admin IPC, OAuth/PKCE, explicit tool
-selection, the local owner worker's read, and withheld delivery after access
-changes. The browser fixture uses the production React components with
-synthetic IPC. These fixtures exercise the flow without household accounts or
-devices.
+The disposable Home Assistant tests cover admin IPC, OAuth/PKCE, supplied
+bearer tokens, explicit tool selection, the local owner worker's read, and
+withheld delivery after access changes. They also check token replacement and
+that removing a connection deletes its stored token. The browser fixture uses
+the production React components with synthetic IPC. These fixtures exercise
+the flow without household accounts or devices.

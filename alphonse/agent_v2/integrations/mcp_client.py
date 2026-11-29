@@ -387,6 +387,11 @@ class McpClient:
                            if isinstance(versions, list) else ())
         if response.status != 200 or not isinstance(wire.get("result"), dict):
             raise McpError("mcp_protocol_unsupported", status=response.status)
+        if self.token is not None:
+            result_text = json.dumps(wire["result"], ensure_ascii=True)
+            if (json.dumps(self.token) in result_text or "Bearer " + self.token in result_text
+                    or len(self.token) >= 8 and self.token in result_text):
+                raise McpError("mcp_credential_echo")
         if method == "initialize":
             session = response.headers.get("mcp-session-id", "")
             if not re.fullmatch(r"[!-~]{0,192}", session):

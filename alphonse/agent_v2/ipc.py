@@ -1044,7 +1044,7 @@ class V2DaemonServer:
         try:
             if action == 'list' and not values:
                 return service.list(actor)
-            if action == 'prepare' and {'endpoint'} <= allowed <= {'endpoint', 'display_name', 'server_id'}:
+            if action == 'prepare' and {'endpoint'} <= allowed <= {'endpoint', 'display_name', 'server_id', 'bearer_token'}:
                 return service.prepare(actor, **values, guard=guard)
             if allowed == {'draft_id'}:
                 if action == 'status':

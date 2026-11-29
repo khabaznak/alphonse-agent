@@ -40,12 +40,16 @@ function mcp(action: string, values: Record<string, unknown>) {
     if (endpoint.includes("offline")) throw new Error("mcp_endpoint_unreachable");
     const existing = servers.find(item => item.id === values.server_id);
     if (!existing && servers.some(item => item.endpoint === endpoint)) throw new Error("mcp_endpoint_already_added");
+    if (values.bearer_token && values.bearer_token !== "disposable-mcp-test-token") throw new Error("mcp_bearer_rejected");
+    if (existing?.auth === "bearer" && !values.bearer_token) throw new Error("mcp_bearer_required");
+    if (endpoint.includes("bearer.example") && !values.bearer_token) throw new Error("mcp_authorization_unsupported");
     const profile = endpoint.includes("homeassistant") ? { name: "Home Assistant", auth: "oauth", tools: homeTools } as const
       : endpoint.includes("abc.example") ? { name: "Company ABC", auth: "oauth", tools: abcTools } as const
         : { name: "Reference Library", auth: "public", tools: libraryTools } as const;
+    const auth = values.bearer_token ? "bearer" : profile.auth;
     const draft = {
       id: "draft-" + ++sequence, name: existing?.name ?? (String(values.display_name ?? "") || profile.name), endpoint,
-      auth: profile.auth, tools: profile.tools, stage: profile.auth === "public" ? "review" as const : "signin" as const,
+      auth, tools: profile.tools, stage: auth === "oauth" ? "signin" as const : "review" as const,
       enabled_tools: existing?.enabled_tools ?? [], serverId: existing?.id,
     };
     drafts.set(draft.id, draft);
@@ -71,7 +75,7 @@ function mcp(action: string, values: Record<string, unknown>) {
     if (action !== "commit") return { ...draft };
     if (draft.stage !== "review") throw new Error("mcp_draft_pending");
     const existing = servers.find(item => item.id === draft.serverId);
-    const result: McpServer = { id: existing?.id ?? "setup-" + ++sequence, name: draft.name, endpoint: draft.endpoint, auth: draft.auth, status: "connected", revision: (existing?.revision ?? 0) + 1, tools: draft.tools, enabled_tools: values.tool_names as string[] };
+    const result: McpServer = { id: existing?.id ?? "setup-" + ++sequence, name: draft.name, endpoint: draft.endpoint, auth: draft.auth, status: draft.auth === "bearer" && existing?.status === "paused" ? "paused" : "connected", revision: (existing?.revision ?? 0) + 1, tools: draft.tools, enabled_tools: values.tool_names as string[] };
     servers = [...servers.filter(item => item.id !== result.id), result];
     drafts.delete(draft.id);
     return result;

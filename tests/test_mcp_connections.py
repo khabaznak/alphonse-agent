@@ -16,6 +16,8 @@ from urllib.request import ProxyHandler, build_opener
 
 import pytest
 
+from alphonse.agent_v2.database import connect_database
+from alphonse.agent_v2.integrations.credentials import CredentialError
 from alphonse.agent_v2.integrations.mcp_client import MODERN_VERSION, HttpResult, McpClient, McpError, canonical_url
 from alphonse.agent_v2.integrations.mcp_management import McpManagement
 from alphonse.agent_v2.integrations.store import SQLiteIntegrationStore
@@ -39,6 +41,7 @@ class HomeFixture:
         self.metadata_resource = ORIGIN
         self.changed = False
         self.token_revoked = False
+        self.access_token = "disposable-access-token"
         self.omit_discovery = False
         self.sensor = "Porch light sensor: clear"
 
@@ -82,7 +85,7 @@ class HomeFixture:
                                        "token_type": "Bearer", "expires_in": 1200,
                                        "refresh_token": "disposable-refresh-token"})
         assert url == self.origin + "/api/mcp"
-        if self.auth_required and ((headers or {}).get("Authorization") != "Bearer disposable-access-token"
+        if self.auth_required and ((headers or {}).get("Authorization") != f"Bearer {self.access_token}"
                                    or self.token_revoked):
             return HttpResult(401, {"www-authenticate": "Bearer"}, None)
         request = json.loads(body)
@@ -231,6 +234,82 @@ def test_oauth_origin_and_actor_denied_before_any_credential_request(mcp):
     assert not mcp.home.calls and not mcp.home.intents
 
 
+def test_bearer_token_replacement_preserves_scope_and_pause(mcp):
+    home, service = mcp.home, mcp.service
+    home.access_token = "fixture-manual-token"
+    draft = service.prepare("owner", endpoint=ENDPOINT, bearer_token=home.access_token)
+    assert draft["auth"] == "bearer" and draft["stage"] == "review" and not draft["enabled_tools"]
+    assert home.access_token not in json.dumps(draft)
+    assert service.list("owner") == {"servers": []}
+    linked = service.commit("owner", draft_id=draft["id"], tool_names=[READ])
+    assert linked["auth"] == "bearer" and home.access_token not in json.dumps(linked)
+    with connect_database(mcp.path) as connection:
+        old = connection.execute("SELECT * FROM v2_mcp_servers").fetchone()
+    vault = mcp.store.credential_vault
+    assert home.access_token not in repr(dict(old))
+    assert vault.get(old["credential_ref"], linked["id"], old["credential_generation"]) == {
+        "access_token": home.access_token,
+    }
+
+    service = McpManagement(mcp.store, mcp.users, http=home, callback_factory=CallbackFixture)
+    request = {"server_id": linked["id"], "revision": linked["revision"], "tool_name": READ, "arguments": {}}
+    assert service.call_read("owner", **request) == {"content": [home.sensor]}
+    paused = service.change("owner", "pause", server_id=linked["id"], revision=linked["revision"])
+    with pytest.raises(McpError, match="mcp_bearer_required"):
+        service.prepare("owner", endpoint=ENDPOINT, server_id=linked["id"])
+    home.access_token = "fixture-replacement-token"
+    replacement = service.prepare("owner", endpoint=ENDPOINT, server_id=linked["id"], bearer_token=home.access_token)
+    assert replacement["enabled_tools"] == [READ]
+    assert service.list("owner") == {"servers": [paused]}
+    service.cancel("owner", draft_id=replacement["id"])
+    assert service.list("owner") == {"servers": [paused]}
+    replacement = service.prepare("owner", endpoint=ENDPOINT, server_id=linked["id"], bearer_token=home.access_token)
+    saved = service.commit("owner", draft_id=replacement["id"], tool_names=[READ])
+    assert saved["status"] == "paused" and saved["revision"] > paused["revision"]
+    with pytest.raises(CredentialError):
+        vault.get(old["credential_ref"], linked["id"], old["credential_generation"])
+    assert not service.available_reads("owner")
+
+    resumed = service.change("owner", "resume", server_id=linked["id"], revision=saved["revision"])
+    request["revision"] = resumed["revision"]
+    assert service.call_read("owner", **request) == {"content": [home.sensor]}
+    home.token_revoked = True
+    with pytest.raises(McpError, match="mcp_signin_required"):
+        service.call_read("owner", **request)
+    row, = service.list("owner")["servers"]
+    assert row["status"] == "reconnect_required" and row["revision"] > resumed["revision"]
+    with connect_database(mcp.path) as connection:
+        stored = connection.execute("SELECT * FROM v2_mcp_servers").fetchone()
+    service.change("owner", "remove", server_id=row["id"], revision=row["revision"])
+    with pytest.raises(CredentialError):
+        vault.get(stored["credential_ref"], linked["id"], stored["credential_generation"])
+    assert home.calls == [(READ, {}), (READ, {})] and home.intents == []
+
+
+def test_bearer_rejection_has_no_oauth_fallback_and_echo_is_withheld(mcp):
+    home, service = mcp.home, mcp.service
+    with pytest.raises(McpError, match="^mcp_bearer_rejected$"):
+        service.prepare("owner", endpoint=ENDPOINT, bearer_token="fixture-wrong-token")
+    assert service.list("owner") == {"servers": []} and not home.intents
+    draft = service.prepare("owner", endpoint=ENDPOINT, bearer_token=home.access_token)
+    linked = service.commit("owner", draft_id=draft["id"], tool_names=[READ])
+    home.sensor = "The server echoed the header: Bearer " + home.access_token
+    with pytest.raises(McpError, match="^mcp_credential_echo$"):
+        service.call_read("owner", server_id=linked["id"], revision=linked["revision"], tool_name=READ, arguments={})
+
+
+def test_bearer_rejects_unsafe_value_and_member_before_network(mcp, monkeypatch):
+    def reject_network(*args, **kwargs):
+        pytest.fail("Invalid or unauthorized token was sent to the network")
+
+    monkeypatch.setattr(mcp.home, "request", reject_network)
+    for token in ("", "Bearer fixture-token", "fixture-token\r\nX-Extra: hello", ["fixture-token"]):
+        with pytest.raises(McpError, match="^mcp_bearer_invalid$"):
+            mcp.service.prepare("owner", endpoint=ENDPOINT, bearer_token=token)
+    with pytest.raises(PermissionError, match="^mcp_admin_required$"):
+        mcp.service.prepare("member", endpoint=ENDPOINT, bearer_token="fixture-manual-token")
+
+
 def test_desktop_ipc_uses_kernel_peer_and_ignores_claimed_actor(mcp, monkeypatch):
     runtime = SimpleNamespace(user="member", user_store=mcp.users,
                               integration_store=mcp.store, mcp_management=mcp.service)
@@ -295,7 +374,8 @@ def test_legacy_streamable_http_lifecycle_and_session_close(cancel):
     assert fixture.calls == ["server/discover", "initialize", "notifications/initialized", "tools/list"] + ([] if cancel else ["close"])
 
 
-def test_home_assistant_style_real_http_and_admin_ipc(mcp):
+@pytest.mark.parametrize("auth", ["oauth", "bearer"])
+def test_home_assistant_style_real_http_and_admin_ipc(mcp, auth):
     """Actual HTTP and Unix-socket paths, synthetic server/provider data."""
     home = mcp.home
     home.omit_discovery = True
@@ -342,17 +422,23 @@ def test_home_assistant_style_real_http_and_admin_ipc(mcp):
         def admin(action, **values):
             return client.request("mcp_management", action=action, values=values)
 
-        draft = admin("prepare", endpoint=endpoint)
-        assert draft["stage"] == "signin"
-        admin("open_signin", draft_id=draft["id"])
-        callback = home.authorization["redirect_uri"][0] + "?" + urlencode({
-            "state": home.authorization["state"][0], "code": "disposable-auth-code",
-        })
-        with build_opener(ProxyHandler({})).open(callback, timeout=15) as response:
-            assert response.status == 200
+        if auth == "bearer":
+            home.access_token = "fixture-manual-token"
+            draft = admin("prepare", endpoint=endpoint, bearer_token=home.access_token)
+            assert draft["stage"] == "review" and home.access_token not in json.dumps(draft)
+        else:
+            draft = admin("prepare", endpoint=endpoint)
+            assert draft["stage"] == "signin"
+            admin("open_signin", draft_id=draft["id"])
+            callback = home.authorization["redirect_uri"][0] + "?" + urlencode({
+                "state": home.authorization["state"][0], "code": "disposable-auth-code",
+            })
+            with build_opener(ProxyHandler({})).open(callback, timeout=15) as response:
+                assert response.status == 200
         review = admin("status", draft_id=draft["id"])
-        assert review["stage"] == "review"
+        assert review["stage"] == "review" and review["auth"] == auth
         linked = admin("commit", draft_id=draft["id"], tool_names=[READ])
+        assert linked["auth"] == auth and home.access_token not in json.dumps(linked)
         value = service.call_read("owner", server_id=linked["id"], revision=linked["revision"],
                                   tool_name=READ, arguments={})
         assert value == {"content": [home.sensor]}
@@ -366,4 +452,3 @@ def test_home_assistant_style_real_http_and_admin_ipc(mcp):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
-from alphonse.agent_v2.database import connect_database

@@ -4,13 +4,14 @@ import "./mcpIntegrations.css";
 
 export type McpSetupRequest = { endpoint: string; displayName?: string; requestId: string };
 export type McpTool = { name: string; title?: string; description: string; read_only: boolean };
+type McpAuth = "public" | "oauth" | "bearer";
 export type McpServer = {
-  id: string; name: string; endpoint: string; auth: "public" | "oauth";
+  id: string; name: string; endpoint: string; auth: McpAuth;
   status: "connected" | "paused" | "reconnect_required"; revision: number;
   tools: McpTool[]; enabled_tools: string[];
 };
 export type McpDraft = {
-  id: string; name: string; endpoint: string; auth: "public" | "oauth";
+  id: string; name: string; endpoint: string; auth: McpAuth;
   stage: "signin" | "review" | "failed"; error?: string;
   tools: McpTool[]; enabled_tools: string[];
 };
@@ -20,13 +21,22 @@ const statuses = {
   paused: "Paused",
   reconnect_required: "Reconnect required",
 } as const;
+const authLabels: Record<McpAuth, string> = {
+  public: "Public endpoint",
+  oauth: "Browser sign-in",
+  bearer: "Bearer token",
+};
 const errors: Record<string, string> = {
   mcp_endpoint_invalid: "Enter a valid HTTPS MCP endpoint or a local Home Assistant address.",
   mcp_endpoint_unreachable: "Couldn’t reach the server. Check the address and whether the server is online, then retry.",
   mcp_endpoint_already_added: "This endpoint is already listed in Integrations.",
   mcp_signin_cancelled: "Sign-in was canceled. You can try again.",
   mcp_signin_failed: "Sign-in did not finish. You can try again.",
-  mcp_authorization_unsupported: "Alphonse could not set up browser sign-in for this endpoint.",
+  mcp_authorization_unsupported: "Browser sign-in is unavailable. If the server gave you a token, enter it in the Bearer token field.",
+  mcp_bearer_required: "Enter a bearer token to continue.",
+  mcp_bearer_invalid: "Enter the token itself, without the Bearer prefix or spaces.",
+  mcp_bearer_rejected: "The server rejected this bearer token. Enter a valid token and try again.",
+  mcp_credential_echo: "The server sent the submitted credential back in its response. Connection setup was stopped.",
   mcp_draft_expired: "This setup expired. Check the endpoint again to continue.",
   mcp_revision_mismatch: "The connection changed. Return to Integrations and reopen it.",
   mcp_browser_unavailable: "Couldn’t open the sign-in browser. Try again.",
@@ -38,9 +48,13 @@ const errors: Record<string, string> = {
   mcp_draft_pending: "Sign-in is already in progress. Return here after you finish.",
   mcp_admin_required: "An administrator must manage MCP servers.",
 };
+const bearerErrors = new Set([
+  errors.mcp_authorization_unsupported, errors.mcp_bearer_required, errors.mcp_bearer_invalid,
+  errors.mcp_bearer_rejected, errors.mcp_credential_echo,
+]);
 function failure(cause: unknown) {
   const code = cause instanceof Error ? cause.message : String(cause);
-  return errors[code] ?? "Alphonse could not complete this request. Try again.";
+  return Object.hasOwn(errors, code) ? errors[code] : "Alphonse could not complete this request. Try again.";
 }
 function request<T>(action: string, values: Record<string, unknown> = {}) {
   return daemonRequest<T>("mcp_management", { action, values });
@@ -101,6 +115,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
   const [name, setName] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
   const [reconnect, setReconnect] = useState(false);
+  const [requiresBearer, setRequiresBearer] = useState(false);
   const [source, setSource] = useState<"conversation" | "settings">("settings");
   const [waiting, setWaiting] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -116,11 +131,13 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
   const detailTitle = useRef<HTMLHeadingElement>(null);
   const reviewTitle = useRef<HTMLHeadingElement>(null);
   const endpointInput = useRef<HTMLInputElement>(null);
+  const bearerInput = useRef<HTMLInputElement>(null);
   const removeDialog = useRef<HTMLDialogElement>(null);
   const removeButton = useRef<HTMLButtonElement>(null);
   const dialogId = useId();
   const endpointId = useId();
   const nameId = useId();
+  const bearerId = useId();
   const overviewId = useId();
   const listSequence = useRef(0);
 
@@ -155,7 +172,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
   }, []);
   const begin = useCallback((destination = "", label = "", from: "conversation" | "settings" = "settings") => {
     dropDraft(); setEndpoint(destination); setName(label); setSource(from);
-    setReconnect(false); setError(""); setNotice(""); setView("setup");
+    setReconnect(false); setRequiresBearer(false); setError(""); setNotice(""); setView("setup");
   }, [dropDraft]);
   useEffect(() => {
     if (!active || !setupRequest || busy || handled.current === setupRequest.requestId) return;
@@ -166,8 +183,9 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
   useEffect(() => {
     if (view === "overview" || !active) return;
     if (view === "setup" && draft?.stage === "review") reviewTitle.current?.focus();
+    else if (view === "setup" && !draft && requiresBearer) bearerInput.current?.focus();
     else detailTitle.current?.focus();
-  }, [active, draft?.stage, view]);
+  }, [active, draft?.stage, requiresBearer, view]);
 
   const acceptDraft = (result: McpDraft) => {
     if (!mounted.current) {
@@ -213,12 +231,31 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
       if (mounted.current) setBusy(false);
     });
   }
+  function enterBearer() {
+    dropDraft();
+    setRequiresBearer(true); setError("");
+    window.requestAnimationFrame(() => bearerInput.current?.focus());
+  }
+  function changeBearer(existing: McpServer) {
+    setEndpoint(existing.endpoint); setName(existing.name); setReconnect(true);
+    setSource("settings"); setNotice(""); setView("setup");
+    enterBearer();
+  }
   function prepare(event?: FormEvent, existing?: McpServer) {
     event?.preventDefault();
+    if (inFlight.current) return;
+    const input = event ? bearerInput.current : null;
+    const bearerToken = input?.value.trim();
+    if (input) input.value = "";
+    if (requiresBearer && event && !bearerToken) {
+      setError(errors.mcp_bearer_required);
+      input?.focus();
+      return;
+    }
     run(async () => {
-      if (existing) {
+      if (existing && !event) {
         setEndpoint(existing.endpoint); setName(existing.name); setReconnect(true);
-        setSource("settings"); setNotice(""); setView("setup");
+        setRequiresBearer(false); setSource("settings"); setNotice(""); setView("setup");
       }
       dropDraft();
       try {
@@ -226,10 +263,12 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
           endpoint: (existing?.endpoint ?? endpoint).trim(),
           display_name: (existing?.name ?? name).trim(),
           ...(existing ? { server_id: existing.id } : {}),
+          ...(bearerToken ? { bearer_token: bearerToken } : {}),
         });
         acceptDraft(result);
       } catch (cause) {
-        window.requestAnimationFrame(() => endpointInput.current?.focus());
+        const recoverWithToken = bearerErrors.has(failure(cause)) || Boolean(existing);
+        window.requestAnimationFrame(() => (recoverWithToken ? bearerInput : endpointInput).current?.focus());
         throw cause;
       }
     });
@@ -257,7 +296,9 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
       if (!mounted.current) return;
       draftId.current = null;
       setDraft(null);
-      applyServer(result); setView("detail"); setNotice(`${result.name} ${reconnect ? "reconnected" : "added"}.`);
+      applyServer(result); setView("detail");
+      setNotice(reconnect && result.auth === "bearer" ? `Bearer token saved for ${result.name}.`
+        : `${result.name} ${reconnect ? "reconnected" : "added"}.`);
     });
   }
   function update(action: "pause" | "resume" | "remove" | "update_tools") {
@@ -322,13 +363,17 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
     </section></>);
   }
 
-  const title = view === "setup" ? reconnect ? `Reconnect ${server?.name ?? name}` : "Add MCP server"
+  const tokenAction = server?.auth === "bearer" ? "Replace bearer token" : "Set bearer token";
+  const reconnectTitle = requiresBearer && server?.status !== "reconnect_required" ? tokenAction : `Reconnect ${server?.name ?? name}`;
+  const title = view === "setup" ? reconnect ? reconnectTitle : "Add MCP server"
     : view === "tools" ? "Edit tool access" : server?.name;
   const description = view === "setup" ? source === "conversation" ? "Review the setup drafted in Conversation." : "Connect and choose which tools Alphonse can use."
     : view === "tools" ? server?.name : server?.status === "paused" ? "Tool calls are paused. Resume to restore the saved access."
-      : server?.status === "reconnect_required" ? "The sign-in expired. Reconnect and review tool access before use."
+      : server?.status === "reconnect_required" ? server.auth === "bearer" ? "Enter a new bearer token and review tool access before use."
+        : "The sign-in expired. Reconnect and review tool access before use."
       : "Alphonse can use the enabled tools in admin conversations.";
-  const errorMessage = error && <p id={`${endpointId}-error`} className="mcp-notice error" role="alert">{error}</p>;
+  const errorMessage = error && <p id={`${endpointId}-error`} className="mcp-notice mcp-error" role="alert">{error}</p>;
+  const bearerIssue = bearerErrors.has(error);
   const cancelSetup = <button type="button" onClick={exitSetup} disabled={busy}>Cancel</button>;
   const needsSignIn = draft?.auth === "oauth" && draft.stage !== "review";
   return <div className="mcp-detail" aria-busy={busy || undefined}>
@@ -337,12 +382,18 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
       <h1 ref={detailTitle} tabIndex={-1}>{title}</h1><p>{description}</p></header>
     {view === "setup" && (!draft || (!needsSignIn && draft.stage === "failed")) && <form className="mcp-card mcp-panel mcp-stack" noValidate onSubmit={event => prepare(event, reconnect && server ? server : undefined)}>
       <div className="mcp-field"><label htmlFor={endpointId}>MCP endpoint URL</label><input ref={endpointInput} id={endpointId} type="url" inputMode="url" spellCheck={false} autoComplete="off" value={endpoint}
-        onChange={event => setEndpoint(event.target.value)} disabled={busy || reconnect} aria-invalid={error ? true : undefined}
-        aria-describedby={`${endpointId}-help${error ? " " + endpointId + "-error" : ""}`} placeholder="https://service.example/mcp" />
+        onChange={event => setEndpoint(event.target.value)} disabled={busy || reconnect} aria-invalid={error && !bearerIssue ? true : undefined}
+        aria-describedby={`${endpointId}-help${error && !bearerIssue ? " " + endpointId + "-error" : ""}`} placeholder="https://service.example/mcp" />
         <small id={`${endpointId}-help`}>Paste the endpoint from the service’s MCP settings or documentation.</small></div>
-      {errorMessage}
+      {!bearerIssue && errorMessage}
       <div className="mcp-field"><label htmlFor={nameId}>Display name <span>optional</span></label><input id={nameId} value={name}
         onChange={event => setName(event.target.value)} disabled={busy || reconnect} maxLength={50} placeholder="Use the server name" /></div>
+      {active && <div className="mcp-field"><label htmlFor={bearerId}>Bearer token {!requiresBearer && <span>optional</span>}</label>
+        <input ref={bearerInput} id={bearerId} type="password" autoComplete="off" autoCapitalize="off" spellCheck={false}
+          disabled={busy} required={requiresBearer} maxLength={8192} aria-invalid={bearerIssue || undefined}
+          aria-describedby={`${bearerId}-help${bearerIssue ? " " + endpointId + "-error" : ""}`} />
+        <small id={`${bearerId}-help`}>Paste the token from your MCP server. Alphonse saves it securely after you approve tool access.</small></div>}
+      {bearerIssue && errorMessage}
       <div className="mcp-actions">{cancelSetup}<button type="submit" className="mcp-primary" disabled={busy}>{busy ? "Checking endpoint…" : error ? "Retry connection" : "Check endpoint"}</button></div>
     </form>}
     {view === "setup" && draft && needsSignIn && <section className="mcp-card mcp-panel">
@@ -351,22 +402,27 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
       {errorMessage}{waiting && <p className="mcp-notice" role="status">Waiting for sign-in. Return here after you finish in your browser.</p>}
       <div className="mcp-actions">
         {reconnect || waiting ? cancelSetup : <button type="button" disabled={busy} onClick={() => { dropDraft(); window.requestAnimationFrame(() => endpointInput.current?.focus()); }}>Edit endpoint</button>}
+        <button type="button" disabled={busy} onClick={enterBearer}>Use bearer token</button>
         <button type="button" className="mcp-primary" disabled={busy} onClick={signIn}>{waiting || error || draft.stage === "failed" ? "Retry sign-in" : "Open browser to sign in"}</button>
       </div>
     </section>}
     {view === "setup" && draft?.stage === "review" && <form className="mcp-card mcp-panel" onSubmit={save}>
       <h2 ref={reviewTitle} tabIndex={-1}>Review tool access</h2><p className="mcp-subtle">Select the tools Alphonse can use in admin conversations.</p>
-      <ConnectionFacts name={draft.name} endpoint={draft.endpoint} auth={draft.auth === "oauth" ? "Signed in" : "Public endpoint"} />
+      <ConnectionFacts name={draft.name} endpoint={draft.endpoint} auth={draft.auth === "oauth" ? "Signed in" : authLabels[draft.auth]} />
       <div className="mcp-section"><h3>Discovered tools</h3><Tools tools={draft.tools} enabled={selected} onChange={setSelected} busy={busy} /></div>
       <p className="mcp-tool-meta" role="status">{selected.length ? `${selected.length} selected · Admin only` : "Select at least one read tool."}</p>
       {errorMessage}<div className="mcp-actions">{cancelSetup}
         {!reconnect && <button type="button" disabled={busy} onClick={() => { dropDraft(); window.requestAnimationFrame(() => endpointInput.current?.focus()); }}>Edit endpoint</button>}
+        {reconnect && draft.auth === "bearer" && <button type="button" disabled={busy} onClick={enterBearer}>Edit bearer token</button>}
         <button type="submit" className="mcp-primary" disabled={busy || !selected.length}>{reconnect ? "Save connection" : "Add server"}</button></div>
     </form>}
     {view === "detail" && server && <>
       {errorMessage}<section className="mcp-card mcp-panel"><div className="mcp-section-heading"><h2>Connection</h2><ConnectionStatus status={server.status} /></div>
-        <ConnectionFacts name={server.name} endpoint={server.endpoint} auth={server.auth === "oauth" ? "Browser sign-in" : "Public endpoint"} />
-        <div className="mcp-actions">{server.status === "reconnect_required" ? <button type="button" className="mcp-primary" disabled={busy} onClick={() => prepare(undefined, server)}>Reconnect</button>
+        <ConnectionFacts name={server.name} endpoint={server.endpoint} auth={authLabels[server.auth]} />
+        <div className="mcp-actions">{(server.auth !== "bearer" || server.status !== "reconnect_required") && <button type="button" disabled={busy}
+          onClick={() => changeBearer(server)}>{tokenAction}</button>}
+          {server.status === "reconnect_required" ? <button type="button" className="mcp-primary" disabled={busy}
+            onClick={() => server.auth === "bearer" ? changeBearer(server) : prepare(undefined, server)}>Reconnect</button>
           : <button type="button" className={server.status === "paused" ? "mcp-primary" : ""} disabled={busy} onClick={() => update(server.status === "paused" ? "resume" : "pause")}>{server.status === "paused" ? "Resume" : "Pause"}</button>}</div>
       </section>
       <section className="mcp-card mcp-panel"><div className="mcp-section-heading"><div><h2>Tool access</h2><p>Admin only</p></div>
