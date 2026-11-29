@@ -364,6 +364,9 @@ class V2DaemonServer:
             self._quiescence.notify_all()
         if hasattr(self, '_oauth_loopback'):
             self._oauth_loopback.stop()
+        mcp = getattr(getattr(self.daemon, 'runtime', None), 'mcp_management', None)
+        if mcp is not None:
+            mcp.stop()
         self._stop.set()
         if self._server is not None:
             self._server.close()
@@ -395,8 +398,12 @@ class V2DaemonServer:
             oauth = getattr(self, '_oauth_loopback', None)
         if not done:
             return False
-        return oauth is None or (callable(getattr(oauth, 'wait_quiescent', None))
-                                 and oauth.wait_quiescent(None if deadline is None else max(0, deadline - time.monotonic())))
+        mcp = getattr(getattr(self.daemon, 'runtime', None), 'mcp_management', None)
+        for service in (oauth, mcp):
+            if service is not None and (not callable(getattr(service, 'wait_quiescent', None))
+                    or not service.wait_quiescent(None if deadline is None else max(0, deadline - time.monotonic()))):
+                return False
+        return True
 
     def _serve(self) -> None:
         assert self._server is not None
@@ -445,6 +452,8 @@ class V2DaemonServer:
                 request = json.loads(_read_line(connection))
                 if isinstance(request, dict) and request.get('method') == 'optional_management':
                     result = self._optional_management(connection, request)
+                elif isinstance(request, dict) and request.get('method') == 'mcp_management':
+                    result = self._mcp_management(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'experimental_owner_ingress':
                     result = self._owner_ingress(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
@@ -967,6 +976,64 @@ class V2DaemonServer:
         if uid != os.getuid():
             raise PermissionError('management_peer_denied')
         return uid
+
+    def _mcp_management(self, connection, request):
+        from alphonse.agent_v2.integrations.mcp_client import McpError
+
+        self._local_peer_uid(connection)
+        if request.get('version') != PROTOCOL_VERSION:
+            raise ValueError('daemon_protocol_version_unsupported')
+        params = request.get('params')
+        if not isinstance(params, dict) or set(params) - {'action', 'values'}:
+            raise ValueError('mcp_management_payload_invalid')
+        action, values = params.get('action'), params.get('values', {})
+        if not isinstance(action, str) or not isinstance(values, dict):
+            raise ValueError('mcp_management_payload_invalid')
+        runtime = self.daemon.runtime
+        if getattr(self.daemon, 'experimental_owner_only', False):
+            owner = runtime.user_store.admin_user()
+            try:
+                same_database = os.path.samefile(runtime.user_store.db_path, runtime.integration_store.db_path)
+            except (OSError, TypeError, ValueError):
+                same_database = False
+            if owner is None or not same_database:
+                raise PermissionError('mcp_admin_required')
+            actor = owner.user_id
+        else:
+            actor = runtime.user
+        service = runtime.mcp_management
+
+        def guard():
+            if not self._accepting_handlers:
+                raise McpError('mcp_server_unavailable')
+
+        guard()
+        allowed = set(values)
+        try:
+            if action == 'list' and not values:
+                return service.list(actor)
+            if action == 'prepare' and {'endpoint'} <= allowed <= {'endpoint', 'display_name', 'server_id'}:
+                return service.prepare(actor, **values, guard=guard)
+            if allowed == {'draft_id'}:
+                if action == 'status':
+                    return service.status(actor, **values)
+                if action == 'open_signin':
+                    return service.open_signin(actor, **values, guard=guard)
+                if action == 'cancel':
+                    return service.cancel(actor, **values)
+            if action == 'commit' and allowed == {'draft_id', 'tool_names'}:
+                return service.commit(actor, **values, guard=guard)
+            if ((action in {'pause', 'resume', 'remove'} and allowed == {'server_id', 'revision'})
+                    or (action == 'update_tools' and allowed == {'server_id', 'revision', 'tool_names'})):
+                return service.change(actor, action, **values, guard=guard)
+        except McpError:
+            raise
+        except PermissionError:
+            raise PermissionError('mcp_admin_required') from None
+        except Exception:
+            # SQLite, networking and browser errors may contain private URLs.
+            raise McpError('mcp_server_unavailable') from None
+        raise ValueError('mcp_management_payload_invalid')
 
     def _optional_management(self, connection, request):
         from alphonse.agent_v2.accounts import (

@@ -58,6 +58,7 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
     from .owner_schedules import OWNER_SCHEDULES_TOOL_ID
     from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message
     from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, format_outlook_observation
+    from .owner_mcp import READ_RECEIPT, READ_TOOL
     from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, final_gmail_search_result, format_gmail_search_observation
     if any(binding.get('tool_id') == OWNER_SCHEDULES_TOOL_ID for binding in bindings.values()):
         response += '\n\nEarlier scheduled work is paused. New Desktop reminders appear only while Desktop is open.'
@@ -78,6 +79,8 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         else:
             provider_reads.append(failure)
     for binding in bindings.values():
+        if binding.get('tool_id') == READ_TOOL:
+            return response if private_desktop or binding['mcp_observation']['status'] == 'unavailable' else READ_RECEIPT
         if binding.get('tool_id') == OWNER_CALENDAR_TOOL_ID:
             provider_reads.append(format_calendar_observation(binding['calendar_observation'], private_delivery=private_desktop))
         if binding.get('tool_id') == OWNER_OUTLOOK_TOOL_ID:

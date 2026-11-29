@@ -5,6 +5,7 @@ import { ConversationSuggestion } from "./ConversationSuggestion";
 import { draftTaskChanged, readConversationSendMode, writeConversationSendMode, type ConversationSendMode, type DraftTask } from "./conversationSendMode";
 import { SkillFileTree } from "./SkillFileTree";
 import { IntegrationIcon } from "./IntegrationIcon";
+import { IntegrationsHeading, McpIntegrations, McpStatus, type McpServer, type McpSetupRequest } from "./McpIntegrations";
 import { OptionalAccounts, ProjectCheckPanel, CheckAgenda } from "./OptionalIntegrations";
 import { appendWidgetDraft, CoordinationList, type CoordinationData } from "./CoordinationWidgets";
 import { authorizedWidgets, type WidgetContext } from "./widgetContext";
@@ -135,6 +136,8 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     setLatestCalendarApproval(latest => latest?.receipt.id === id ? { ...latest, focus: false } : latest), []);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");
   const [outlookSettingsRequested, setOutlookSettingsRequested] = useState(false);
+  const [mcpSetupRequest, setMcpSetupRequest] = useState<(McpSetupRequest & { owner: string }) | undefined>();
+  const [integrationsOverviewRevision, setIntegrationsOverviewRevision] = useState(0);
   const onOutlookOpened = useCallback(() => setOutlookSettingsRequested(false), []);
   const [workspace, setWorkspace] = useState<Workspace>("conversation");
   // Mount once per visit history so navigation preserves local forms and scroll.
@@ -145,8 +148,9 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const [isAdmin, setIsAdmin] = useState(false);
   const workspaceHostRef = useRef<HTMLDivElement>(null);
   const drawerToggleRef = useRef<HTMLButtonElement>(null);
-  const navigationFocus = useRef<"composer" | "outlook-settings" | undefined>(undefined);
-  const navigate = (next: Workspace, focus?: "composer" | "outlook-settings") => {
+  const navigationFocus = useRef<"composer" | "outlook-settings" | "mcp-setup-review" | undefined>(undefined);
+  const mcpReturnMessageId = useRef("");
+  const navigate = (next: Workspace, focus?: "composer" | "outlook-settings" | "mcp-setup-review") => {
     if (workspaceRequired && next !== "settings") return;
     navigationFocus.current = focus;
     if (next === "settings" && workspace !== "settings") setReturnWorkspace(workspace);
@@ -161,7 +165,9 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       ? textareaRef.current
       : focus === "outlook-settings" && workspace === "settings"
         ? panel?.querySelector<HTMLElement>("[data-outlook-settings-heading]")
-        : null;
+        : focus === "mcp-setup-review" && workspace === "conversation"
+          ? document.getElementById(`mcp-setup-review-${mcpReturnMessageId.current}`)
+          : null;
     (target ?? panel)?.focus({ preventScroll: true });
   }, [workspace, settingsTab]);
   const [scheduledTaskForView, setScheduledTaskForView] = useState("");
@@ -567,7 +573,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             // Preserve the last list and continue pickup/acknowledgement of existing work.
           }
           let sawQuestion = false;
-          const acknowledgementRecovered = await ownerConversation.poll((messageId, answer, kind, committedEffect, privateReply, privateSurface, outlookInbox) => {
+          const acknowledgementRecovered = await ownerConversation.poll((messageId, answer, kind, committedEffect, privateReply, privateSurface, outlookInbox, mcpDraft) => {
             if (ownerConversationRef.current !== ownerConversation) return;
             appendMessage({
               // Match the daemon's durable outbound:owner:<message_id> source
@@ -575,9 +581,10 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
               id: `owner:${messageId}`, role: "assistant", content: answer,
               created_at: new Date().toISOString(), project_id: "", committed_effect: committedEffect,
               private_reply_owner: privateReply ? user : undefined,
-              private_reply_plain_text: privateReply === "gmail" || privateReply === "outlook" || undefined,
+              private_reply_plain_text: privateReply === "gmail" || privateReply === "outlook" || privateReply === "mcp" || undefined,
               private_reply_surface: privateSurface,
               private_outlook_inbox: outlookInbox,
+              private_mcp_setup_draft: mcpDraft,
             });
             sawQuestion = kind === "question";
             setOwnerClarificationNotice(kind === "question"
@@ -756,7 +763,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           // A checked history is authoritative for earlier private cards. Retain
           // reply pickups raced by this refresh and local non-card timeline entries.
           return mergeFreshConversationHistory(messages, history.private_cards_checked === true
-            ? [...current.filter((message) => !message.private_reply_surface), ...pending]
+            ? [...current.filter((message) => !message.private_reply_surface && !message.private_mcp_setup_draft), ...pending]
             : current);
         });
         await daemonRequest("desktop_mark_conversation_seen", { user, local_date: conversationDay });
@@ -929,6 +936,18 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const calendarHistory = useCalendarApprovalHistory({ owner: user, day: conversationDay, timezone,
     active: ownerOnly && isAdmin && connected && workspace === "conversation",
     latest: latestCalendarApproval?.owner === user ? latestCalendarApproval : undefined });
+  const hasMcpDraft = messages.some((message) => message.private_reply_owner === user && message.private_mcp_setup_draft);
+  const [mcpConnectionSnapshot, setMcpConnectionSnapshot] = useState<{
+    owner: string; servers: Pick<McpServer, "endpoint" | "status">[];
+  }>({ owner: "", servers: [] });
+  useEffect(() => {
+    if (!connected || !isAdmin || workspace !== "conversation" || !hasMcpDraft) return;
+    let current = true;
+    void daemonRequest<{ servers: McpServer[] }>("mcp_management", { action: "list", values: {} })
+      .then((result) => { if (current) setMcpConnectionSnapshot({ owner: user, servers: Array.isArray(result?.servers) ? result.servers : [] }); })
+      .catch(() => { if (current) setMcpConnectionSnapshot({ owner: user, servers: [] }); });
+    return () => { current = false; };
+  }, [connected, hasMcpDraft, isAdmin, user, workspace]);
   const timelineNodes: ReactNode[] = useMemo(() => buildConversationTimeline(
       messages.filter((message) => !message.private_reply_owner || (isAdmin
         && message.private_reply_owner === user && messageLocalDay(message.created_at, timezone) === conversationDay)),
@@ -943,7 +962,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       calendarHistory.receipts,
     ).map((item) => {
       if (item.kind === "message") {
-        return <ConversationTimelineEntry key={item.key} message={item.message} questions={questions} user={user} timezone={timezone} onDone={poll} projectName={contextProjects.find((projectItem) => projectItem.project_id === item.message.project_id)?.name || ""} memoize={diagnosticBehavior.memoizesMessages} renderMarkdown={!diagnosticBehavior.plainTextMessages} failures={ownerFailures} showFailureRecovery={isAdmin} workLogRequest={isAdmin && connected ? daemonRequest : undefined} onActiveLogUpdate={followActiveLog} active={ownerConversationWorking && item.message.id === activeConversationMessageId} onDraftQuestion={isAdmin ? (id, content, createdAt) => { setOwnerReplyTarget(""); setFailedReferenceError(""); setFailedReference({ owner: user, id, quote: quotedRequestText(content), createdAt }); setPrompt((current) => draftQuestionAboutRequest(current, content)); window.requestAnimationFrame(() => textareaRef.current?.focus()); } : undefined} onReviewRecovery={isAdmin && ownerRecoveryItems.some((entry) => entry.message_id === item.message.id) ? (id) => { recoveryReturnMessageId.current = id; setOwnerRecoverySnapshot({user, items: []}); setOwnerRecoveryCheck({user, state: "loading"}); setOwnerRecoveryNotice("Checking request status…"); setOwnerRecoveryFocus(id); navigate("attention"); void refreshOwnerRecovery(); } : undefined} onOpenModelSettings={isAdmin ? () => { setSettingsTab("model"); navigate("settings"); } : undefined} onOpenOutlookSettings={isAdmin ? () => { setOutlookSettingsRequested(true); setSettingsTab("integrations"); navigate("settings", "outlook-settings"); } : undefined} onFailureDismissedChange={(messageId, dismissed) => updateOwnerFailures((current) => current.map((entry) => entry.messageId === messageId ? { ...entry, dismissed } : entry))} />;
+        return <ConversationTimelineEntry key={item.key} message={item.message} questions={questions} user={user} timezone={timezone} onDone={poll} projectName={contextProjects.find((projectItem) => projectItem.project_id === item.message.project_id)?.name || ""} memoize={diagnosticBehavior.memoizesMessages} renderMarkdown={!diagnosticBehavior.plainTextMessages} failures={ownerFailures} showFailureRecovery={isAdmin} workLogRequest={isAdmin && connected ? daemonRequest : undefined} onActiveLogUpdate={followActiveLog} active={ownerConversationWorking && item.message.id === activeConversationMessageId} onDraftQuestion={isAdmin ? (id, content, createdAt) => { setOwnerReplyTarget(""); setFailedReferenceError(""); setFailedReference({ owner: user, id, quote: quotedRequestText(content), createdAt }); setPrompt((current) => draftQuestionAboutRequest(current, content)); window.requestAnimationFrame(() => textareaRef.current?.focus()); } : undefined} onReviewRecovery={isAdmin && ownerRecoveryItems.some((entry) => entry.message_id === item.message.id) ? (id) => { recoveryReturnMessageId.current = id; setOwnerRecoverySnapshot({user, items: []}); setOwnerRecoveryCheck({user, state: "loading"}); setOwnerRecoveryNotice("Checking request status…"); setOwnerRecoveryFocus(id); navigate("attention"); void refreshOwnerRecovery(); } : undefined} onOpenModelSettings={isAdmin ? () => { setSettingsTab("model"); navigate("settings"); } : undefined} onOpenOutlookSettings={isAdmin ? () => { setOutlookSettingsRequested(true); setSettingsTab("integrations"); navigate("settings", "outlook-settings"); } : undefined} mcpConnectionStatus={mcpConnectionSnapshot.owner === user ? mcpConnectionSnapshot.servers.find((server) => server.endpoint === item.message.private_mcp_setup_draft?.endpoint)?.status : undefined} onManageMcp={isAdmin ? () => { setMcpSetupRequest(undefined); setOutlookSettingsRequested(false); setIntegrationsOverviewRevision((revision) => revision + 1); setSettingsTab("integrations"); navigate("settings"); } : undefined} onOpenMcpSetup={isAdmin ? (draft) => { mcpReturnMessageId.current = item.message.id; setMcpSetupRequest({ endpoint: draft.endpoint, displayName: draft.display_name, requestId: crypto.randomUUID(), owner: user }); setSettingsTab("integrations"); navigate("settings"); } : undefined} onFailureDismissedChange={(messageId, dismissed) => updateOwnerFailures((current) => current.map((entry) => entry.messageId === messageId ? { ...entry, dismissed } : entry))} />;
       }
       if (item.kind === "calendar-receipt") {
         return <CalendarApprovalCard key={item.key} receipt={item.receipt} timezone={timezone} latest={calendarHistory.latest} onFocused={calendarApprovalFocused} />;
@@ -951,7 +970,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       const archivedSurface = archivedProgress[item.taskId];
       const surface = archivedSurface || surfaces[`task-progress:${item.taskId}`];
       return surface ? <TaskProgressBubble key={item.key} surface={surface} archived={Boolean(archivedSurface)} connected={connected} timezone={timezone} /> : null;
-    }), [archivedProgress, calendarApprovalFocused, calendarHistory.receipts, calendarHistory.latest, clientId, connected, contextProjects, conversationDay, diagnosticBehavior.memoizesMessages, diagnosticBehavior.plainTextMessages, messages, ownerConversation, ownerFailures, ownerRecoveryItems, ownerConversationWorking, activeConversationMessageId, isAdmin, poll, refreshOwnerRecovery, followActiveLog, progressTaskIds, questionTaskIds, questions, surfaces, timelineRenderVersion, timezone, user]);
+    }), [archivedProgress, calendarApprovalFocused, calendarHistory.receipts, calendarHistory.latest, clientId, connected, contextProjects, conversationDay, diagnosticBehavior.memoizesMessages, diagnosticBehavior.plainTextMessages, mcpConnectionSnapshot, messages, ownerConversation, ownerFailures, ownerRecoveryItems, ownerConversationWorking, activeConversationMessageId, isAdmin, poll, refreshOwnerRecovery, followActiveLog, progressTaskIds, questionTaskIds, questions, surfaces, timelineRenderVersion, timezone, user]);
 
   useEffect(() => {
     if (workspace !== "attention" || !ownerRecoveryFocus) return;
@@ -975,7 +994,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   }, [timelineNodes, workspace]);
 
   return (
-    <main className={`app-shell desktop-shell ${sidebarCollapsed && workspace !== "settings" ? "sidebar-collapsed" : ""} ${atHandOpen ? "at-hand-open" : ""} ${workspace === "settings" ? "settings-active" : ""} ${mascotMotion ? "" : "mascot-motion-off"}`}>
+    <main data-settings-section={workspace === "settings" ? settingsTab : undefined} className={`app-shell desktop-shell ${sidebarCollapsed && workspace !== "settings" ? "sidebar-collapsed" : ""} ${atHandOpen ? "at-hand-open" : ""} ${workspace === "settings" ? "settings-active" : ""} ${mascotMotion ? "" : "mascot-motion-off"}`}>
       <aside className="sidebar" aria-label="Alphonse navigation">
         <div className="brand">
           <div className="brand-avatar" title={`Alphonse: ${currentAvatarStateLabel}`}>
@@ -1066,7 +1085,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             <div ref={setReminderRecoveryTarget} />
           </section>}
         </section>}
-      {visited.has("settings") && <section className="workspace-panel" tabIndex={-1} aria-label="Settings workspace" hidden={workspace !== "settings"}><SettingsWorkspace isAdmin={isAdmin} user={user} initialTab={settingsTab} workspaceRequired={workspaceRequired} enterToSend={enterToSend} conversationSendMode={conversationSendMode} onConversationSendModeChange={changeConversationSendMode} desktopStyle={desktopStyle} desktopNotifications={desktopNotifications} onDesktopStyleChange={changeDesktopStyle} onDesktopNotificationsChange={setDesktopNotifications} onEnterToSendChange={setEnterToSend} onTimezoneChange={setTimezone} onWorkspaceConfigured={() => setWorkspaceRequired(false)} onTestDesktopNotification={() => void desktopNotifierRef.current.notify({ id: `test:${Date.now()}`, title: "Alphonse test alert", body: "Desktop notifications are ready." }, { ...desktopNotifications, onlyWhenUnfocused: false })} mascotMotion={mascotMotion} onMascotMotionChange={setMascotMotion} onNavigate={setSettingsTab} onWidgets={() => setWidgetCatalogOpen(true)} outlookRequested={outlookSettingsRequested} onOutlookOpened={onOutlookOpened} onConversation={() => navigate("conversation", "composer")} onClose={() => { navigate(returnWorkspace); }} /></section>}
+      {visited.has("settings") && <section className="workspace-panel" tabIndex={-1} aria-label="Settings workspace" hidden={workspace !== "settings"}><SettingsWorkspace isAdmin={isAdmin} user={user} initialTab={settingsTab} workspaceRequired={workspaceRequired} enterToSend={enterToSend} conversationSendMode={conversationSendMode} onConversationSendModeChange={changeConversationSendMode} desktopStyle={desktopStyle} desktopNotifications={desktopNotifications} onDesktopStyleChange={changeDesktopStyle} onDesktopNotificationsChange={setDesktopNotifications} onEnterToSendChange={setEnterToSend} onTimezoneChange={setTimezone} onWorkspaceConfigured={() => setWorkspaceRequired(false)} onTestDesktopNotification={() => void desktopNotifierRef.current.notify({ id: `test:${Date.now()}`, title: "Alphonse test alert", body: "Desktop notifications are ready." }, { ...desktopNotifications, onlyWhenUnfocused: false })} mascotMotion={mascotMotion} onMascotMotionChange={setMascotMotion} onNavigate={setSettingsTab} onWidgets={() => setWidgetCatalogOpen(true)} outlookRequested={outlookSettingsRequested} onOutlookOpened={onOutlookOpened} integrationsOverviewRevision={integrationsOverviewRevision} mcpSetupRequest={isAdmin && mcpSetupRequest?.owner === user ? mcpSetupRequest : undefined} onCancelMcpSetup={() => { setMcpSetupRequest(undefined); navigate("conversation", "mcp-setup-review"); }} onConversation={() => navigate("conversation", "composer")} onClose={() => { navigate(returnWorkspace); }} /></section>}
       </div>
       {widgetCatalogOpen && <WidgetCatalogDialog state={drawer} act={changeDrawer} member={user} onClose={() => setWidgetCatalogOpen(false)} />}
       <AtHandDrawer activityMember={activityMember} queueSamples={queueHistory} state={{ ...drawer, open: atHandOpen }} act={changeDrawer} member={user} connected={connected} questionCount={questions.length} questionsMember={questionsMember} onAttention={() => navigate("attention")} onAgenda={(id) => { setScheduleViewRequest((value) => value + 1); setScheduledTaskForView(id || ""); navigate("agenda"); }} toggleRef={drawerToggleRef} saveFailed={drawerSaveFailed} widgetContext={widgetContext} timezone={timezone} onItem={(artifactId, itemId, family) => { setWidgetItem({ member: user, artifactId, itemId, family }); navigate(["appointments", "reminders"].includes(family) ? "agenda" : "projects"); }} onWork={(id, taskId) => { setWorkTaskForView(taskId || ""); setProjectForView((current) => ({ id: taskId ? "" : id, request: current.request + 1 })); navigate("projects"); }} onRequest={(draft) => { setPrompt((current) => appendWidgetDraft(current, draft)); setConversationDay(localDay(timezone)); navigate("conversation"); window.requestAnimationFrame(() => textareaRef.current?.focus()); }} />
@@ -1087,7 +1106,7 @@ function OnboardingModal({ onComplete }: { onComplete: (userId: string) => void 
   return <ModalFrame title="Set up Alphonse" onClose={() => undefined}><p>Create the local administrator and choose Alphonse’s Workspace directory. This is the root for users, projects, skills, and agent configuration.</p><label>Workspace directory</label><div className="workspace-picker"><input aria-label="Selected Workspace directory" readOnly value={root} placeholder="Choose a folder in Finder" /><button type="button" onClick={() => void chooseRoot()}>Choose folder…</button></div><label>Your name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Your name" /></label><button disabled={!name.trim() || !root.trim()} onClick={() => void save()}>Create administrator</button><p>{error}</p></ModalFrame>;
 }
 
-function SettingsWorkspace({ isAdmin, user, initialTab, workspaceRequired, enterToSend, conversationSendMode, onConversationSendModeChange, desktopStyle, desktopNotifications, onDesktopStyleChange, onDesktopNotificationsChange, onEnterToSendChange, onTimezoneChange, onWorkspaceConfigured, onTestDesktopNotification, onNavigate, onWidgets, mascotMotion, onMascotMotionChange, outlookRequested, onOutlookOpened, onConversation, onClose }: { isAdmin: boolean; user: string; initialTab: SettingsTab; workspaceRequired: boolean; enterToSend: boolean; conversationSendMode: ConversationSendMode; onConversationSendModeChange: (mode: ConversationSendMode) => void; desktopStyle: DesktopStyle; desktopNotifications: DesktopNotificationPreferences; onDesktopStyleChange: (value: DesktopStyle) => void; onDesktopNotificationsChange: (value: DesktopNotificationPreferences) => void; onEnterToSendChange: (value: boolean) => void; onTimezoneChange: (value: string) => void; onWorkspaceConfigured: () => void; onTestDesktopNotification: () => void; onNavigate: (tab: SettingsTab) => void; onWidgets: () => void; mascotMotion: boolean; onMascotMotionChange: (enabled: boolean) => void; outlookRequested: boolean; onOutlookOpened: () => void; onConversation: () => void; onClose: () => void }) {
+function SettingsWorkspace({ isAdmin, user, initialTab, workspaceRequired, enterToSend, conversationSendMode, onConversationSendModeChange, desktopStyle, desktopNotifications, onDesktopStyleChange, onDesktopNotificationsChange, onEnterToSendChange, onTimezoneChange, onWorkspaceConfigured, onTestDesktopNotification, onNavigate, onWidgets, mascotMotion, onMascotMotionChange, outlookRequested, onOutlookOpened, integrationsOverviewRevision, mcpSetupRequest, onCancelMcpSetup, onConversation, onClose }: { isAdmin: boolean; user: string; initialTab: SettingsTab; workspaceRequired: boolean; enterToSend: boolean; conversationSendMode: ConversationSendMode; onConversationSendModeChange: (mode: ConversationSendMode) => void; desktopStyle: DesktopStyle; desktopNotifications: DesktopNotificationPreferences; onDesktopStyleChange: (value: DesktopStyle) => void; onDesktopNotificationsChange: (value: DesktopNotificationPreferences) => void; onEnterToSendChange: (value: boolean) => void; onTimezoneChange: (value: string) => void; onWorkspaceConfigured: () => void; onTestDesktopNotification: () => void; onNavigate: (tab: SettingsTab) => void; onWidgets: () => void; mascotMotion: boolean; onMascotMotionChange: (enabled: boolean) => void; outlookRequested: boolean; onOutlookOpened: () => void; integrationsOverviewRevision: number; mcpSetupRequest?: McpSetupRequest; onCancelMcpSetup?: () => void; onConversation: () => void; onClose: () => void }) {
   const [root, setRoot] = useState(""); const [timezone, setTimezone] = useState("UTC"); const [mirrorAutomationMessages, setMirrorAutomationMessages] = useState(false); const [notice, setNotice] = useState(""); const [workspaceNotice, setWorkspaceNotice] = useState(""); const [savingWorkspace, setSavingWorkspace] = useState(false); const tab = workspaceRequired ? "general" : initialTab;
   const [overviewRevision, setSettingsOverviewRevision] = useState(0);
   const [skillsEditor, setSkillsEditor] = useState<string | null>(null);
@@ -1138,7 +1157,7 @@ function SettingsWorkspace({ isAdmin, user, initialTab, workspaceRequired, enter
   const saveMemory = async () => { if (!memory) return; try { const current = await daemonRequest<{ user: { user_id: string } | null }>("current_user"); if (!current.user) return; const result = await daemonRequest<{ settings: MemorySettings }>("save_memory_settings", { actor_user_id: current.user.user_id, values: memory }); setMemory(result.settings); setMemoryNotice("Saved. New tasks use these limits."); } catch (cause) { setMemoryNotice(cause instanceof Error ? cause.message : "Memory settings could not be saved"); } };
   const allowed = canOpenSettingsSection(tab, isAdmin);
   return <section className="settings-workspace">
-    <header className={`settings-workspace-header${tab === "model" ? " model-settings-header" : ""}`}><div>{tab === "members" && selectedMember ? <><nav className="settings-breadcrumb" aria-label="Breadcrumb"><span>Settings</span><ChevronRight aria-hidden="true" /><button onClick={returnToMembers}>Household members</button><ChevronRight aria-hidden="true" /><span aria-current="page">{selectedMember.name}</span></nav><h1 ref={headingRef} tabIndex={-1}>{selectedMember.name}</h1><p>Manage this member’s details and communication preferences.</p></> : <><p className="eyebrow">Settings / {SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</p><h1 ref={headingRef} tabIndex={-1}>{workspaceRequired ? "Set up Alphonse Workspace" : tab === "appearance" ? "Make yourself at home." : SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</h1><p>{tab === "appearance" ? "A familiar Alphonse, with a quieter canvas." : tab === "integrations" ? "Connect the services you use with Alphonse and manage access in one place." : tab === "model" ? "Choose the model Alphonse uses for new tasks." : "Manage Alphonse from a dedicated workspace."}</p></>}</div></header>
+    {tab !== "integrations" && <header className={`settings-workspace-header${tab === "model" ? " model-settings-header" : ""}`}><div>{tab === "members" && selectedMember ? <><nav className="settings-breadcrumb" aria-label="Breadcrumb"><span>Settings</span><ChevronRight aria-hidden="true" /><button onClick={returnToMembers}>Household members</button><ChevronRight aria-hidden="true" /><span aria-current="page">{selectedMember.name}</span></nav><h1 ref={headingRef} tabIndex={-1}>{selectedMember.name}</h1><p>Manage this member’s details and communication preferences.</p></> : <><p className="eyebrow">Settings / {SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</p><h1 ref={headingRef} tabIndex={-1}>{workspaceRequired ? "Set up Alphonse Workspace" : tab === "appearance" ? "Make yourself at home." : SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</h1><p>{tab === "appearance" ? "A familiar Alphonse, with a quieter canvas." : tab === "model" ? "Choose the model Alphonse uses for new tasks." : "Manage Alphonse from a dedicated workspace."}</p></>}</div></header>}
     {!allowed && <p role="alert">This section requires an administrator.</p>}
     {workspaceRequired && <p className="settings-setup-notice" role="alert">{isAdmin ? "Choose and save a Workspace directory to continue." : "Ask the administrator to configure the Workspace directory."}</p>}
     {visitedSections.has("general") && <div hidden={tab !== "general"} className="general-settings">
@@ -1206,7 +1225,7 @@ function SettingsWorkspace({ isAdmin, user, initialTab, workspaceRequired, enter
       </section>
       <div className="setting-group"><MediaToolsSettingsSection /></div>
     </div>}
-    {visitedSections.has("integrations") && <div hidden={tab !== "integrations"} className="mockup-settings-content"><IntegrationsWorkspace key={user} user={user} isAdmin={isAdmin} outlookRequested={outlookRequested} onOutlookOpened={onOutlookOpened} onConversation={onConversation} /></div>}
+    {visitedSections.has("integrations") && <div hidden={tab !== "integrations"} className="mcp-workspace"><IntegrationsWorkspace key={`${user}:${integrationsOverviewRevision}`} user={user} isAdmin={isAdmin} active={tab === "integrations"} outlookRequested={outlookRequested} onOutlookOpened={onOutlookOpened} mcpSetupRequest={mcpSetupRequest} onCancelMcpSetup={onCancelMcpSetup} onConversation={onConversation} /></div>}
     {visitedSections.has("automations") && isAdmin && <div hidden={tab !== "automations"}><AutomationsSettingsSection user={user} /></div>}
     {visitedSections.has("model") && isAdmin && <div hidden={tab !== "model"}><ModelSettingsSection /></div>}
     {visitedSections.has("system-one") && isAdmin && <div hidden={tab !== "system-one"}><SystemOneSettingsSection user={user} /></div>}
@@ -1697,16 +1716,45 @@ function ProjectEditorPanel({ user, project, onBack, onUpdated, onClose }: { use
   </div>;
 }
 
-function IntegrationsWorkspace({ user, isAdmin, outlookRequested, onOutlookOpened, onConversation }: { user: string; isAdmin: boolean; outlookRequested: boolean; onOutlookOpened: () => void; onConversation: () => void }) {
+export function IntegrationsWorkspace({ user, isAdmin, active = true, outlookRequested, onOutlookOpened, mcpSetupRequest, onCancelMcpSetup, onConversation }: {
+  user: string; isAdmin: boolean; active?: boolean; outlookRequested?: boolean; onOutlookOpened?: () => void;
+  mcpSetupRequest?: McpSetupRequest; onCancelMcpSetup?: () => void; onConversation?: () => void;
+}) {
   const [selected, setSelected] = useState<"telegram" | "discord" | null>(null);
   const [statuses, setStatuses] = useState<Record<string, boolean> | null>(null);
   const [statusError, setStatusError] = useState(false);
-  const refresh = useCallback(() => { void daemonRequest<{ integrations: Array<{ provider_key: string; integration: Record<string, unknown> | null }> }>("integrations").then(result => { setStatuses(Object.fromEntries(result.integrations.map(item => [item.provider_key, Boolean(item.integration?.enabled)]))); setStatusError(false); }).catch(() => { setStatuses(null); setStatusError(true); }); }, []);
-  useEffect(() => { refresh(); }, [refresh]);
-  useEffect(() => { if (outlookRequested) setSelected(null); }, [outlookRequested]);
-  if (selected) return <section className="integration-detail"><button className="integration-back" onClick={() => { setSelected(null); refresh(); }}>← All integrations</button>{selected === "telegram" ? <IntegrationsSettingsSection user={user} /> : <DiscordIntegrationSettingsSection user={user} />}</section>;
-  const messaging = <section className="integration-messaging"><h3>Household messaging</h3><p>Messaging channels are managed for the household.</p><div className="integration-service-grid">{(["telegram", "discord"] as const).map(id => <article className="mockup-settings-card integration-service-card" key={id}><div className="integration-card-heading"><IntegrationIcon service={id} /><div><h3>{id === "telegram" ? "Telegram" : "Discord"}</h3><p>Message Alphonse from an authorized {id === "telegram" ? "Telegram chat" : "Discord channel"}.</p></div></div><small className="integration-card-status">{statuses ? statuses[id] ? "Enabled" : "Not enabled" : statusError ? "Status unavailable" : "Checking status…"}</small><div className="integration-card-footer"><span>Household</span>{isAdmin ? <button onClick={() => setSelected(id)}>Manage {id === "telegram" ? "Telegram" : "Discord"} →</button> : <span>Administrator manages</span>}</div></article>)}</div></section>;
-  return <OptionalAccounts identity={user} messaging={messaging} outlookRequested={outlookRequested} onOutlookOpened={onOutlookOpened} onConversation={onConversation} />;
+  const refresh = useCallback(async () => {
+    try {
+      const result = await daemonRequest<{ integrations: Array<{ provider_key: string; integration: Record<string, unknown> | null }> }>("integrations");
+      setStatuses(Object.fromEntries(result.integrations.map(item => [item.provider_key, Boolean(item.integration?.enabled)])));
+      setStatusError(false);
+    } catch { setStatuses(null); setStatusError(true); }
+  }, []);
+  useEffect(() => { if (active) void refresh(); }, [active, refresh]);
+  useEffect(() => { if (outlookRequested || mcpSetupRequest) setSelected(null); }, [outlookRequested, mcpSetupRequest]);
+  if (selected && isAdmin) return <section className="integration-detail">
+    <button className="integration-back" onClick={() => { setSelected(null); void refresh(); }}>← All integrations</button>
+    {selected === "telegram" ? <IntegrationsSettingsSection user={user} /> : <DiscordIntegrationSettingsSection user={user} />}
+  </section>;
+  const messaging = <section className="mcp-section" aria-labelledby="integration-messaging-title">
+    <div className="mcp-section-heading"><h2 id="integration-messaging-title">Household messaging</h2></div>
+    <div className="mcp-card">{(["telegram", "discord"] as const).map(id => {
+      const name = id === "telegram" ? "Telegram" : "Discord";
+      const enabled = statuses?.[id] ?? false;
+      const status = statuses ? enabled ? "Enabled" : id in statuses ? "Not enabled" : "Signed out"
+        : statusError ? "Status unavailable" : "Checking status…";
+      return <article className="mcp-row" key={id}>
+        <IntegrationIcon service={id} /><div><h3>{name}</h3><small>Household channel</small></div>
+        <div className="mcp-row-actions"><McpStatus label={status} tone={enabled ? undefined : "neutral"} />
+          {isAdmin && <button type="button" aria-label={`Manage ${name}`} onClick={() => setSelected(id)}>Manage</button>}
+        </div>
+      </article>;
+    })}</div>
+  </section>;
+  const renderOverview = (start: ReactNode) => <OptionalAccounts identity={user} messaging={messaging}
+    outlookRequested={outlookRequested} onOutlookOpened={onOutlookOpened} onConversation={onConversation} integrationsOverview={start} />;
+  return isAdmin ? <McpIntegrations active={active} setupRequest={mcpSetupRequest} renderOverview={renderOverview} onCancelSetup={onCancelMcpSetup} />
+    : renderOverview(<IntegrationsHeading />);
 }
 
 function IntegrationsSettingsSection({ user }: { user: string }) {

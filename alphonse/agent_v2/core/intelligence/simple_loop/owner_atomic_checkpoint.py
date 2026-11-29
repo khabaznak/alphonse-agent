@@ -438,6 +438,7 @@ class OwnerAtomicCheckpoint:
                 OWNER_GMAIL_SEARCH_TOOL_ID, valid_owner_gmail_search_locked,
             )
             from .owner_private_history import render_private_card
+            from . import owner_mcp
             from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, valid_reminder_locked
             from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID, valid_schedule_locked
             from .owner_schedule_cancel import valid_cancel_locked
@@ -469,6 +470,16 @@ class OwnerAtomicCheckpoint:
                             or not valid_calendar_edit_observation(proposal)
                             or state.response != calendar_edit_response(proposal)):
                         raise CheckpointConflict('owner_calendar_edit_evidence_unavailable')
+                if binding.get('tool_id') in owner_mcp.MCP_TOOLS:
+                    tool_id = binding['tool_id']
+                    observation = binding.get('mcp_observation')
+                    if (self.scheduled_origin or state.status != 'completed'
+                            or not owner_mcp.valid_binding_locked(conn, tool_id, binding.get('arguments'),
+                                                                 observation, self.task, context)
+                            or tool_id == owner_mcp.SETUP_TOOL and state.response != owner_mcp.SETUP_MESSAGE
+                            or tool_id == owner_mcp.READ_TOOL and observation['status'] == 'unavailable'
+                            and state.response != owner_mcp.READ_UNAVAILABLE):
+                        raise CheckpointConflict('owner_mcp_evidence_unavailable')
                 if (binding.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID
                         and (state.status != 'completed' or not valid_owner_gmail_search_locked(
                             conn, self.task.user, binding.get('arguments'), binding.get('gmail_search_observation'),
@@ -511,6 +522,10 @@ class OwnerAtomicCheckpoint:
                 response['private_' + provider] = True
                 response['private_a2ui'] = envelopes
             for binding in observations.values():
+                if binding.get('tool_id') == owner_mcp.SETUP_TOOL:
+                    response['mcp_setup_draft'] = owner_mcp.setup_card(binding['mcp_observation'])
+                if binding.get('tool_id') == owner_mcp.READ_TOOL:
+                    response['private_mcp_read'] = True
                 if binding.get('tool_id') == OWNER_OUTLOOK_TOOL_ID:
                     outlook = binding['outlook_observation']
                     response['outlook_inbox_status'] = outlook.get('reason', outlook['status'])
@@ -1019,6 +1034,11 @@ class OwnerAtomicCheckpoint:
             from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
             if tool_id == OWNER_GMAIL_SEARCH_TOOL_ID:
                 observations[evidence_ref]['gmail_search_observation'] = deepcopy(observation)
+            from . import owner_mcp
+            if tool_id in owner_mcp.MCP_TOOLS:
+                if self.scheduled_origin or self.telegram_origin:
+                    raise CheckpointConflict('owner_mcp_evidence_unavailable')
+                observations[evidence_ref]['mcp_observation'] = deepcopy(observation)
             if tool_id in WEB_TOOL_IDS:
                 observations[evidence_ref]['web_observation'] = deepcopy(observation)
             state.evidence_sources.append(evidence_ref)

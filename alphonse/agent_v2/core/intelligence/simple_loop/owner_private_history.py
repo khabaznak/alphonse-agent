@@ -5,6 +5,7 @@ import re
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.interfaces.private_provider_a2ui import calendar_agenda_surface, gmail_summary_surface
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, valid_calendar_card_history
+from . import owner_mcp
 from .owner_gmail_search import (
     OWNER_GMAIL_SEARCH_TOOL_ID, final_gmail_search_result, gmail_source_title, gmail_summary_text,
     valid_gmail_card_history,
@@ -36,6 +37,7 @@ def private_cards_for_desktop_history(queue, *, owner, events, timezone_name):
         'Gmail Inbox matches were displayed privately in Desktop.',
         'A Gmail label search result was displayed privately in Desktop.',
         'Google Calendar results were displayed privately in Desktop.',
+        owner_mcp.SETUP_MESSAGE,
     }
     eligible = [event for event in events if event.owner_user_id == owner and event.role == 'assistant'
                 and event.source == 'desktop' and event.visibility == 'private'
@@ -74,6 +76,12 @@ def private_cards_for_desktop_history(queue, *, owner, events, timezone_name):
                                                            presented_at=presented_at):
                             break
                 else:
+                    if state.response == owner_mcp.SETUP_MESSAGE:
+                        draft = next((binding['mcp_observation'] for binding in observations.values()
+                                      if binding.get('tool_id') == owner_mcp.SETUP_TOOL), None)
+                        if draft is not None:
+                            cards[event.event_id] = {'provider': 'mcp_setup', 'draft': owner_mcp.setup_card(draft)}
+                            continue
                     rendered = render_private_card(message_id, state.response, observations, timezone_name)
                     if rendered is not None:
                         provider, envelopes = rendered

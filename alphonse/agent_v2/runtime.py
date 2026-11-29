@@ -138,6 +138,7 @@ class V2RuntimeHost:
     coding_skill_service: Any | None = None
     coding_skill_error: str = ""
     integration_management: Any | None = None
+    mcp_management: Any | None = None
     owner_gmail_service: Any | None = None
     owner_outlook_service: Any | None = None
     owner_calendar_service: Any | None = None
@@ -280,6 +281,11 @@ def build_runtime_host(
         if tools.get(OWNER_GMAIL_SEARCH_TOOL_ID) is not None:
             raise ValueError('owner_gmail_search_tool_conflict')
         tools.register(build_owner_gmail_search_tool_definition())
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_mcp import build_tool_definitions as build_mcp_tools
+        for definition in build_mcp_tools():
+            if tools.get(definition.descriptor.tool_id) is not None:
+                raise ValueError('owner_mcp_tool_conflict')
+            tools.register(definition)
         if tools.get(OWNER_NAMED_SKILL_TOOL_ID) is not None:
             raise ValueError('owner_named_skill_tool_conflict')
         tools.register(build_owner_named_skill_tool_definition())
@@ -548,7 +554,9 @@ def build_runtime_host(
         telemetry_events=telemetry_events,
     )
     from alphonse.agent_v2.integration_management import IntegrationManagement
+    from alphonse.agent_v2.integrations.mcp_management import McpManagement
     runtime.integration_management = IntegrationManagement(runtime)
+    runtime.mcp_management = McpManagement(runtime.integration_store, runtime.user_store)
     if not provided_tools:
         refresh_runtime_artifacts(runtime)
     return runtime
@@ -586,6 +594,9 @@ def refresh_runtime_artifacts(runtime: V2RuntimeHost) -> None:
         registry.register(build_owner_calendar_edit_tool_definition())
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_search import build_owner_gmail_search_tool_definition
         registry.register(build_owner_gmail_search_tool_definition())
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_mcp import build_tool_definitions as build_mcp_tools
+        for definition in build_mcp_tools():
+            registry.register(definition)
         registry.register(build_owner_named_skill_tool_definition())
     # Artifact programs are not members of the executable tool registry.
     runtime.core.tools = registry

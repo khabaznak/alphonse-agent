@@ -1,0 +1,217 @@
+"""Disposable owner-worker coverage for MCP draft handoff and private reads."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from alphonse.agent_v2.conversations import SQLiteConversationStore
+from alphonse.agent_v2.core.inference.models import InferenceResult, ModelProfile
+from alphonse.agent_v2.core.inference.router import InferenceRouter
+from alphonse.agent_v2.core.intelligence.simple_loop import owner_mcp
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable
+from alphonse.agent_v2.core.io.outbox import SQLiteOutboundStore
+from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
+from alphonse.agent_v2.core.questions import SQLiteQuestionStore
+from alphonse.agent_v2.core.tools.registry import InMemoryToolRegistry
+from alphonse.agent_v2.daemon import V2Daemon
+from alphonse.agent_v2.integrations.mcp_management import McpManagement
+from alphonse.agent_v2.integrations.store import SQLiteIntegrationStore
+from alphonse.agent_v2.ipc import PROTOCOL_VERSION
+from alphonse.agent_v2.runtime import build_runtime_host
+from alphonse.agent_v2.users import V2UserStore
+from test_mcp_connections import CallbackFixture, HomeFixture, READ as HOME_CONTEXT_TOOL
+
+ENDPOINT = 'http://homeassistant.local:8123/api/mcp'
+READ_ARGS = {'server_id': 'ha-fixture', 'revision': 1, 'tool_name': 'GetLiveContext', 'arguments': {}}
+DEVICE_OBSERVATION = 'Synthetic living-room temperature is 21.6 °C.'
+
+
+class FixtureService:
+    def __init__(self, available):
+        self.available = available
+        self.calls = []
+
+    def valid_read_grant(self, actor, *, server_id, revision, tool_name):
+        return (self.available and actor == self.actor and server_id == 'ha-fixture'
+                and type(revision) is int and revision == 1 and tool_name == 'GetLiveContext')
+
+    def valid_read_grant_locked(self, connection, actor, **values):
+        assert connection.in_transaction
+        return self.valid_read_grant(actor, **values)
+
+    def available_reads(self, actor):
+        if not self.valid_read_grant(actor, **{key: READ_ARGS[key] for key in ('server_id', 'revision', 'tool_name')}):
+            return []
+        return [{'server_id': 'ha-fixture', 'server_name': 'Home Assistant', 'revision': 1,
+                 'name': 'GetLiveContext', 'title': 'Get live context',
+                 'description': 'Read the fixture sensor state.', 'input_schema': {
+                     'type': 'object', 'properties': {}, 'additionalProperties': False,
+                 }}]
+
+    def call_read(self, actor, *, server_id, revision, tool_name, arguments, guard):
+        guard()
+        assert actor == self.actor
+        assert (server_id, revision, tool_name, arguments) == ('ha-fixture', 1, 'GetLiveContext', {})
+        self.calls.append(tool_name)
+        return {'content': [DEVICE_OBSERVATION]}
+
+
+class ScriptedProvider:
+    supports_image_input = False
+
+    def __init__(self, tool_id, arguments):
+        self.tool_id = tool_id
+        self.arguments = arguments
+        self.requests = []
+
+    def generate_json(self, request):
+        self.requests.append(request)
+        if len(self.requests) == 1:
+            action = {'kind': 'tool', 'tool_id': self.tool_id, 'arguments': self.arguments, 'text': None}
+        else:
+            assert self.tool_id == owner_mcp.SETUP_TOOL or '21.6' in request.prompt
+            action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'La sala está a 21.6 °C.'}
+        return InferenceResult(json_value=action, raw_response=json.dumps(action),
+                               usage={'input_tokens': 100, 'output_tokens': 20})
+
+
+@pytest.fixture
+def owner_worker(tmp_path, monkeypatch, secure_vault):
+    monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path))
+    path = tmp_path / 'fixture.sqlite'
+    monkeypatch.setenv('ALPHONSE_V2_DB_PATH', str(path))
+    users = V2UserStore(path)
+    users.onboard(display_name='Synthetic owner', users_root=tmp_path / 'users')
+    queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
+    daemons = []
+
+    def start(provider, service):
+        runtime = build_runtime_host(user_store=users, messages=queue,
+            integration_store=SQLiteIntegrationStore(path, credential_vault=secure_vault),
+            question_store=SQLiteQuestionStore(path), conversation_store=SQLiteConversationStore(path),
+            outbox=SQLiteOutboundStore(path), tools=InMemoryToolRegistry(), coding_skill_service=object(),
+            inference=InferenceRouter(provider=provider, default_profile=ModelProfile('test', 'fixture', 'offline')),
+            experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
+        if callable(service):
+            runtime.mcp_management = service(runtime)
+        else:
+            service.actor = users.admin_user().user_id
+            runtime.mcp_management = service
+        daemon = V2Daemon(runtime, daemon_id='mcp-fixture', experimental_owner_only=True)
+        monkeypatch.setattr(daemon, '_acquire_single_instance_lock', lambda: None)
+        monkeypatch.setattr(daemon, '_release_single_instance_lock', lambda: None)
+        monkeypatch.setattr(daemon.ipc, 'start', lambda: None)
+        monkeypatch.setattr(daemon.ipc, 'stop', lambda: None)
+        daemon.start()
+        daemons.append(daemon)
+        return daemon, queue
+
+    yield start
+    for daemon in daemons:
+        daemon.stop()
+
+
+def _submit(daemon, queue, prompt):
+    message_id = queue.enqueue_trusted_local_owner(prompt=prompt, peer_uid=os.getuid())
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        status = daemon.owner_message_status(message_id)
+        if status not in {'pending', 'processing'}:
+            return message_id, status
+        time.sleep(.01)
+    pytest.fail('Owner worker did not complete the fixture turn')
+
+
+@pytest.mark.parametrize('prompt', [f'Connect Home Assistant at {ENDPOINT}.',
+    f'Conecta Home Assistant en {ENDPOINT}.'])
+def test_conversation_drafts_exact_endpoint_without_network(owner_worker, prompt):
+    provider = ScriptedProvider(owner_mcp.SETUP_TOOL, {'endpoint': ENDPOINT, 'display_name': 'Home Assistant'})
+    service = FixtureService(False)
+    daemon, queue = owner_worker(provider, service)
+    message_id, status = _submit(daemon, queue, prompt)
+    assert status == 'ready', daemon.owner_message_status_payload(message_id)
+    assert owner_mcp.SETUP_TOOL in provider.requests[0].prompt
+    assert owner_mcp.READ_TOOL not in provider.requests[0].prompt
+    pickup = daemon.take_owner_desktop_draft(message_id)
+    assert pickup['mcp_setup_draft'] == {'endpoint': ENDPOINT, 'display_name': 'Home Assistant'}
+    assert pickup['message'] == owner_mcp.SETUP_MESSAGE
+    daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
+    history = daemon.desktop_conversation_history(user=service.actor, include_verified_private_cards=True)
+    assert history[-1]['private_card'] == {'provider': 'mcp_setup', 'draft': pickup['mcp_setup_draft']}
+    assert service.calls == []
+
+
+def test_conversation_cannot_draft_a_model_supplied_url(owner_worker):
+    provider = ScriptedProvider(owner_mcp.SETUP_TOOL, {'endpoint': ENDPOINT})
+    service = FixtureService(False)
+    daemon, queue = owner_worker(provider, service)
+    _, status = _submit(daemon, queue, 'Please integrate with Home Assistant.')
+    assert status != 'ready'
+    assert service.calls == []
+
+
+@pytest.mark.parametrize('revoke_before_pickup', [False, True])
+def test_home_assistant_read_is_bound_to_current_access(owner_worker, revoke_before_pickup):
+    provider = ScriptedProvider(owner_mcp.READ_TOOL, READ_ARGS)
+    service = FixtureService(True)
+    daemon, queue = owner_worker(provider, service)
+    message_id, status = _submit(daemon, queue, '¿Cuál es la temperatura de la sala?')
+    assert status == 'ready', daemon.owner_message_status_payload(message_id)
+    assert service.calls == ['GetLiveContext']
+
+    assert owner_mcp.READ_TOOL in provider.requests[0].prompt
+    if revoke_before_pickup:
+        service.available = False
+        with pytest.raises((ValueError, RuntimeError, OwnerRecoveryUnavailable)):
+            daemon.take_owner_desktop_draft(message_id)
+    else:
+        pickup = daemon.take_owner_desktop_draft(message_id)
+        assert pickup['private_mcp_read'] is True
+        assert pickup['message'] == 'La sala está a 21.6 °C.'
+        daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
+        history = daemon.desktop_conversation_history(user=service.actor)
+        assert history[-1]['content'] == owner_mcp.READ_RECEIPT
+        assert '21.6' not in history[-1]['content']
+    assert service.calls == ['GetLiveContext']
+
+
+def test_owner_uses_home_assistant_connection_committed_via_admin_ipc(owner_worker):
+    home = HomeFixture()
+    provider = ScriptedProvider(owner_mcp.READ_TOOL, {})
+
+    def connect_runtime(runtime):
+        return McpManagement(runtime.integration_store, runtime.user_store, http=home, browser=home.open_browser,
+                             callback_factory=CallbackFixture)
+
+    daemon, queue = owner_worker(provider, connect_runtime)
+    daemon.ipc._accepting_handlers = True
+    peer = SimpleNamespace(getpeereid=lambda: (os.getuid(), 0))
+
+    def request(action, **values):
+        return daemon.ipc._mcp_management(peer, {
+            'version': PROTOCOL_VERSION, 'params': {'action': action, 'values': values},
+        })
+
+    home.sensor = DEVICE_OBSERVATION
+    draft = request('prepare', endpoint=ENDPOINT)
+    assert draft['stage'] == 'signin' and request('list')['servers'] == []
+    request('open_signin', draft_id=draft['id'])
+    state, = home.authorization['state']
+    completion = daemon.runtime.mcp_management._callback.complete
+    assert completion(state, 'disposable-auth-code')
+    assert request('status', draft_id=draft['id'])['stage'] == 'review'
+    server = request('commit', draft_id=draft['id'], tool_names=[HOME_CONTEXT_TOOL])
+    provider.arguments = {
+        'server_id': server['id'], 'revision': server['revision'], 'tool_name': HOME_CONTEXT_TOOL, 'arguments': {},
+    }
+    message_id, status = _submit(daemon, queue, '¿Cuál es la temperatura actual en la sala?')
+    assert status == 'ready', daemon.owner_message_status_payload(message_id)
+    assert home.calls == [(HOME_CONTEXT_TOOL, {})]
+    pickup = daemon.take_owner_desktop_draft(message_id)
+    assert pickup['private_mcp_read'] is True and '21.6 °C' in pickup['message']
+    daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
