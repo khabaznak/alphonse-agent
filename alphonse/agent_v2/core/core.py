@@ -215,6 +215,7 @@ class ToolExecutionContext:
     owner_calendar_service: Any | None = None
     owner_calendar_edit_service: Any | None = None
     owner_gmail_search_service: Any | None = None
+    owner_gmail_approval_until: datetime | None = None
     owner_mcp_service: Any | None = None
 
     def record_memory_event(self, task: TaskState, heading: str, content: Any) -> None:
@@ -259,6 +260,7 @@ class CoreLoopContext:
     owner_calendar_service: Any | None = None
     owner_calendar_edit_service: Any | None = None
     owner_gmail_search_service: Any | None = None
+    owner_gmail_approval_until: datetime | None = None
     owner_mcp_service: Any | None = None
     skill_store: Any | None = None
     artifact_resources: Any | None = None
@@ -341,6 +343,7 @@ class CoreLoopContext:
             owner_calendar_service=self.owner_calendar_service,
             owner_calendar_edit_service=self.owner_calendar_edit_service,
             owner_gmail_search_service=self.owner_gmail_search_service,
+            owner_gmail_approval_until=self.owner_gmail_approval_until,
             owner_mcp_service=self.owner_mcp_service,
         )
 

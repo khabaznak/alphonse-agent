@@ -47,6 +47,68 @@ The updated local daemon returned Inbox content setup guidance in 10.86 seconds
 on a conversation request. The test client acknowledged it. No live content
 grant was present at the time of the check.
 
+## Inbox review blocked by Google
+
+The disposable Gmail MCP fixture reported 22 policy omissions and returned no
+messages. The owner asked in Spanish what needed attention, then asked whether
+their Inbox was empty. The final configured-model run acknowledged both answers.
+The first explained why the review could not judge importance and suggested
+checking Gmail directly or sharing selected excerpts for help. The follow-up
+explained what the earlier result established and offered the same recovery.
+The fixture recorded one search across both turns and zero individual message
+reads. The run took 17.86 seconds across three model calls with 50,735 input
+and 248 output tokens reported. An earlier attempt stopped before Gmail
+dispatch on an unverified CLI login.
+
+The Critic exercised the private card and history restoration with synthetic
+Spanish and Persian guidance. At 1120×760 and 420×760, the answer and next step
+were visible before Search details, which opened by keyboard and pointer.
+Persian text retained its joiners and rendered right-to-left. This check used
+the Chromium renderer. The Dojo used simulated Gmail and a Unix IPC test client.
+Live Gmail access, the installed Tauri app, and broader language reliability
+remain unassessed for this change.
+
+## Gmail approval and resume
+
+The disposable approval exercise sends the same Inbox request in two separate
+owner conversations. The fixture challenges Search and Read independently.
+The simulated Google server remembers the explicit per-tool approvals from
+the first run. The owner worker resumes the challenged calls with their
+original arguments. Both runs deliver a private answer grounded in the
+synthetic message, and the second run issues zero challenges. A control run
+asks again after Allow once. Denial and revocation prevent the challenged
+read from completing. Approval IPC exposes only the local approval ID,
+the action, and its offered choices.
+
+Run the focused exercise with a disposable Unix socket and an isolated test
+directory with a short path:
+
+```sh
+.venv/bin/python -m pytest -q tests/test_owner_gmail_approval.py --basetemp=/tmp/gmail-approval-dojo
+```
+
+This exercise uses scripted inference and a disposable Google wire fixture.
+The Critic separately exercised the production panel with mock IPC in Chromium
+at 1120×760 and 420×760. Search and Read appeared in succession. A double-click
+submitted one choice, a failed submission could be retried, and keyboard input
+and the composer draft stayed usable. This exercise does not establish that
+Google saves an approval for a real account or that its data protection rules
+allow a particular message to be retrieved.
+
+On November 29, 2026, the installed macOS Desktop build submitted the same
+Inbox review prompt twice to the live Gmail MCP server. The first submission
+received one Search approval request and two Read approval requests. The
+Desktop choices resumed the original work. The final search reviewed 12
+messages and Google reported zero withheld threads. Desktop acknowledged the
+reply in 70.8 seconds, including the approval pauses. The second submission
+made a fresh search, reviewed 12 messages, and reported zero withheld
+threads. It returned in 27.7 seconds with zero observed approval requests.
+The local approval monitor sampled every 250 milliseconds and emitted only
+timestamps, action names, and availability of the persistent choice. The
+mailbox check recorded only counts, coverage, and reply acknowledgement.
+The semantic accuracy of the private summaries and scheduled execution
+remain outside this live check.
+
 ## Live verification after setup
 
 The owner added an Inbox content grant. A Spanish request for recent Inbox

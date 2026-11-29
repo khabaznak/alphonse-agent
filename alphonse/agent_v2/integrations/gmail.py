@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+from collections import Counter
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from email.message import EmailMessage
 from email.utils import formataddr
@@ -11,7 +13,8 @@ import re
 from urllib.parse import quote
 
 from alphonse.agent_v2.accounts import GMAIL_CONTENT_OPERATION, exact_gmail_label_id, valid_gmail_label_name
-from alphonse.agent_v2.integrations.acquisition import CursorExpired, SourcePage, SourceRecord
+from alphonse.agent_v2.integrations.acquisition import CursorExpired, ReadContext, SourcePage, SourceRecord
+from alphonse.agent_v2.integrations.gmail_approval import GmailApprovalSession
 from alphonse.agent_v2.integrations.google_mcp import GoogleMcpClient, GoogleMcpError
 from alphonse.agent_v2.integrations.oauth import SCOPES
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
@@ -19,12 +22,71 @@ from alphonse.agent_v2.services.project_check_worker import CheckStopped
 SCOPE = SCOPES['google']['mail_read']
 ALL_MAIL = 'gmail:all'  # Explicit mailbox-wide grant, including Spam and Trash.
 GMAIL_LABEL_SEARCH_MAX = 20
+GMAIL_LABEL_SEARCH_MAX_PAGES = 5
+GMAIL_OMISSION_REASONS = (
+    'SPAM', 'CONFIDENTIAL', 'ENCRYPTED', 'SUSPICIOUS_SENDER', 'SUSPICIOUS_CONTENT',
+    'PROMPT_INJECTION_SUSPECTED', 'DATA_PROTECTION_POLICY', 'OMISSION_REASON_UNSPECIFIED',
+)
 _ID = re.compile(r'^[A-Za-z0-9_-]{1,4096}$')
 _MIME_TYPE = re.compile(r'[a-zA-Z0-9.+_-]+/[a-zA-Z0-9.+_-]+')
 
 
+@dataclass(frozen=True)
+class GmailReadContext(ReadContext):
+    approval: GmailApprovalSession | None = None
+
+
 class ScopeMoved(PermissionError):
     pass
+
+
+class GmailMessageInvalid(ValueError):
+    """A fixed adapter diagnostic for a rejected message."""
+
+
+@dataclass
+class GmailSearchDiagnostics:
+    """Aggregate counters only. Never add provider text, queries, or identifiers."""
+
+    counts: Counter[str] = field(default_factory=Counter)
+    rejections: Counter[str] = field(default_factory=Counter)
+    coverage_gaps: Counter[str] = field(default_factory=Counter)
+    provider_omissions: Counter[str] = field(default_factory=Counter)
+    stopped_reason: str | None = None
+
+    def record_stop(self, exc):
+        if exc.code in (
+            'gmail_deadline', 'gmail_bytes_budget', 'gmail_response_invalid', 'gmail_response_budget',
+            'gmail_throttled_or_unavailable', 'gmail_transport_unavailable', 'gmail_mime_budget',
+            'gmail_read_denied', 'gmail_reauth_required', 'gmail_provider_approval_required',
+            'gmail_provider_approval_denied', 'gmail_provider_approval_expired', 'gmail_provider_approval_unsupported',
+            'gmail_label_search_unsupported', 'gmail_label_search_unavailable',
+        ):
+            self.stopped_reason = exc.code
+        else:
+            self.stopped_reason = 'gmail_read_interrupted'
+
+    def record_omissions(self, summary):
+        self.coverage_gaps['provider_reported_omissions'] += 1
+        entries = summary.get('omittedReasonCounts') if isinstance(summary, dict) else None
+        if not isinstance(entries, list) or not entries:
+            self.coverage_gaps['provider_omission_count_unknown'] += 1
+            return
+        reported = set()
+        ambiguous = False
+        for entry in entries:
+            if not isinstance(entry, dict):
+                ambiguous = True
+                continue
+            reason, count = entry.get('reason'), entry.get('omittedCount')
+            reason = reason if reason in GMAIL_OMISSION_REASONS else 'UNKNOWN'
+            if type(count) is not int or not 0 < count < 2**31 or reason in reported:
+                ambiguous = True
+                continue
+            reported.add(reason)
+            self.provider_omissions[reason] += count
+        if ambiguous:
+            self.coverage_gaps['provider_omission_count_unknown'] += 1
 
 
 class GmailHTTPError(Exception):
@@ -39,24 +101,27 @@ class GmailTransport:
     def __init__(self, client=None):
         self.client = client if client is not None else GoogleMcpClient()
 
-    def get(self, path, *, params, token, deadline, max_bytes, guard=None):
+    def get(self, path, *, params, token, deadline, max_bytes, guard=None, approval=None):
         if path == 'labels' or path.startswith('labels/'):
-            tool, arguments = 'list_labels', {}
+            tool, arguments, action = 'list_labels', {}, 'labels'
         elif path == 'search_threads':
-            tool, arguments = 'search_threads', params
+            tool, arguments, action = 'search_threads', params, 'search'
         elif path.startswith('messages/'):
             message_id = path.removeprefix('messages/')
             _id(message_id)
             tool, arguments = 'get_message', {'messageId': message_id,
                 'messageFormat': {'metadata': 'METADATA_ONLY', 'full': 'FULL_CONTENT'}[params['format']]}
+            action = 'read'
         else:
             raise CheckStopped('partial', 'gmail_mcp_operation_unavailable')
         try:
+            options = {'approval': lambda choices: approval.ask(action, choices)} if approval is not None else {}
             value, size = self.client.call('gmail', tool, arguments, token=token,
-                deadline=deadline, max_bytes=max_bytes, guard=guard)
+                deadline=deadline, max_bytes=max_bytes, guard=guard, **options)
         except GoogleMcpError as exc:
-            if exc.reason == 'approval_required':
-                raise CheckStopped('blocked', 'gmail_provider_approval_required') from None
+            if exc.reason in ('approval_required', 'approval_denied', 'approval_unsupported'):
+                outcome = 'blocked' if approval is None else 'partial'
+                raise CheckStopped(outcome, 'gmail_provider_' + exc.reason) from None
             if exc.reason in ('deadline', 'bytes_budget', 'response_invalid'):
                 raise CheckStopped('partial', 'gmail_' + exc.reason) from None
             if exc.status in (400, 401, 403, 404, 410, 429) or exc.status >= 500:
@@ -138,7 +203,9 @@ class GmailAdapter:
 
     def _authorize(self, context, operation='mail_read'):
         context.guard()
-        if self.clock() >= context.deadline:
+        approval = context.approval if isinstance(context, GmailReadContext) else None
+        deadline = approval.deadline() if approval is not None else context.deadline
+        if self.clock() >= deadline:
             raise CheckStopped('partial', 'gmail_deadline')
         h = context.grant
         if h.provider_key != 'google' or h.operation != operation or not h.resources:
@@ -163,8 +230,12 @@ class GmailAdapter:
         context.guard()
         try:
             options = {'guard': context.guard} if self._mcp else {}
+            deadline = context.deadline
+            if self._mcp and isinstance(context, GmailReadContext) and context.approval is not None:
+                options['approval'] = context.approval
+                deadline = context.approval.deadline
             value, size = self.transport.get(path, params=params, token=token,
-                deadline=context.deadline, max_bytes=budget[0], **options)
+                deadline=deadline, max_bytes=budget[0], **options)
         except GmailHTTPError as exc:
             if exc.status == 401:
                 raise CheckStopped('blocked', 'gmail_reauth_required') from None
@@ -218,36 +289,43 @@ class GmailAdapter:
     @staticmethod
     def _mcp_message_scope(value, resource, source_id, operation, window):
         if value.get('id') != source_id:
-            raise ValueError('gmail_identity_mismatch')
+            raise GmailMessageInvalid('gmail_identity_mismatch')
         labels = value.get('labelIds')
         if not isinstance(labels, list) or any(not isinstance(label, str) for label in labels):
-            raise ValueError('gmail_message_labels_missing')
+            raise GmailMessageInvalid('gmail_message_labels_missing')
         if resource != ALL_MAIL and resource not in labels:
             raise ScopeMoved('gmail_message_outside_scope')
         if (operation == GMAIL_CONTENT_OPERATION and resource not in ('SPAM', 'TRASH')
                 and ('SPAM' in labels or 'TRASH' in labels)):
             raise ScopeMoved('gmail_message_outside_scope')
         stamp = value.get('internalDate')
+        if stamp is None:
+            raise GmailMessageInvalid('gmail_message_time_missing')
         if not isinstance(stamp, str) or not stamp.isascii() or not stamp.isdecimal() or len(stamp) > 16:
-            raise ValueError('gmail_message_time_invalid')
+            raise GmailMessageInvalid('gmail_message_time_invalid')
         received = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(milliseconds=int(stamp))
         if window is not None and not window[0] <= received <= window[1]:
             raise ScopeMoved('gmail_message_outside_window')
         return received
 
-    def _mcp_record(self, context, resource, source_id, budget, *, operation, window):
+    def _mcp_record(self, context, resource, source_id, budget, *, operation, window, diagnostics=None):
         path = 'messages/' + _id(source_id)
+        counts = diagnostics.counts if diagnostics is not None else Counter()
+        counts['metadata_reads_attempted'] += 1
         metadata = self._get(context, path, {'format': 'metadata'}, budget, operation=operation)
+        counts['metadata_responses'] += 1
         self._mcp_message_scope(metadata, resource, source_id, operation, window)
+        counts['content_reads_attempted'] += 1
         value = self._get(context, path, {'format': 'full'}, budget, operation=operation)
+        counts['content_responses'] += 1
         received = self._mcp_message_scope(value, resource, source_id, operation, window)
         version = value.get('historyId')
         if not isinstance(version, str) or not version.isascii() or not version.isdecimal() or len(version) > 64:
-            raise ValueError('gmail_message_version_invalid')
+            raise GmailMessageInvalid('gmail_message_version_invalid')
 
         plain, html = value.get('plaintextBody', ''), value.get('htmlBody', '')
         if not isinstance(plain, str) or not isinstance(html, str):
-            raise ValueError('gmail_message_content_invalid')
+            raise GmailMessageInvalid('gmail_message_content_invalid')
         message = EmailMessage()
         if plain or not html:
             message.set_content(plain)
@@ -261,7 +339,7 @@ class GmailAdapter:
         if isinstance(sender, str) and sender:
             names = value.get('addressDisplayNames', [])
             if not isinstance(names, list):
-                raise ValueError('gmail_sender_metadata_invalid')
+                raise GmailMessageInvalid('gmail_sender_metadata_invalid')
             name = next((item['displayName'] for item in names if isinstance(item, dict)
                          and item.get('emailAddress') == sender and isinstance(item.get('displayName'), str)), '')
             message['From'] = formataddr((name, sender))
@@ -271,7 +349,7 @@ class GmailAdapter:
             raise CheckStopped('partial', 'gmail_mime_budget')
         for attachment in attachments:
             if not isinstance(attachment, dict):
-                raise ValueError('gmail_attachment_metadata_invalid')
+                raise GmailMessageInvalid('gmail_attachment_metadata_invalid')
             content_type = attachment.get('mimeType')
             if not isinstance(content_type, str) or not _MIME_TYPE.fullmatch(content_type):
                 content_type = 'application/octet-stream'
@@ -282,7 +360,10 @@ class GmailAdapter:
             message.add_attachment(b'', maintype=maintype, subtype=subtype)
         return SourceRecord(resource, source_id, version, received.isoformat(), message.as_bytes())
 
-    def _mcp_page(self, context, resource, query, window, budget, *, operation, state):
+    def _mcp_page(self, context, resource, query, window, budget, *, operation, state, diagnostics=None,
+                  seen=None, followed_tokens=frozenset()):
+        diagnostics = diagnostics if diagnostics is not None else GmailSearchDiagnostics()
+        counts, rejections, gaps = diagnostics.counts, diagnostics.rejections, diagnostics.coverage_gaps
         if resource in ('DRAFT', 'SPAM'):
             raise CheckStopped('partial', 'gmail_label_search_unsupported')
         grouped = _mcp_query_group(query)
@@ -312,26 +393,48 @@ class GmailAdapter:
                 raise CursorExpired()
             arguments['pageToken'] = state['page']
         try:
+            counts['pages_attempted'] += 1
             value = self._get(context, 'search_threads', arguments, budget, operation=operation)
         except GmailHTTPError as exc:
             if state.get('page') and exc.status in (400, 404, 410):
                 raise CursorExpired() from None
             raise
 
+        counts['pages_received'] += 1
         threads, continuation = value.get('threads', []), value.get('nextPageToken')
-        if (not isinstance(threads, list) or len(threads) > state['size']
-                or continuation is not None and (not isinstance(continuation, str)
-                    or not continuation or len(continuation) > 4096 or continuation == state.get('page'))):
+        if not isinstance(threads, list) or len(threads) > state['size']:
             raise CheckStopped('partial', 'gmail_response_invalid')
-        covered = not value.get('omittedContent') and resource != ALL_MAIL
+        token_valid = continuation is None or (
+            isinstance(continuation, str) and 0 < len(continuation) <= 4096
+            and continuation != state.get('page') and continuation not in followed_tokens)
+        if not token_valid:
+            if seen is None:
+                raise CheckStopped('partial', 'gmail_response_invalid')
+            gaps['pagination_interrupted'] += 1
+            continuation = None
+        counts['pages_checked'] += 1
+        counts['threads_returned'] += len(threads)
+        counts['message_candidates_returned'] += sum(
+            len(thread['messages']) for thread in threads
+            if isinstance(thread, dict) and isinstance(thread.get('messages'), list))
+        if continuation:
+            gaps['more_pages'] += 1
+        has_omissions = 'omittedContent' in value if seen is not None else bool(value.get('omittedContent'))
+        if has_omissions:
+            diagnostics.record_omissions(value['omittedContent'] if token_valid else None)
+        covered = token_valid and not has_omissions and resource != ALL_MAIL
         estimate = value.get('resultCountEstimate')
-        if (not state.get('page') and not continuation and isinstance(estimate, str)
-                and estimate.isascii() and estimate.isdecimal() and len(estimate) <= 20
-                and int(estimate) > len(threads)):
-            covered = False
-        records, seen = [], set()
+        if isinstance(estimate, str) and estimate.isascii() and estimate.isdecimal() and len(estimate) <= 20:
+            estimate = int(estimate)
+            counts['thread_count_estimate'] = max(counts['thread_count_estimate'], estimate)
+            if seen is None and not state.get('page') and not continuation and estimate > len(threads):
+                gaps['estimate_exceeds_returned_threads'] += 1
+                covered = False
+        records = []
+        seen = set() if seen is None else seen
         for thread in threads:
             if not isinstance(thread, dict) or not isinstance(thread.get('messages'), list):
+                gaps['invalid_thread'] += 1
                 covered = False
                 continue
             members = thread['messages']
@@ -340,36 +443,53 @@ class GmailAdapter:
             count = thread.get('messageCount')
             if (type(count) is not int or count != len(members) or not 1 <= len(members) <= 5
                     or query and count != 1):
+                gaps['thread_membership_incomplete_or_ambiguous'] += 1
                 covered = False
             previous = len(seen)
             for candidate in members[:5]:
                 if not isinstance(candidate, dict) or not isinstance(candidate.get('labelIds'), list):
+                    rejections['candidate_labels_missing'] += 1
                     covered = False
                     continue
                 labels = candidate['labelIds']
                 if resource != ALL_MAIL and resource not in labels:
+                    rejections['candidate_outside_label'] += 1
                     continue
                 message_id = candidate.get('id')
-                if not isinstance(message_id, str) or not _ID.fullmatch(message_id) or message_id in seen:
+                if not isinstance(message_id, str) or not _ID.fullmatch(message_id):
+                    rejections['candidate_id_invalid'] += 1
+                    covered = False
+                    continue
+                if message_id in seen:
+                    rejections['duplicate_candidate'] += 1
                     covered = False
                     continue
                 if len(seen) >= context.limits.items:
+                    gaps['item_budget'] += 1
                     return records, continuation, False, marker
                 seen.add(message_id)
                 try:
                     records.append(self._mcp_record(context, resource, message_id, budget,
-                        operation=operation, window=window))
+                        operation=operation, window=window, diagnostics=diagnostics))
+                    counts['records_verified'] += 1
                 except GmailHTTPError as exc:
                     if exc.status != 404:
                         raise
+                    rejections['message_not_found'] += 1
                     covered = False
                 except CheckStopped as exc:
                     if exc.outcome != 'partial':
                         raise
+                    diagnostics.record_stop(exc)
                     return records, continuation, False, marker
-                except (ScopeMoved, OverflowError, TypeError, ValueError):
+                except (ScopeMoved, GmailMessageInvalid) as exc:
+                    rejections[exc.args[0]] += 1
+                    covered = False
+                except (OverflowError, TypeError, ValueError):
+                    rejections['message_invalid'] += 1
                     covered = False
             if len(seen) == previous:
+                gaps['thread_without_eligible_candidates'] += 1
                 covered = False
         return records, continuation, covered, marker
 
@@ -458,21 +578,19 @@ class GmailAdapter:
                 msg[header['name']] = header['value']
         return SourceRecord(resource, source_id, str(value['historyId']), received.isoformat(), msg.as_bytes())
 
-    def search_label(self, context, *, query, since, until):
-        """Read one page for the owner's exact authorized label."""
+    def search_label(self, context, *, query, since, until, diagnostics=None):
+        """Read bounded Gmail results for the owner's exact authorized label."""
         operation = GMAIL_CONTENT_OPERATION
         resources = context.grant.resources
         if (len(resources) != 1 or not exact_gmail_label_id(resources[0]) or context.project_id is not None
-                or context.limits.pages != 1 or not 0 < context.limits.items <= GMAIL_LABEL_SEARCH_MAX
+                or not 0 < context.limits.pages <= GMAIL_LABEL_SEARCH_MAX_PAGES
+                or not 0 < context.limits.items <= GMAIL_LABEL_SEARCH_MAX
                 or not isinstance(query, str) or len(query) > 256 or since >= until):
             raise PermissionError('gmail_label_search_scope_denied')
         resource, = resources
         budget = [context.limits.bytes]
         if self._mcp:
-            records, continuation, covered, _ = self._mcp_page(context, resource, query,
-                (since, until), budget, operation=operation, state={'size': context.limits.items})
-            return SourcePage(tuple(records), complete=not continuation, coverage_complete=covered,
-                              bytes_read=context.limits.bytes - budget[0])
+            return self._mcp_search_label(context, resource, query, (since, until), budget, diagnostics)
         # Gmail query syntax is only a search filter. Recheck both the exact
         # provider label and returned message time before accepting any body.
         bounds = f'after:{int(since.timestamp()) - 1} before:{int(until.timestamp()) + 1}'
@@ -508,6 +626,51 @@ class GmailAdapter:
             except (ScopeMoved, AttributeError, KeyError, OverflowError, TypeError, ValueError):
                 covered = False
         return SourcePage(tuple(records), complete=not continuation, coverage_complete=covered,
+                          bytes_read=context.limits.bytes - budget[0])
+
+    def _mcp_search_label(self, context, resource, query, window, budget, diagnostics):
+        diagnostics = diagnostics if diagnostics is not None else GmailSearchDiagnostics()
+        gaps, counts = diagnostics.coverage_gaps, diagnostics.counts
+        state = {'size': context.limits.items}
+        seen, followed_tokens, records = set(), set(), []
+        complete, covered = False, True
+        for _ in range(context.limits.pages):
+            try:
+                batch, continuation, page_covered, marker = self._mcp_page(
+                    context, resource, query, window, budget, operation=GMAIL_CONTENT_OPERATION,
+                    state=state, diagnostics=diagnostics, seen=seen, followed_tokens=followed_tokens)
+            except CursorExpired:
+                gaps['pagination_interrupted'] += 1
+                break
+            except CheckStopped as exc:
+                if not state.get('page') or exc.outcome != 'partial':
+                    raise
+                diagnostics.record_stop(exc)
+                gaps['pagination_interrupted'] += 1
+                break
+            records.extend(batch)
+            covered = covered and page_covered
+            if diagnostics.stopped_reason:
+                if state.get('page') and not gaps['pagination_interrupted']:
+                    gaps['pagination_interrupted'] += 1
+                break
+            if gaps['pagination_interrupted']:
+                break
+            if not continuation:
+                complete = True
+                if counts['thread_count_estimate'] > counts['threads_returned']:
+                    gaps['estimate_exceeds_returned_threads'] += 1
+                    covered = False
+                break
+            if len(seen) >= context.limits.items:
+                gaps['item_budget'] = 1
+                break
+            followed_tokens.add(continuation)
+            state.update(page=continuation, query_marker=marker)
+        else:
+            gaps['page_budget'] += 1
+        context.guard()
+        return SourcePage(tuple(records), complete=complete, coverage_complete=covered,
                           bytes_read=context.limits.bytes - budget[0])
 
     def search(self, context, *, query, since, cursor=None):

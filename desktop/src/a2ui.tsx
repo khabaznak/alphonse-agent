@@ -193,7 +193,7 @@ export function A2uiComponentTree({ surface, dataModel, setDataModel, onAction, 
     const children = <>{(item.children || []).map(node)}</>;
     if (item.component === "Card" && privatePresentation) {
       const componentIds = item.children ?? [];
-      const header = componentIds.filter((child) => ["source", "result_head", "title", "scope"].includes(child));
+      const header = componentIds.filter((child) => ["source", "result_head", "title", "scope", "gmail_coverage"].includes(child));
       const titleId = `${privatePresentation.disclosureId}-title`;
       let contents = children;
       if (id === "root" && componentIds.includes("sources")) {
@@ -249,6 +249,8 @@ export function A2uiComponentTree({ surface, dataModel, setDataModel, onAction, 
     if (item.component === "Text" && privatePresentation) {
       if (id === "coverage_note" || id === "qualifier") return null;
       if (id === "scope") return <p key={id} className={cls} id={`${privatePresentation.disclosureId}-scope`}>{item.text}</p>;
+      if (id === "gmail_answer" || id === "gmail_next_step")
+        return <p key={id} className={cls} dir="auto">{item.text}</p>;
       if (id === "source") {
         const Icon = surface.surfaceId.startsWith("private-gmail:") ? Mail : CalendarDays;
         return <div key={id} className={cls}><Icon size={16} aria-hidden="true" /><span>{item.text}</span></div>;

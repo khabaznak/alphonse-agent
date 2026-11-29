@@ -38,7 +38,8 @@ from .owner_calendar import OWNER_CALENDAR_TOOL_ID, calendar_window, valid_owner
 from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID, calendar_edit_response, valid_calendar_edit_observation
 from .owner_gmail_search import (
     OWNER_GMAIL_SEARCH_TOOL_ID, final_gmail_search_result, gmail_search_arguments, gmail_search_can_refine,
-    gmail_search_prompt, new_gmail_search_attempt, owner_gmail_planner_labels, private_gmail_search_result,
+    gmail_review_blocked, gmail_search_prompt, new_gmail_search_attempt, owner_gmail_planner_labels,
+    private_gmail_search_result, record_gmail_blocked_guidance,
     valid_owner_gmail_search,
 )
 from .owner_schedules import OWNER_SCHEDULES_TOOL_ID, valid_schedules_observation
@@ -508,6 +509,10 @@ class OwnerReadConversationProcessor:
                     locale = outlook_display_locale(decision.get('text')) if decision.get('kind') == 'answer' else None
                     return {'kind': 'answer', 'text': locale or 'Outlook Inbox check recorded.', 'usage': decision['usage']}
                 if mail is not None:
+                    if gmail_review_blocked(mail):
+                        answer = decision.get('text') if decision.get('kind') == 'answer' else None
+                        return {'kind': 'answer', 'text': record_gmail_blocked_guidance(mail, answer),
+                                'usage': decision['usage']}
                     if ((decision.get('kind') == 'question' and not private_gmail_search_result(mail))
                             or (refining and decision.get('kind') == 'tool'
                                 and not allowed(actor, OWNER_GMAIL_SEARCH_TOOL_ID, decision['arguments']))):

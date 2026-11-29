@@ -7,8 +7,8 @@ from alphonse.agent_v2.interfaces.private_provider_a2ui import calendar_agenda_s
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, valid_calendar_card_history
 from . import owner_mcp
 from .owner_gmail_search import (
-    OWNER_GMAIL_SEARCH_TOOL_ID, final_gmail_search_result, gmail_source_title, gmail_summary_text,
-    valid_gmail_card_history,
+    GMAIL_INBOX_SEARCH_RECEIPT, OWNER_GMAIL_SEARCH_TOOL_ID, final_gmail_search_result, gmail_source_title,
+    gmail_review_blocked, gmail_summary_text, valid_gmail_card_history,
 )
 
 
@@ -17,8 +17,9 @@ def render_private_card(message_id, response, observations, timezone_name):
                 if item.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID]
     mail = final_gmail_search_result(searches)
     if mail is not None and mail['status'] in {'complete', 'partial'}:
+        guidance = response if gmail_review_blocked(mail) else gmail_summary_text(response)
         return 'gmail', gmail_summary_surface(message_id, mail, source=gmail_source_title(mail),
-            summary=gmail_summary_text(response), searches=searches, timezone_name=timezone_name)
+            summary=guidance, searches=searches, timezone_name=timezone_name)
     for item in observations.values():
         if item.get('tool_id') == OWNER_CALENDAR_TOOL_ID:
             calendar = item['calendar_observation']
@@ -34,6 +35,7 @@ def private_cards_for_desktop_history(queue, *, owner, events, timezone_name):
     if type(queue) is not SQLiteMessageQueue or not queue.experimental_claim_fencing:
         return {}
     receipts = {
+        GMAIL_INBOX_SEARCH_RECEIPT,
         'Gmail Inbox matches were displayed privately in Desktop.',
         'A Gmail label search result was displayed privately in Desktop.',
         'Google Calendar results were displayed privately in Desktop.',

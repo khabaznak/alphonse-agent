@@ -473,6 +473,9 @@ class V2DaemonServer:
                     result = self._owner_status(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'experimental_owner_work_log':
                     result = self._owner_work_log(connection, request)
+                elif isinstance(request, dict) and request.get('method') in {
+                        'owner_gmail_approval_list', 'owner_gmail_approval_choose'}:
+                    result = self._owner_gmail_approval(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'experimental_owner_cancel_schedule':
                     result = self._owner_cancel_schedule(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'legacy_state_inventory':
@@ -871,6 +874,28 @@ class V2DaemonServer:
         except Exception:
             # Do not expose database paths or checkpoint content over IPC.
             raise ValueError('owner_work_log_unavailable') from None
+
+    def _owner_gmail_approval(self, connection, request):
+        if not self.experimental_owner_ingress or not self.daemon.experimental_owner_only:
+            raise PermissionError('owner_gmail_approval_unavailable')
+        if request.get('version') != PROTOCOL_VERSION:
+            raise ValueError('daemon_protocol_version_unsupported')
+        self._local_peer_uid(connection)
+        owner = self.daemon.runtime.user_store.admin_user()
+        service = self.daemon.runtime.owner_gmail_search_service
+        if owner is None or not owner.is_active or owner.role not in ('owner', 'admin') or service is None:
+            raise PermissionError('owner_gmail_approval_unavailable')
+        params = request.get('params')
+        if request['method'] == 'owner_gmail_approval_list':
+            if params != {}:
+                raise ValueError('owner_gmail_approval_payload_denied')
+            return {'items': service.approvals.list(owner.user_id)}
+        if (not isinstance(params, dict) or set(params) != {'approval_id', 'choice'}
+                or not isinstance(params['approval_id'], str) or not re.fullmatch(r'[0-9a-f]{32}', params['approval_id'])
+                or params['choice'] not in ('ALLOW_ONCE', 'ALLOW_TOOL_ALWAYS', 'DENY_ONCE')):
+            raise ValueError('owner_gmail_approval_payload_denied')
+        service.approvals.choose(owner.user_id, params['approval_id'], params['choice'])
+        return {'status': 'accepted'}
 
     def _owner_continuation(self, connection, request):
         if (not self.experimental_owner_ingress or not getattr(self.daemon, 'experimental_owner_only', False)

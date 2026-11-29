@@ -4,7 +4,10 @@ from email.utils import parseaddr
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from alphonse.agent_v2.core.intelligence.simple_loop.gmail_digest import parse_gmail_digest
-from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_search import gmail_earlier_empty_scopes
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_search import (
+    gmail_blocked_guidance, gmail_coverage_notes, gmail_earlier_empty_scopes, gmail_review_blocked,
+    gmail_review_scope,
+)
 
 from .a2ui import ALPHONSE_DESKTOP_CATALOG_ID, A2UI_VERSION, validate_envelope
 
@@ -30,7 +33,7 @@ def _surface(message_id, provider, components, children):
     return envelopes
 
 
-def _header(components, source, title, *, partial, coverage_note):
+def _header(components, source, title, *, partial=False, coverage_note=""):
     heading = ["title"]
     components.extend([_text("source", source),
                        _text("title", title, variant="heading"),
@@ -44,19 +47,32 @@ def _header(components, source, title, *, partial, coverage_note):
 def gmail_summary_surface(message_id, observation, *, source, summary, timezone_name=None, searches=()):
     """Project the private digest and literal, bounded excerpts for its citations."""
     messages = observation["messages"]
-    days = observation["lookback_days"]
     count = len(messages)
-    scope = f'{count} {"message" if count == 1 else "messages"} reviewed · Past {days} {"day" if days == 1 else "days"}'
-    digest = parse_gmail_digest(summary, count)
-    title = digest.title or ("Deadlines & next steps" if digest.actions else "Gmail summary")
-    components = [_text("scope", scope)]
-    _header(components, source.replace("Gmail label ", "Gmail · ", 1), title,
-            partial=observation["status"] == "partial", coverage_note="A narrower search may find more messages.")
-    children = ["source", "result_head", "scope"]
+    components = [_text("scope", gmail_review_scope(observation))]
+    blocked = gmail_review_blocked(observation)
+    digest = parse_gmail_digest("" if blocked else summary, count)
+    title = ("Couldn’t review Gmail" if blocked else
+             digest.title or ("Deadlines & next steps" if digest.actions else "Gmail summary"))
+    _header(components, source.replace("Gmail label ", "Gmail · ", 1), title)
+    details = ["scope"]
+    notes = gmail_coverage_notes(observation)
+    if notes:
+        paragraphs = [_text(f"gmail_coverage_{index}", text) for index, text in enumerate(notes, 1)]
+        components.extend([{"id": "gmail_coverage", "component": "Column",
+                            "children": [paragraph["id"] for paragraph in paragraphs]}, *paragraphs])
+        details.append("gmail_coverage")
+    if blocked:
+        answer, next_step = gmail_blocked_guidance(observation, summary)
+        components.extend([_text("gmail_answer", answer), _text("gmail_next_step", next_step),
+                           {"id": "gmail_search_details", "component": "Disclosure",
+                            "label": "Search details", "children": details}])
+        return _surface(message_id, "gmail", components,
+                        ["source", "result_head", "gmail_answer", "gmail_next_step", "gmail_search_details"])
+    children = ["source", "result_head", *details]
     if not messages:
-        components.append(_text("empty", "Gmail returned no matching messages in this search."
-                                if observation["status"] == "complete" else "No messages could be reviewed."))
-        children.append("empty")
+        if observation["status"] == "complete":
+            components.append(_text("empty", "Gmail returned no matching messages in this search."))
+            children.append("empty")
         for index, scope in enumerate(gmail_earlier_empty_scopes(observation, searches), 1):
             key = f"earlier_scope_{index}"
             components.append(_text(key, f"Also searched {scope}."))

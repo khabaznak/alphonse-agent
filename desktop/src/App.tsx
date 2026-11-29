@@ -37,6 +37,7 @@ import { legacyNotificationReviewMessage, FailedReferenceUnavailableError, Owner
 import { abandonOwnerRequest, listOwnerRecovery, type OwnerRecoveryItem } from "./ownerRecovery";
 import { focusConversationRequest, focusOwnerRecovery, OwnerRecovery } from "./OwnerRecoveryPanel";
 import { OwnerContinuation } from "./OwnerContinuation";
+import { OwnerGmailApprovals } from "./OwnerGmailApprovals";
 import { OwnerContinuationSettings } from "./OwnerContinuationSettings";
 import { OwnerConversationRecoveryNotice } from "./OwnerConversationRecoveryNotice";
 import { OwnerFollowups, type OwnerFollowup } from "./OwnerFollowups";
@@ -1048,6 +1049,9 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         <CalendarEditReviews key={`calendar-edit:${user}`} timezone={timezone} active={ownerOnly && isAdmin && connected && workspace === "conversation" && conversationDay === localDay(timezone)}
           onSaved={approval => setLatestCalendarApproval({ ...approval, owner: user })} />
         <section className="input-dock">
+          {ownerOnly && isAdmin && ownerConversationWorking && workspace === "conversation"
+            && conversationDay === localDay(timezone) && activeConversationMessageId
+            && <OwnerGmailApprovals key={`gmail-approval:${user}:${activeConversationMessageId}`} request={daemonRequest} />}
           <div className="composer-support" tabIndex={0} aria-label="Request context">
           {activeSurface && (
             <A2uiSurfaceView surface={activeSurface} clientId={clientId} user={user} onDone={poll} onDismiss={dismissScheduledSurface} onAction={(result) => { if (result.action === "view_scheduled_task" && typeof result.scheduled_task_id === "string") { dismissScheduledSurface(activeSurface.surfaceId); setScheduledTaskForView(result.scheduled_task_id); navigate("agenda"); } }} />

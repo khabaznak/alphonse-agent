@@ -683,6 +683,9 @@ class V2Daemon:
                 if acquired is None:
                     self._stop.wait(self.poll_interval_sec)
                     continue
+                # Leave room within the owner worker's 165-second work budget
+                # and 180-second claim to deliver the resumed result.
+                gmail_approval_until = datetime.now(timezone.utc) + timedelta(seconds=145)
                 with self._owner_status_lock:
                     self._owner_statuses[message_id] = 'pending'
                     self._owner_failure_codes.pop(message_id, None)
@@ -712,6 +715,7 @@ class V2Daemon:
                     owner_calendar_service=self.runtime.owner_calendar_service,
                     owner_calendar_edit_service=self.runtime.integration_management.calendar_edits,
                     owner_gmail_search_service=self.runtime.owner_gmail_search_service,
+                    owner_gmail_approval_until=gmail_approval_until if not scheduled_occurrence else None,
                     owner_mcp_service=self.runtime.mcp_management,
                     schedule_store=self.runtime.schedule_store,
                     owner_schedule_store=self.runtime.owner_schedule_store,

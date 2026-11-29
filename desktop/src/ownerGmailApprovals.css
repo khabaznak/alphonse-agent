@@ -1,0 +1,40 @@
+.owner-gmail-approvals {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 0 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.owner-gmail-approvals h2 {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.25;
+  letter-spacing: normal;
+}
+.owner-gmail-approvals p { margin: 0; }
+.owner-gmail-approval { display: grid; gap: 7px; }
+.owner-gmail-approval + .owner-gmail-approval { padding-top: 8px; border-top: 1px solid var(--border); }
+.owner-gmail-approval-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.owner-gmail-approval-choices button {
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 620;
+}
+.owner-gmail-approval-choices .owner-gmail-approval-once {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+.owner-gmail-approval-choices .owner-gmail-approval-once:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+.owner-gmail-approval-explanation { color: var(--muted); font-size: 12px; }
