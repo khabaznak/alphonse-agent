@@ -3,7 +3,7 @@ import { daemonRequest } from "./api";
 import "./mcpIntegrations.css";
 
 export type McpSetupRequest = { endpoint: string; displayName?: string; requestId: string };
-export type McpTool = { name: string; title?: string; description: string; read_only: boolean };
+export type McpTool = { name: string; title?: string; description: string; read_only: boolean; selectable?: boolean };
 type McpAuth = "public" | "oauth" | "bearer";
 export type McpServer = {
   id: string; name: string; endpoint: string; auth: McpAuth;
@@ -83,18 +83,37 @@ function ConnectionFacts({ name, endpoint, auth }: { name: string; endpoint: str
     <div><dt>MCP endpoint</dt><dd><code>{endpoint}</code></dd></div>
   </dl>;
 }
+function isSelectable(tool: McpTool) {
+  return tool.selectable ?? tool.read_only;
+}
+function selectableSelection({ tools, enabled_tools }: Pick<McpServer, "tools" | "enabled_tools">) {
+  return enabled_tools.filter(name => tools.some(tool => tool.name === name && isSelectable(tool)));
+}
 function Tools({ tools, enabled, onChange, busy }: {
   tools: McpTool[]; enabled: string[]; onChange?: (next: string[]) => void; busy?: boolean;
 }) {
-  return <ul className="mcp-tool-list">{tools.map(tool => {
-    const checked = enabled.includes(tool.name);
-    const description = <span><strong>{tool.title || tool.name}</strong><small>{tool.description}</small></span>;
-    return <li className="mcp-tool-row" key={tool.name}>
-      {onChange && tool.read_only ? <label><input type="checkbox" checked={checked} disabled={busy}
-        onChange={event => onChange(event.target.checked ? [...enabled, tool.name] : enabled.filter(name => name !== tool.name))} />{description}</label> : <div>{description}</div>}
-      {!tool.read_only ? <span className="mcp-tag">Write unavailable</span> : onChange ? <span className="mcp-tag">Read</span> : <McpStatus label={checked ? "Enabled" : "Disabled"} tone={checked ? undefined : "neutral"} />}
-    </li>;
-  })}</ul>;
+  const effectsId = useId();
+  return <>
+    {onChange && tools.some(tool => isSelectable(tool) && !tool.read_only) && <p className="mcp-subtle">
+      Tools marked <strong>Can make changes</strong> may update data or control devices.
+    </p>}
+    <ul className="mcp-tool-list">{tools.map((tool, index) => {
+      const selectable = isSelectable(tool);
+      const checked = selectable && enabled.includes(tool.name);
+      const effectId = `${effectsId}-${index}`;
+      const effect = selectable ? tool.read_only ? "Read-only" : "Can make changes"
+        : tool.selectable === false ? "Unsupported inputs" : "Unavailable";
+      const description = <span><strong>{tool.title || tool.name}</strong><small>{tool.description}</small></span>;
+      return <li className="mcp-tool-row" key={tool.name}>
+        {onChange ? <label><input type="checkbox" checked={checked} disabled={busy || !selectable} aria-describedby={effectId}
+          onChange={event => onChange(event.target.checked ? [...enabled, tool.name] : enabled.filter(name => name !== tool.name))} />{description}</label> : <div>{description}</div>}
+        <div className="mcp-tool-badges">
+          <span id={effectId} className={`mcp-tag${selectable && !tool.read_only ? " mcp-tool-mutation" : ""}`}>{effect}</span>
+          {!onChange && selectable && <McpStatus label={checked ? "Enabled" : "Disabled"} tone={checked ? undefined : "neutral"} />}
+        </div>
+      </li>;
+    })}</ul>
+  </>;
 }
 export function IntegrationsHeading({ headingRef }: { headingRef?: React.Ref<HTMLHeadingElement> }) {
   return <header className="mcp-heading">
@@ -189,14 +208,14 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
     else detailTitle.current?.focus();
   }, [active, draft?.stage, requiresBearer, view]);
 
-  const acceptDraft = (result: McpDraft) => {
+  const acceptDraft = (result: McpDraft, retainSelection = reconnect) => {
     if (!mounted.current) {
       void request("cancel", { draft_id: result.id }).catch(() => {});
       return;
     }
     draftId.current = result.id;
     setDraft(result);
-    setSelected(result.enabled_tools.filter(tool => result.tools.some(item => item.name === tool && item.read_only)));
+    setSelected(retainSelection ? selectableSelection(result) : []);
     if (result.stage !== "signin") setWaiting(false);
     setError(result.error || result.stage === "failed" ? failure(result.error ?? "mcp_signin_failed") : "");
   };
@@ -267,7 +286,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
           ...(existing ? { server_id: existing.id } : {}),
           ...(bearerToken ? { bearer_token: bearerToken } : {}),
         });
-        acceptDraft(result);
+        acceptDraft(result, Boolean(existing));
       } catch (cause) {
         const recoverWithToken = bearerErrors.has(failure(cause)) || Boolean(existing);
         window.requestAnimationFrame(() => (recoverWithToken ? bearerInput : endpointInput).current?.focus());
@@ -412,7 +431,8 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
       <h2 ref={reviewTitle} tabIndex={-1}>Review tool access</h2><p className="mcp-subtle">Select the tools Alphonse can use in admin conversations.</p>
       <ConnectionFacts name={draft.name} endpoint={draft.endpoint} auth={draft.auth === "oauth" ? "Signed in" : authLabels[draft.auth]} />
       <div className="mcp-section"><h3>Discovered tools</h3><Tools tools={draft.tools} enabled={selected} onChange={setSelected} busy={busy} /></div>
-      <p className="mcp-tool-meta" role="status">{selected.length ? `${selected.length} selected · Admin only` : "Select at least one read tool."}</p>
+      <p className="mcp-tool-meta" role="status">{selected.length ? `${selected.length} selected · Admin only`
+        : draft.tools.some(isSelectable) ? "Select at least one tool." : "No tools with supported inputs are available."}</p>
       {errorMessage}<div className="mcp-actions">{cancelSetup}
         {!reconnect && <button type="button" disabled={busy} onClick={() => { dropDraft(); window.requestAnimationFrame(() => endpointInput.current?.focus()); }}>Edit endpoint</button>}
         {reconnect && draft.auth === "bearer" && <button type="button" disabled={busy} onClick={enterBearer}>Edit bearer token</button>}
@@ -428,7 +448,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
           : <button type="button" className={server.status === "paused" ? "mcp-primary" : ""} disabled={busy} onClick={() => update(server.status === "paused" ? "resume" : "pause")}>{server.status === "paused" ? "Resume" : "Pause"}</button>}</div>
       </section>
       <section className="mcp-card mcp-panel"><div className="mcp-section-heading"><div><h2>Tool access</h2><p>Admin only</p></div>
-        <button type="button" disabled={busy || server.status === "reconnect_required"} onClick={() => { setSelected(server.enabled_tools); setError(""); setNotice(""); setView("tools"); }}>Edit tool access</button></div>
+        <button type="button" disabled={busy || server.status === "reconnect_required"} onClick={() => { setSelected(selectableSelection(server)); setError(""); setNotice(""); setView("tools"); }}>Edit tool access</button></div>
         <Tools tools={server.tools} enabled={server.enabled_tools} /></section>
       <section className="mcp-card mcp-panel"><h2>Remove server</h2><p className="mcp-subtle">Disconnect and remove this server from Alphonse.</p>
         <div className="mcp-actions"><button ref={removeButton} type="button" className="mcp-danger" disabled={busy} onClick={() => { setError(""); setRemoveOpen(true); }}>Remove server</button></div></section>
