@@ -8,9 +8,13 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from alphonse.agent_v2.core.inference.models import InferenceResult
-from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, OwnerGmailSearchService
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_search import (
+    GMAIL_INBOX_SEARCH_RECEIPT, OWNER_GMAIL_SEARCH_TOOL_ID, OwnerGmailSearchService,
+)
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_private_history import private_cards_for_desktop_history
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable
-from test_gmail_adapter import Wire, message
+from alphonse.agent_v2.integrations.gmail import GmailTransport
+from test_gmail_adapter import McpWire, Wire, message
 from test_oauth_lifecycle import connect
 from test_owner_calendar import calendar_worker, worker_status
 from test_owner_gmail import f
@@ -139,10 +143,117 @@ def test_empty_search_refinement_is_scoped_and_summary_stays_tool_free(f, tmp_pa
             assert len(provider.prompts) == 4
             assert any(item.get('text') == 'Also searched Gmail Inbox · Past 90 days.' for item in components)
         if case == 'partial':
-            assert 'No messages could be reviewed.' in {item.get('text') for item in components}
+            assert {'0 messages reviewed · Past 90 days', 'Search coverage is incomplete.'} <= {
+                item.get('text') for item in components}
         daemon.acknowledge_owner_desktop_draft(mid, draft['acknowledgement_token'])
         assert all(SUBJECT not in item.content and 'Family/Workshop' not in item.content
                    for item in conversation.list(owner_user_id='owner'))
+
+
+@pytest.mark.parametrize('later_match', [True, False])
+def test_mcp_reports_provider_omissions_and_checked_pages_in_private_gmail_draft(f, tmp_path, later_match):
+    seed_mail(f)
+    first = {'omittedContent': {'omittedReasonCounts': [
+        {'reason': 'DATA_PROTECTION_POLICY', 'omittedCount': 8},
+    ]}}
+    responses = [first]
+    if later_match:
+        first['nextPageToken'] = 'disposable-page-token'
+        metadata = {key: value for key, value in inbox_fixture().responses[-1].items() if key != 'payload'}
+        responses.extend([{'threads': [{'messageCount': 1, 'messages': [metadata]}]}, metadata,
+                          dict(metadata, subject=SUBJECT, sender='workshop@example.invalid', plaintextBody=BODY)])
+    wire = McpWire(*responses)
+    provider = ScriptedSummary(summary=SUMMARY + ' [1]')
+    with calendar_worker(f, tmp_path, wire, provider) as (daemon, queue, conversation, _):
+        daemon.runtime.owner_gmail_search_service = OwnerGmailSearchService(
+            f.accounts, lambda _: f.service, transport=GmailTransport(wire))
+        mid = queue.enqueue_trusted_local_owner(prompt=GOAL, peer_uid=os.getuid())
+        assert worker_status(lambda: daemon.owner_message_status(mid)) == 'ready'
+        draft = daemon.take_owner_desktop_draft(mid)
+        components = draft['private_a2ui'][1]['updateComponents']['components']
+        texts = {item.get('text') for item in components}
+        scope = ('1 message reviewed · Past 90 days · 2 Gmail pages checked' if later_match else
+                 '0 messages reviewed · Past 90 days · 1 Gmail page checked')
+        omission = 'Google reported withholding 8 matching threads under a data protection policy.'
+        assert {scope, omission} <= texts and all(text in draft['message'] for text in (scope, omission))
+        assert 'Partial coverage' not in texts and 'Gmail returned no matching messages in this search.' not in texts
+        assert (f'[1] {SUBJECT}' in texts) is later_match
+        assert 'disposable-page-token' not in draft['message']
+        calls = [tool for tool, _ in wire.calls]
+        assert calls == (['search_threads', 'search_threads', 'get_message', 'get_message'] if later_match else
+                         ['search_threads'])
+        if later_match:
+            assert wire.calls[1][1]['arguments']['pageToken'] == first['nextPageToken']
+        else:
+            by_id = {item['id']: item for item in components}
+            assert by_id['root']['children'] == [
+                'source', 'result_head', 'gmail_answer', 'gmail_next_step', 'gmail_search_details']
+            assert by_id['gmail_search_details']['children'] == ['scope', 'gmail_coverage']
+            assert SUMMARY not in draft['message'] and 'Gmail' in by_id['gmail_next_step']['text']
+        daemon.acknowledge_owner_desktop_draft(mid, draft['acknowledgement_token'])
+        history = [row for row in conversation.list(owner_user_id='owner') if row.role == 'assistant']
+        receipt = 'Gmail Inbox matches were displayed privately in Desktop.' if later_match else GMAIL_INBOX_SEARCH_RECEIPT
+        assert len(history) == 1 and history[0].content.split('\n\n')[0] == receipt
+        if not later_match:
+            assert 'matching threads' in history[0].content and '8 matching' not in history[0].content
+        restored = private_cards_for_desktop_history(queue, owner='owner', events=history, timezone_name='UTC')
+        assert restored[history[0].event_id] == {'provider': 'gmail', 'envelopes': draft['private_a2ui']}
+
+
+def test_blocked_inbox_review_leads_with_guidance_and_followup_uses_verified_history(f, tmp_path):
+    seed_mail(f)
+    wire = McpWire({'omittedContent': {'omittedReasonCounts': [
+        {'reason': 'DATA_PROTECTION_POLICY', 'omittedCount': 22},
+    ]}})
+    guidance = {
+        'answer': 'No puedo decirte qué correos requieren tu atención hoy. Gmail no me permitió leerlos.',
+        'next_step': 'Abre Gmail y revisa tu bandeja. Si me compartes los fragmentos que elijas, te ayudo a priorizarlos.',
+    }
+    clarification = ('Ese resultado no significa que tu bandeja esté vacía. '
+                     'Gmail indicó que había conversaciones que no me permitió leer.')
+
+    class BlockedInbox:
+        supports_image_input = False
+
+        def __init__(self):
+            self.prompts = []
+
+        def generate_json(self, request):
+            self.prompts.append(request.prompt)
+            if len(self.prompts) == 1:
+                action = {'kind': 'tool', 'tool_id': OWNER_GMAIL_SEARCH_TOOL_ID,
+                          'arguments': {'query': '', 'lookback_days': 1}, 'text': None}
+            else:
+                text = json.dumps(guidance, ensure_ascii=False) if len(self.prompts) == 2 else clarification
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': text}
+            return InferenceResult(json_value=action, raw_response=json.dumps(action),
+                                   usage={'input_tokens': 100, 'output_tokens': 45})
+
+    provider = BlockedInbox()
+    with calendar_worker(f, tmp_path, wire, provider) as (daemon, queue, conversation, _):
+        daemon.runtime.owner_gmail_search_service = OwnerGmailSearchService(
+            f.accounts, lambda _: f.service, transport=GmailTransport(wire))
+
+        def send(prompt):
+            mid = queue.enqueue_trusted_local_owner(prompt=prompt, peer_uid=os.getuid())
+            assert worker_status(lambda: daemon.owner_message_status(mid)) == 'ready'
+            draft = daemon.take_owner_desktop_draft(mid)
+            daemon.acknowledge_owner_desktop_draft(mid, draft['acknowledgement_token'])
+            return draft
+
+        draft = send('¿Qué correo necesita mi atención hoy?')
+        components = {item['id']: item for item in draft['private_a2ui'][1]['updateComponents']['components']}
+        assert components['gmail_answer']['text'] == guidance['answer']
+        assert components['gmail_next_step']['text'] == guidance['next_step']
+        assert draft['message'].startswith(guidance['answer'])
+        assert 'next_step' in provider.prompts[1]
+        assert 'native.owner_gmail_search' not in provider.prompts[1]
+        draft = send('¿Entonces no tengo correos en mi bandeja?')
+        assert draft['message'] == clarification and not draft.get('private_a2ui')
+        assert 'matching threads' in provider.prompts[2] and GMAIL_INBOX_SEARCH_RECEIPT in provider.prompts[2]
+        assert [tool for tool, _ in wire.calls] == ['search_threads']
+        history = [row.content for row in conversation.list(owner_user_id='owner') if row.role == 'assistant']
+        assert '22' not in history[0] and guidance['answer'] not in history[0]
 
 
 @pytest.mark.parametrize('case', ['authorized', 'count_only', 'revoked', 'tool_after_mail', 'bare_citation'])

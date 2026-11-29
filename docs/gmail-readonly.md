@@ -17,16 +17,25 @@ selection and Gmail content searches can renew Google credentials with the
 existing connection. Reconnect if Google withdraws or expires its authorization.
 
 When asked in the owner’s Desktop Conversation, Alphonse searches one granted
-label per attempt and can summarize excerpts from up to 20 matching messages.
+label per attempt and can summarize excerpts from up to 20 matching messages
+across up to five Gmail result pages.
 Use the full Gmail name for a nested label, such as `Family/School`. A message may be
 archived or outside Inbox and still match the selected label. A request that
 omits a label defaults to Inbox. The search planner sees up to 32 unambiguous
 label names with live content grants. When a search completes with zero
 matches, the planner may make up to two different authorized Gmail searches.
 It sees the empty searches' query and scope during refinement. The search
-normally covers 90 days and may extend to 365 days. The reply identifies its scope, sources and any incomplete
-coverage. When asked, the summary draws out deadlines and action items with
+normally covers 90 days and may extend to 365 days. The reply identifies the scope,
+pages checked, messages reviewed, and any search limit or omissions Gmail reports.
+Gmail can filter some results before the search without including them in its
+omission counts. [Gmail MCP search coverage](https://developers.google.com/workspace/gmail/api/reference/mcp/tools_list/search_threads#SearchThreadsResponse)
+When asked, the summary draws out deadlines and action items with
 numbered references to the reviewed messages. [Gmail search semantics](https://developers.google.com/workspace/gmail/api/guides/filtering)
+
+If a search stops before any messages can be reviewed, the reply explains what
+can be concluded and gives a next step. The blocked card keeps page counts and
+provider omissions under **Search details**. A content-free history receipt
+preserves the review limitation for follow-up questions.
 
 The configured inference model receives the bounded matching excerpts in a
 summary step with no Alphonse tools. Email text remains untrusted evidence.

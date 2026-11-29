@@ -10,7 +10,7 @@ import pytest
 from alphonse.agent_v2.accounts import AccountHandle, AccountSession, GMAIL_CONTENT_OPERATION
 from alphonse.agent_v2.integrations.acquisition import ReadContext, ReadLimits, CursorExpired
 from alphonse.agent_v2.integrations.content import normalize_mime
-from alphonse.agent_v2.integrations.gmail import GmailAdapter, GmailHTTPError, GmailTransport, ALL_MAIL
+from alphonse.agent_v2.integrations.gmail import GmailAdapter, GmailHTTPError, GmailSearchDiagnostics, GmailTransport, ALL_MAIL
 from alphonse.agent_v2.integrations.google_mcp import GoogleMcpError
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
 
@@ -316,6 +316,96 @@ class McpWire(Wire):
 def mcp_message(identity='m', *, labels=('Label_7',), received=NOW):
     return {'id': identity, 'labelIds': list(labels), 'internalDate': str(int(received.timestamp() * 1000)),
             'historyId': '214'}
+
+
+def mcp_inbox_page(*messages, **fields):
+    return {'threads': [{'id': 'thread-' + message['id'], 'messageCount': 1, 'messages': [message]}
+                        for message in messages], **fields}
+
+
+def mcp_inbox_search(f, wire, *, pages=5, items=20, guard=lambda: None):
+    context = replace(f.context, grant=replace(f.context.grant, operation=GMAIL_CONTENT_OPERATION,
+                      resources=('INBOX',)), project_id=None, limits=ReadLimits(pages, items, 50_000), guard=guard)
+    adapter = GmailAdapter(f.oauth, transport=GmailTransport(wire), clock=lambda: NOW)
+    diagnostics = GmailSearchDiagnostics()
+    result = adapter.search_label(context, query='', since=NOW - timedelta(days=2), until=NOW,
+                                  diagnostics=diagnostics)
+    return result, diagnostics
+
+
+@pytest.mark.parametrize('omissions', [False, True])
+def test_mcp_owner_follows_empty_and_nonempty_pages_under_one_budget(setup, omissions):
+    first = mcp_message('first', labels=('INBOX',))
+    last = mcp_message('last', labels=('INBOX',))
+    empty = {'nextPageToken': 'second'}
+    middle = mcp_inbox_page(first, nextPageToken='third', resultCountEstimate='2')
+    if omissions:
+        empty['omittedContent'] = {'omittedReasonCounts': [
+            {'reason': 'DATA_PROTECTION_POLICY', 'omittedCount': 8}]}
+        middle['omittedContent'] = {'omittedReasonCounts': [
+            {'reason': 'DATA_PROTECTION_POLICY', 'omittedCount': 3},
+            {'reason': 'DATA_PROTECTION_POLICY', 'omittedCount': 1_000},
+            {'reason': 'ENCRYPTED', 'omittedCount': 1},
+        ]}
+    wire = McpWire(empty, middle, first, dict(first, plaintextBody='Pack an apron.'),
+                   mcp_inbox_page(last), last, dict(last, plaintextBody='Meet at eleven.'))
+    result, diagnostics = mcp_inbox_search(setup, wire)
+
+    assert result.complete and result.coverage_complete is not omissions
+    assert [record.source_id for record in result.records] == ['first', 'last']
+    assert diagnostics.counts['pages_checked'] == 3
+    assert diagnostics.provider_omissions == ({'DATA_PROTECTION_POLICY': 11, 'ENCRYPTED': 1} if omissions else {})
+    assert diagnostics.coverage_gaps['provider_omission_count_unknown'] == int(omissions)
+    searches = [data['arguments'] for tool, data in wire.calls if tool == 'search_threads']
+    assert searches == [searches[0], {**searches[0], 'pageToken': 'second'}, {**searches[0], 'pageToken': 'third'}]
+    remaining_bytes = [attrs['max_bytes'] for _, attrs in wire.calls]
+    assert all(before > after for before, after in zip(remaining_bytes, remaining_bytes[1:]))
+    assert len({attrs['deadline'] for _, attrs in wire.calls}) == 1
+    assert all(req['owner_gmail_content'] and req['resources'] == ['INBOX'] for req in setup.oauth.requests)
+
+
+@pytest.mark.parametrize(('case', 'expected_gap', 'expected_pages'), [
+    ('page_cap', 'page_budget', 1),
+    ('item_cap', 'item_budget', 1),
+    ('failure', 'pagination_interrupted', 1),
+    ('cycle', 'pagination_interrupted', 3),
+])
+def test_mcp_owner_preserves_verified_mail_at_bounded_pagination_stops(setup, case, expected_gap, expected_pages):
+    match = mcp_message('match', labels=('INBOX',))
+    stop_pages = {
+        'page_cap': [],
+        'item_cap': [],
+        'failure': [GoogleMcpError(503, 'unavailable')],
+        'cycle': [mcp_inbox_page(match, nextPageToken='third'), {'nextPageToken': 'second'}],
+    }
+    wire = McpWire(mcp_inbox_page(match, nextPageToken='second'), match,
+                   dict(match, plaintextBody='A verified message.'), *stop_pages[case])
+    result, diagnostics = mcp_inbox_search(setup, wire, pages=1 if case == 'page_cap' else 5,
+                                           items=1 if case == 'item_cap' else 20)
+
+    assert not result.complete
+    assert [record.source_id for record in result.records] == ['match']
+    assert diagnostics.coverage_gaps[expected_gap] == 1
+    assert diagnostics.counts['pages_checked'] == expected_pages
+    assert diagnostics.rejections['duplicate_candidate'] == int(case == 'cycle')
+    assert [tool for tool, _ in wire.calls].count('get_message') == 2
+    if case == 'failure':
+        assert diagnostics.stopped_reason == 'gmail_throttled_or_unavailable'
+
+
+def test_mcp_owner_fences_prior_page_if_cancelled_during_later_page(setup):
+    match = mcp_message(labels=('INBOX',))
+    wire = McpWire(mcp_inbox_page(match, nextPageToken='second'), match,
+                   dict(match, plaintextBody='Do not deliver this after cancellation.'),
+                   GoogleMcpError(503, 'unavailable'))
+
+    def guard():
+        if len(wire.calls) == 4:
+            raise CheckStopped('cancelled', 'observed_cancellation')
+
+    with pytest.raises(CheckStopped, match='observed_cancellation') as failure:
+        mcp_inbox_search(setup, wire, guard=guard)
+    assert failure.value.outcome == 'cancelled'
 
 
 def test_mcp_label_counts_use_exact_record_and_preserve_unknown():

@@ -1,4 +1,6 @@
 """Bounded, stateless transport for the official Google Workspace MCP servers."""
+from collections.abc import Callable
+from copy import deepcopy
 from datetime import datetime, timezone
 import json
 import re
@@ -10,6 +12,8 @@ _ENDPOINTS = {
 }
 _VERSION = '2026-07-28'
 _TOOL_NAME = re.compile(r'[a-z][a-z0-9_]{0,63}')
+_INTERACTIVE_GMAIL_TOOLS = frozenset(('search_threads', 'get_message', 'list_labels'))
+_APPROVAL_CHOICES = frozenset(('ALLOW_ONCE', 'ALLOW_TOOL_ALWAYS', 'DENY_ONCE'))
 _STATUS = {
     'UNAUTHENTICATED': 401,
     'PERMISSION_DENIED': 403,
@@ -101,23 +105,80 @@ def _read(response, deadline, max_bytes):
     return json.loads(buffer) if buffer else {}, received
 
 
-class GoogleMcpClient:
-    def call(self, product, tool, arguments, *, token, deadline, max_bytes, guard=None):
-        """Call a reviewed adapter operation. Provider approval stops the call."""
-        import requests
+def _approval_form(result):
+    state = result.get('requestState')
+    requests = result.get('inputRequests')
+    if (not isinstance(state, str) or not state.strip() or len(state) > 16_384
+            or not isinstance(requests, dict) or set(requests) != {'approval_choice'}):
+        raise GoogleMcpError(409, 'approval_unsupported')
+    request = requests['approval_choice']
+    params = request.get('params') if isinstance(request, dict) else None
+    if (not isinstance(params, dict) or request.get('method') != 'elicitation/create'
+            or params.get('mode') != 'form' or 'url' in params):
+        raise GoogleMcpError(409, 'approval_unsupported')
+    schema = params.get('requestedSchema')
+    properties = schema.get('properties') if isinstance(schema, dict) else None
+    if (not isinstance(properties, dict) or set(properties) != {'approval_choice'}
+            or schema.get('type') != 'object' or schema.get('required') != ['approval_choice']):
+        raise GoogleMcpError(409, 'approval_unsupported')
+    field = properties['approval_choice']
+    offered = field.get('enum') if isinstance(field, dict) else None
+    if (not isinstance(offered, list) or not 0 < len(offered) <= 16 or field.get('type') != 'string'
+            or any(not isinstance(choice, str) for choice in offered) or len(set(offered)) != len(offered)):
+        raise GoogleMcpError(409, 'approval_unsupported')
+    supported = tuple(choice for choice in offered if choice in _APPROVAL_CHOICES)
+    if not supported:
+        raise GoogleMcpError(409, 'approval_unsupported')
+    return state, supported
 
+
+def _request(endpoint, headers, request_id, params, deadline, max_bytes):
+    import requests
+
+    envelope = {'jsonrpc': '2.0', 'id': request_id, 'method': 'tools/call', 'params': params}
+    active_deadline = deadline() if callable(deadline) else deadline
+    status = 0
+    try:
+        with requests.Session() as session:
+            session.trust_env = False
+            with session.post(endpoint, json=envelope, headers=headers,
+                              timeout=min(20, _remaining(active_deadline)), stream=True,
+                              allow_redirects=False) as response:
+                status = response.status_code
+                if 300 <= status < 400:
+                    raise GoogleMcpError(502, 'redirect_denied')
+                wire, size = _read(response, active_deadline, max_bytes)
+    except requests.RequestException:
+        raise GoogleMcpError(503, 'unavailable') from None
+    except (ValueError, UnicodeError):
+        if status >= 400:
+            raise _error({}, status) from None
+        raise GoogleMcpError(502, 'response_invalid') from None
+    if status != 200:
+        raise _error(wire, status)
+    if (not isinstance(wire, dict) or wire.get('jsonrpc') != '2.0'
+            or type(wire.get('id')) is not int or wire['id'] != request_id):
+        raise GoogleMcpError(502, 'response_invalid')
+    return wire, size
+
+
+class GoogleMcpClient:
+    def call(self, product, tool, arguments, *, token, deadline: datetime | Callable[[], datetime],
+             max_bytes, guard=None, approval: Callable[[tuple[str, ...]], str] | None = None):
+        """Call a reviewed operation, with one opt-in replay for a Gmail read."""
         if (product not in _ENDPOINTS or not isinstance(tool, str) or not _TOOL_NAME.fullmatch(tool)
                 or not isinstance(arguments, dict) or not isinstance(token, str) or not token
-                or type(max_bytes) is not int or max_bytes <= 0):
+                or type(max_bytes) is not int or max_bytes <= 0
+                or approval is not None and (
+                    not callable(approval) or product != 'gmail' or tool not in _INTERACTIVE_GMAIL_TOOLS)):
             raise GoogleMcpError(400, 'request_invalid')
-        envelope = {
-            'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
-            'params': {'name': tool, 'arguments': arguments, '_meta': {
-                'io.modelcontextprotocol/protocolVersion': _VERSION,
-                'io.modelcontextprotocol/clientInfo': {'name': 'Alphonse', 'version': '2'},
-                'io.modelcontextprotocol/clientCapabilities': {},
-            }},
-        }
+        params = {'name': tool, 'arguments': deepcopy(arguments) if approval is not None else arguments,
+                  '_meta': {
+                      'io.modelcontextprotocol/protocolVersion': _VERSION,
+                      'io.modelcontextprotocol/clientInfo': {'name': 'Alphonse', 'version': '2'},
+                      'io.modelcontextprotocol/clientCapabilities': (
+                          {'elicitation': {'form': {}}} if approval is not None else {}),
+                  }}
         headers = {
             'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
             'Accept': 'application/json, text/event-stream', 'Accept-Encoding': 'identity',
@@ -125,32 +186,32 @@ class GoogleMcpClient:
         }
         if guard is not None:
             guard()
-        status = 0
-        try:
-            with requests.Session() as session:
-                session.trust_env = False
-                with session.post(_ENDPOINTS[product], json=envelope, headers=headers,
-                                  timeout=min(20, _remaining(deadline)), stream=True,
-                                  allow_redirects=False) as response:
-                    status = response.status_code
-                    if 300 <= status < 400:
-                        raise GoogleMcpError(502, 'redirect_denied')
-                    wire, size = _read(response, deadline, max_bytes)
-        except requests.RequestException:
-            raise GoogleMcpError(503, 'unavailable') from None
-        except (ValueError, UnicodeError):
-            if status >= 400:
-                raise _error({}, status) from None
-            raise GoogleMcpError(502, 'response_invalid') from None
-        if status != 200:
-            raise _error(wire, status)
-        if (not isinstance(wire, dict) or wire.get('jsonrpc') != '2.0'
-                or type(wire.get('id')) is not int or wire['id'] != 1):
-            raise GoogleMcpError(502, 'response_invalid')
+        endpoint = _ENDPOINTS[product]
+        wire, size = _request(endpoint, headers, 1, params, deadline, max_bytes)
         result = wire.get('result')
+        if (approval is not None and 'error' not in wire and isinstance(result, dict)
+                and not result.get('isError') and result.get('resultType') == 'input_required'):
+            if size >= max_bytes:
+                raise GoogleMcpError(413, 'bytes_budget')
+            state, choices = _approval_form(result)
+            if guard is not None:
+                guard()
+            choice = approval(choices)
+            if not isinstance(choice, str) or choice not in choices:
+                raise GoogleMcpError(409, 'approval_unsupported')
+            if guard is not None:
+                guard()
+            retry = dict(params, requestState=state, inputResponses={'approval_choice': {
+                'action': 'accept', 'content': {'approval_choice': choice},
+            }})
+            wire, retry_size = _request(endpoint, headers, 2, retry, deadline, max_bytes - size)
+            if choice == 'DENY_ONCE':
+                raise GoogleMcpError(409, 'approval_denied')
+            size += retry_size
+            result = wire.get('result')
         if ('error' in wire or not isinstance(result, dict) or result.get('isError')
                 or result.get('resultType') == 'input_required'):
-            raise _error(wire, status)
+            raise _error(wire, 200)
         payload = result.get('structuredContent')
         if result.get('resultType') not in (None, 'complete') or not isinstance(payload, dict):
             raise GoogleMcpError(502, 'response_invalid')

@@ -129,6 +129,40 @@ def test_owner_search_uses_managed_mcp_by_default_and_keeps_observation_private(
     assert 'disposable-access' not in gmail_search_prompt(result)
 
 
+def test_mcp_search_diagnostics_explain_zero_reviewed_without_exposing_mail(f, caplog):
+    from alphonse.agent_v2.integrations.gmail import GmailTransport
+
+    connect(f)
+    grant_content(f)
+    unmatched = {'id': 'private-archived-id', 'labelIds': ['SENT']}
+    match = {'id': 'private-inbox-id', 'labelIds': ['INBOX']}
+    thread = {'id': 'private-thread-id', 'messageCount': 2, 'messages': [unmatched, match]}
+    wire = McpWire({
+        'threads': [thread], 'nextPageToken': 'private-page-token', 'resultCountEstimate': '4',
+        'omittedContent': {'omittedReasonCounts': [
+            {'reason': 'CONFIDENTIAL', 'omittedCount': 2},
+            {'reason': 'private-unknown-provider-text', 'omittedCount': 1},
+        ]},
+    }, dict(match, subject='private-message-subject'), {})
+    service = OwnerGmailSearchService(f.accounts, lambda _: f.service, transport=GmailTransport(wire))
+    with caplog.at_level('WARNING', logger=OwnerGmailSearchService.__module__):
+        result = service.observe('owner', {'query': 'private-query'}, guard=lambda: None)
+
+    assert result['status'] == 'partial' and result['messages'] == []
+    assert [tool for tool, _ in wire.calls] == ['search_threads', 'get_message', 'search_threads']
+    facts = caplog.records[-1].args
+    assert facts['counts'] == {'pages_attempted': 2, 'pages_received': 2, 'pages_checked': 2, 'threads_returned': 1,
+                               'message_candidates_returned': 2, 'thread_count_estimate': 4,
+                               'metadata_reads_attempted': 1, 'metadata_responses': 1}
+    assert facts['rejections'] == {'candidate_outside_label': 1, 'gmail_message_time_missing': 1}
+    assert facts['coverage_gaps'] == {'more_pages': 1, 'provider_reported_omissions': 1,
+                                     'thread_membership_incomplete_or_ambiguous': 1,
+                                     'estimate_exceeds_returned_threads': 1}
+    assert facts['provider_omissions'] == {'CONFIDENTIAL': 2, 'UNKNOWN': 1}
+    assert facts['messages_reviewed'] == 0
+    assert 'private-' not in caplog.text and 'disposable-access' not in caplog.text
+
+
 def test_twenty_label_matches_share_the_excerpt_budget_and_keep_later_sources(f):
     connect(f)
     grant_content(f, resource='Label_42', label_name='Projects/Pottery', standing=True)
@@ -207,7 +241,8 @@ def test_named_or_exact_id_search_selects_granted_label_and_keeps_scope_private(
     prompt = gmail_search_prompt(result)
     private = format_gmail_search_observation(result, 'Ships on Friday [1].', private_delivery=True)
     assert json.loads(prompt)['source'] == 'Gmail label Work/Café'
-    assert private.startswith('Gmail label Work/Café · Last 7 days') and 'coverage is incomplete' in private
+    assert private.startswith('Gmail label Work/Café\n1 message reviewed · Past 7 days')
+    assert 'Search coverage is incomplete.' in private
     assert 'Label_42' not in prompt and 'Label_42' not in private
     assert 'Work/Café' not in format_gmail_search_observation(result)
 
