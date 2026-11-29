@@ -43,6 +43,7 @@ class HomeFixture:
         self.token_revoked = False
         self.access_token = "disposable-access-token"
         self.omit_discovery = False
+        self.legacy = False
         self.sensor = "Porch light sensor: clear"
 
     def open_browser(self, value):
@@ -84,15 +85,37 @@ class HomeFixture:
             return HttpResult(200, {}, {"access_token": "disposable-access-token",
                                        "token_type": "Bearer", "expires_in": 1200,
                                        "refresh_token": "disposable-refresh-token"})
+        if path == "/api/mcp/assist":
+            return HttpResult(404, {}, None)
         assert url == self.origin + "/api/mcp"
         if self.auth_required and ((headers or {}).get("Authorization") != f"Bearer {self.access_token}"
                                    or self.token_revoked):
             return HttpResult(401, {"www-authenticate": "Bearer"}, None)
         request = json.loads(body)
-        assert headers["MCP-Protocol-Version"] == MODERN_VERSION
-        assert headers["Mcp-Method"] == request["method"]
-        assert request["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] == MODERN_VERSION
+        if self.legacy and request["method"] != "server/discover":
+            assert "Mcp-Method" not in headers
+            if request["method"] == "initialize":
+                assert "MCP-Protocol-Version" not in headers
+                result = {
+                    "protocolVersion": "2025-03-26",
+                    "capabilities": {"experimental": {}, "prompts": {"listChanged": False}, "tools": {"listChanged": False}},
+                    "serverInfo": {"name": "home-assistant", "version": "1.14.1"},
+                }
+                return HttpResult(200, {}, {"jsonrpc": "2.0", "id": request["id"], "result": result})
+            assert headers["MCP-Protocol-Version"] == "2025-03-26"
+            if request["method"] == "notifications/initialized":
+                assert "id" not in request
+                return HttpResult(202, {}, None)
+        else:
+            assert headers["MCP-Protocol-Version"] == MODERN_VERSION
+            assert headers["Mcp-Method"] == request["method"]
+            assert request["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] == MODERN_VERSION
         if request["method"] == "server/discover":
+            if self.legacy:
+                return HttpResult(200, {}, {
+                    "jsonrpc": "2.0", "id": request["id"],
+                    "error": {"code": -32602, "message": "Invalid request parameters", "data": ""},
+                })
             if self.omit_discovery:
                 return HttpResult(200, {}, {
                     "jsonrpc": "2.0", "id": request["id"], "error": {"code": -32601, "message": "Method not found"},
@@ -374,11 +397,16 @@ def test_legacy_streamable_http_lifecycle_and_session_close(cancel):
     assert fixture.calls == ["server/discover", "initialize", "notifications/initialized", "tools/list"] + ([] if cancel else ["close"])
 
 
-@pytest.mark.parametrize("auth", ["oauth", "bearer"])
-def test_home_assistant_style_real_http_and_admin_ipc(mcp, auth):
+@pytest.mark.parametrize(("auth", "legacy"), [
+    pytest.param("oauth", False, id="oauth"),
+    pytest.param("bearer", False, id="bearer"),
+    pytest.param("bearer", True, id="legacy-bearer"),
+])
+def test_home_assistant_style_real_http_and_admin_ipc(mcp, auth, legacy):
     """Actual HTTP and Unix-socket paths, synthetic server/provider data."""
     home = mcp.home
     home.omit_discovery = True
+    home.legacy = legacy
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -424,8 +452,12 @@ def test_home_assistant_style_real_http_and_admin_ipc(mcp, auth):
 
         if auth == "bearer":
             home.access_token = "fixture-manual-token"
+            with pytest.raises(RuntimeError, match="^McpError: mcp_endpoint_not_found$"):
+                admin("prepare", endpoint=endpoint + "/assist", bearer_token=home.access_token)
+            assert admin("list") == {"servers": []}
             draft = admin("prepare", endpoint=endpoint, bearer_token=home.access_token)
             assert draft["stage"] == "review" and home.access_token not in json.dumps(draft)
+            assert not home.intents and not home.authorization
         else:
             draft = admin("prepare", endpoint=endpoint)
             assert draft["stage"] == "signin"
@@ -437,6 +469,8 @@ def test_home_assistant_style_real_http_and_admin_ipc(mcp, auth):
                 assert response.status == 200
         review = admin("status", draft_id=draft["id"])
         assert review["stage"] == "review" and review["auth"] == auth
+        if legacy:
+            assert review["name"] == "home-assistant"
         linked = admin("commit", draft_id=draft["id"], tool_names=[READ])
         assert linked["auth"] == auth and home.access_token not in json.dumps(linked)
         value = service.call_read("owner", server_id=linked["id"], revision=linked["revision"],

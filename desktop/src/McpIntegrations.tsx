@@ -28,6 +28,7 @@ const authLabels: Record<McpAuth, string> = {
 };
 const errors: Record<string, string> = {
   mcp_endpoint_invalid: "Enter a valid HTTPS MCP endpoint or a local Home Assistant address.",
+  mcp_endpoint_not_found: "The server could not find this MCP endpoint. Check the full MCP URL, including its path, such as /api/mcp for Home Assistant.",
   mcp_endpoint_unreachable: "Couldn’t reach the server. Check the address and whether the server is online, then retry.",
   mcp_endpoint_already_added: "This endpoint is already listed in Integrations.",
   mcp_signin_cancelled: "Sign-in was canceled. You can try again.",
@@ -53,7 +54,8 @@ const bearerErrors = new Set([
   errors.mcp_bearer_rejected, errors.mcp_credential_echo,
 ]);
 function failure(cause: unknown) {
-  const code = cause instanceof Error ? cause.message : String(cause);
+  const message = cause instanceof Error ? cause.message : typeof cause === "string" ? cause : "";
+  const code = message.replace(/^(?:McpError|PermissionError|ValueError): /, "");
   return Object.hasOwn(errors, code) ? errors[code] : "Alphonse could not complete this request. Try again.";
 }
 function request<T>(action: string, values: Record<string, unknown> = {}) {

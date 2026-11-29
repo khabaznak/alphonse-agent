@@ -86,7 +86,7 @@ describe("MCP setup review", () => {
       if (action === "list") return { servers: [] };
       if (action === "prepare") {
         if (!values.bearer_token) throw new Error("mcp_authorization_unsupported");
-        if (values.bearer_token !== fixtureToken) throw new Error("mcp_bearer_rejected");
+        if (values.bearer_token !== fixtureToken) throw new Error("McpError: mcp_bearer_rejected");
         return { id: "draft-id", stage: "review", auth: "bearer", name: "Library", endpoint, tools, enabled_tools: [] };
       }
       if (action === "commit") return { id: "server-id", status: "connected", auth: "bearer", name: "Library", endpoint, tools, enabled_tools: ["lookup"], revision: 1 };
@@ -130,6 +130,35 @@ describe("MCP setup review", () => {
       expect(request).toHaveBeenLastCalledWith("mcp_management", { action: "commit", values: { draft_id: "draft-id", tool_names: ["lookup"] } });
       expect(fixture.textContent).toContain("Bearer token");
       expect(fixture.innerHTML).not.toContain(fixtureToken);
+    } finally {
+      await act(async () => root.unmount());
+      fixture.remove();
+    }
+  });
+
+  it("directs the admin to the full MCP path and withholds unrecognized daemon details", async () => {
+    request.mockImplementation(async (_method, { action }) => {
+      if (action === "list") return { servers: [] };
+      if (action === "prepare") throw new Error("McpError: mcp_endpoint_not_found");
+      throw new Error("Unexpected MCP action");
+    });
+    const fixture = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(fixture);
+    const button = (label: string) => [...fixture.querySelectorAll("button")].find(item => item.textContent === label)!;
+    try {
+      await act(async () => root.render(<McpIntegrations active
+        setupRequest={{ endpoint, requestId: "endpoint-not-found" }} renderOverview={start => start} />));
+      await act(async () => button("Check endpoint").click());
+      expect(fixture.querySelector("[role=alert]")?.textContent).toContain("full MCP URL, including its path");
+      const endpointInput = fixture.querySelector<HTMLInputElement>("input[type=url]")!;
+      expect(endpointInput.getAttribute("aria-invalid")).toBe("true");
+      expect(fixture.querySelector("input[type=password]")?.hasAttribute("aria-invalid")).toBe(false);
+      await vi.waitFor(() => expect(document.activeElement).toBe(endpointInput));
+
+      request.mockRejectedValueOnce(new Error(`McpError: mcp_endpoint_not_found: ${fixtureToken}`));
+      await act(async () => button("Retry connection").click());
+      expect(fixture.querySelector("[role=alert]")?.textContent).toBe("Alphonse could not complete this request. Try again.");
+      expect(fixture.textContent).not.toContain(fixtureToken);
     } finally {
       await act(async () => root.unmount());
       fixture.remove();
