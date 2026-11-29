@@ -1328,6 +1328,14 @@ class V2DaemonServer:
                 client_capabilities=params.get("client_capabilities") if isinstance(params.get("client_capabilities"), dict) else {},
                 limit=int(params.get("limit") or 100),
             )
+        if method == "desktop_widget_context":
+            if set(params) - {"user", "widget_ids"} or not isinstance(params.get("user"), str):
+                raise ValueError("desktop_widget_context_payload_denied")
+            user = self.daemon._question_actor(params["user"])
+            return {
+                "daemon_id": self.daemon.daemon_id,
+                "widget_context": self.daemon.desktop_widget_context(user, params.get("widget_ids")),
+            }
         if method == "desktop_ack_delivery":
             return {
                 "acknowledged": self.daemon.acknowledge_desktop_delivery(

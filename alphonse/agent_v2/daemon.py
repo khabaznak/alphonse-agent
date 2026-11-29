@@ -268,6 +268,7 @@ class V2Daemon:
         self._ui_event_sequence = 0
         self._ui_event_journal: list[dict[str, Any]] = []
         self._desktop_capabilities: dict[str, set[str]] = {}
+        self._desktop_widget_refresh = threading.Lock()
         # Private process-local handoff; receipts are never accepted from IPC.
         self._owner_checkpoint_lock = threading.Lock()
         self._owner_checkpoints: dict[str, tuple[Any, Any]] = {}
@@ -2165,7 +2166,16 @@ class V2Daemon:
             appearance = None
         return {"task_id": active.task_id, "ready": isinstance(selection, dict), "appearance": appearance}
 
-    def desktop_widget_context(self, user: str, widget_ids: Any = None) -> dict[str, Any]:
+    def desktop_widget_context(self, user: str, widget_ids: Any = None) -> dict[str, Any] | None:
+        """Keep a stalled widget scan from occupying multiple IPC handlers."""
+        if not self._desktop_widget_refresh.acquire(blocking=False):
+            return None
+        try:
+            return self._project_desktop_widget_context(user, widget_ids)
+        finally:
+            self._desktop_widget_refresh.release()
+
+    def _project_desktop_widget_context(self, user: str, widget_ids: Any) -> dict[str, Any]:
         from alphonse.agent_v2.widget_context import project_widgets
 
         active = self.kill_switch.active()
@@ -2623,6 +2633,10 @@ class V2Daemon:
         # Counts only: legacy TUI notifications may have ambiguous authority
         # or an uncertain delivery. Never expose their content or retry them.
         legacy_notifications = self.runtime.outbox.legacy_tui_unresolved_summary(normalized_user)
+        if capabilities.get("deferredWidgetContext") is True:
+            widget_response = {"widget_context_deferred": True}
+        else:
+            widget_response = {"widget_context": self.desktop_widget_context(normalized_user, capabilities.get("widgetIds"))}
         return {
             "daemon_id": self.daemon_id,
             "daemon_changed": daemon_changed,
@@ -2637,7 +2651,7 @@ class V2Daemon:
             "conversation_has_unseen_messages": self.runtime.conversation_store.user_has_unseen_messages(owner_user_id=normalized_user, local_date=day.isoformat(), start_utc=day_start.isoformat(), end_utc=day_end.isoformat()),
             "status": {"active_work": self.active_work(), "activity": self.activity_status(), "queue": self._inbound_queue_status()},
             "mascot": self.desktop_appearance_context(normalized_user),
-            "widget_context": self.desktop_widget_context(normalized_user, capabilities.get("widgetIds")),
+            **widget_response,
         }
 
     def acknowledge_desktop_delivery(self, *, client_id: str, outbox_message_id: str,

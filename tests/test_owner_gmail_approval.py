@@ -1,4 +1,5 @@
 """Desktop's owner IPC through the production Gmail client and a disposable Google wire."""
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 import json
@@ -124,6 +125,59 @@ def test_google_remembers_search_and_read_for_second_desktop_run(f, tmp_path, mo
 
     assert google.challenges == ['search_threads', 'get_message']
     assert google.completed == ['search_threads', 'get_message', 'get_message'] * 2
+
+
+def test_stalled_widget_scan_preserves_desktop_and_gmail_ipc(f, tmp_path, monkeypatch):
+    google = GoogleMailbox(always={'search_threads', 'get_message'})
+    prepare_gmail = configure(f, google, monkeypatch)
+    scan_started, allow_scan = Event(), Event()
+    scans = []
+
+    def stalled_scan():
+        scans.append('entered')
+        scan_started.set()
+        assert allow_scan.wait(15)
+        return []
+
+    def prepare(runtime):
+        prepare_gmail(runtime)
+        runtime.skill_store.list_skills = stalled_scan
+
+    with calendar_worker(f, tmp_path, None, ScriptedSummary(), socket=True, configure_runtime=prepare) as (daemon, _, _, client):
+        optional = {'user': 'owner', 'widget_ids': ['care']}
+        deferred = {'deferredWidgetContext': True, 'widgetIds': ['care']}
+        initial = client.desktop_poll(client_id='desktop', user='owner')
+        assert initial['widget_context']['widgets'] == [] and scans == []
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            try:
+                waiting = pool.submit(type(client)(client.socket_path, timeout_sec=15).request,
+                                      'desktop_widget_context', **optional)
+                assert scan_started.wait(5)
+                for _ in range(35):
+                    state = client.desktop_poll(client_id='desktop', user='owner', client_capabilities=deferred)
+                    assert state['widget_context_deferred'] is True and 'widget_context' not in state
+                legacy = client.desktop_poll(client_id='old-desktop', user='owner', client_capabilities={'widgetIds': ['care']})
+                assert legacy['widget_context'] is None
+                assert client.request('desktop_widget_context', **optional) == {
+                    'daemon_id': daemon.daemon_id, 'widget_context': None}
+                with pytest.raises(RuntimeError, match='question_respondent_required'):
+                    client.request('desktop_widget_context', user='other', widget_ids=['care'])
+                assert scans == ['entered'] and not waiting.done()
+                assert client.ping()['status'] == 'ready'
+                assert client.request('experimental_owner_status')['processing_ready'] is True
+
+                mid = client.request('experimental_owner_ingress', prompt=GOAL)['message_id']
+                assert worker_status(lambda: client.request('experimental_owner_status', message_id=mid)['status']) == 'ready'
+                draft = client.request('experimental_owner_take_draft', message_id=mid)
+                assert draft['kind'] == 'answer' and '1 message reviewed' in draft['message']
+                client.request('experimental_owner_ack_draft', message_id=mid,
+                               acknowledgement_token=draft['acknowledgement_token'])
+                assert client.request('experimental_owner_status', message_id=mid)['status'] == 'client_acknowledged'
+                assert not waiting.done()
+            finally:
+                allow_scan.set()
+            assert waiting.result()['widget_context']['widgets'] == []
+        assert client.request('desktop_widget_context', **optional)['widget_context']['member'] == 'owner'
 
 
 @pytest.mark.parametrize('recovers', [True, False])

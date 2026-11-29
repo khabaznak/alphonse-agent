@@ -239,6 +239,29 @@ They record counts and the presence of the expected citation. Live provider
 latency, relevance decisions, and resume after a daemon restart were outside
 this exercise.
 
+## Desktop polling during a stalled widget scan
+
+The installed daemon’s process sample showed 32 IPC handlers waiting on
+directory enumeration while new connections closed without a reply. The
+sample did not identify why the filesystem call stalled. In a disposable
+baseline, delaying the widget skill scan held all 32 handlers and reproduced
+the otherwise healthy daemon’s failed ping. Releasing the fixture let the
+same daemon answer again.
+
+The regression holds one widget scan open while 35 conversation polls, a
+health check, and a Gmail review complete through real local IPC. The Gmail
+reply reaches Desktop pickup and acknowledgement before the scan is released.
+A second widget refresh returns promptly during the stall, and a later refresh
+works after the scan completes. Older polling clients share the same limit on
+in-flight widget scans. The exercise uses scripted inference, a disposable
+Gmail MCP provider, and temporary local data.
+
+In Chromium, independent Desktop review at 1280×800 and 760×600 held a
+widget request while four conversation polls completed. The reply appeared
+once, the draft and its focus stayed intact, and the widget recovered. The
+review also exercised core reconnection and preserved legacy inline widgets.
+That fixture used the production frontend with mocked native transport.
+
 ## Live verification after setup
 
 The owner added an Inbox content grant. A Spanish request for recent Inbox
