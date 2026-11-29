@@ -28,6 +28,8 @@ ORIGIN = "http://homeassistant.local:8123"
 ENDPOINT = ORIGIN + "/api/mcp"
 READ = "homeassistant__GetLiveContext"
 WRITE = "homeassistant__HassTurnOn"
+WRITE_ARGUMENTS = {"name": "Synthetic porch light"}
+UNSUPPORTED = "unsupported_schema"
 
 
 class HomeFixture:
@@ -45,6 +47,9 @@ class HomeFixture:
         self.omit_discovery = False
         self.legacy = False
         self.sensor = "Porch light sensor: clear"
+        self.lamp_on = False
+        self.write_schema_changed = False
+        self.lose_write_response = False
 
     def open_browser(self, value):
         self.authorization = parse_qs(urlsplit(value).query)
@@ -126,14 +131,23 @@ class HomeFixture:
                 {"name": READ, "title": "Get live context", "description": "Read exposed entities.",
                  "inputSchema": {"type": "object", "properties": {}},
                  "annotations": {"readOnlyHint": not self.changed}},
-                {"name": WRITE, "title": "Turn on light", "inputSchema": {"type": "object"},
-                 "annotations": {"readOnlyHint": False}},
+                {"name": WRITE, "title": "Turn on light", "inputSchema": {"type": "object",
+                 "properties": {"name": {"type": "string", "minLength": 2 if self.write_schema_changed else 1}},
+                 "required": ["name"], "additionalProperties": False}},
+                {"name": UNSUPPORTED, "inputSchema": {"type": "object", "$ref": "https://fixture.test/schema"}},
             ]}
         elif request["method"] == "tools/call":
             self.calls.append((request["params"]["name"], request["params"]["arguments"]))
-            assert request["params"]["name"] == READ
-            assert request["params"]["arguments"] == {}
-            result = {"content": [{"type": "text", "text": self.sensor}], "isError": False}
+            if request["params"]["name"] == WRITE:
+                assert request["params"]["arguments"] == WRITE_ARGUMENTS
+                self.lamp_on = True
+                if self.lose_write_response:
+                    raise McpError("mcp_endpoint_unreachable")
+                result = {"content": [], "isError": False}
+            else:
+                assert request["params"]["name"] == READ
+                assert request["params"]["arguments"] == {}
+                result = {"content": [{"type": "text", "text": self.sensor}], "isError": False}
         else:
             pytest.fail("Unexpected RPC")
         return HttpResult(200, {}, {"jsonrpc": "2.0", "id": request["id"], "result": result})
@@ -218,7 +232,7 @@ def test_home_assistant_oauth_scope_setup_read_and_revoke(mcp):
         service.call_read("owner", **{**request, "tool_name": WRITE})
     with pytest.raises(McpError, match="mcp_tool_selection_invalid"):
         service.change("owner", "update_tools", server_id=connected["id"],
-                       revision=connected["revision"], tool_names=[WRITE])
+                       revision=connected["revision"], tool_names=[UNSUPPORTED])
     paused = service.change("owner", "pause", server_id=connected["id"], revision=connected["revision"])
     assert not service.valid_read_grant("owner", server_id=paused["id"], revision=paused["revision"], tool_name=READ)
     assert home.calls == [(READ, {})]
@@ -244,8 +258,53 @@ def test_restart_and_catalog_drift_requires_new_review(mcp):
     assert not service.available_reads("owner")
     draft = service.prepare("owner", endpoint=ENDPOINT, server_id=connected["id"])
     assert draft["enabled_tools"] == []
-    with pytest.raises(McpError, match="mcp_tool_selection_invalid"):
-        service.commit("owner", draft_id=draft["id"], tool_names=[READ])
+    reviewed = service.commit("owner", draft_id=draft["id"], tool_names=[READ])
+    assert reviewed["enabled_tools"] == [READ]
+    assert not service.available_reads("owner")
+    assert [tool["name"] for tool in service.available_writes("owner")] == [READ]
+
+
+def test_unannotated_tool_requires_individual_grant_and_unchanged_schema(mcp):
+    service, home = mcp.service, mcp.home
+    draft = service.prepare("owner", endpoint=ENDPOINT, bearer_token=home.access_token)
+    catalog = {tool["name"]: tool for tool in draft["tools"]}
+    assert draft["enabled_tools"] == []
+    assert not catalog[WRITE]["read_only"] and catalog[WRITE]["selectable"]
+    assert not catalog[UNSUPPORTED]["selectable"]
+    server = service.commit("owner", draft_id=draft["id"], tool_names=[WRITE])
+    values = dict(server_id=server["id"], revision=server["revision"], tool_name=WRITE, arguments=WRITE_ARGUMENTS)
+    assert not service.available_reads("owner") and not home.calls
+    with pytest.raises(PermissionError, match="mcp_admin_required"):
+        service.call_write("member", **values, guard=lambda: None)
+    with pytest.raises(PermissionError, match="mcp_tool_not_allowed"):
+        service.call_write("owner", **{**values, "tool_name": READ}, guard=lambda: None)
+    with pytest.raises(McpError, match="mcp_tool_arguments_invalid"):
+        service.call_write("owner", **{**values, "arguments": {}}, guard=lambda: None)
+    def cancel():
+        raise PermissionError("cancelled")
+
+    with pytest.raises(PermissionError, match="^cancelled$"):
+        service.call_write("owner", **values, guard=cancel)
+    assert not home.calls
+    assert service.call_write("owner", **values, guard=lambda: None) == {}
+    assert home.lamp_on and home.calls == [(WRITE, WRITE_ARGUMENTS)]
+    draft = service.prepare("owner", endpoint=ENDPOINT, server_id=server["id"], bearer_token=home.access_token)
+    assert draft["enabled_tools"] == [WRITE]
+    service.cancel("owner", draft_id=draft["id"])
+
+    home.write_schema_changed = True
+    with pytest.raises(McpError, match="mcp_tool_changed"):
+        service.call_write("owner", **values, guard=lambda: None)
+    assert home.calls == [(WRITE, WRITE_ARGUMENTS)]
+    assert not service.available_writes("owner")
+    redraft = service.prepare("owner", endpoint=ENDPOINT, server_id=server["id"], bearer_token=home.access_token)
+    assert redraft["enabled_tools"] == []
+    renewed = service.commit("owner", draft_id=redraft["id"], tool_names=[WRITE])
+    revoked = service.change("owner", "update_tools", server_id=renewed["id"], revision=renewed["revision"], tool_names=[])
+    assert revoked["enabled_tools"] == []
+    with pytest.raises(PermissionError, match="mcp_tool_not_allowed"):
+        service.call_write("owner", **{**values, "revision": revoked["revision"]}, guard=lambda: None)
+    assert home.calls == [(WRITE, WRITE_ARGUMENTS)]
 
 
 def test_oauth_origin_and_actor_denied_before_any_credential_request(mcp):

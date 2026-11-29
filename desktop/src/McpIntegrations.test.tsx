@@ -12,7 +12,8 @@ const endpoint = "https://public.example/mcp";
 const fixtureToken = "disposable-mcp-test-token";
 const tools = [
   { name: "lookup", title: "Look up a reference", description: "Read the library.", read_only: true },
-  { name: "publish", title: "Publish a reference", description: "Change the library.", read_only: false },
+  { name: "publish", title: "Publish a reference", description: "Change the library.", read_only: false, selectable: true },
+  { name: "import", title: "Import references", description: "Import a batch.", read_only: false, selectable: false },
 ];
 
 afterEach(() => { request.mockReset(); });
@@ -35,16 +36,77 @@ describe("MCP setup review", () => {
       await act(async () => button("Check endpoint").click());
       expect(request).toHaveBeenCalledWith("mcp_management", { action: "prepare", values: { endpoint, display_name: "" } });
       expect(document.activeElement?.textContent).toBe("Review tool access");
-      expect(fixture.textContent).toContain("Write unavailable");
       expect(button("Add server").disabled).toBe(true);
-      const readChoices = fixture.querySelectorAll<HTMLInputElement>("input[type=checkbox]");
-      expect(readChoices).toHaveLength(1);
-      expect(readChoices[0].checked).toBe(false);
+      const choices = [...fixture.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+      expect(choices.map(choice => choice.disabled)).toEqual([false, false, true]);
+      expect(choices.map(choice => choice.checked)).toEqual([false, false, false]);
+      expect(choices.map(choice => document.getElementById(choice.getAttribute("aria-describedby")!)?.textContent))
+        .toEqual(["Read-only", "Can make changes", "Unsupported inputs"]);
       expect(request).not.toHaveBeenCalledWith("mcp_management", expect.objectContaining({ action: "commit" }));
-      await act(async () => readChoices[0].click());
+      await act(async () => choices[0].click());
       await act(async () => button("Add server").click());
       expect(fixture.textContent).toContain("Library added.");
       expect(request).toHaveBeenCalledWith("mcp_management", { action: "commit", values: { draft_id: "draft-id", tool_names: ["lookup"] } });
+    } finally {
+      await act(async () => root.unmount());
+      fixture.remove();
+    }
+  });
+
+  it("lets an admin explicitly approve a change tool on a server with no read tools", async () => {
+    const changeTools = [tools[1]];
+    request.mockImplementation(async (_method, { action }) => {
+      if (action === "list") return { servers: [] };
+      if (action === "prepare") return { id: "draft-id", stage: "review", auth: "public", name: "Library", endpoint, tools: changeTools, enabled_tools: ["publish"] };
+      if (action === "commit") return { id: "server-id", status: "connected", auth: "public", name: "Library", endpoint, tools: changeTools, enabled_tools: ["publish"], revision: 1 };
+      throw new Error("Unexpected MCP action");
+    });
+    const fixture = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(fixture);
+    const button = (label: string) => [...fixture.querySelectorAll("button")].find(item => item.textContent === label)!;
+    try {
+      await act(async () => root.render(<McpIntegrations active
+        setupRequest={{ endpoint, requestId: "changes-only" }} renderOverview={start => start} />));
+      await act(async () => button("Check endpoint").click());
+      const choice = fixture.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+      expect(choice.checked).toBe(false);
+      expect(choice.disabled).toBe(false);
+      expect(fixture.textContent).toContain("may update data or control devices");
+      expect(button("Add server").disabled).toBe(true);
+      await act(async () => choice.click());
+      expect(request).not.toHaveBeenCalledWith("mcp_management", expect.objectContaining({ action: "commit" }));
+      await act(async () => button("Add server").click());
+      expect(request).toHaveBeenCalledWith("mcp_management", { action: "commit", values: { draft_id: "draft-id", tool_names: ["publish"] } });
+      expect(fixture.querySelector(".mcp-tool-row .mcp-tag")?.textContent).toBe("Can make changes");
+      expect(fixture.querySelector(".mcp-tool-row .mcp-status")?.textContent).toBe("Enabled");
+    } finally {
+      await act(async () => root.unmount());
+      fixture.remove();
+    }
+  });
+
+  it("saves an empty selection to revoke access to the last approved tool", async () => {
+    const server = { id: "server-id", status: "connected", auth: "public", name: "Library", endpoint, tools, enabled_tools: ["publish"], revision: 1 };
+    request.mockImplementation(async (_method, { action }) => {
+      if (action === "list") return { servers: [server] };
+      if (action === "update_tools") return { ...server, enabled_tools: [], revision: 2 };
+      throw new Error("Unexpected MCP action");
+    });
+    const fixture = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(fixture);
+    const button = (label: string) => [...fixture.querySelectorAll("button")].find(item => item.textContent === label)!;
+    try {
+      await act(async () => root.render(<McpIntegrations active renderOverview={start => start} />));
+      await act(async () => button("Manage").click());
+      await act(async () => button("Edit tool access").click());
+      const choices = [...fixture.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+      expect(choices.map(choice => choice.checked)).toEqual([false, true, false]);
+      await act(async () => choices[1].click());
+      expect(request).not.toHaveBeenCalledWith("mcp_management", expect.objectContaining({ action: "update_tools" }));
+      expect(button("Save tool access").disabled).toBe(false);
+      await act(async () => button("Save tool access").click());
+      expect(request).toHaveBeenCalledWith("mcp_management", { action: "update_tools", values: { server_id: "server-id", revision: 1, tool_names: [] } });
+      expect(fixture.querySelectorAll(".mcp-tool-row")[1].querySelector(".mcp-status")?.textContent).toBe("Disabled");
     } finally {
       await act(async () => root.unmount());
       fixture.remove();
@@ -169,10 +231,10 @@ describe("MCP setup review", () => {
     ["oauth", "connected", "Set bearer token"],
     ["bearer", "reconnect_required", "Reconnect"],
   ])("lets an admin supply a new token for an existing %s connection", async (auth, status, actionLabel) => {
-    const server = { id: "server-id", status, auth, name: "Library", endpoint, tools, enabled_tools: ["lookup"], revision: 1 };
+    const server = { id: "server-id", status, auth, name: "Library", endpoint, tools, enabled_tools: ["lookup", "publish"], revision: 1 };
     request.mockImplementation(async (_method, { action }) => {
       if (action === "list") return { servers: [server] };
-      if (action === "prepare") return { id: "draft-id", stage: "review", auth: "bearer", name: "Library", endpoint, tools, enabled_tools: ["lookup"] };
+      if (action === "prepare") return { id: "draft-id", stage: "review", auth: "bearer", name: "Library", endpoint, tools, enabled_tools: ["lookup", "publish"] };
       if (action === "cancel") return {};
       throw new Error("Unexpected MCP action");
     });
@@ -197,7 +259,7 @@ describe("MCP setup review", () => {
       expect(request).toHaveBeenCalledWith("mcp_management", {
         action: "prepare", values: { endpoint, display_name: "Library", server_id: "server-id", bearer_token: fixtureToken },
       });
-      expect(fixture.querySelector<HTMLInputElement>("input[type=checkbox]")?.checked).toBe(true);
+      expect([...fixture.querySelectorAll<HTMLInputElement>("input[type=checkbox]")].map(choice => choice.checked)).toEqual([true, true, false]);
       expect(request).not.toHaveBeenCalledWith("mcp_management", expect.objectContaining({ action: "commit" }));
       await act(async () => button("Cancel").click());
       expect(request).toHaveBeenCalledWith("mcp_management", { action: "cancel", values: { draft_id: "draft-id" } });

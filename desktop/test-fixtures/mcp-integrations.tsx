@@ -12,16 +12,19 @@ const fixtureUser = (member: boolean) => ({ user_id: member ? "member" : "owner"
 const homeTools: McpTool[] = [
   { name: "homeassistant__GetLiveContext", title: "Get live context", description: "Read current values of entities exposed by Home Assistant.", read_only: true },
   { name: "homeassistant__ListAreas", title: "List areas", description: "Read area names from Home Assistant.", read_only: true },
+  { name: "homeassistant__HassTurnOn", title: "Turn on a device", description: "Turn on a device by name.", read_only: false, selectable: true },
+  { name: "homeassistant__LegacyStatus", title: "Get legacy device status", description: "An older tool without a read-only declaration.", read_only: false, selectable: true },
+  { name: "homeassistant__ExperimentalAction", title: "Experimental action", description: "The server supplied unsupported inputs.", read_only: false, selectable: false },
 ];
 const abcTools: McpTool[] = [
   { name: "search", title: "Search documents", description: "Search documents available to the signed-in account.", read_only: true },
   { name: "read", title: "Get document", description: "Read a document available to the signed-in account.", read_only: true },
-  { name: "publish", title: "Publish document", description: "Make changes visible in Company ABC.", read_only: false },
+  { name: "publish", title: "Publish document", description: "Make changes visible in Company ABC.", read_only: false, selectable: true },
 ];
 const libraryTools: McpTool[] = [{ name: "lookup", title: "Look up a reference", description: "Read entries from the public library.", read_only: true }];
 const seed = (): McpServer[] => [
   { id: "reference", name: "Reference Library", endpoint: "https://library.example/mcp", auth: "public", status: "connected", revision: 1, tools: libraryTools, enabled_tools: ["lookup"] },
-  { id: "workspace", name: "Project Workspace", endpoint: "https://workspace.abc.example/mcp", auth: "oauth", status: "reconnect_required", revision: 1, tools: abcTools, enabled_tools: ["search"] },
+  { id: "workspace", name: "Project Workspace", endpoint: "https://workspace.abc.example/mcp", auth: "oauth", status: "reconnect_required", revision: 1, tools: abcTools, enabled_tools: ["search", "publish"] },
 ];
 let servers = seed();
 let drafts = new Map<string, McpDraft & { serverId?: string; finish?: number }>();
@@ -40,7 +43,7 @@ function mcp(action: string, values: Record<string, unknown>) {
     if (endpoint.includes("offline")) throw new Error("mcp_endpoint_unreachable");
     const existing = servers.find(item => item.id === values.server_id);
     if (!existing && servers.some(item => item.endpoint === endpoint)) throw new Error("mcp_endpoint_already_added");
-    if (values.bearer_token && values.bearer_token !== "disposable-mcp-test-token") throw new Error("mcp_bearer_rejected");
+    if (values.bearer_token && values.bearer_token !== "disposable-mcp-test-token") throw new Error("McpError: mcp_bearer_rejected");
     if (existing?.auth === "bearer" && !values.bearer_token) throw new Error("mcp_bearer_required");
     if (endpoint.includes("bearer.example") && !values.bearer_token) throw new Error("mcp_authorization_unsupported");
     const profile = endpoint.includes("homeassistant") ? { name: "Home Assistant", auth: "oauth", tools: homeTools } as const

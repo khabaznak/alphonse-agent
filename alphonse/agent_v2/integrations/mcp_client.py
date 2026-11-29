@@ -286,25 +286,25 @@ def _wire_tool(item: dict) -> dict:
     read_only = (isinstance(annotations, dict) and annotations.get("readOnlyHint") is True
                  and annotations.get("destructiveHint") is not True)
     try:
-        if len(json.dumps(schema).encode()) > 12_000 or not _inline_schema(schema):
-            read_only = False
-        if read_only:
+        if len(json.dumps(schema, allow_nan=False).encode()) > 12_000 or not _inline_schema(schema):
+            schema = {}
+        else:
             Draft202012Validator.check_schema(schema)
-    except (SchemaError, RecursionError):
-        read_only = False
+    except (SchemaError, ValueError, RecursionError):
+        schema = {}
     title = item.get("title")
     description = item.get("description")
     return {
         "name": item["name"],
         "title": title[:128] if isinstance(title, str) else item["name"],
         "description": description[:900] if isinstance(description, str) else "",
-        "read_only": read_only,
-        "input_schema": schema if read_only else {},
+        "read_only": bool(schema) and read_only,
+        "input_schema": schema,
     }
 
 
 class McpClient:
-    """One connection lifecycle for discovery and an optional reviewed read."""
+    """One connection lifecycle for discovery and an optional approved tool call."""
 
     def __init__(self, endpoint, *, http=None, token=None, deadline=None, guard=None):
         self.endpoint = canonical_url(endpoint)
@@ -461,7 +461,7 @@ class McpClient:
         self._rpc("notifications/initialized", notification=True)
         return result
 
-    def call(self, name: str, arguments: dict) -> dict:
+    def call(self, name: str, arguments: dict, *, allow_empty=False) -> dict:
         result = self._rpc("tools/call", {"name": name, "arguments": arguments})
         if result.get("isError") not in (False, None) or result.get("resultType") not in (None, "complete"):
             raise McpError("mcp_tool_failed")
@@ -473,6 +473,7 @@ class McpClient:
                      and item.get("type") == "text" and isinstance(item.get("text"), str)]
             if texts:
                 bounded["content"] = texts
-        if not bounded or len(json.dumps(bounded, ensure_ascii=True).encode()) > 20_000:
+        if (not bounded and (not allow_empty or result.get("content") != [])
+                or len(json.dumps(bounded, ensure_ascii=True).encode()) > 20_000):
             raise McpError("mcp_tool_result_unavailable")
         return bounded

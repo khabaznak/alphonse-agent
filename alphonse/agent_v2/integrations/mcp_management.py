@@ -129,7 +129,8 @@ class McpManagement:
 
     @staticmethod
     def _public_tool(tool):
-        return {key: tool[key] for key in ("name", "title", "description", "read_only")}
+        return dict({key: tool[key] for key in ("name", "title", "description", "read_only")},
+                    selectable=bool(tool["input_schema"]))
 
     @classmethod
     def _public_server(cls, row):
@@ -214,7 +215,7 @@ class McpManagement:
     def _retained_selection(row, tools):
         allowed = set(json.loads(row["enabled_json"]))
         previous = {tool["name"]: tool for tool in json.loads(row["tools_json"]) if tool["name"] in allowed}
-        return [tool["name"] for tool in tools if tool["read_only"] and previous.get(tool["name"]) == tool]
+        return [tool["name"] for tool in tools if tool["input_schema"] and previous.get(tool["name"]) == tool]
 
     def prepare(self, actor, *, endpoint, display_name="", server_id=None, bearer_token=None, guard=None):
         check = self._guard(actor, guard)
@@ -340,7 +341,7 @@ class McpManagement:
                 or any(not isinstance(item, str) for item in requested)
                 or len(set(requested)) != len(requested) or not requested and not allow_empty):
             raise McpError("mcp_tool_selection_invalid")
-        available = {row["name"] for row in tools if row["read_only"]}
+        available = {row["name"] for row in tools if row["input_schema"]}
         if not set(requested) <= available:
             raise McpError("mcp_tool_selection_invalid")
         return requested
@@ -450,6 +451,12 @@ class McpManagement:
             return self._public_server(self._server(connection, actor, server_id))
 
     def available_reads(self, actor):
+        return self._available_tools(actor, read_only=True)
+
+    def available_writes(self, actor):
+        return self._available_tools(actor, read_only=False)
+
+    def _available_tools(self, actor, *, read_only):
         self._admin(actor)
         with self._lock, self._connection() as connection:
             result = []
@@ -459,42 +466,54 @@ class McpManagement:
                 allowed = set(json.loads(row["enabled_json"]))
                 result.extend(dict(tool, server_id=row["server_id"], revision=row["revision"], server_name=row["name"])
                               for tool in json.loads(row["tools_json"])
-                              if tool["read_only"] and tool["name"] in allowed)
+                              if tool["read_only"] is read_only and tool["input_schema"] and tool["name"] in allowed)
             return result
 
-    def _read_grant(self, actor, server_id, revision, tool_name):
+    def _tool_grant(self, actor, server_id, revision, tool_name, *, read_only):
         self._admin(actor)
         if type(revision) is not int:
             raise McpError("mcp_revision_mismatch")
         with self._lock, self._connection() as connection:
             row = self._server(connection, actor, server_id, revision)
-        return row, self._enabled_read(row, tool_name)
+        return row, self._enabled_tool(row, tool_name, read_only=read_only)
 
     @staticmethod
-    def _enabled_read(row, tool_name):
+    def _enabled_tool(row, tool_name, *, read_only):
         if row["status"] != "connected" or tool_name not in json.loads(row["enabled_json"]):
             raise PermissionError("mcp_tool_not_allowed")
         tool = next((entry for entry in json.loads(row["tools_json"])
-                     if entry["name"] == tool_name and entry["read_only"]), None)
+                     if entry["name"] == tool_name and entry["read_only"] is read_only and entry["input_schema"]), None)
         if tool is None:
             raise PermissionError("mcp_tool_not_allowed")
         return tool
 
     def valid_read_grant(self, actor, *, server_id, revision, tool_name):
+        return self._valid_grant(actor, server_id, revision, tool_name, read_only=True)
+
+    def valid_write_grant(self, actor, *, server_id, revision, tool_name):
+        return self._valid_grant(actor, server_id, revision, tool_name, read_only=False)
+
+    def _valid_grant(self, actor, server_id, revision, tool_name, *, read_only):
         try:
-            self._read_grant(actor, server_id, revision, tool_name)
+            self._tool_grant(actor, server_id, revision, tool_name, read_only=read_only)
         except (McpError, PermissionError):
             return False
         return True
 
     def valid_read_grant_locked(self, connection, actor, *, server_id, revision, tool_name):
+        return self._valid_grant_locked(connection, actor, server_id, revision, tool_name, read_only=True)
+
+    def valid_write_grant_locked(self, connection, actor, *, server_id, revision, tool_name):
+        return self._valid_grant_locked(connection, actor, server_id, revision, tool_name, read_only=False)
+
+    def _valid_grant_locked(self, connection, actor, server_id, revision, tool_name, *, read_only):
         """Recheck the grant and owner inside the caller's shared DB transaction."""
         if self._stopped or type(revision) is not int or not connection.in_transaction:
             return False
         try:
             if not self._same_authority_database(connection) or not self._active_admin(connection, actor):
                 return False
-            self._enabled_read(self._server(connection, actor, server_id, revision), tool_name)
+            self._enabled_tool(self._server(connection, actor, server_id, revision), tool_name, read_only=read_only)
         except (OSError, TypeError, ValueError, sqlite3.Error):
             return False
         return True
@@ -548,7 +567,15 @@ class McpManagement:
             return credentials["access_token"]
 
     def call_read(self, actor, *, server_id, revision, tool_name, arguments, guard=None):
-        snapshot, tool = self._read_grant(actor, server_id, revision, tool_name)
+        return self._call_tool(actor, server_id, revision, tool_name, arguments, guard=guard, read_only=True)
+
+    def call_write(self, actor, *, server_id, revision, tool_name, arguments, guard):
+        if not callable(guard):
+            raise PermissionError("mcp_write_requires_owner_dispatch")
+        return self._call_tool(actor, server_id, revision, tool_name, arguments, guard=guard, read_only=False)
+
+    def _call_tool(self, actor, server_id, revision, tool_name, arguments, *, guard, read_only):
+        snapshot, tool = self._tool_grant(actor, server_id, revision, tool_name, read_only=read_only)
         schema = tool["input_schema"]
         if not isinstance(arguments, dict) or ("additionalProperties" not in schema
                 and set(arguments) - set(schema.get("properties", {}))):
@@ -561,7 +588,7 @@ class McpManagement:
         def check():
             if guard is not None:
                 guard()
-            self._read_grant(actor, server_id, revision, tool_name)
+            self._tool_grant(actor, server_id, revision, tool_name, read_only=read_only)
 
         deadline = monotonic() + 12
         try:
@@ -570,7 +597,7 @@ class McpManagement:
                 current = next((entry for entry in client.discover() if entry["name"] == tool_name), None)
                 if current != tool:
                     raise McpError("mcp_tool_changed")
-                result = client.call(tool_name, arguments)
+                result = client.call(tool_name, arguments, allow_empty=not read_only)
             check()
             return result
         except McpError as exc:

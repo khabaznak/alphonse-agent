@@ -24,7 +24,7 @@ from alphonse.agent_v2.integrations.store import SQLiteIntegrationStore
 from alphonse.agent_v2.ipc import PROTOCOL_VERSION
 from alphonse.agent_v2.runtime import build_runtime_host
 from alphonse.agent_v2.users import V2UserStore
-from test_mcp_connections import CallbackFixture, HomeFixture, READ as HOME_CONTEXT_TOOL
+from test_mcp_connections import CallbackFixture, HomeFixture, READ as HOME_CONTEXT_TOOL, WRITE, WRITE_ARGUMENTS
 
 ENDPOINT = 'http://homeassistant.local:8123/api/mcp'
 READ_ARGS = {'server_id': 'ha-fixture', 'revision': 1, 'tool_name': 'GetLiveContext', 'arguments': {}}
@@ -52,6 +52,9 @@ class FixtureService:
                  'description': 'Read the fixture sensor state.', 'input_schema': {
                      'type': 'object', 'properties': {}, 'additionalProperties': False,
                  }}]
+
+    def available_writes(self, actor):
+        return []
 
     def call_read(self, actor, *, server_id, revision, tool_name, arguments, guard):
         guard()
@@ -215,3 +218,40 @@ def test_owner_uses_home_assistant_connection_committed_via_admin_ipc(owner_work
     pickup = daemon.take_owner_desktop_draft(message_id)
     assert pickup['private_mcp_read'] is True and '21.6 °C' in pickup['message']
     daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
+
+
+@pytest.mark.parametrize('lost_response', [False, True])
+def test_admin_approved_legacy_tool_controls_fixture_once(owner_worker, lost_response):
+    home = HomeFixture()
+    home.legacy = True
+    home.lose_write_response = lost_response
+    provider = ScriptedProvider(owner_mcp.WRITE_TOOL, {})
+
+    def connect_runtime(runtime):
+        return McpManagement(runtime.integration_store, runtime.user_store, http=home,
+                             callback_factory=CallbackFixture)
+
+    daemon, queue = owner_worker(provider, connect_runtime)
+    daemon.ipc._accepting_handlers = True
+    peer = SimpleNamespace(getpeereid=lambda: (os.getuid(), 0))
+
+    def admin(action, **values):
+        return daemon.ipc._mcp_management(peer, {
+            'version': PROTOCOL_VERSION, 'params': {'action': action, 'values': values},
+        })
+
+    draft = admin('prepare', endpoint=ENDPOINT, bearer_token=home.access_token)
+    server = admin('commit', draft_id=draft['id'], tool_names=[WRITE])
+    assert not home.lamp_on and not home.calls
+    provider.arguments = {'server_id': server['id'], 'revision': server['revision'],
+                          'tool_name': WRITE, 'arguments': WRITE_ARGUMENTS}
+    message_id, status = _submit(daemon, queue, 'Enciende la luz del porche de prueba.')
+    assert status == 'ready', daemon.owner_message_status_payload(message_id)
+    assert home.lamp_on and home.calls == [(WRITE, WRITE_ARGUMENTS)]
+    assert len(provider.requests) == 1
+    assert owner_mcp.WRITE_TOOL in provider.requests[0].prompt
+    pickup = daemon.take_owner_desktop_draft(message_id)
+    expected = {'status': 'unconfirmed' if lost_response else 'acknowledged'}
+    assert pickup['message'] == owner_mcp.write_response(expected)
+    daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
+    assert home.calls == [(WRITE, WRITE_ARGUMENTS)]

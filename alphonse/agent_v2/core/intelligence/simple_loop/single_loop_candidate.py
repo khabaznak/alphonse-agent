@@ -193,6 +193,7 @@ class CandidateHost:
     commit_owner_reminder: Callable[[Any, dict, str], Any] | None = None
     commit_owner_schedule: Callable[[Any, dict, str], Any] | None = None
     commit_disposable_handoff: Callable[[Any, dict, str], Any] | None = None
+    execute_mcp_write: Callable[[str, dict[str, Any], str], dict[str, Any]] | None = None
     allow_question: Callable[[str], bool] | None = None
     # Trusted owner host only. Neither callback is supplied by the model.
     read_private_knowledge: Callable[[], Any] | None = None
@@ -687,7 +688,12 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         host_bash = (tool_id == 'native.bash' and not disposable and descriptor is not None
                      and descriptor.read_only is False and host.atomic_checkpoint is not None
                      and callable(host.authorize_host_bash) and callable(host.execute_host_bash))
-        if descriptor is None or getattr(getattr(descriptor, 'kind', None), 'value', '') != 'native' or (descriptor.read_only is not True and not disposable and not host_bash):
+        from .owner_mcp import MCP_TOOLS, WRITE_TOOL, write_response
+        mcp_write = (tool_id == WRITE_TOOL and descriptor is not None and descriptor.read_only is False
+                     and descriptor.metadata.get('sensitive_content') is True
+                     and host.atomic_checkpoint is not None and callable(host.execute_mcp_write))
+        if (descriptor is None or getattr(getattr(descriptor, 'kind', None), 'value', '') != 'native'
+                or (descriptor.read_only is not True and not (disposable or host_bash or mcp_write))):
             return _terminal(host, state, 'blocked', 'candidate_requires_read_only_native_tool')
         def permitted_action():
             if disposable:
@@ -744,7 +750,6 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         from .owner_calendar import OWNER_CALENDAR_TOOL_ID
         from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID
         from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
-        from .owner_mcp import MCP_TOOLS
         from .owner_outlook import OWNER_OUTLOOK_TOOL_ID
         if tool_id == OWNER_KNOWLEDGE_TOOL_ID:
             from .owner_private_knowledge_read import PrivateKnowledgeRead
@@ -758,6 +763,13 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 result = {'status': 'success', 'result': deepcopy(private.observation)}
             except Exception:
                 result = {'status': 'failed', 'result': None}
+        elif mcp_write:
+            try:
+                result = {'status': 'success', 'result': host.execute_mcp_write(state.actor, deepcopy(args), action_id)}
+            except Exception:
+                if _cancelled(host):
+                    return _terminal(host, state, 'cancelled', 'cancelled')
+                return _terminal(host, state, 'blocked', 'candidate_mcp_effect_unconfirmed')
         elif tool_id in MCP_TOOLS | {OWNER_CALENDAR_TOOL_ID, OWNER_CALENDAR_EDIT_TOOL_ID,
                                    OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_OUTLOOK_TOOL_ID}:
             # Keep provider details outside generic result events, memory and telemetry.
@@ -862,6 +874,14 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 host.atomic_checkpoint.settle_host_bash_return(expected_version=host.atomic_checkpoint.version,
                     reservation_id=action_id, arguments=args, evidence_ref=ref,
                     authorize=host.authorize_host_bash, cancellation_checker=host.context.cancellation_checker)
+            elif mcp_write:
+                host.atomic_checkpoint.settle_mcp_write(expected_version=host.atomic_checkpoint.version,
+                    reservation_id=action_id, arguments=args, evidence_ref=ref, observation=payload, context=host.context)
+                state.evidence_sources.append(ref)
+                state.inflight = ''
+                state.status = 'completed'
+                state.response = write_response(payload)
+                return state
             else:
                 host.atomic_checkpoint.settle_read(expected_version=host.atomic_checkpoint.version,
                     reservation_id=action_id, tool_id=tool_id, arguments=args, evidence_ref=ref, observation=payload, **extra)

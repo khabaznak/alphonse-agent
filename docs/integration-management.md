@@ -104,12 +104,11 @@ from the form. Review the discovered tools and save the ones Alphonse may call.
 An administrator can pause, resume, reconnect, remove, and change tool access
 from Integrations.
 
-For Home Assistant, copy the Main URL from **Settings → System → AI**. For an
-initial test, enable **Read-only** on the Main URL and expose only the entities
-needed for the test. Authenticate in Home Assistant, enable the desired read
-tool, and ask for a current reading in Desktop Conversation. The local daemon
-connects from the same network as Home Assistant. OAuth credentials remain in
-the daemon's existing credential vault.
+For Home Assistant, use the MCP endpoint supported by your installation. In
+versions with **Settings → System → AI**, copy the Main URL there. Expose the
+entities you want to use. For device control, approve the specific control tool
+in Alphonse and ask for the action in an admin Desktop conversation. The local
+daemon connects from the same network as Home Assistant.
 
 For a server that accepts a supplied access token, paste the raw token into
 **Bearer token** in the setup form. Use **Set bearer token** or **Replace
@@ -119,16 +118,25 @@ access. The field stays blank when reopened. If the server rejects the stored
 token later, reconnect with a replacement. Use HTTPS when available.
 
 This flow supports public endpoints, supplied bearer tokens, and OAuth with a
-same-origin authorization server and a public client. Alphonse offers only tools the
-server declares read-only and whose argument schemas it can validate. Use a
-provider account and server configuration with the intended permissions. A
-tool's read-only annotation comes from the server. Removing the connection
-revokes its local grant and cleans up local credentials. Provider-side consent
-can be revoked in the provider's settings.
+same-origin authorization server and a public client. Each tool with a
+supported argument schema can be approved individually. Tools the server
+explicitly marks read-only appear as **Read-only**. Tools without a read-only
+declaration appear as **Can make changes**, including tools from older servers.
+New tools start unchecked. Reconnect to refresh an older saved catalog and
+review any tools whose capabilities or argument schemas changed.
+
+For a tool that can make changes, Alphonse checks the grant and current catalog
+before dispatch. One call can run in a direct admin Desktop turn. The response
+reports whether the server acknowledged the call and leaves device state
+unverified. An interrupted or unconfirmed call requires checking the state
+before requesting another action. Removing the connection revokes its local
+grant and cleans up local credentials. Provider-side consent can be revoked in
+the provider's settings.
 
 The disposable Home Assistant tests cover admin IPC, OAuth/PKCE, supplied
-bearer tokens, explicit tool selection, the local owner worker's read, and
-withheld delivery after access changes. They also check token replacement and
-that removing a connection deletes its stored token. The browser fixture uses
+bearer tokens, explicit tool selection, and owner-worker reads and writes. A
+synthetic light records one change for an approved write, including the case
+where the response is lost. The tests also cover revoked authority, schema
+changes, token replacement, and credential cleanup. The browser fixture uses
 the production React components with synthetic IPC. These fixtures exercise
 the flow without household accounts or devices.

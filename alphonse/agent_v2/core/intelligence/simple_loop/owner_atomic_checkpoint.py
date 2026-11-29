@@ -24,6 +24,7 @@ from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate impor
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetExhausted, TaskBudget
 
 _GMAIL_BATCH_MODEL = 'owner_gmail_batch_model'
+_MCP_WRITE_DECISION = 'owner_mcp_write_decision'
 
 
 def observation_digest(observation: dict) -> str:
@@ -491,6 +492,7 @@ class OwnerAtomicCheckpoint:
                             or not owner_mcp.valid_binding_locked(conn, tool_id, binding.get('arguments'),
                                                                  observation, self.task, context)
                             or tool_id == owner_mcp.SETUP_TOOL and state.response != owner_mcp.SETUP_MESSAGE
+                            or tool_id == owner_mcp.WRITE_TOOL and state.response != owner_mcp.write_response(observation)
                             or tool_id == owner_mcp.READ_TOOL and observation['status'] == 'unavailable'
                             and state.response != owner_mcp.READ_UNAVAILABLE):
                         raise CheckpointConflict('owner_mcp_evidence_unavailable')
@@ -870,6 +872,9 @@ class OwnerAtomicCheckpoint:
                 state.inflight = reservation_id
                 if pending_decision is not None:
                     del raw['metadata']['owner_read_pending_decision']
+                    from .owner_mcp import WRITE_TOOL
+                    if tool_id == WRITE_TOOL:
+                        raw['metadata'][_MCP_WRITE_DECISION] = pending_decision
                 if kind == 'model' and conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_steering'").fetchone():
                     steer_rows = conn.execute('''SELECT id,content,content_digest FROM v2_owner_steering
                         WHERE message_id=? AND owner_id=? ORDER BY sequence''', (self.task.message_id, self.task.user)).fetchall()
@@ -1040,10 +1045,23 @@ class OwnerAtomicCheckpoint:
         other failed or ambiguous actions remain unsettled. Observation validity
         and actor visibility are established and revalidated by the host.
         """
-        if tool_id == 'native.bash':
-            # Generic shell may have changed state even when it exits cleanly.
-            # It must never be settled using the read-only observation path.
-            raise ValueError('owner_atomic_shell_not_read')
+        from .owner_mcp import WRITE_TOOL
+        if tool_id in ('native.bash', WRITE_TOOL):
+            raise ValueError('owner_atomic_shell_not_read' if tool_id == 'native.bash' else 'owner_atomic_mcp_not_read')
+        return self._settle_tool_observation(expected_version=expected_version, reservation_id=reservation_id,
+            tool_id=tool_id, arguments=arguments, evidence_ref=evidence_ref, observation=observation,
+            knowledge_snapshot_digest=knowledge_snapshot_digest, cancellation_checker=cancellation_checker)
+
+    def settle_mcp_write(self, *, expected_version, reservation_id, arguments, evidence_ref, observation, context):
+        """Record a provider acknowledgement or unconfirmed outcome without inferring an effect."""
+        from .owner_mcp import WRITE_TOOL
+        return self._settle_tool_observation(expected_version=expected_version, reservation_id=reservation_id,
+            tool_id=WRITE_TOOL, arguments=arguments, evidence_ref=evidence_ref, observation=observation,
+            mcp_write_context=context)
+
+    def _settle_tool_observation(self, *, expected_version, reservation_id, tool_id, arguments, evidence_ref,
+                                 observation, knowledge_snapshot_digest=None, cancellation_checker=None,
+                                 mcp_write_context=None):
         if (not isinstance(evidence_ref, str) or not evidence_ref.strip()
                 or not isinstance(observation, dict) or not isinstance(arguments, dict)):
             raise ValueError('owner_atomic_observation_invalid')
@@ -1079,7 +1097,21 @@ class OwnerAtomicCheckpoint:
             failed_web_read = is_web_failure_observation(tool_id, observation)
             if observation.get('status') == 'failed' and not failed_web_read:
                 raise CheckpointConflict('owner_atomic_failed_observation_invalid')
-            budget.settle(reservation_id, outcome='failure' if failed_web_read else 'success')
+            from . import owner_mcp
+            mcp_write = tool_id == owner_mcp.WRITE_TOOL
+            if mcp_write:
+                write_decision = raw['metadata'].get(_MCP_WRITE_DECISION)
+                if (self.scheduled_origin or self.telegram_origin or mcp_write_context is None
+                        or mcp_write_context.is_cancelled() is not False
+                        or not isinstance(write_decision, dict) or write_decision.get('claim_digest') != _claim_digest(self.receipt)
+                        or 'owner_read_selected_draft' in raw['metadata']
+                        or not owner_mcp.valid_binding_locked(conn, tool_id, arguments, observation,
+                                                             self.task, mcp_write_context)):
+                    raise CheckpointConflict('owner_mcp_evidence_unavailable')
+                state.status = 'completed'
+                state.response = owner_mcp.write_response(observation)
+            failed = failed_web_read or mcp_write and observation['status'] == 'unconfirmed'
+            budget.settle(reservation_id, outcome='failure' if failed else 'success')
             observations[evidence_ref] = {'actor': state.actor, 'tool_id': tool_id,
                                           'arguments': deepcopy(arguments),
                                           'observation_sha256': observation_digest(observation)}
@@ -1105,7 +1137,6 @@ class OwnerAtomicCheckpoint:
             from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
             if tool_id == OWNER_GMAIL_SEARCH_TOOL_ID:
                 observations[evidence_ref]['gmail_search_observation'] = deepcopy(observation)
-            from . import owner_mcp
             if tool_id in owner_mcp.MCP_TOOLS:
                 if self.scheduled_origin or self.telegram_origin:
                     raise CheckpointConflict('owner_mcp_evidence_unavailable')
@@ -1113,6 +1144,15 @@ class OwnerAtomicCheckpoint:
             if tool_id in WEB_TOOL_IDS:
                 observations[evidence_ref]['web_observation'] = deepcopy(observation)
             state.evidence_sources.append(evidence_ref)
+            if mcp_write:
+                raw['metadata']['owner_read_selected_draft'] = {
+                    'schema_version': 1, 'kind': 'answer', 'decision_sha256': write_decision['decision_sha256'],
+                    'answer_sha256': hashlib.sha256(state.response.encode('utf-8')).hexdigest(),
+                    'projection_sha256': write_decision['projection_sha256'],
+                    'model_reservation_id': write_decision['reservation_id'], 'claim_digest': write_decision['claim_digest'],
+                    'evidence_refs': list(state.evidence_sources), 'evidence_bindings_sha256': _decision_digest(observations),
+                }
+                del raw['metadata'][_MCP_WRITE_DECISION]
             state.inflight = ''
             del raw['metadata']['owner_read_pending_action']
             raw['metadata'].pop('owner_activity_intent', None)

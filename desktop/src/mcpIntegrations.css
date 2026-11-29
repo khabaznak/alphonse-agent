@@ -106,10 +106,14 @@
 .mcp-tool-list { display: grid; margin: 10px 0 0; padding: 0; list-style: none; }
 .mcp-tool-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
 .mcp-tool-row label { display: flex; align-items: flex-start; gap: 8px; min-width: 0; cursor: pointer; }
+.mcp-tool-row label:has(input:disabled) { cursor: default; }
 .mcp-tool-row input { margin: 4px 0 0; accent-color: var(--accent); }
 .mcp-tool-row small { display: block; }
 .mcp-tool-row strong { font-size: 13px; }
 .mcp-tool-row :is(.mcp-status, .mcp-tag) { margin-top: 1px; }
+.mcp-tool-badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 50%; }
+.mcp-tool-badges :is(.mcp-status, .mcp-tag) { white-space: normal; }
+.mcp-tag.mcp-tool-mutation { color: var(--warning); background: var(--warning-soft); border-color: transparent; }
 .mcp-tool-row div { min-width: 0; }
 .mcp-tool-row :is(label, div) span { overflow-wrap: anywhere; }
 .mcp-tool-meta { font-size: 14px; color: var(--muted); }
