@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 import json
 import os
+import re
 import sqlite3
 import threading
 from time import monotonic, time
@@ -24,6 +25,11 @@ from .mcp_oauth import McpBrowserCallback, OAuthAttempt, OAuthEndpoints, discove
 _DRAFT_LIFETIME = 300
 _MAX_DRAFTS = 8
 _MAX_SERVERS = 32
+_BEARER_TOKEN = re.compile(r"[A-Za-z0-9._~+/\-]+=*\Z")
+
+
+def _valid_bearer_token(value):
+    return isinstance(value, str) and 0 < len(value) <= 8192 and _BEARER_TOKEN.fullmatch(value) is not None
 
 
 @dataclass
@@ -210,21 +216,29 @@ class McpManagement:
         previous = {tool["name"]: tool for tool in json.loads(row["tools_json"]) if tool["name"] in allowed}
         return [tool["name"] for tool in tools if tool["read_only"] and previous.get(tool["name"]) == tool]
 
-    def prepare(self, actor, *, endpoint, display_name="", server_id=None, guard=None):
+    def prepare(self, actor, *, endpoint, display_name="", server_id=None, bearer_token=None, guard=None):
         check = self._guard(actor, guard)
         check()
         endpoint = canonical_url(endpoint)
         display_name = self._name(display_name)
+        if bearer_token is not None and not _valid_bearer_token(bearer_token):
+            raise McpError("mcp_bearer_invalid")
         with self._lock, self._connection() as connection:
             target = self._target(connection, actor, endpoint, server_id)
+        if bearer_token is None and target is not None and target["auth"] == "bearer":
+            raise McpError("mcp_bearer_required")
         draft = _Draft(uuid4().hex, actor, endpoint, display_name or (target["name"] if target else ""),
                        target["server_id"] if target else uuid4().hex, target["revision"] if target else None,
-                       "public", "review", monotonic() + _DRAFT_LIFETIME)
+                       "bearer" if bearer_token is not None else "public", "review", monotonic() + _DRAFT_LIFETIME)
         deadline = monotonic() + 10
         try:
-            discovered_name, draft.tools = self._discover(endpoint, deadline=deadline, guard=check)
+            discovered_name, draft.tools = self._discover(endpoint, token=bearer_token, deadline=deadline, guard=check)
             draft.name = draft.name or discovered_name or urlsplit(draft.endpoint).hostname
+            if bearer_token is not None:
+                draft.credentials = {"access_token": bearer_token}
         except McpError as exc:
+            if bearer_token is not None and exc.status in (401, 403):
+                raise McpError("mcp_bearer_rejected") from None
             if exc.status != 401:
                 raise
             draft.auth, draft.stage = "oauth", "signin"
@@ -366,9 +380,9 @@ class McpManagement:
             credential_generation = (row["credential_generation"] if row is not None else 0) + 1
             reference = ""
             try:
-                if draft.auth == "oauth":
-                    if int(draft.credentials.get("expires_at", "0")) <= time():
-                        raise McpError("mcp_signin_failed")
+                if draft.auth == "oauth" and int(draft.credentials.get("expires_at", "0")) <= time():
+                    raise McpError("mcp_signin_failed")
+                if draft.auth in ("oauth", "bearer"):
                     reference = self._save_credentials(draft.server_id, credential_generation, draft.credentials)
                 check()
                 with self._write(connection, actor):
@@ -379,11 +393,12 @@ class McpManagement:
                         """, (draft.server_id, actor, draft.endpoint, draft.name, draft.auth,
                               json.dumps(draft.tools), json.dumps(selected), reference, credential_generation))
                     else:
+                        status = "paused" if draft.auth == "bearer" and row["status"] == "paused" else "connected"
                         cursor = connection.execute("""
-                            UPDATE v2_mcp_servers SET name=?, auth=?, status='connected', revision=revision+1,
+                            UPDATE v2_mcp_servers SET name=?, auth=?, status=?, revision=revision+1,
                             tools_json=?, enabled_json=?, credential_ref=?, credential_generation=?
                             WHERE owner=? AND server_id=? AND revision=?
-                        """, (draft.name, draft.auth, json.dumps(draft.tools), json.dumps(selected), reference,
+                        """, (draft.name, draft.auth, status, json.dumps(draft.tools), json.dumps(selected), reference,
                               credential_generation, actor, draft.server_id, draft.revision))
                         if cursor.rowcount != 1:
                             raise McpError("mcp_revision_mismatch")
@@ -505,6 +520,11 @@ class McpManagement:
                 credentials = self._vault.get(old_reference, server_id, generation)
             except CredentialError:
                 raise McpError("mcp_credential_unavailable") from None
+            if row["auth"] == "bearer":
+                token = credentials.get("access_token")
+                if not _valid_bearer_token(token):
+                    raise McpError("mcp_credential_unavailable")
+                return token
             if int(credentials["expires_at"]) > int(time()) + 30:
                 return credentials["access_token"]
             credentials = refresh(self._http, row["endpoint"], credentials, deadline=deadline, guard=guard)
@@ -554,7 +574,8 @@ class McpManagement:
             check()
             return result
         except McpError as exc:
-            if exc.status == 401 or str(exc) in ("mcp_signin_failed", "mcp_credential_unavailable", "mcp_tool_changed"):
+            if (exc.status == 401 or (exc.status == 403 and snapshot["auth"] == "bearer")
+                    or str(exc) in ("mcp_signin_failed", "mcp_credential_unavailable", "mcp_tool_changed")):
                 self._mark_reconnect(actor, server_id, revision)
             raise
 

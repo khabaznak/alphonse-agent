@@ -84,7 +84,7 @@
 .mcp-service p { font-size: 13px; color: var(--muted); }
 .mcp-service footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; border-top: 1px solid var(--border); padding-top: 9px; }
 .mcp-workspace .mcp-notice { background: var(--accent-soft); border-radius: 8px; padding: 11px 13px; font-size: 13px; overflow-wrap: anywhere; }
-.mcp-workspace .mcp-notice.error { color: var(--danger); background: var(--danger-soft); }
+.mcp-workspace .mcp-notice.mcp-error { color: var(--danger); background: var(--danger-soft); }
 .mcp-workspace .mcp-flash { margin-bottom: 14px; }
 .mcp-detail { max-width: 690px; }
 .mcp-panel { padding: 19px; }

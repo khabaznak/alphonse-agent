@@ -175,6 +175,7 @@ def build_tool_definitions():
         'Prepare a Desktop Settings draft when the owner explicitly requests connecting an MCP server. '
         'Copy the exact MCP endpoint URL from the current user message. Ask for it when only a service name '
         'is provided. A draft neither connects to the endpoint nor activates its tools. '
+        'Ask the owner to enter any required bearer token in the Desktop Integrations form, never in conversation. '
         'Desktop approval and any required sign-in are separate.', _SETUP_SCHEMA, read_only=True,
         metadata={'sensitive_content': True})
     read = ToolDescriptor(READ_TOOL, 'owner_mcp_read', ToolKind.NATIVE,

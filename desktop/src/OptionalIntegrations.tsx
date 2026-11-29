@@ -179,7 +179,7 @@ export function OptionalAccounts({ identity, messaging, onConversation, outlookR
     <section className="mcp-section" aria-labelledby="integrations-personal-accounts">
       <div className="mcp-section-heading"><div><h2 ref={heading} tabIndex={-1} id="integrations-personal-accounts">Personal accounts</h2>
         <p>Each household member manages their own accounts.</p></div></div>
-      {error && <p className="mcp-notice error" role="alert">{error}</p>}
+      {error && <p className="mcp-notice mcp-error" role="alert">{error}</p>}
       <AccountServiceCards catalog={data} unavailable={Boolean(error)} onChoose={chooseService} integrationsLayout />
     </section>
     {messaging}

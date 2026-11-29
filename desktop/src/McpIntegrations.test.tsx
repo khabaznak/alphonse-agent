@@ -9,6 +9,7 @@ vi.mock("./api", () => ({ daemonRequest: request }));
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const endpoint = "https://public.example/mcp";
+const fixtureToken = "disposable-mcp-test-token";
 const tools = [
   { name: "lookup", title: "Look up a reference", description: "Read the library.", read_only: true },
   { name: "publish", title: "Publish a reference", description: "Change the library.", read_only: false },
@@ -32,6 +33,7 @@ describe("MCP setup review", () => {
         setupRequest={{ endpoint, requestId: "conversation-1" }} renderOverview={start => start} />));
       expect(fixture.querySelector<HTMLInputElement>("input[type=url]")?.value).toBe(endpoint);
       await act(async () => button("Check endpoint").click());
+      expect(request).toHaveBeenCalledWith("mcp_management", { action: "prepare", values: { endpoint, display_name: "" } });
       expect(document.activeElement?.textContent).toBe("Review tool access");
       expect(fixture.textContent).toContain("Write unavailable");
       expect(button("Add server").disabled).toBe(true);
@@ -73,6 +75,105 @@ describe("MCP setup review", () => {
       expect(request).toHaveBeenCalledWith("mcp_management", { action: "cancel", values: { draft_id: "draft-id" } });
       expect(onCancel).toHaveBeenCalledOnce();
       expect(fixture.textContent).toContain("MCP servers");
+    } finally {
+      await act(async () => root.unmount());
+      fixture.remove();
+    }
+  });
+
+  it("uses a write-only token for setup after browser sign-in proves unavailable", async () => {
+    request.mockImplementation(async (_method, { action, values }) => {
+      if (action === "list") return { servers: [] };
+      if (action === "prepare") {
+        if (!values.bearer_token) throw new Error("mcp_authorization_unsupported");
+        if (values.bearer_token !== fixtureToken) throw new Error("mcp_bearer_rejected");
+        return { id: "draft-id", stage: "review", auth: "bearer", name: "Library", endpoint, tools, enabled_tools: [] };
+      }
+      if (action === "commit") return { id: "server-id", status: "connected", auth: "bearer", name: "Library", endpoint, tools, enabled_tools: ["lookup"], revision: 1 };
+      throw new Error("Unexpected MCP action");
+    });
+    const fixture = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(fixture);
+    const button = (label: string) => [...fixture.querySelectorAll("button")].find(item => item.textContent === label)!;
+    const token = () => fixture.querySelector<HTMLInputElement>("input[type=password]")!;
+    const render = (active: boolean) => act(async () => root.render(<McpIntegrations active={active}
+      setupRequest={{ endpoint, requestId: "token-setup" }} renderOverview={start => start} />));
+    try {
+      await render(true);
+      expect(token().labels?.[0].textContent).toContain("Bearer token");
+      await act(async () => button("Check endpoint").click());
+      expect(fixture.querySelector("[role=alert]")?.textContent).toContain("enter it in the Bearer token field");
+
+      token().value = "disposable-rejected-token";
+      await act(async () => button("Retry connection").click());
+      expect(fixture.querySelector("[role=alert]")?.textContent).toContain("The server rejected this bearer token");
+      expect(token().value).toBe("");
+      expect(token().getAttribute("aria-invalid")).toBe("true");
+      expect(fixture.innerHTML).not.toContain("disposable-rejected-token");
+
+      token().value = fixtureToken;
+      await render(false);
+      expect(token()).toBeNull();
+      await render(true);
+      expect(token().value).toBe("");
+
+      token().value = ` ${fixtureToken} `;
+      await act(async () => button("Retry connection").click());
+      expect(request).toHaveBeenCalledWith("mcp_management", {
+        action: "prepare", values: { endpoint, display_name: "", bearer_token: fixtureToken },
+      });
+      expect(document.activeElement?.textContent).toBe("Review tool access");
+      expect(token()).toBeNull();
+      expect(button("Add server").disabled).toBe(true);
+      await act(async () => fixture.querySelector<HTMLInputElement>("input[type=checkbox]")!.click());
+      await act(async () => button("Add server").click());
+      expect(request).toHaveBeenLastCalledWith("mcp_management", { action: "commit", values: { draft_id: "draft-id", tool_names: ["lookup"] } });
+      expect(fixture.textContent).toContain("Bearer token");
+      expect(fixture.innerHTML).not.toContain(fixtureToken);
+    } finally {
+      await act(async () => root.unmount());
+      fixture.remove();
+    }
+  });
+
+  it.each([
+    ["oauth", "connected", "Set bearer token"],
+    ["bearer", "reconnect_required", "Reconnect"],
+  ])("lets an admin supply a new token for an existing %s connection", async (auth, status, actionLabel) => {
+    const server = { id: "server-id", status, auth, name: "Library", endpoint, tools, enabled_tools: ["lookup"], revision: 1 };
+    request.mockImplementation(async (_method, { action }) => {
+      if (action === "list") return { servers: [server] };
+      if (action === "prepare") return { id: "draft-id", stage: "review", auth: "bearer", name: "Library", endpoint, tools, enabled_tools: ["lookup"] };
+      if (action === "cancel") return {};
+      throw new Error("Unexpected MCP action");
+    });
+    const fixture = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(fixture);
+    const button = (label: string) => [...fixture.querySelectorAll("button")].find(item => item.textContent === label)!;
+    try {
+      await act(async () => root.render(<McpIntegrations active renderOverview={start => start} />));
+      await act(async () => button("Manage").click());
+      await act(async () => button(actionLabel).click());
+      const endpointInput = fixture.querySelector<HTMLInputElement>("input[type=url]")!;
+      expect(endpointInput.value).toBe(endpoint);
+      expect(endpointInput.disabled).toBe(true);
+      const token = fixture.querySelector<HTMLInputElement>("input[type=password]")!;
+      expect(document.activeElement).toBe(token);
+      expect(token.required).toBe(true);
+      expect(token.value).toBe("");
+      await act(async () => button("Check endpoint").click());
+      expect(request).not.toHaveBeenCalledWith("mcp_management", expect.objectContaining({ action: "prepare" }));
+      token.value = fixtureToken;
+      await act(async () => button("Retry connection").click());
+      expect(request).toHaveBeenCalledWith("mcp_management", {
+        action: "prepare", values: { endpoint, display_name: "Library", server_id: "server-id", bearer_token: fixtureToken },
+      });
+      expect(fixture.querySelector<HTMLInputElement>("input[type=checkbox]")?.checked).toBe(true);
+      expect(request).not.toHaveBeenCalledWith("mcp_management", expect.objectContaining({ action: "commit" }));
+      await act(async () => button("Cancel").click());
+      expect(request).toHaveBeenCalledWith("mcp_management", { action: "cancel", values: { draft_id: "draft-id" } });
+      expect(fixture.textContent).toContain(auth === "oauth" ? "Browser sign-in" : "Bearer token");
+      expect(fixture.querySelector("input[type=password]")).toBeNull();
     } finally {
       await act(async () => root.unmount());
       fixture.remove();
