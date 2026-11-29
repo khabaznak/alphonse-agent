@@ -62,7 +62,7 @@ import { desktopDiagnosticBehavior, type DesktopDiagnosticMode } from "./diagnos
 import { createDesktopNotifier, DESKTOP_NOTIFICATION_PREFERENCES_KEY, notificationForCompletion, notificationForQuestion, readDesktopNotificationPreferences, type DesktopNotificationPreferences } from "./desktopNotifications";
 import { readDismissedScheduledSurfaces, rememberDismissedScheduledSurface, withoutDismissedSurfaces, withoutSurface } from "./dismissedSurfaces";
 import { avatarState, avatarStateLabel, capdActivityLabel, canOpenSettingsSection, isCurrentDesktopAdmin, type Workspace, SETTINGS_SECTIONS } from "./layoutState";
-import { pollForKnownUser, reconcileQuestionSurfaces, reuseQuestions, withoutTaskProgressSurfaces } from "./pollState";
+import { DesktopPollCycle, pollForKnownUser, reconcileQuestionSurfaces, reuseQuestions, withoutTaskProgressSurfaces } from "./pollState";
 import { appendQueueSample, type QueueSample } from "./queueHistory";
 import type { ActivityEvent, AgentDocument, ChatMessage, CodeModeSettings, MediaToolsSettings, MemorySettings, Project, Question, SystemOneSettings, WebToolsSettings } from "./types";
 
@@ -71,7 +71,8 @@ type SettingsTab = (typeof SETTINGS_SECTIONS)[number][0];
 type ManagedProject = Project & { owner?: { display_name?: string; user_id?: string } | null };
 type PollResponse = {
   mascot?: AppearanceContext;
-  widget_context?: WidgetContext;
+  widget_context?: WidgetContext | null;
+  widget_context_deferred?: boolean;
   daemon_id?: string;
   daemon_changed?: boolean;
   events: ActivityEvent[];
@@ -411,11 +412,47 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     });
   }, []);
 
-  const pollGeneration = useRef(0);
-  const committedPollGeneration = useRef(0);
-  const pollTransport = useCallback(async () => {
-    const generation = ++pollGeneration.current;
-    const response = await daemonRequest<PollResponse>("desktop_poll", {
+  const pollScope = useMemo(() => ({user, conversationDay, diagnosticMode}), [user, conversationDay, diagnosticMode]);
+  const pollScopeRef = useRef(pollScope);
+  pollScopeRef.current = pollScope;
+  const pollRunner = useRef(new DesktopPollCycle());
+  const polledMember = useRef("");
+  const widgetRequestPending = useRef(false);
+  const widgetSession = useRef(0);
+  const refreshWidgets = useCallback((expectedDaemon: string) => {
+    if (!expectedDaemon || widgetRequestPending.current) return;
+    widgetRequestPending.current = true;
+    const session = widgetSession.current;
+    const isCurrent = () => pollScopeRef.current === pollScope && widgetSession.current === session
+      && daemonId.current === expectedDaemon && connectedRef.current;
+    void daemonRequest<{daemon_id: string; widget_context: WidgetContext | null}>("desktop_widget_context", {
+      user, widget_ids: drawerIdsRef.current,
+    }).then((reply) => {
+      if (!isCurrent() || reply?.daemon_id !== expectedDaemon
+          || (reply.widget_context && reply.widget_context.member !== user)) return;
+      const context = reply.widget_context ?? undefined;
+      setWidgetContext(context);
+      reconcileWidgets(context);
+    }, () => {
+      if (isCurrent()) setWidgetContext(undefined);
+    }).finally(() => { widgetRequestPending.current = false; });
+  }, [pollScope, reconcileWidgets, user]);
+
+  const pollOnce = useCallback(async () => {
+    const isCurrent = () => pollScopeRef.current === pollScope;
+    if (!isCurrent()) return;
+    if (polledMember.current !== user) {
+      polledMember.current = user;
+      sequence.current = 0;
+      uiSequence.current = 0;
+      daemonId.current = "";
+      ++widgetSession.current;
+      setWidgetContext(undefined);
+    }
+    // Startup resolves the real owner asynchronously. Avoid polling with an
+    // empty actor, which the daemon refuses for an onboarded household.
+    try {
+      const response = await pollForKnownUser(user, () => daemonRequest<PollResponse>("desktop_poll", {
         client_id: clientId,
         user,
         project_id: "",
@@ -423,31 +460,19 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         after_sequence: sequence.current,
         after_ui_sequence: uiSequence.current,
         daemon_id: daemonId.current,
-        client_capabilities: { supportedCatalogIds: [DESKTOP_CATALOG_ID], widgetIds: drawerIdsRef.current },
+        client_capabilities: { supportedCatalogIds: [DESKTOP_CATALOG_ID], widgetIds: drawerIdsRef.current, deferredWidgetContext: true },
         limit: 50,
-    });
-    if (generation < committedPollGeneration.current) return { response, daemonChanged: false, stale: true };
-    committedPollGeneration.current = generation;
-    const previousDaemonId = daemonId.current;
-    const daemonChanged = Boolean(response.daemon_changed || (previousDaemonId && response.daemon_id && previousDaemonId !== response.daemon_id));
-    if (response.daemon_id) daemonId.current = response.daemon_id;
-    sequence.current = response.next_sequence;
-    uiSequence.current = response.next_ui_sequence ?? uiSequence.current;
-    return { response, daemonChanged, stale: false };
-  }, [clientId, conversationDay, user]);
-
-  const poll = useCallback(async () => {
-    // Startup resolves the real owner asynchronously. Polling with an empty
-    // actor falls back to the historical "local" ID at the IPC boundary,
-    // which the daemon correctly refuses for an onboarded household. Wait
-    // for current_user rather than falsely reporting a disconnected daemon.
-    try {
-      const outcome = await pollForKnownUser(user, pollTransport);
-      if (!outcome) return;
-      const { response, daemonChanged, stale } = outcome;
-      if (stale) return;
+      }));
+      if (!response || !isCurrent()) return;
+      const previousDaemonId = daemonId.current;
+      const daemonChanged = Boolean(response.daemon_changed || (previousDaemonId && response.daemon_id && previousDaemonId !== response.daemon_id));
+      if (response.daemon_id) daemonId.current = response.daemon_id;
+      sequence.current = response.next_sequence;
+      uiSequence.current = response.next_ui_sequence ?? uiSequence.current;
       if (!diagnosticBehavior.commitsPollResponses) return;
       if (daemonChanged) {
+        ++widgetSession.current;
+        setWidgetContext(undefined);
         archivedProgressRef.current = {};
         setArchivedProgress({});
         setProgressTaskIds([]);
@@ -464,8 +489,13 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       setError(ownerConversationNotice.current);
       setQuestionsMember(user);
       setMascotContext(response.mascot || BASE_CONTEXT);
-      setWidgetContext(response.widget_context);
-      reconcileWidgets(response.widget_context);
+      if (response.widget_context_deferred === true) {
+        refreshWidgets(response.daemon_id ?? "");
+      } else {
+        const context = response.widget_context ?? undefined;
+        setWidgetContext(context);
+        reconcileWidgets(context);
+      }
       setQuestions((current) => reuseQuestions(current, response.questions));
       response.questions.forEach((question) => appendMessage({
         id: `question:${question.question_id}`,
@@ -523,6 +553,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       const latest = response.events.at(-1);
       setActivity(capdActivityLabel(latest, response.status.activity.state || "idle"));
       for (const delivery of response.deliveries) {
+        if (!isCurrent()) return;
         if (delivered.current.has(delivery.outbox_message_id)) {
           // A previous acknowledgement may have expired before reaching the daemon.
           // Confirm this acquisition without displaying the message twice.
@@ -545,21 +576,24 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         appendMessage(completedMessage);
         await daemonRequest("desktop_ack_delivery", { client_id: clientId, outbox_message_id: delivery.outbox_message_id, attempt_count: delivery.attempt_count });
       }
+      if (!isCurrent()) return;
       if (ownerConversation) {
         try {
           // Saved drafts are never automatically submitted after recovery.
           try {
             const drafts = await daemonRequest<{items: {id: string; active_message_id: string; prompt: string; resolution: "unresolved" | "not_submitted" | "submitted"}[]}>("experimental_owner_composer_list", {});
+            if (!isCurrent()) return;
             if (ownerConversationRef.current === ownerConversation) setOwnerDraftSnapshot({ conversation: ownerConversation, items: drafts.items });
           } catch { /* Existing work can still be polled. */ }
           try {
             const steering = await daemonRequest<{items: OwnerSteer[]}>("experimental_owner_steer_list", {});
+            if (!isCurrent()) return;
             if (ownerConversationRef.current === ownerConversation) setOwnerSteering({user, items: steering.items});
           } catch { /* Existing work can still be polled. */ }
           // Follow-up discovery is independent of the original answer and its acknowledgement.
           try {
             const followupResult = await daemonRequest<{items: OwnerFollowup[]}>("experimental_owner_followup_list", {});
-            if (ownerConversationRef.current !== ownerConversation) return;
+            if (!isCurrent() || ownerConversationRef.current !== ownerConversation) return;
             setOwnerFollowupSnapshot({ user, items: followupResult.items });
             const attempt = uncertainFollowup.current;
             if (attempt?.user === user && followupResult.items.some((item) => item.id === attempt.id)) {
@@ -573,8 +607,11 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           } catch {
             // Preserve the last list and continue pickup/acknowledgement of existing work.
           }
+          if (!isCurrent()) return;
           let sawQuestion = false;
           const acknowledgementRecovered = await ownerConversation.poll((messageId, answer, kind, committedEffect, privateReply, privateSurface, outlookInbox, mcpDraft) => {
+            // Pickup belongs to the conversation owner. appendMessage checks
+            // the currently displayed day if the view changed during pickup.
             if (ownerConversationRef.current !== ownerConversation) return;
             appendMessage({
               // Match the daemon's durable outbound:owner:<message_id> source
@@ -592,6 +629,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
               ? "After the question is confirmed, select it below to include it in a new reply request."
               : "");
           });
+          if (ownerConversationRef.current !== ownerConversation) return;
           if (sawQuestion || acknowledgementRecovered) void refreshOwnerQuestions();
           setOwnerConversationBusy(ownerConversation.hasPending());
           if (acknowledgementRecovered) { ownerConversationNotice.current = ""; setError(""); }
@@ -610,8 +648,10 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         }
       }
     } catch (cause) {
-      if (!diagnosticBehavior.commitsPollResponses) return;
+      if (!isCurrent() || !diagnosticBehavior.commitsPollResponses) return;
       connectedRef.current = false;
+      ++widgetSession.current;
+      setWidgetContext(undefined);
       ++ownerRecoveryGeneration.current;
       setOwnerRecoveryCheck({user, state: "loading"});
       setConnected(false);
@@ -619,7 +659,8 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       setError(cause instanceof Error ? cause.message : "Daemon connection lost");
       setActivity("idle");
     }
-  }, [appendMessage, clientId, contextProjects, desktopNotifications, diagnosticBehavior.commitsPollResponses, isAdmin, ownerConversation, pollTransport, reconcileWidgets, refreshOwnerQuestions, refreshOwnerRecovery, user]);
+  }, [appendMessage, clientId, contextProjects, conversationDay, desktopNotifications, diagnosticBehavior.commitsPollResponses, isAdmin, ownerConversation, pollScope, reconcileWidgets, refreshOwnerQuestions, refreshOwnerRecovery, refreshWidgets, user]);
+  const poll = useCallback(() => pollRunner.current.run(pollOnce, true), [pollOnce]);
 
   const showOwnerAnswer = async (messageId: string) => {
     if (!ownerConversation) return;
@@ -634,22 +675,26 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   };
 
   useEffect(() => {
-    const runCycle = diagnosticBehavior.cycle === "ping"
-      ? () => daemonRequest("ping")
-      : diagnosticBehavior.cycle === "poll" ? poll : null;
-    if (diagnosticBehavior.startsDaemon) void ensureDaemon().then(async () => {
+    if (!diagnosticBehavior.startsDaemon) return;
+    let cancelled = false;
+    let retry: number | undefined;
+    const initialize = () => void ensureDaemon().then(async () => {
+      if (cancelled) return;
       if (diagnosticBehavior.loadsHistory) {
         const current = await daemonRequest<{ onboarded: boolean; user: { user_id: string } | null }>("current_user");
+        if (cancelled) return;
         if (!current.user) throw new Error("Diagnostic history requires an onboarded user");
         const history = await daemonRequest<HistoryResponse>("desktop_conversation_history", {
           user: current.user.user_id,
           project_id: diagnosticProjectId,
           limit: 100,
         });
+        if (cancelled) return;
         setUser(current.user.user_id);
         setMessages(history.messages);
       } else if (diagnosticMode === "normal") {
         const current = await daemonRequest<{ onboarded: boolean; workspace_configured?: boolean; user: { user_id: string; display_name?: string; role?: string; is_active?: boolean } | null }>("current_user");
+        if (cancelled) return;
         setMemberName(current.user?.display_name || current.user?.user_id || "");
         setIsAdmin(isCurrentDesktopAdmin(current));
         if (!current.onboarded || !current.user) setModal("onboarding"); else {
@@ -657,21 +702,36 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           if (!current.workspace_configured) { setWorkspaceRequired(true); setSettingsTab("general"); setVisited((value) => new Set([...value, "settings"])); setWorkspace("settings"); }
         }
       }
-      if (runCycle) await runCycle();
     }).catch((cause: unknown) => {
+      if (cancelled) return;
       if (diagnosticBehavior.commitsPollResponses || diagnosticBehavior.loadsHistory) {
         setError(cause instanceof Error ? cause.message : "Unable to start daemon");
       }
+      // Only one startup attempt at a time. A restarting daemon can become
+      // ready after the first readiness check without a Desktop relaunch.
+      if (diagnosticMode === "normal") retry = window.setTimeout(initialize, 1000);
     });
+    initialize();
+    return () => {
+      cancelled = true;
+      window.clearTimeout(retry);
+    };
+  }, [diagnosticBehavior, diagnosticMode, diagnosticProjectId]);
+
+  useEffect(() => {
     if (diagnosticBehavior.cycle === "render") {
       const timer = window.setInterval(() => forceDiagnosticRender((current) => current + 1), 800);
       return () => window.clearInterval(timer);
     }
+    const runCycle = diagnosticBehavior.cycle === "ping"
+      ? () => pollRunner.current.run(async () => { await daemonRequest("ping").catch(() => undefined); })
+      : diagnosticBehavior.cycle === "poll" ? () => pollRunner.current.run(pollOnce) : null;
     if (runCycle) {
+      void runCycle();
       const timer = window.setInterval(() => void runCycle(), 800);
       return () => window.clearInterval(timer);
     }
-  }, [diagnosticBehavior, diagnosticMode, diagnosticProjectId, poll]);
+  }, [diagnosticBehavior, pollOnce]);
 
   useEffect(() => {
     window.localStorage.setItem("alphonse.desktop.enterToSend", String(enterToSend));

@@ -9,6 +9,38 @@ export async function pollForKnownUser<T>(user: string, poll: () => Promise<T>):
   return poll();
 }
 
+export class DesktopPollCycle {
+  private active?: Promise<void>;
+  private queued?: Promise<void>;
+  private next?: () => Promise<void>;
+
+  run(cycle: () => Promise<void>, refreshAfterActive = false): Promise<void> {
+    if (!this.active) return this.start(cycle);
+    if (!refreshAfterActive) return this.active;
+    this.next = cycle;
+    if (!this.queued) {
+      const resume = () => {
+        const next = this.next!;
+        this.next = undefined;
+        this.queued = undefined;
+        return this.start(next);
+      };
+      this.queued = this.active.then(resume, resume);
+    }
+    return this.queued;
+  }
+
+  private start(cycle: () => Promise<void>): Promise<void> {
+    const active = Promise.resolve().then(cycle);
+    this.active = active;
+    const release = () => {
+      if (this.active === active && !this.queued) this.active = undefined;
+    };
+    void active.then(release, release);
+    return active;
+  }
+}
+
 export function reuseQuestions(current: Question[], next: Question[]): Question[] {
   if (current.length !== next.length) return next;
   const unchanged = current.every((question, index) => {

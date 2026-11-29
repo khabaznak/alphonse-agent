@@ -50,6 +50,9 @@ def project_widgets(runtime, user, task, *, expires_at, requested_ids=()):
     selection = task.metadata.get("v3_skill_selection", {}) if task else {}
     selected = selection.get("selected_skill_ids", []) if isinstance(selection, dict) else []
     selected = set(x for x in selected if isinstance(x, str)) if isinstance(selected, list) else set()
+    if (not selected and "care" not in requested_ids
+            and not any(widget_id.startswith("skill-widget:") for widget_id in requested_ids)):
+        return []
     widgets = []
     # Installed packages are resources, not an authority to read their named sources.
     for skill in runtime.skill_store.list_skills()[:64]:
