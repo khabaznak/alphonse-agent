@@ -107,6 +107,8 @@ export type OutlookInboxResult = { count: number; observed_at: string; timezone:
 export type OutlookInboxOutcome = { status: "complete"; result: OutlookInboxResult }
   | { status: Exclude<OutlookInboxStatus, "complete"> };
 
+export type McpSetupDraft = { endpoint: string; display_name: string };
+
 export type ChatMessage = {
   id: string;
   role: "user" | "assistant" | "system";
@@ -122,4 +124,5 @@ export type ChatMessage = {
   private_reply_plain_text?: boolean;
   private_reply_surface?: A2uiSurface;
   private_outlook_inbox?: OutlookInboxOutcome;
+  private_mcp_setup_draft?: McpSetupDraft;
 };

@@ -24,6 +24,7 @@ from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, valid_owner_outlook
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, valid_owner_calendar
 from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID, valid_calendar_edit_observation
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, valid_owner_gmail_search
+from . import owner_mcp
 from .owner_schedules import OWNER_SCHEDULES_TOOL_ID, execute_owner_schedules, valid_schedules_observation
 from alphonse.agent_v2.core.tools.registry.native.skill_catalog import SKILL_CATALOG_TOOL_ID, execute_skill_catalog, validate_skill_catalog_observation
 from .owner_named_skill import OWNER_NAMED_SKILL_TOOL_ID, execute_owner_named_skill, validate_owner_named_skill
@@ -114,6 +115,8 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                 keys.add('calendar_edit_observation')
             if isinstance(item, dict) and item.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID:
                 keys.add('gmail_search_observation')
+            if isinstance(item, dict) and item.get('tool_id') in owner_mcp.MCP_TOOLS:
+                keys.add('mcp_observation')
             if isinstance(item, dict) and item.get('tool_id') == OWNER_REMINDER_CREATE_TOOL_ID:
                 keys.add('reminder_rejection' if reminder_rejected else 'reminder_observation')
             if isinstance(item, dict) and item.get('tool_id') == OWNER_DISPOSABLE_HANDOFF_TOOL_ID:
@@ -221,6 +224,11 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                 observation = item['gmail_search_observation']
                 if not valid_owner_gmail_search(state.actor, args, observation, context=execution):
                     raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+            elif tool in owner_mcp.MCP_TOOLS:
+                recheck()
+                observation = item['mcp_observation']
+                if not owner_mcp.valid_binding(tool, args, observation, checkpoint.task, context):
+                    raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
             elif tool == OWNER_SCHEDULES_TOOL_ID:
                 recheck()
                 observation = execute_owner_schedules(args, context=execution)
@@ -271,6 +279,7 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                             if tool == OWNER_CALENDAR_EDIT_TOOL_ID else
                             valid_owner_gmail_search(state.actor, args, observation, context=execution)
                             if tool == OWNER_GMAIL_SEARCH_TOOL_ID else
+                            True if tool in owner_mcp.MCP_TOOLS else
                             valid_schedules_observation(state.actor, args, observation, context=execution)
                             if tool == OWNER_SCHEDULES_TOOL_ID else
                             validate_skill_catalog_observation(state.actor, tool, args, observation, context=execution)

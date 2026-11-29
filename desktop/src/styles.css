@@ -1658,7 +1658,7 @@ button.agenda-today-event:hover { background: var(--surface-subtle); }
 .settings-workspace-header { width: 100%; max-width: 906px; align-self: center; padding: 28px 28px 12px; border-bottom: 0; }
 .settings-workspace-header .eyebrow { color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; }
 .settings-workspace-header h1 { margin: 14px 0 8px; font-size: 32px; letter-spacing: -1px; }
-.settings-workspace > div:not([hidden]) { width: 100%; max-width: 906px; align-self: center; padding: 20px 28px 32px; }
+.settings-workspace > div:not([hidden], .mcp-workspace) { width: 100%; max-width: 906px; align-self: center; padding: 20px 28px 32px; }
 .settings-workspace > .settings-skills-screen:not([hidden]) { max-width: none; }
 @media (max-width: 650px) {
   .settings-workspace > .general-settings:not([hidden]) { padding-inline: 16px; }

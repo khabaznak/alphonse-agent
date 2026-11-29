@@ -93,3 +93,34 @@ with synthetic accounts and records calls in `window.__fixtureCalls`. It perform
 daemon or provider calls. Validate recipient filtering, form/review heading focus,
 Tab → activation, cancellation focus restoration, account pause/disconnect and
 390-pixel layout. The fixture is excluded from the production entrypoint/build.
+
+## Custom MCP servers
+
+An administrator can add a Streamable HTTP endpoint from **Settings →
+Integrations → Add MCP server**. A conversation can prepare the same form
+from an endpoint supplied by the owner. Checking the endpoint starts server
+discovery, and an OAuth-protected endpoint opens browser sign-in when requested
+from the form. Review the discovered tools and save the ones Alphonse may call.
+An administrator can pause, resume, reconnect, remove, and change tool access
+from Integrations.
+
+For Home Assistant, copy the Main URL from **Settings → System → AI**. For an
+initial test, enable **Read-only** on the Main URL and expose only the entities
+needed for the test. Authenticate in Home Assistant, enable the desired read
+tool, and ask for a current reading in Desktop Conversation. The local daemon
+connects from the same network as Home Assistant. OAuth credentials remain in
+the daemon's existing credential vault.
+
+This flow currently supports public endpoints and OAuth with a same-origin
+authorization server and a public client. Alphonse offers only tools the
+server declares read-only and whose argument schemas it can validate. Use a
+provider account and server configuration with the intended permissions. A
+tool's read-only annotation comes from the server. Removing the connection
+revokes its local grant and cleans up local credentials. Provider-side consent
+can be revoked in the provider's settings.
+
+The disposable Home Assistant tests cover admin IPC, OAuth/PKCE, explicit tool
+selection, the local owner worker's read, and withheld delivery after access
+changes. The browser fixture uses the production React components with
+synthetic IPC. These fixtures exercise the flow without household accounts or
+devices.

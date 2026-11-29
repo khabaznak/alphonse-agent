@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { openAccountConsent, optionalManagement } from "./api";
 import { IntegrationIcon } from "./IntegrationIcon";
+import { McpStatus } from "./McpIntegrations";
 import { AccountServiceDetail } from "./AccountServiceDetail";
 import { OutlookInboxSettings } from "./OutlookInboxSettings";
 import { Catalog, Connection, Definition, GmailLabel, Grant, Member, OUTLOOK_INBOX_UNREAD, Policy, ProjectChecks, ResponseFence, days, defaultDefinition, editableDefinition, friendly, isGrantCurrent, isOwnerCalendarEditGrant, isOwnerReadGrant, labels, sourceDefinition, validateDefinition } from "./integrationManagement";
@@ -38,8 +39,8 @@ const ACCOUNT_SERVICES: AccountService[] = [
   { name: "Outlook / Hotmail", icon: "outlook", provider: "microsoft", capability: "mail_read", description: "Read mail from an authorized Microsoft account." },
 ];
 
-export function AccountServiceCards({ catalog, unavailable = false, onChoose }: { catalog: Catalog | null; unavailable?: boolean; onChoose: (provider: string, capability: string) => void }) {
-  return <div className="integration-service-grid">{ACCOUNT_SERVICES.filter(service => service.capability !== "calendar_write"
+export function AccountServiceCards({ catalog, unavailable = false, onChoose, integrationsLayout = false }: { catalog: Catalog | null; unavailable?: boolean; onChoose: (provider: string, capability: string) => void; integrationsLayout?: boolean }) {
+  return <div className={integrationsLayout ? "mcp-service-grid" : "integration-service-grid"}>{ACCOUNT_SERVICES.filter(service => service.capability !== "calendar_write"
     || catalog?.owner_google_setup_only && catalog.providers.some(item => item.provider === "google" && item.capabilities.includes("calendar_write"))).map(base => {
     const outlookInbox = catalog?.owner_outlook_inbox_setup && base.provider === "microsoft";
     const service = outlookInbox ? { ...base, capability: OUTLOOK_INBOX_UNREAD, description: "Check the unread count in your Outlook or Hotmail Inbox." } : base;
@@ -70,6 +71,21 @@ export function AccountServiceCards({ catalog, unavailable = false, onChoose }: 
       : connected ? `${connected} ${connected === 1 ? "account" : "accounts"} connected`
       : existing ? "Account needs attention" : configured ? "Available to connect" : "Provider setup required";
     const action = unsupported ? "Unavailable" : existing ? "Manage" : configured ? "Connect" : "View setup";
+    if (integrationsLayout) {
+      const accountLabel = service.provider === "google" ? "Google account · Managed MCP" : "Microsoft account";
+      const description = service.capability === "mail_read" && service.provider === "google" ? "Read mail from the Gmail account you connect."
+        : service.capability === "calendar_read" ? "Read events from your selected calendars." : service.description;
+      const compactStatus = connected && !outlookInbox ? "Connected" : !existing && configured && !unsupported ? "Signed out" : status;
+      return <article className="mcp-card mcp-service" key={service.name}>
+        <div className="mcp-service-heading"><IntegrationIcon service={service.icon} /><div><h3>{service.name}</h3><small>{accountLabel}</small></div></div>
+        <p>{description}</p>
+        <footer><McpStatus label={compactStatus} tone={compactStatus === "Connected" || hasInboxAccess ? undefined : "neutral"} />
+          <button type="button" className="mcp-text-button" data-outlook-inbox-card={outlookInbox || undefined}
+            data-calendar-edit-card={service.capability === "calendar_write" || undefined} disabled={!catalog || unsupported}
+            aria-label={unsupported ? `Unavailable: ${service.name}` : `Manage ${service.name}`}
+            onClick={() => onChoose(service.provider, service.capability)}>{unsupported ? "Unavailable" : `Manage ${service.name}`}</button></footer>
+      </article>;
+    }
     return <article className="mockup-settings-card integration-service-card" key={service.name}>
       <div className="integration-card-heading"><IntegrationIcon service={service.icon} /><div><h3>{service.name}</h3><p>{service.description}</p></div></div>
       <small className="integration-card-status">{status}</small>
@@ -80,11 +96,12 @@ export function AccountServiceCards({ catalog, unavailable = false, onChoose }: 
           onClick={() => onChoose(service.provider, service.capability)}>{action}{!unsupported && " →"}</button>
       </div>
     </article>;
-  })}<article className="mockup-settings-card integration-service-card"><div className="integration-card-heading"><IntegrationIcon service="outlook" /><div><h3>Outlook Calendar</h3><p>Access events from a Microsoft calendar.</p></div></div><small className="integration-card-status">Not yet available</small><div className="integration-card-footer"><span>Calendar</span></div></article></div>;
+  })}{!integrationsLayout && <article className="mockup-settings-card integration-service-card"><div className="integration-card-heading"><IntegrationIcon service="outlook" /><div><h3>Outlook Calendar</h3><p>Access events from a Microsoft calendar.</p></div></div><small className="integration-card-status">Not yet available</small><div className="integration-card-footer"><span>Calendar</span></div></article>}</div>;
 }
 
-export function OptionalAccounts({ identity, messaging, onConversation, outlookRequested, onOutlookOpened }: {
-  identity: string; messaging?: React.ReactNode; onConversation?: () => void; outlookRequested?: boolean; onOutlookOpened?: () => void;
+export function OptionalAccounts({ identity, messaging, onConversation, outlookRequested, onOutlookOpened, integrationsOverview }: {
+  identity: string; messaging?: React.ReactNode; onConversation?: () => void; outlookRequested?: boolean;
+  onOutlookOpened?: () => void; integrationsOverview?: React.ReactNode;
 }) {
   const managed = useManaged<Catalog>('catalog', {}, identity);
   const mismatch = Boolean(managed.data && managed.data.actor_user_id !== identity);
@@ -117,7 +134,8 @@ export function OptionalAccounts({ identity, messaging, onConversation, outlookR
     setView("overview"); setGrantFor(null); setDisconnectFor(null);
     if (outlookService || calendarEditService) window.requestAnimationFrame(() => {
       const selector = outlookService ? "[data-outlook-inbox-card]" : "[data-calendar-edit-card]";
-      const control = heading.current?.parentElement?.querySelector<HTMLButtonElement>(`button${selector}:not(:disabled)`);
+      const scope = heading.current?.closest(".mcp-overview") || heading.current?.parentElement;
+      const control = scope?.querySelector<HTMLButtonElement>(`button${selector}:not(:disabled)`);
       (control || heading.current)?.focus();
     });
   };
@@ -156,6 +174,17 @@ export function OptionalAccounts({ identity, messaging, onConversation, outlookR
     heading.current?.focus();
     void refresh();
   };
+  if (view === "overview" && integrationsOverview) return <div className="mcp-overview">
+    {integrationsOverview}
+    <section className="mcp-section" aria-labelledby="integrations-personal-accounts">
+      <div className="mcp-section-heading"><div><h2 ref={heading} tabIndex={-1} id="integrations-personal-accounts">Personal accounts</h2>
+        <p>Each household member manages their own accounts.</p></div></div>
+      {error && <p className="mcp-notice error" role="alert">{error}</p>}
+      <AccountServiceCards catalog={data} unavailable={Boolean(error)} onChoose={chooseService} integrationsLayout />
+    </section>
+    {messaging}
+    {data && <div className="mcp-section"><button type="button" className="mcp-text-button" onClick={() => { setAccessFromService(false); setView("access"); }}>{data.owner_gmail_setup_only ? "Review access grants →" : "Review access grants and skill accounts →"}</button></div>}
+  </div>;
   return <section className="optional-management"><h3 tabIndex={-1} ref={heading} className="integration-context-heading"
     data-outlook-settings-heading={view === "service" && outlookService || undefined}>{view === "overview" ? "Personal accounts" : view === "access" ? (data?.owner_gmail_setup_only ? "Account access" : "Account access and skills") : service?.name}</h3><StatusText>{error || notice}</StatusText>
     {view === "overview" ? <><div className="integration-owner-note"><strong>{data ? `Managing accounts as ${data.members.find(m => m.user_id === data.actor_user_id)?.display_name || data.actor_user_id}` : "Personal accounts"}</strong><p>Each household member connects their own accounts and chooses what Alphonse can access.</p></div><AccountServiceCards catalog={data} unavailable={Boolean(error)} onChoose={chooseService} />{data && <button className="integration-link" onClick={() => { setAccessFromService(false); setView("access"); }}>{data.owner_gmail_setup_only ? "Review access grants →" : "Review access grants and skill accounts →"}</button>}{messaging}<p className="integration-privacy"><strong>Personal by default.</strong> Access to an account requires explicit permission. Connecting an account does not start monitoring.</p></> : <><button className="integration-back" onClick={returnToOverview}>← All integrations</button>{data && <>

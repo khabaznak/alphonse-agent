@@ -1,13 +1,19 @@
 import type { ChatMessage } from "./types";
 import { decodePrivateProviderSurface } from "./a2ui";
+import { decodeMcpSetupDraft } from "./mcpSetupDraft";
 
-type HistoryMessage = ChatMessage & { private_card?: { provider?: unknown; envelopes?: unknown } };
+type HistoryMessage = ChatMessage & { private_card?: { provider?: unknown; envelopes?: unknown; draft?: unknown } };
 export type HistoryResponse = { messages: HistoryMessage[]; private_cards_checked?: boolean };
 
 export function desktopHistoryMessages(history: HistoryResponse, owner: string): ChatMessage[] {
   return history.messages.map(({ private_card: card, ...message }) => {
     if (history.private_cards_checked !== true || !owner || message.role !== "assistant" || message.source !== "desktop"
-      || !/^owner:[0-9a-f]{32}$/.test(message.id) || (card?.provider !== "gmail" && card?.provider !== "calendar")) return message;
+      || !/^owner:[0-9a-f]{32}$/.test(message.id)) return message;
+    if (card?.provider === "mcp_setup") {
+      const draft = decodeMcpSetupDraft(card.draft);
+      return draft ? { ...message, private_reply_owner: owner, private_mcp_setup_draft: draft } : message;
+    }
+    if (card?.provider !== "gmail" && card?.provider !== "calendar") return message;
     const surface = decodePrivateProviderSurface(card.envelopes, message.id.slice(6), card.provider);
     return surface ? { ...message, private_reply_owner: owner, private_reply_surface: surface } : message;
   });
@@ -26,7 +32,8 @@ export function mergeFreshConversationHistory(
       merged.set(message.id, { ...previous, content: message.content, private_reply_owner: message.private_reply_owner,
         ...(message.private_reply_plain_text ? { private_reply_plain_text: true } : {}),
         ...(message.private_reply_surface ? { private_reply_surface: message.private_reply_surface } : {}),
-        ...(message.private_outlook_inbox ? { private_outlook_inbox: message.private_outlook_inbox } : {}) });
+        ...(message.private_outlook_inbox ? { private_outlook_inbox: message.private_outlook_inbox } : {}),
+        ...(message.private_mcp_setup_draft ? { private_mcp_setup_draft: message.private_mcp_setup_draft } : {}) });
     }
   }
   return orderConversationMessages([...merged.values()]);
