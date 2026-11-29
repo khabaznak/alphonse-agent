@@ -109,6 +109,24 @@ mailbox check recorded only counts, coverage, and reply acknowledgement.
 The semantic accuracy of the private summaries and scheduled execution
 remain outside this live check.
 
+## Chosen dates and actual interruptions
+
+The disposable owner IPC exercise asks what needs attention in a named label
+over three or 90 days. Gmail returns an in-range message and older thread
+metadata. Both completed reviews report the selected window and preserve
+the in-range result. No body call is made for the older message. The same
+exercise injects a temporary Gmail error and a review timeout after a useful
+message has been read. The replies preserve that message, identify the
+problem and give recovery guidance specific to it. Desktop acknowledges
+each response, and history restores the same private card.
+
+The Critic rendered these behaviors with the production digest at 1120×760
+and 420×760. Older receipts containing only a generic partial flag indicated
+that coverage could not be verified. The review used synthetic Gmail data,
+scripted inference for the owner IPC exercise, and Chromium for visual and
+citation checks. The installed macOS app and live Gmail were outside this
+exercise.
+
 ## Live verification after setup
 
 The owner added an Inbox content grant. A Spanish request for recent Inbox

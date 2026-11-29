@@ -323,12 +323,12 @@ def mcp_inbox_page(*messages, **fields):
                         for message in messages], **fields}
 
 
-def mcp_inbox_search(f, wire, *, pages=5, items=20, guard=lambda: None):
+def mcp_inbox_search(f, wire, *, pages=5, items=20, query='', guard=lambda: None):
     context = replace(f.context, grant=replace(f.context.grant, operation=GMAIL_CONTENT_OPERATION,
                       resources=('INBOX',)), project_id=None, limits=ReadLimits(pages, items, 50_000), guard=guard)
     adapter = GmailAdapter(f.oauth, transport=GmailTransport(wire), clock=lambda: NOW)
     diagnostics = GmailSearchDiagnostics()
-    result = adapter.search_label(context, query='', since=NOW - timedelta(days=2), until=NOW,
+    result = adapter.search_label(context, query=query, since=NOW - timedelta(days=2), until=NOW,
                                   diagnostics=diagnostics)
     return result, diagnostics
 
@@ -406,6 +406,92 @@ def test_mcp_owner_fences_prior_page_if_cancelled_during_later_page(setup):
     with pytest.raises(CheckStopped, match='observed_cancellation') as failure:
         mcp_inbox_search(setup, wire, guard=guard)
     assert failure.value.outcome == 'cancelled'
+
+
+def test_mcp_owner_exclusions_do_not_spend_message_review_slots(setup):
+    outside = mcp_message('outside', labels=('SENT',))
+    stale = mcp_message('stale', labels=('INBOX',), received=NOW - timedelta(days=3))
+    moved = mcp_message('moved', labels=('INBOX',))
+    match = mcp_message('match', labels=('INBOX',))
+    page = {'threads': [{'id': 'mixed', 'messageCount': 4, 'messages': [outside, stale, moved, match]}]}
+    wire = McpWire(page, stale, dict(moved, labelIds=['SENT']),
+                   match, dict(match, plaintextBody='Confirmed.'))
+    result, diagnostics = mcp_inbox_search(setup, wire, items=1)
+
+    assert result.complete and result.coverage_complete
+    assert [record.source_id for record in result.records] == ['match']
+    assert diagnostics.rejections == {'candidate_outside_label': 1, 'gmail_message_outside_window': 1,
+                                      'gmail_message_outside_scope': 1}
+    assert [args['arguments'] for tool, args in wire.calls if tool == 'get_message'] == [
+        {'messageId': 'stale', 'messageFormat': 'METADATA_ONLY'},
+        {'messageId': 'moved', 'messageFormat': 'METADATA_ONLY'},
+        {'messageId': 'match', 'messageFormat': 'METADATA_ONLY'},
+        {'messageId': 'match', 'messageFormat': 'FULL_CONTENT'},
+    ]
+
+
+@pytest.mark.parametrize('next_in_scope', [False, True])
+def test_mcp_owner_filters_metadata_before_enforcing_body_review_cap(setup, next_in_scope):
+    match = mcp_message('first', labels=('INBOX',))
+    next_candidate = mcp_message('second', labels=('INBOX',),
+                                 received=NOW if next_in_scope else NOW - timedelta(days=3))
+    page = {'threads': [{'id': 'mixed', 'messageCount': 2, 'messages': [match, next_candidate]}]}
+    wire = McpWire(page, match, dict(match, plaintextBody='Confirmed.'), next_candidate)
+    result, diagnostics = mcp_inbox_search(setup, wire, items=1)
+
+    assert result.complete is not next_in_scope and result.coverage_complete is not next_in_scope
+    assert [record.source_id for record in result.records] == ['first']
+    assert diagnostics.coverage_gaps['item_budget'] == int(next_in_scope)
+    assert wire.calls[-1][1]['arguments'] == {'messageId': 'second', 'messageFormat': 'METADATA_ONLY'}
+    assert diagnostics.counts['content_reads_attempted'] == 1
+
+
+def test_mcp_owner_keeps_body_read_cap_when_a_full_response_moves_out_of_scope(setup):
+    moved = mcp_message('moved', labels=('INBOX',))
+    match = mcp_message('match', labels=('INBOX',))
+    page = {'threads': [{'id': 'mixed', 'messageCount': 2, 'messages': [moved, match]}]}
+    wire = McpWire(page, moved, dict(moved, labelIds=['SENT'], plaintextBody='Excluded.'), match)
+    result, diagnostics = mcp_inbox_search(setup, wire, items=1)
+
+    assert not result.complete and not result.coverage_complete and not result.records
+    assert diagnostics.rejections['gmail_message_outside_scope'] == 1
+    assert diagnostics.coverage_gaps['item_budget'] == 1
+    assert diagnostics.counts['content_reads_attempted'] == 1
+    assert wire.calls[-1][1]['arguments'] == {'messageId': 'match', 'messageFormat': 'METADATA_ONLY'}
+
+
+@pytest.mark.parametrize('case', ['excluded', 'truncated', 'malformed', 'unavailable'])
+def test_mcp_owner_separates_resolved_scope_from_unverified_thread_membership(setup, case):
+    outside = mcp_message('first', labels=('SENT',))
+    second = mcp_message('second', labels=('SENT',) if case != 'unavailable' else ('INBOX',))
+    if case == 'malformed':
+        second['labelIds'] = [{'not': 'a label id'}]
+    page = {'threads': [{'id': 'thread', 'messageCount': 3 if case == 'truncated' else 2,
+                         'messages': [outside, second]}], 'resultCountEstimate': '8'}
+    replies = [GoogleMcpError(404, 'not_found')] if case == 'unavailable' else []
+    wire = McpWire(page, *replies)
+    result, diagnostics = mcp_inbox_search(setup, wire, query='workshop')
+
+    assert result.complete and result.coverage_complete == (case == 'excluded')
+    assert result.records == ()
+    assert diagnostics.coverage_gaps['estimate_exceeds_returned_threads'] == 1
+    assert diagnostics.coverage_gaps['thread_membership_incomplete_or_ambiguous'] == int(case != 'excluded')
+    assert diagnostics.counts['content_reads_attempted'] == 0
+
+
+def test_mcp_owner_bounds_metadata_traversal_independently_of_review_slots(setup):
+    stale = [mcp_message(f'message-{index}', labels=('INBOX',), received=NOW - timedelta(days=3))
+             for index in range(100)]
+    threads = [{'id': f'thread-{index}', 'messageCount': 5, 'messages': stale[index:index + 5]}
+               for index in range(0, 100, 5)]
+    wire = McpWire({'threads': threads, 'nextPageToken': 'remaining-results'}, *stale)
+    result, diagnostics = mcp_inbox_search(setup, wire)
+
+    assert not result.complete and result.records == ()
+    assert diagnostics.coverage_gaps['candidate_budget'] == 1
+    assert diagnostics.coverage_gaps['item_budget'] == 0
+    assert diagnostics.counts['metadata_reads_attempted'] == 100
+    assert diagnostics.counts['content_reads_attempted'] == 0
 
 
 def test_mcp_label_counts_use_exact_record_and_preserve_unknown():

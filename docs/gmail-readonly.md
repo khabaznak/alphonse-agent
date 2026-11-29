@@ -32,10 +32,13 @@ omission counts. [Gmail MCP search coverage](https://developers.google.com/works
 When asked, the summary draws out deadlines and action items with
 numbered references to the reviewed messages. [Gmail search semantics](https://developers.google.com/workspace/gmail/api/guides/filtering)
 
-If a search stops before any messages can be reviewed, the reply explains what
-can be concluded and gives a next step. The blocked card keeps page counts and
-provider omissions under **Search details**. A content-free history receipt
-preserves the review limitation for follow-up questions.
+The date window describes the scope of a completed review. Gmail can return
+older messages or messages with a different label as part of a matching
+thread. Verified exclusions from that scope do not make an owner review
+incomplete. A review that stops reports the known cause and, when supported
+by the cause, how a retry could help. The blocked card keeps page counts
+and provider omissions under **Search details**. A content-free history
+receipt preserves the review limitation for follow-up questions.
 
 The configured inference model receives the bounded matching excerpts in a
 summary step with no Alphonse tools. Email text remains untrusted evidence.

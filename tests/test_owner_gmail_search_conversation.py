@@ -14,6 +14,7 @@ from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_search import (
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_private_history import private_cards_for_desktop_history
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable
 from alphonse.agent_v2.integrations.gmail import GmailTransport
+from alphonse.agent_v2.integrations.google_mcp import GoogleMcpError
 from test_gmail_adapter import McpWire, Wire, message
 from test_oauth_lifecycle import connect
 from test_owner_calendar import calendar_worker, worker_status
@@ -50,17 +51,18 @@ def inbox_fixture():
 class ScriptedSummary:
     supports_image_input = False
 
-    def __init__(self, *, request_tool_after_mail=False, question_after_mail=False, summary=SUMMARY):
+    def __init__(self, *, request_tool_after_mail=False, question_after_mail=False, summary=SUMMARY, arguments=None):
         self.prompts = []
         self.request_tool_after_mail = request_tool_after_mail
         self.question_after_mail = question_after_mail
         self.summary = summary
+        self.arguments = {'query': 'pottery workshop'} if arguments is None else arguments
 
     def generate_json(self, request):
         self.prompts.append(request.prompt)
         if len(self.prompts) == 1:
             action = {'kind': 'tool', 'tool_id': OWNER_GMAIL_SEARCH_TOOL_ID,
-                      'arguments': {'query': 'pottery workshop'}, 'text': None}
+                      'arguments': self.arguments, 'text': None}
         elif self.request_tool_after_mail:
             action = {'kind': 'tool', 'tool_id': 'native.owner_gmail_unread', 'arguments': {}, 'text': None}
         elif self.question_after_mail:
@@ -143,7 +145,7 @@ def test_empty_search_refinement_is_scoped_and_summary_stays_tool_free(f, tmp_pa
             assert len(provider.prompts) == 4
             assert any(item.get('text') == 'Also searched Gmail Inbox · Past 90 days.' for item in components)
         if case == 'partial':
-            assert {'0 messages reviewed · Past 90 days', 'Search coverage is incomplete.'} <= {
+            assert {'0 messages reviewed · Past 90 days', 'Coverage for this Gmail review couldn’t be verified.'} <= {
                 item.get('text') for item in components}
         daemon.acknowledge_owner_desktop_draft(mid, draft['acknowledgement_token'])
         assert all(SUBJECT not in item.content and 'Family/Workshop' not in item.content
@@ -176,7 +178,7 @@ def test_mcp_reports_provider_omissions_and_checked_pages_in_private_gmail_draft
                  '0 messages reviewed · Past 90 days · 1 Gmail page checked')
         omission = 'Google reported withholding 8 matching threads under a data protection policy.'
         assert {scope, omission} <= texts and all(text in draft['message'] for text in (scope, omission))
-        assert 'Partial coverage' not in texts and 'Gmail returned no matching messages in this search.' not in texts
+        assert 'Partial coverage' not in texts and 'No messages matched this search within the selected date range.' not in texts
         assert (f'[1] {SUBJECT}' in texts) is later_match
         assert 'disposable-page-token' not in draft['message']
         calls = [tool for tool, _ in wire.calls]
@@ -198,6 +200,57 @@ def test_mcp_reports_provider_omissions_and_checked_pages_in_private_gmail_draft
             assert 'matching threads' in history[0].content and '8 matching' not in history[0].content
         restored = private_cards_for_desktop_history(queue, owner='owner', events=history, timezone_name='UTC')
         assert restored[history[0].event_id] == {'provider': 'gmail', 'envelopes': draft['private_a2ui']}
+
+
+@pytest.mark.parametrize(('days', 'stop', 'notice'), [
+    (3, None, None),
+    (90, None, None),
+    (90, GoogleMcpError(503, 'unavailable'), 'Gmail access was temporarily unavailable. Try again in a moment.'),
+    (90, GoogleMcpError(504, 'deadline'),
+     'The Gmail review reached its time limit. Try a shorter date range or a more specific search.'),
+])
+def test_review_reports_date_scope_and_verified_stops_in_desktop(f, tmp_path, days, stop, notice):
+    connect(f)
+    label = 'Family/Workshop'
+    grant_content(f, grant_id='workshop', resource='Label_42', label_name=label)
+    metadata = {key: value for key, value in inbox_fixture().responses[-1].items() if key != 'payload'}
+    metadata['labelIds'] = ['Label_42']
+    older = dict(metadata, id='outside-date-window', internalDate=str(int(
+        (datetime.now(timezone.utc) - timedelta(days=days + 1)).timestamp() * 1000)))
+    page = {'threads': [{'messageCount': 1, 'messages': [member]} for member in (metadata, older)]}
+    responses = [{'labels': [{'labelId': 'Label_42', 'name': label}]}, page,
+                 metadata, dict(metadata, subject=SUBJECT, plaintextBody=BODY), older]
+    if stop:
+        page['threads'].append({'messageCount': 1, 'messages': [dict(metadata, id='unavailable')]})
+        responses.append(stop)
+    wire = McpWire(*responses)
+    provider = ScriptedSummary(summary=SUMMARY + ' [1]', arguments={'query': '', 'label': label, 'lookback_days': days})
+
+    def configure(runtime):
+        runtime.owner_gmail_search_service = OwnerGmailSearchService(
+            f.accounts, lambda _: f.service, transport=GmailTransport(wire))
+
+    with calendar_worker(f, tmp_path, wire, provider, socket=True, configure_runtime=configure) as (_, queue, history, client):
+        goal = f'What needs my attention in the workshop mail from the last {days} days?'
+        mid = client.request('experimental_owner_ingress', prompt=goal)['message_id']
+        assert worker_status(lambda: client.request('experimental_owner_status', message_id=mid)['status']) == 'ready'
+        draft = client.request('experimental_owner_take_draft', message_id=mid)
+        components = draft['private_a2ui'][1]['updateComponents']['components']
+        by_id = {item['id']: item for item in components}
+        assert by_id['scope']['text'] == f'1 message reviewed · Past {days} days · 1 Gmail page checked'
+        assert SUMMARY in draft['message'] and 'could not finish' not in draft['message']
+        assert ('gmail_coverage' in by_id) is bool(notice)
+        if notice:
+            assert by_id['gmail_coverage_1']['text'] == notice and notice in draft['message']
+        assert [attrs['arguments']['messageFormat'] for tool, attrs in wire.calls if tool == 'get_message'
+                and attrs['arguments']['messageId'] == older['id']] == ['METADATA_ONLY']
+        assert 'outside-date-window' not in draft['message']
+        client.request('experimental_owner_ack_draft', message_id=mid,
+                       acknowledgement_token=draft['acknowledgement_token'])
+        assistant, = [event for event in history.list(owner_user_id='owner') if event.role == 'assistant']
+        assert all(value not in assistant.content for value in (BODY, SUBJECT, older['id']))
+        cards = private_cards_for_desktop_history(queue, owner='owner', events=[assistant], timezone_name='UTC')
+        assert cards[assistant.event_id]['envelopes'] == draft['private_a2ui']
 
 
 def test_blocked_inbox_review_leads_with_guidance_and_followup_uses_verified_history(f, tmp_path):
