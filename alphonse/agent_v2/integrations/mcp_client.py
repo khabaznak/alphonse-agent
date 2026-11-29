@@ -343,6 +343,8 @@ class McpClient:
     def _rpc(self, method, params=None, *, notification=False):
         self._counter += 1
         headers = {**self._headers(), "Content-Type": "application/json"}
+        if method == "initialize":
+            del headers["MCP-Protocol-Version"]
         envelope = {"jsonrpc": "2.0", "method": method}
         if not notification:
             envelope["id"] = self._counter
@@ -370,6 +372,8 @@ class McpClient:
             challenge = response.headers.get("www-authenticate", "")
             metadata = re.search(r'\bresource_metadata="([^"]{1,2048})"', challenge, re.IGNORECASE)
             raise McpError("mcp_signin_required", status=401, resource_metadata=metadata[1] if metadata else "")
+        if response.status == 404 and not self.session_id:
+            raise McpError("mcp_endpoint_not_found", status=404)
         if response.status in (403, 404) or response.status >= 500 or 300 <= response.status < 400:
             raise McpError("mcp_server_unavailable", status=response.status)
         if notification and response.status in (200, 202, 204):
@@ -404,8 +408,9 @@ class McpClient:
         try:
             info = self._rpc("server/discover")
         except McpError as exc:
+            # Older SDKs can report unknown methods as invalid parameters.
             if (exc.rpc_code == -32022 and not _LEGACY_VERSIONS.intersection(exc.versions)
-                    or exc.status not in (400, 405) and exc.rpc_code not in (-32601, -32022)):
+                    or exc.status not in (400, 405) and exc.rpc_code not in (-32601, -32602, -32022)):
                 raise
             # Some early stateless implementations omit the optional discovery route.
             if exc.rpc_code == -32601:
