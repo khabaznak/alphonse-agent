@@ -23,6 +23,8 @@ from .single_loop_checkpoint import Checkpoint, CheckpointConflict, Experimental
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetExhausted, TaskBudget
 
+_GMAIL_BATCH_MODEL = 'owner_gmail_batch_model'
+
 
 def observation_digest(observation: dict) -> str:
     """Fingerprint canonical observed bytes; this is not source authority."""
@@ -298,8 +300,20 @@ class OwnerAtomicCheckpoint:
         state = CandidateState.restore(envelope['state'])
         budget = TaskBudget.from_dict(envelope['budget'])
         pending = budget.usage()['in_flight']
+        expected_pending = {state.inflight} if state.inflight else set()
+        if _GMAIL_BATCH_MODEL in raw['metadata']:
+            marker = raw['metadata'][_GMAIL_BATCH_MODEL]
+            parent = raw['metadata'].get('owner_read_pending_action')
+            arguments = parent.get('arguments') if isinstance(parent, dict) else None
+            self._check_gmail_batch_parent(raw, state, budget, arguments, allow_terminal=True)
+            batch_id = marker.get('reservation_id') if isinstance(marker, dict) else None
+            batch = budget.to_dict()['reservations'].get(batch_id, {}) if isinstance(batch_id, str) else {}
+            if (batch_id == state.inflight or marker != self._gmail_batch_marker(state.inflight, batch_id, arguments)
+                    or batch.get('kind') != 'model' or batch.get('lane') != 'work'):
+                raise CheckpointConflict('owner_atomic_gmail_batch_mismatch')
+            expected_pending.add(batch_id)
         if (state.task_id != self.task.task_id or state.actor != self.task.user
-                or (state.inflight and pending != [state.inflight]) or (not state.inflight and pending)):
+                or set(pending) != expected_pending):
             raise CheckpointConflict('owner_atomic_state_invalid')
         return row, raw, state, budget
 
@@ -961,6 +975,62 @@ class OwnerAtomicCheckpoint:
         self.steering_decision_stale = stale
         return result
 
+    def _check_gmail_batch_parent(self, raw, state, budget, arguments, *, allow_terminal=False):
+        from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
+
+        expected = {'reservation_id': state.inflight, 'kind': 'tool', 'tool_id': OWNER_GMAIL_SEARCH_TOOL_ID,
+                    'arguments': arguments, 'claim_digest': _claim_digest(self.receipt)}
+        parent = budget.to_dict()['reservations'].get(state.inflight, {})
+        statuses = {'running', 'blocked', 'cancelled'} if allow_terminal else {'running'}
+        if (self.scheduled_origin or self.telegram_origin or state.status not in statuses or not state.inflight
+                or not isinstance(arguments, dict) or parent.get('kind') != 'tool' or parent.get('status') != 'reserved'
+                or json.dumps(raw['metadata'].get('owner_read_pending_action'), sort_keys=True)
+                != json.dumps(expected, sort_keys=True)):
+            raise CheckpointConflict('owner_atomic_gmail_batch_parent_mismatch')
+
+    def _gmail_batch_marker(self, parent_id, reservation_id, arguments):
+        return {'reservation_id': reservation_id, 'parent_reservation_id': parent_id,
+                'claim_digest': _claim_digest(self.receipt), 'arguments_sha256': _decision_digest(arguments)}
+
+    def reserve_gmail_batch_model(self, *, arguments: dict, reservation_id: str, amounts: dict,
+                                  now_ms: int) -> Checkpoint:
+        """Account for one private evidence review inside the active Gmail read."""
+        result = rejection = None
+        with self._transaction() as conn:
+            row, raw, state, budget = self._load(conn, self.version)
+            self._check_gmail_batch_parent(raw, state, budget, arguments)
+            if _GMAIL_BATCH_MODEL in raw['metadata']:
+                raise CheckpointConflict('owner_atomic_gmail_batch_unresolved')
+            revision = budget.revision
+            try:
+                budget.reserve(reservation_id, kind='model', amounts=amounts, now_ms=now_ms)
+            except BudgetExhausted as exc:
+                rejection = exc
+                if budget.revision != revision:
+                    result = self.store._write(conn, row, raw, state, budget)
+            else:
+                raw['metadata'][_GMAIL_BATCH_MODEL] = self._gmail_batch_marker(state.inflight, reservation_id, arguments)
+                result = self.store._write(conn, row, raw, state, budget)
+        if result is not None:
+            self.version = result.version
+        if rejection is not None:
+            raise rejection
+        return result
+
+    def settle_gmail_batch_model(self, *, arguments: dict, reservation_id: str, outcome: str,
+                                 input_tokens: int | None, output_tokens: int | None) -> Checkpoint:
+        """Settle usage without selecting a decision or closing the Gmail read."""
+        with self._transaction() as conn:
+            row, raw, state, budget = self._load(conn, self.version)
+            self._check_gmail_batch_parent(raw, state, budget, arguments)
+            if raw['metadata'].get(_GMAIL_BATCH_MODEL) != self._gmail_batch_marker(state.inflight, reservation_id, arguments):
+                raise CheckpointConflict('owner_atomic_gmail_batch_mismatch')
+            budget.settle(reservation_id, outcome=outcome, input_tokens=input_tokens, output_tokens=output_tokens)
+            del raw['metadata'][_GMAIL_BATCH_MODEL]
+            result = self.store._write(conn, row, raw, state, budget)
+        self.version = result.version
+        return result
+
     def settle_read(self, *, expected_version: int, reservation_id: str, tool_id: str,
                     arguments: dict, evidence_ref: str, observation: dict,
                     knowledge_snapshot_digest: str | None = None, cancellation_checker=None) -> Checkpoint:
@@ -987,6 +1057,7 @@ class OwnerAtomicCheckpoint:
                         'claim_digest': _claim_digest(self.receipt)}
             observations = raw['metadata'].get('owner_read_observations')
             if (state.status != 'running' or state.inflight != reservation_id
+                    or _GMAIL_BATCH_MODEL in raw['metadata']
                     or json.dumps(raw['metadata'].get('owner_read_pending_action'), sort_keys=True) != json.dumps(expected, sort_keys=True)
                     or not isinstance(observations, dict) or evidence_ref == state.goal_source
                     or evidence_ref in observations or evidence_ref in state.evidence_sources):

@@ -63,6 +63,57 @@ def reserve_selected_tool(atomic, start, tool_id, arguments):
         tool_id=tool_id, arguments=arguments, selected_decision=decision, projection_fingerprint=projection)
 
 
+def test_gmail_batch_accounting_keeps_owner_read_open_and_preserves_final_reserve(setup):
+    _, _, _, _, _, task, _, atomic = setup
+    tool = 'native.owner_gmail_search'
+    args = {'query': 'fixture', 'lookback_days': 14}
+    other_args = {**args, 'lookback_days': 15}
+    amounts = {'actions': 0, 'model_calls': 1, 'input_tokens': 100, 'output_tokens': 50}
+    start = atomic.initialize(CandidateState(task.task_id, task.user, 'goal'), make_budget())
+    parent = reserve_selected_tool(atomic, start, tool, args)
+
+    with pytest.raises(CheckpointConflict, match='owner_atomic_gmail_batch_parent_mismatch'):
+        atomic.reserve_gmail_batch_model(arguments=other_args, reservation_id='batch', amounts=amounts, now_ms=102)
+    reserved = atomic.reserve_gmail_batch_model(arguments=args, reservation_id='batch', amounts=amounts, now_ms=102)
+    assert atomic.version == reserved.version > parent.version
+    assert reserved.state.inflight == 'read-1'
+    assert set(reserved.budget.usage()['in_flight']) == {'read-1', 'batch'}
+    assert atomic.check_claim('read-1', 'tool', tool_id=tool, arguments=args)
+    assert not atomic.check_claim('batch', 'model')
+    assert atomic.steering_context() == []
+    with pytest.raises(CheckpointConflict, match='owner_atomic_observation_binding_mismatch'):
+        atomic.settle_read(expected_version=atomic.version, reservation_id='read-1',
+            tool_id=tool, arguments=args, evidence_ref='e1', observation={'status': 'complete'})
+    with pytest.raises(CheckpointConflict, match='owner_atomic_gmail_batch_unresolved'):
+        atomic.reserve_gmail_batch_model(arguments=args, reservation_id='other', amounts=amounts, now_ms=103)
+    with pytest.raises(CheckpointConflict, match='owner_atomic_gmail_batch_mismatch'):
+        atomic.settle_gmail_batch_model(arguments=args, reservation_id='other', outcome='success',
+                                       input_tokens=20, output_tokens=10)
+
+    settled = atomic.settle_gmail_batch_model(arguments=args, reservation_id='batch', outcome='success',
+                                             input_tokens=20, output_tokens=10)
+    assert atomic.version == settled.version > reserved.version
+    assert settled.state.inflight == 'read-1'
+    assert settled.budget.usage() == {'charged': {'actions': 1, 'model_calls': 2,
+                                                'input_tokens': 21, 'output_tokens': 11},
+                                        'in_flight': ['read-1'], 'unknown_usage': []}
+    with pytest.raises(BudgetExhausted, match='budget_exhausted:model_calls'):
+        atomic.reserve_gmail_batch_model(arguments=args, reservation_id='other', amounts=amounts, now_ms=103)
+    assert atomic.version > settled.version
+    reply = atomic.settle_read(expected_version=atomic.version, reservation_id='read-1',
+        tool_id=tool, arguments=args, evidence_ref='e1', observation={'status': 'complete'})
+    assert not reply.state.inflight and reply.state.evidence_sources == ['e1']
+
+
+def test_other_owner_tool_cannot_reserve_gmail_batch_model(setup):
+    _, _, _, _, _, task, _, atomic = setup
+    start = atomic.initialize(CandidateState(task.task_id, task.user, 'goal'), make_budget())
+    reserve_selected_tool(atomic, start, 'native.owner_clock', {})
+    with pytest.raises(CheckpointConflict, match='owner_atomic_gmail_batch_parent_mismatch'):
+        atomic.reserve_gmail_batch_model(arguments={}, reservation_id='batch', now_ms=102,
+            amounts={'actions': 0, 'model_calls': 1, 'input_tokens': 100, 'output_tokens': 50})
+
+
 def test_pause_persists_quiescent_state_and_fences_later_reservation(setup):
     _, _, _, queue, acquired, task, store, atomic = setup
     start = atomic.initialize(CandidateState(task.task_id, task.user, 'goal'), make_budget())

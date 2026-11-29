@@ -6,7 +6,7 @@ individual capabilities and effects remain separately authorized.
 """
 from __future__ import annotations
 
-from copy import deepcopy
+from copy import copy, deepcopy
 from dataclasses import replace
 import json
 import time
@@ -39,7 +39,7 @@ from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID, calendar_edit_resp
 from .owner_gmail_search import (
     OWNER_GMAIL_SEARCH_TOOL_ID, final_gmail_search_result, gmail_search_arguments, gmail_search_can_refine,
     gmail_review_blocked, gmail_search_prompt, new_gmail_search_attempt, owner_gmail_planner_labels,
-    private_gmail_search_result, record_gmail_blocked_guidance,
+    private_gmail_search_result, record_gmail_blocked_guidance, review_gmail_batch,
     valid_owner_gmail_search,
 )
 from .owner_schedules import OWNER_SCHEDULES_TOOL_ID, valid_schedules_observation
@@ -1463,7 +1463,16 @@ class OwnerReadConversationProcessor:
             paused = True
             return True
 
-        host = CandidateHost(task, context, self.budgets, lambda snapshot: self.save_checkpoint(task, snapshot),
+        host_context = context
+        if gmail_search_enabled and atomic is not None and context.owner_gmail_approval_until is not None:
+            def review_batch(arguments, messages, guard):
+                return review_gmail_batch(mail_summary_chooser, atomic, arguments=arguments, messages=messages,
+                    guard=guard, deadline=context.owner_gmail_approval_until, now_ms=self.now_ms)
+
+            host_context = copy(context)
+            host_context.owner_gmail_batch_review = review_batch
+
+        host = CandidateHost(task, host_context, self.budgets, lambda snapshot: self.save_checkpoint(task, snapshot),
             chooser, access, load, allowed, lambda *_: '', provenance, self.now_ms,
             input_reservation=65536, output_reservation=16384, projection_budget=65536,
             validate_observation=validate, record_bound_observation=record, atomic_checkpoint=atomic,

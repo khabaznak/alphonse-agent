@@ -3,10 +3,10 @@ from datetime import date, datetime, time, timedelta
 from email.utils import parseaddr
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from alphonse.agent_v2.core.intelligence.simple_loop.gmail_digest import parse_gmail_digest
+from alphonse.agent_v2.core.intelligence.simple_loop.gmail_digest import GMAIL_DIGEST_MAX_SOURCES, parse_gmail_digest
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_search import (
     GMAIL_NO_MATCHES_IN_SCOPE, gmail_blocked_guidance, gmail_coverage_notes, gmail_earlier_empty_scopes,
-    gmail_review_blocked, gmail_review_scope,
+    gmail_review_blocked, gmail_review_scope, gmail_reviewed_count,
 )
 
 from .a2ui import ALPHONSE_DESKTOP_CATALOG_ID, A2UI_VERSION, validate_envelope
@@ -48,6 +48,8 @@ def gmail_summary_surface(message_id, observation, *, source, summary, timezone_
     """Project the private digest and literal, bounded excerpts for its citations."""
     messages = observation["messages"]
     count = len(messages)
+    if count > GMAIL_DIGEST_MAX_SOURCES:
+        raise ValueError("gmail_review_source_limit_exceeded")
     components = [_text("scope", gmail_review_scope(observation))]
     blocked = gmail_review_blocked(observation)
     digest = parse_gmail_digest("" if blocked else summary, count)
@@ -71,7 +73,8 @@ def gmail_summary_surface(message_id, observation, *, source, summary, timezone_
         return _surface(message_id, "gmail", components,
                         ["source", "result_head", "gmail_answer", "gmail_next_step", "gmail_search_details"])
     children = ["source", "result_head", *details]
-    if not messages:
+    reviewed_count = gmail_reviewed_count(observation)
+    if not reviewed_count:
         if observation["status"] == "complete":
             components.append(_text("empty", GMAIL_NO_MATCHES_IN_SCOPE))
             children.append("empty")
@@ -105,7 +108,10 @@ def gmail_summary_surface(message_id, observation, *, source, summary, timezone_
         components.append(_text("findings", digest.summary, component="Markdown"))
         children.append("findings")
     if not digest.actions and not digest.summary:
-        components.append(_text("empty", "A structured summary could not be displayed. The reviewed emails are below."))
+        notice = "A structured summary could not be displayed."
+        if messages:
+            notice += " The selected emails are below." if "batch_review" in observation else " The reviewed emails are below."
+        components.append(_text("empty", notice))
         children.append("empty")
     cited = digest.source_order(count)
     superseded = digest.superseded_sources()
@@ -122,19 +128,25 @@ def gmail_summary_surface(message_id, observation, *, source, summary, timezone_
         received = datetime.fromisoformat(message["received_at"]).astimezone(zone).date()
         details = [f"{row}_title", f"{row}_meta"]
         annotations = [sender, _month_day(received)]
+        if message.get("preview_only") is True:
+            annotations.append("Gmail preview")
         if index in superseded:
             annotations.append("Superseded")
-        if index in cited and message.get("excerpt_truncated"):
+        if cited and message.get("excerpt_truncated"):
             annotations.append("Excerpt shortened")
         components.extend([
             {"id": row, "component": "Column", "children": details},
             _text(details[0], f"[{index}] {subject}", variant="strong"),
             _text(details[1], " · ".join(annotations)),
         ])
-        if index in cited and message.get("excerpt"):
+        if cited and message.get("excerpt"):
             details.append(f"{row}_excerpt")
             components.append(_text(details[-1], message["excerpt"], variant="quote"))
-    source_label = f"Cited emails ({len(cited)} of {count} reviewed)" if cited else f"Reviewed emails ({count})"
+    if not source_ids:
+        return _surface(message_id, "gmail", components, children)
+    source_label = (f"Cited emails ({len(cited)} of {reviewed_count} reviewed)" if cited else
+                    f"Selected emails ({count} of {reviewed_count} reviewed)" if "batch_review" in observation else
+                    f"Reviewed emails ({count})")
     components.extend([
         {"id": "sources", "component": "Disclosure", "label": source_label, "children": ["source_list", "qualifier"]},
         {"id": "source_list", "component": "List", "children": source_ids},

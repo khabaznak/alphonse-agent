@@ -31,7 +31,7 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   const mcpStatus = mcpDraft && mcpConnectionStatus;
   const display = mcpStatus ? { ...message, content: mcpSetupStatus[mcpStatus] } : message;
   const messageView = <ConversationTimelineMessage message={display} questions={questions} user={user} timezone={timezone} onDone={onDone} projectName={projectName} memoize={memoize} renderMarkdown={renderMarkdown} />;
-  const workLog = workLogRequest && isDesktopRequest && <ConversationWorkLog request={workLogRequest} messageId={message.id} active={Boolean(active)} revealFailure={failure?.failureCode === "model_response_invalid" && !failure.dismissed} onActiveUpdate={onActiveLogUpdate} disclosureId={`conversation-work-log-${message.id}`} />;
+  const workLog = workLogRequest && isDesktopRequest && <ConversationWorkLog request={workLogRequest} messageId={message.id} active={Boolean(active)} timezone={timezone} revealFailure={failure?.failureCode === "model_response_invalid" && !failure.dismissed} onActiveUpdate={onActiveLogUpdate} disclosureId={`conversation-work-log-${message.id}`} />;
   if (recovery) {
     const failureCode = message.failure_code ?? failure?.failureCode;
     return <>{messageView}<ConversationFailureRecovery recovery={recovery} />{failureCode && failureCode !== "source_unavailable" && workLog}</>;

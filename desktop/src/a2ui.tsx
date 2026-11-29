@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { Fragment, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { CalendarDays, Mail } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import { daemonRequest } from "./api";
@@ -8,7 +8,13 @@ const COMPONENTS = ["Card", "Row", "Column", "List", "Text", "Button", "TextInpu
 const ICONS: Record<string, string> = { check: "✓", info: "ⓘ", warning: "⚠", error: "✕", calendar: "◫", clock: "◷", list: "☷", progress: "◌" };
 const PRIVATE_TEXT_VARIANTS = ["heading", "subheading", "strong", "due", "quote"] as const;
 const MAIL_MARKDOWN = ["p", "h1", "h2", "h3", "h4", "h5", "h6", "em", "strong", "ol", "ul", "li", "blockquote", "code", "pre", "br", "hr", "a"];
-const SOURCE_ID = /^source_([1-9]|1\d|20)$/;
+const MAX_EMAIL_SOURCE = 300;
+const PRIVATE_COMPONENT_LIMIT = { gmail: MAX_EMAIL_SOURCE * 4 + 160, calendar: 360 } as const;
+const SOURCE_DIGITS = "[1-9][0-9]{0,2}";
+const SOURCE_ID = new RegExp(`^source_(${SOURCE_DIGITS})$`);
+const SOURCE_EXCERPT_ID = new RegExp(`^source_(${SOURCE_DIGITS})_excerpt$`);
+const MARKDOWN_SOURCE_CITATION = new RegExp(`(\\[${SOURCE_DIGITS}\\])`);
+const MARKDOWN_SOURCE_URL = new RegExp(`^#source-(${SOURCE_DIGITS})$`);
 
 export type A2uiComponent = {
   id: string; component: typeof COMPONENTS[number]; children?: string[]; text?: string; label?: string;
@@ -55,7 +61,7 @@ export function decodePrivateProviderSurface(value: unknown, messageId: string, 
       || create.createSurface.surfaceId !== surfaceId || update.updateComponents.surfaceId !== surfaceId
       || Object.keys(create).length !== 2 || Object.keys(update).length !== 2) return;
   const components: unknown = update.updateComponents.components;
-  if (!Array.isArray(components) || components.length > 360) return;
+  if (!Array.isArray(components) || components.length > PRIVATE_COMPONENT_LIMIT[provider]) return;
   const byId = new Map<string, A2uiComponent>();
   for (const item of components) {
     if (!isRecord(item) || typeof item.id !== "string" || !/^[a-z0-9_]{1,48}$/.test(item.id)
@@ -68,10 +74,11 @@ export function decodePrivateProviderSurface(value: unknown, messageId: string, 
           || (item.variant !== undefined && (component !== "Text" || !PRIVATE_TEXT_VARIANTS.includes(item.variant)))) return;
       keys = ["id", "component", "text", "variant"];
     } else if (component === "EmailCitation") {
-      if (provider !== "gmail" || !Number.isInteger(item.sourceNumber) || item.sourceNumber < 1 || item.sourceNumber > 20) return;
+      if (provider !== "gmail" || !validEmailSourceNumber(item.sourceNumber)) return;
       keys = ["id", "component", "sourceNumber"];
     } else if (component === "Card" || component === "Row" || component === "Column" || component === "List" || component === "Disclosure") {
-      if (!Array.isArray(item.children) || item.children.some((id: unknown) => typeof id !== "string")) return;
+      if (!Array.isArray(item.children) || item.children.length > components.length
+          || item.children.some((id: unknown) => typeof id !== "string")) return;
       if (component === "Disclosure" && (typeof item.label !== "string" || !item.label.trim() || item.label.length > 80)) return;
       keys = component === "Disclosure" ? ["id", "component", "children", "label"] : ["id", "component", "children"];
     } else return;
@@ -87,13 +94,16 @@ export function decodePrivateProviderSurface(value: unknown, messageId: string, 
     return (item.children ?? []).every((child) => visit(child, depth + 1));
   }
   if (!visit("root", 0) || visited.size !== byId.size) return;
-  for (const component of byId.values()) {
-    if (component.component === "EmailCitation" && !emailSource(byId, component.sourceNumber!)) return;
+  const componentTable = Object.fromEntries(byId);
+  if (provider === "gmail") {
+    const sourceList = componentTable.source_list;
+    const sources = emailSourceNumbers(componentTable);
+    if (sourceList && (sourceList.component !== "List" || sources.size !== sourceList.children?.length)) return;
+    for (const component of byId.values()) {
+      if (component.component === "EmailCitation" && !sources.has(component.sourceNumber!)) return;
+    }
   }
-  const surfaces = value.reduce((prev, envelope) => applyA2uiEvent(prev, {
-    type: "CUSTOM", name: "a2ui.envelope", value: envelope,
-  }), {} as Record<string, A2uiSurface>);
-  return surfaces[surfaceId];
+  return { surfaceId, catalogId: DESKTOP_CATALOG_ID, components: componentTable, dataModel: {} };
 }
 
 export function A2uiSurfaceHost({ surfaces, clientId, user, onDone, onDismiss }: { surfaces: Record<string, A2uiSurface>; clientId: string; user: string; onDone: () => Promise<void>; onDismiss?: (surfaceId: string) => void }) {
@@ -112,13 +122,20 @@ export function A2uiSurfaceView({ surface, clientId, user, onDone, onAction, onD
   return <A2uiComponentTree surface={surface} dataModel={dataModel} setDataModel={setDataModel} onAction={act} />;
 }
 
-function emailSource(components: Map<string, A2uiComponent>, number: number) {
-  const id = `source_${number}`;
-  return components.get("sources")?.component === "Disclosure"
-    && components.get("sources")?.children?.includes("source_list")
-    && components.get("source_list")?.component === "List"
-    && components.get("source_list")?.children?.includes(id)
-    && components.get(id)?.component === "Column";
+function validEmailSourceNumber(number: unknown): number is number {
+  return typeof number === "number" && Number.isInteger(number) && number >= 1 && number <= MAX_EMAIL_SOURCE;
+}
+
+function emailSourceNumbers(components: Record<string, A2uiComponent>): Set<number> {
+  const { sources, source_list: list } = components;
+  const numbers = new Set<number>();
+  if (sources?.component !== "Disclosure" || !sources.children?.includes("source_list")
+      || list?.component !== "List") return numbers;
+  for (const id of list.children ?? []) {
+    const number = Number(SOURCE_ID.exec(id)?.[1]);
+    if (validEmailSourceNumber(number) && components[id]?.component === "Column") numbers.add(number);
+  }
+  return numbers;
 }
 
 type PrivatePresentation = {
@@ -137,14 +154,14 @@ function PrivateMarkdown({ text, presentation }: { text: string; presentation: P
   const withCitations = (children: ReactNode): ReactNode => {
     if (Array.isArray(children)) return children.map((child, index) => <Fragment key={index}>{withCitations(child)}</Fragment>);
     if (typeof children !== "string") return children;
-    return children.split(/(\[(?:[1-9]|1\d|20)\])/).map((part, index) => {
+    return children.split(MARKDOWN_SOURCE_CITATION).map((part, index) => {
       const number = index % 2 === 1 ? Number(part.slice(1, -1)) : 0;
       return number && presentation.hasSource(number) ? <Citation key={index} number={number} presentation={presentation} /> : part;
     });
   };
   const heading = ({ children }: { children?: ReactNode }) => <h4>{withCitations(children)}</h4>;
   return <ReactMarkdown skipHtml allowedElements={MAIL_MARKDOWN} unwrapDisallowed
-    urlTransform={(url) => /^#source-(?:[1-9]|1\d|20)$/.test(url) ? url : ""}
+    urlTransform={(url) => validEmailSourceNumber(Number(MARKDOWN_SOURCE_URL.exec(url)?.[1])) ? url : ""}
     components={{
       h1: heading, h2: heading, h3: heading, h4: heading, h5: heading, h6: heading,
       p: ({ children }) => <p>{withCitations(children)}</p>,
@@ -163,9 +180,9 @@ export function PrivateProviderResult({ surface }: { surface: A2uiSurface }) {
   const root = useRef<HTMLDivElement>(null);
   const disclosureId = useId();
   const [selectedSource, selectSource] = useState<number | null>(null);
-  const components = new Map(Object.entries(surface.components));
-  const hasSource = (number: number) => surface.surfaceId.startsWith("private-gmail:")
-    && emailSource(components, number) === true;
+  const sources = useMemo(() => surface.surfaceId.startsWith("private-gmail:")
+    ? emailSourceNumbers(surface.components) : new Set<number>(), [surface.components, surface.surfaceId]);
+  const hasSource = (number: number) => sources.has(number);
   const openSource = (number: number) => {
     if (!hasSource(number)) return;
     const row = root.current?.querySelector<HTMLElement>(`[data-email-source="${number}"]`);
@@ -190,18 +207,11 @@ export function A2uiComponentTree({ surface, dataModel, setDataModel, onAction, 
         {(item.children ?? []).map((child) => <li key={child}>{node(child)}</li>)}
       </List>;
     }
-    const children = <>{(item.children || []).map(node)}</>;
     if (item.component === "Card" && privatePresentation) {
       const componentIds = item.children ?? [];
       const header = componentIds.filter((child) => ["source", "result_head", "title", "scope", "gmail_coverage"].includes(child));
       const titleId = `${privatePresentation.disclosureId}-title`;
-      let contents = children;
-      if (id === "root" && componentIds.includes("sources")) {
-        contents = <>{header.map(node)}<div className="provider-evidence-pane">
-          <div>{componentIds.filter((child) => child !== "sources" && !header.includes(child)).map(node)}</div>
-          {node("sources")}
-        </div></>;
-      }
+      let contents: ReactNode;
       const groups = componentIds.filter((child) => /^day_\d+$/.test(child));
       if (id === "root" && surface.surfaceId.startsWith("private-calendar:") && groups.length) {
         contents = <>{componentIds.filter((child) => !groups.includes(child)).map(node)}
@@ -217,10 +227,18 @@ export function A2uiComponentTree({ surface, dataModel, setDataModel, onAction, 
             }))}</tbody>
           </table>
         </>;
+      } else if (id === "root" && componentIds.includes("sources")) {
+        contents = <>{header.map(node)}<div className="provider-evidence-pane">
+          <div>{componentIds.filter((child) => child !== "sources" && !header.includes(child)).map(node)}</div>
+          {node("sources")}
+        </div></>;
+      } else {
+        contents = componentIds.map(node);
       }
       return <article key={id} className="provider-result-card"
         aria-labelledby={surface.components.title ? titleId : undefined}>{contents}</article>;
     }
+    const children = <>{(item.children ?? []).map(node)}</>;
     if (item.component === "Card") return <section key={id} className={`question-card a2ui-card ${cls}${surface.surfaceId.startsWith("scheduled-task:") ? " scheduled-task-card" : ""}`}>{children}</section>;
     if (item.component === "Row" || item.component === "Column" || item.component === "List") {
       const number = Number(SOURCE_ID.exec(id)?.[1]);
@@ -267,7 +285,8 @@ export function A2uiComponentTree({ surface, dataModel, setDataModel, onAction, 
       if (id.endsWith("_time")) return <span key={id} className={cls}>{item.text}</span>;
       if (/^day_\d+_event_\d+_meta$/.test(id)) return <small key={id} className={cls}>{item.text}</small>;
       if (item.variant === "quote") {
-        const number = /^source_(\d+)_excerpt$/.exec(id)?.[1];
+        const candidate = Number(SOURCE_EXCERPT_ID.exec(id)?.[1]);
+        const number = validEmailSourceNumber(candidate) ? candidate : undefined;
         const Component = number ? "q" : "blockquote";
         return <Component key={id} className={cls} id={number ? `${privatePresentation.disclosureId}-quote-${number}` : undefined}>{item.text}</Component>;
       }

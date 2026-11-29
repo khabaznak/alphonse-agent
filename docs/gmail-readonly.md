@@ -16,15 +16,23 @@ Desktop conversation. The count-only grant is available on its own. Label
 selection and Gmail content searches can renew Google credentials with the
 existing connection. Reconnect if Google withdraws or expires its authorization.
 
-When asked in the owner’s Desktop Conversation, Alphonse searches one granted
-label per attempt and can summarize excerpts from up to 20 matching messages
-across up to five Gmail result pages.
+When asked in the owner’s Desktop Conversation, Alphonse chooses a date window
+within one granted label and shows the dates before checking messages. Each
+Gmail results page has its own transport budget. Alphonse follows each next-page
+token automatically within the original query and date window until Gmail has
+no more pages or a provider, authority, or request-time interruption occurs.
+It collects verified previews first and uses a separate data allowance to add
+plain-text detail for up to 20 messages. A body that exceeds its per-message
+limit can still contribute its verified preview. The digest reports how many
+messages it reviewed from previews.
 Use the full Gmail name for a nested label, such as `Family/School`. A message may be
 archived or outside Inbox and still match the selected label. A request that
 omits a label defaults to Inbox. The search planner sees up to 32 unambiguous
 label names with live content grants. When a search completes with zero
 matches, the planner may make up to two different authorized Gmail searches.
-It sees the empty searches' query and scope during refinement. The search
+It sees the empty searches' query and scope during refinement and can refine
+within the original date window. An offer to look further back is a separate
+decision for the owner. The search
 normally covers 90 days and may extend to 365 days. The reply identifies the scope,
 pages checked, messages reviewed, and any search limit or omissions Gmail reports.
 Gmail can filter some results before the search without including them in its
@@ -40,8 +48,12 @@ by the cause, how a retry could help. The blocked card keeps page counts
 and provider omissions under **Search details**. A content-free history
 receipt preserves the review limitation for follow-up questions.
 
-The configured inference model receives the bounded matching excerpts in a
-summary step with no Alphonse tools. Email text remains untrusted evidence.
+The configured inference model receives bounded matching excerpts with no
+Alphonse tools. For more than 300 matches, it assesses excerpts in batches
+of up to 150 and passes the selected source excerpts to the final summary.
+The summary reports cumulative coverage and links relevant excerpts. If the
+model cannot assess every checked match within the request, the summary reports
+how many it actually assessed. Email text remains untrusted evidence.
 The private result is rendered as a read-only A2UI card. Action reviews put
 dated rows before undated tasks and keep search coverage visible. Numbered
 citations open and focus the exact email excerpt within the card. Headings,

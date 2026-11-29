@@ -127,6 +127,118 @@ scripted inference for the owner IPC exercise, and Chromium for visual and
 citation checks. The installed macOS app and live Gmail were outside this
 exercise.
 
+## Initial Inbox timeout and continuation status
+
+The installed app received an ordinary request about what needed attention
+in the Inbox. The content-free diagnostics recorded one results page
+attempted, zero verified pages, zero reviewed messages, and a search deadline.
+They did not identify which part of the initial request used the time. A
+separate probe of the packaged continuation endpoint reproduced an import
+failure when the daemon ran without a Python package context.
+
+The disposable owner-worker exercise requests the last three days. A simulated
+network timeout on the first discovery call recovers through a single retry of
+the same query and returns the reviewed message without an approval prompt.
+Two simulated timeouts produce temporary-access guidance after two attempts.
+The fixture verifies the exact retried arguments, the private Desktop pickup
+and acknowledgement, and content-free retry and timing diagnostics. Separate
+transport tests cover the shared byte budget, revoked access, and approval
+replay. Script-context tests cover listing, status, approval, and cancellation
+for continuation requests. These exercises use scripted inference and
+simulated Gmail. They do not establish recovery from a live Gmail outage.
+
+The Critic rendered the recovered and exhausted outcomes at 1120×760 and
+420×760 using the production message and continuation components. The
+recovered digest showed its scope and citation. The exhausted request showed
+retry guidance. An empty continuation response stayed silent across two polls
+in both cases. This was a Chromium fixture with disposable data and mock IPC.
+
+The rebuilt macOS bundle was installed and the packaged daemon returned an
+empty continuation list successfully. Desktop opened to the Conversation
+composer. This smoke check did not submit a live Gmail request.
+
+On November 29, 2026, a live Desktop rerun of the same Inbox question returned
+a cited briefing after reviewing 10 messages from one page in the past day.
+Gmail reported zero withheld threads. The read hit Alphonse’s data limit and
+the reply reported partial coverage. The first page succeeded without a
+retry. Desktop acknowledged the reply in 49.1 seconds. The continuation
+endpoint returned zero pending requests and the warning was absent in the
+window. An earlier submission remained in the composer during a local IPC
+failure. Restarting the idle daemon restored the connection before the
+accepted submission. The captured verification records counts, timings,
+and fixed reason codes only.
+
+## Oversized Gmail body inside the review window
+
+The live diagnostics showed that the first Inbox page returned 20 thread
+candidates and a next-page token. Ten message bodies were verified. The
+eleventh content request hit Alphonse’s 2 MiB aggregate response limit.
+This observation gives no size or content for an individual email.
+
+The disposable owner-worker exercise supplies 28 in-scope messages on two
+pages, including an oversized body on page one and an actionable preview
+on page two. It checks that both results pages are collected before body
+enrichment, preserves the verified preview for the oversized response,
+and verifies that the final digest cites the actionable last source. The
+Critic exercised citations through source 100 and the preview notice with
+the production renderer at 1120×760 and 420×760. The exercise uses a
+disposable Gmail wire and scripted inference. Live Gmail and the installed
+application were outside this test.
+
+## Automatic batches in a chosen review window
+
+An owner asks what workshop mail needs attention with no date in the request.
+The disposable inference fixture chooses 30 days. The test verifies zero-page
+progress over those dates before Gmail returns its first page. After five
+pages and 100 previews the provider pauses the sixth response. The same
+Desktop request keeps going. It completes seven results pages, reviews 123
+messages, and uses an actionable preview from the last page. The discovery
+responses total more than a single 2 MiB allowance. Both the query and the
+chosen dates stay fixed across continuations. The reply has no approval or
+scope-expansion question. The acknowledged history retains the chosen dates
+and completion status without mail content. A separate regression prevents
+an automatic refinement from widening an already chosen date window. The
+large-result evidence projection keeps every source number within the model
+request budget and marks shortened excerpts.
+
+The fixture uses scripted inference, a disposable Gmail wire, the owner worker
+and real local IPC. This checks batching within one active request. It does
+not establish automatic continuation across a daemon restart or live Gmail
+behavior.
+
+The independent Desktop Critic passed the final renderer at 1120×760 and
+420×760. A mocked Work log IPC response displayed the dates before the first
+page and continued showing progress with the log collapsed. The complete
+fixture reported 117 reviewed messages over six pages, including 97 previews.
+The partial fixture distinguished confirmed coverage, three policy omissions,
+and remaining pages. Keyboard and pointer navigation selected the correct
+excerpts, including source 300 in the capacity fixture. These checks used
+Chromium, the production renderer and projector, and disposable data.
+
+### Continuing beyond the former count limits
+
+The disposable Desktop IPC fixture pauses with 31 pages and 310 verified
+matches. The same request follows Gmail’s next token without asking for input.
+It finishes 32 pages and assesses 311 matches in three private inference
+batches. The final digest cites the decisive excerpt from the last page. A
+second response with no relevant findings reports the completed review and
+does not imply an empty mailbox. An invalid citation from the last inference
+batch leaves 300 reviewed and 311 checked, with incomplete assessment reported
+separately. The adapter also retains earlier results when a later page hits
+the request deadline.
+
+The independent Desktop Critic passed the final Work log and digest at
+1120×760 and 420×760. Collapsed and expanded progress kept the same dates
+past 30 pages and 300 checked messages. Keyboard and pointer citations both
+focused the retained excerpt from message 311. Complete no-findings, partial
+assessment, and malformed summary fixtures showed their observed coverage
+without implying an empty Inbox or offering sources that were unavailable.
+
+These checks use scripted model responses and synthetic Gmail MCP envelopes.
+They record counts and the presence of the expected citation. Live provider
+latency, relevance decisions, and resume after a daemon restart were outside
+this exercise.
+
 ## Live verification after setup
 
 The owner added an Inbox content grant. A Spanish request for recent Inbox

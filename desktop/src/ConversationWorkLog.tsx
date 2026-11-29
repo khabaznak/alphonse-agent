@@ -5,8 +5,10 @@ type WorkEvent = { label: string; outcome: string; gmail_label?: string };
 type WorkLog = {
   status: string; failure_code: string | null; notice: string; events: WorkEvent[];
   model_parse_stages?: string[];
+  gmail_review?: unknown;
   activity?: { recorded_action_count: number; unconfirmed_effect_count: number; pending_tool: boolean; pending_intent?: string | null; outcome_counts?: { tool_kind: string; outcome: string; count: number }[]; latest?: { tool_kind: string; outcome: string; effects: string; detail?: string | null; gmail_label?: string } | null };
 };
+type GmailReview = { lookbackDays: number; start: Date; end: Date; pagesChecked: number; messagesChecked: number };
 
 const TOOL_LABELS: Record<string, string> = {
   conversation_search: "Conversation history search", conversation_source: "Conversation source",
@@ -42,6 +44,38 @@ function validGmailLabel(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value === value.trim() && Array.from(value).length <= 256;
 }
 
+function boundedInteger(value: unknown, minimum: number, maximum = Number.MAX_SAFE_INTEGER): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum && value <= maximum;
+}
+
+function utcInstant(value: unknown): Date | undefined {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/.test(value)) return;
+  const instant = new Date(value);
+  if (Number.isFinite(instant.getTime()) && instant.toISOString().slice(0, 19) === value.slice(0, 19)) return instant;
+}
+
+function gmailReview(value: unknown): GmailReview | undefined {
+  if (!value || typeof value !== "object") return;
+  const { lookback_days, start_at, end_at, pages_checked, messages_reviewed } = value as Record<string, unknown>;
+  const start = utcInstant(start_at);
+  const end = utcInstant(end_at);
+  if (!start || !end || start >= end || !boundedInteger(lookback_days, 1, 365)
+      || !boundedInteger(pages_checked, 0) || !boundedInteger(messages_reviewed, 0)) return;
+  return { lookbackDays: lookback_days, start, end, pagesChecked: pages_checked, messagesChecked: messages_reviewed };
+}
+
+function gmailReviewDates(review: GmailReview, timezone: string): string {
+  const date = { month: "short", day: "numeric", year: "numeric" } as const;
+  let formatter;
+  try {
+    formatter = new Intl.DateTimeFormat(undefined, { ...date, timeZone: timezone });
+  } catch {
+    formatter = new Intl.DateTimeFormat(undefined, { ...date, timeZone: "UTC" });
+  }
+  if (typeof formatter.formatRange === "function") return formatter.formatRange(review.start, review.end);
+  return `${formatter.format(review.start)} – ${formatter.format(review.end)}`;
+}
+
 export function focusRequestWorkLog(messageId: string): boolean {
   const details = document.getElementById(`conversation-work-log-${messageId}`);
   if (!(details instanceof HTMLDetailsElement)) return false;
@@ -52,7 +86,7 @@ export function focusRequestWorkLog(messageId: string): boolean {
 }
 
 /** Render only bounded descriptions and counts returned by the owner-scoped endpoint. */
-export function ConversationWorkLog({ request, messageId, active, revealFailure = false, summary = "Work log", showEvidenceLimits = false, labelContextId, disclosureId, onActiveUpdate }: { request: OwnerRequest; messageId: string; active: boolean; revealFailure?: boolean; summary?: string; showEvidenceLimits?: boolean; labelContextId?: string; disclosureId?: string; onActiveUpdate?: () => void }) {
+export function ConversationWorkLog({ request, messageId, active, timezone = "UTC", revealFailure = false, summary = "Work log", showEvidenceLimits = false, labelContextId, disclosureId, onActiveUpdate }: { request: OwnerRequest; messageId: string; active: boolean; timezone?: string; revealFailure?: boolean; summary?: string; showEvidenceLimits?: boolean; labelContextId?: string; disclosureId?: string; onActiveUpdate?: () => void }) {
   const [open, setOpen] = useState(active || revealFailure);
   const wasVisible = useRef({ active, revealFailure });
   useEffect(() => {
@@ -122,15 +156,23 @@ export function ConversationWorkLog({ request, messageId, active, revealFailure 
   const intentLabel = intent && Object.hasOwn(INTENT_LABELS, intent) ? INTENT_LABELS[intent] : undefined;
   const latestDetail = latest?.detail && Object.hasOwn(DETAIL_LABELS, latest.detail) ? DETAIL_LABELS[latest.detail] : undefined;
   const parseStages = log?.model_parse_stages ?? [];
-  return <details id={disclosureId} className="conversation-work-log" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+  const review = active && log?.status === "running" ? gmailReview(log.gmail_review) : undefined;
+  return <>{review && <div className="conversation-gmail-progress" role="status">
+    <strong>Gmail review · Past {review.lookbackDays} {review.lookbackDays === 1 ? "day" : "days"}</strong>
+    <span>{gmailReviewDates(review, timezone)}</span>
+    <span>{review.pagesChecked} {review.pagesChecked === 1 ? "page" : "pages"} checked · {review.messagesChecked} {review.messagesChecked === 1 ? "message" : "messages"} checked so far</span>
+  </div>}
+  <details id={disclosureId} className="conversation-work-log" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary id={labelContextId ? `work-log-summary-${messageId}` : undefined} aria-labelledby={labelContextId ? `work-log-summary-${messageId} ${labelContextId}` : undefined}>{summary}</summary>
     {showEvidenceLimits && <p>These are recorded observations, not source content or proof of an action’s effects.</p>}
     {unavailable ? <p>Work log is unavailable or not recorded for this request.</p> : !log ? <p>Checking recorded work…</p> : <>
-      <p>{count === undefined ? (log.events.length ? "Recorded work is available in technical details." : "No tool observations recorded yet.") : count ? `${count} tool ${count === 1 ? "observation" : "observations"} recorded.` : "No tool observations recorded yet."}</p>
+      {count ? <p>{count} tool {count === 1 ? "observation" : "observations"} recorded.</p>
+        : count === undefined && log.events.length > 0 ? <p>Recorded work is available in technical details.</p>
+        : !review && <p>No tool observations recorded yet.</p>}
       {commandSummary && <p>Local commands: {commandSummary}. Some commands use these codes for other reasons. They do not establish what happened with your request.</p>}
       {gmailSearchOrder && <p>Gmail search · {gmailSearchOrder}</p>}
       {latestLabel && latestOutcome && !latestIncludedInSearchOrder && !(latest?.tool_kind === "local_command" && commandSummary) && <p>{latestLabel}{latestGmailLabel && ` · ${latestGmailLabel}`}: {latestOutcome}.{latestDetail && ` ${latestDetail}.`}</p>}
-      {Boolean(log.activity?.pending_tool) && <p>{intentLabel && `Alphonse says it plans to ${intentLabel}. `}A tool request was recorded; whether it ran is unconfirmed.</p>}
+      {!review && Boolean(log.activity?.pending_tool) && <p>{intentLabel && `Alphonse says it plans to ${intentLabel}. `}A tool request was recorded; whether it ran is unconfirmed.</p>}
       {Boolean(log.activity?.unconfirmed_effect_count) && <p>The log cannot confirm whether the recorded local commands changed anything.</p>}
       {(groups.length > 0 || parseStages.length > 0) && <details className="conversation-work-log-details">
         <summary>Technical details</summary>
@@ -139,5 +181,5 @@ export function ConversationWorkLog({ request, messageId, active, revealFailure 
       </details>}
       <small>{log.notice}</small>
     </>}
-  </details>;
+  </details></>;
 }

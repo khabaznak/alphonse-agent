@@ -39,6 +39,79 @@ it("supports older work logs without inventing effects or pending work", async (
   await act(async () => { root.unmount(); });
 });
 
+it("shows the selected Gmail date range and live counts outside a closed work log", async () => {
+  vi.useFakeTimers();
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const timezone = "America/Mexico_City";
+  const start = "2026-11-19T04:00:00.000Z";
+  const end = "2026-11-29T04:00:00.000Z";
+  const formatter = new Intl.DateTimeFormat(undefined, { timeZone: timezone, month: "short", day: "numeric", year: "numeric" });
+  const windowLabel = formatter.formatRange(new Date(start), new Date(end));
+  let pages = 0;
+  let messages = 0;
+  let observations = 0;
+  const request = vi.fn(async () => ({ status: "running", failure_code: null, notice: "May be incomplete.", events: [],
+    activity: { recorded_action_count: observations, unconfirmed_effect_count: 0, pending_tool: true },
+    gmail_review: { lookback_days: 10, start_at: start, end_at: end, pages_checked: pages, messages_reviewed: messages },
+  })) as unknown as OwnerRequest;
+  const render = (active: boolean) => root.render(<ConversationWorkLog request={request} messageId={"a".repeat(32)} timezone={timezone} active={active} />);
+  try {
+    await act(async () => render(true));
+    const status = container.querySelector<HTMLElement>(".conversation-gmail-progress")!;
+    const workLog = container.querySelector<HTMLDetailsElement>(".conversation-work-log")!;
+    expect(status.closest("details")).toBeNull();
+    expect(status.getAttribute("role")).toBe("status");
+    expect(status.textContent).toContain("Gmail review · Past 10 days");
+    expect(status.textContent).toContain(windowLabel);
+    expect(status.textContent).toContain("0 pages checked · 0 messages checked so far");
+    expect(container.textContent).not.toContain("whether it ran is unconfirmed");
+    expect(workLog.textContent).not.toContain("No tool observations recorded yet.");
+    await act(async () => { workLog.open = false; workLog.dispatchEvent(new Event("toggle")); });
+    expect(workLog.open).toBe(false);
+    pages = 6;
+    messages = 117;
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(status.textContent).toContain("6 pages checked · 117 messages checked so far");
+    expect(workLog.open).toBe(false);
+    expect(workLog.textContent).not.toContain("No tool observations recorded yet.");
+    pages = 31;
+    messages = 317;
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(status.textContent).toContain("31 pages checked · 317 messages checked so far");
+    expect(status.textContent).toContain(windowLabel);
+    expect(workLog.open).toBe(false);
+    observations = 1;
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(workLog.textContent).toContain("1 tool observation recorded.");
+    await act(async () => render(false));
+    expect(container.querySelector(".conversation-gmail-progress")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  { start_at: "private field" },
+  { pages_checked: -1 },
+  { messages_reviewed: 317.5 },
+  { messages_reviewed: Number.MAX_SAFE_INTEGER + 1 },
+])("omits malformed live Gmail progress %j without hiding otherwise valid recorded work", async (invalid) => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const request = vi.fn(async () => ({ status: "running", failure_code: null, notice: "May be incomplete.", events: [],
+    gmail_review: { lookback_days: 10, start_at: "2026-11-19T04:00:00.000Z", end_at: "2026-11-29T04:00:00.000Z",
+      pages_checked: 31, messages_reviewed: 317, ...invalid },
+  })) as unknown as OwnerRequest;
+  await act(async () => root.render(<ConversationWorkLog request={request} messageId={"a".repeat(32)} active />));
+  expect(container.querySelector(".conversation-gmail-progress")).toBeNull();
+  expect(container.textContent).toContain("No tool observations recorded yet.");
+  expect(container.textContent).not.toContain("private field");
+  await act(async () => root.unmount());
+});
+
 it("shows each Gmail label in search order while technical details are closed", async () => {
   const container = document.createElement("div"); const root = createRoot(container);
   const request = vi.fn(async () => ({ status: "completed", failure_code: null, notice: "May be incomplete.",
