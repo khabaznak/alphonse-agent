@@ -22,6 +22,7 @@ from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_search import (
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.integrations.gmail import GmailHTTPError
+from alphonse.agent_v2.integrations.google_mcp import GoogleMcpError
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
 from test_gmail_adapter import McpWire, Wire, encoded
 from test_gmail_unread import grant
@@ -106,7 +107,7 @@ def test_scoped_inbox_search_filters_label_and_time_and_bounds_model_projection(
     history = format_gmail_search_observation(result, 'Ships on Friday.')
     answer = format_gmail_search_observation(result, 'Ships on Friday [1].', private_delivery=True)
     assert history == 'Gmail Inbox matches were displayed privately in Desktop.'
-    assert 'Shipping update' in answer and '[1]' in answer and 'Search coverage is incomplete' in answer
+    assert 'Shipping update' in answer and '[1]' in answer and 'couldn’t be verified' in answer
 
 
 def test_owner_search_uses_managed_mcp_by_default_and_keeps_observation_private(f, monkeypatch):
@@ -235,14 +236,14 @@ def test_named_or_exact_id_search_selects_granted_label_and_keeps_scope_private(
                 mail(labels=('Label_42',)), mail('moved', labels=('INBOX',)), mail('trashed', labels=('TRASH', 'Label_42')))
     service = OwnerGmailSearchService(f.accounts, lambda _: f.service, transport=wire)
     result = service.observe('owner', {'query': 'shipment', 'label': selector, 'lookback_days': 7}, guard=lambda: None)
-    assert result['status'] == 'partial' and len(result['messages']) == 1
+    assert result['status'] == 'complete' and len(result['messages']) == 1
     assert wire.calls[0][1]['params']['labelIds'] == 'Label_42'
     assert wire.calls[0][1]['params']['includeSpamTrash'] == 'false'
     prompt = gmail_search_prompt(result)
     private = format_gmail_search_observation(result, 'Ships on Friday [1].', private_delivery=True)
     assert json.loads(prompt)['source'] == 'Gmail label Work/Café'
     assert private.startswith('Gmail label Work/Café\n1 message reviewed · Past 7 days')
-    assert 'Search coverage is incomplete.' in private
+    assert 'couldn’t be verified' not in private
     assert 'Label_42' not in prompt and 'Label_42' not in private
     assert 'Work/Café' not in format_gmail_search_observation(result)
 
@@ -255,7 +256,7 @@ def test_search_includes_spam_and_trash_only_for_explicit_grants(f, resource):
                 mail(labels=(resource,)), mail('moved', labels=('INBOX',)))
     service = OwnerGmailSearchService(f.accounts, lambda _: f.service, transport=wire)
     result = service.observe('owner', {'query': '', 'label': resource.title()}, guard=lambda: None)
-    assert result['status'] == 'partial' and len(result['messages']) == 1
+    assert result['status'] == 'complete' and len(result['messages']) == 1
     assert wire.calls[0][1]['params']['labelIds'] == resource
     assert wire.calls[0][1]['params']['includeSpamTrash'] == 'true'
 
@@ -284,8 +285,23 @@ def test_unreadable_matches_cannot_be_reported_as_no_results(f, partial):
     result = OwnerGmailSearchService(f.accounts, lambda _: f.service, transport=wire).observe('owner', {'query': ''}, guard=lambda: None)
     assert not private_gmail_search_result(result)
     answer = format_gmail_search_observation(result)
-    assert ('no matching messages' in answer) is (not partial)
-    assert ('coverage is incomplete' in answer) is partial
+    assert ('No messages matched this search within the selected date range.' in answer) is (not partial)
+    assert ('Coverage for this Gmail review couldn’t be verified.' in answer) is partial
+
+
+def test_temporary_gmail_failure_before_any_page_recommends_a_retry(f):
+    from alphonse.agent_v2.integrations.gmail import GmailTransport
+
+    connect(f)
+    grant_content(f)
+    wire = McpWire(GoogleMcpError(503, 'unavailable'))
+    service = OwnerGmailSearchService(f.accounts, lambda _: f.service, transport=GmailTransport(wire))
+
+    result = service.observe('owner', {'query': '', 'lookback_days': 3}, guard=lambda: None)
+
+    assert result == {'status': 'unavailable', 'reason': 'gmail_throttled_or_unavailable'}
+    assert format_gmail_search_observation(result, private_delivery=True) == (
+        'Gmail access was temporarily unavailable. Try again in a moment.')
 
 
 def test_revocation_during_list_prevents_reading_message_content(f):

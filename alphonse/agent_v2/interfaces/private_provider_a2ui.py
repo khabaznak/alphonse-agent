@@ -5,8 +5,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from alphonse.agent_v2.core.intelligence.simple_loop.gmail_digest import parse_gmail_digest
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_search import (
-    gmail_blocked_guidance, gmail_coverage_notes, gmail_earlier_empty_scopes, gmail_review_blocked,
-    gmail_review_scope,
+    GMAIL_NO_MATCHES_IN_SCOPE, gmail_blocked_guidance, gmail_coverage_notes, gmail_earlier_empty_scopes,
+    gmail_review_blocked, gmail_review_scope,
 )
 
 from .a2ui import ALPHONSE_DESKTOP_CATALOG_ID, A2UI_VERSION, validate_envelope
@@ -56,13 +56,15 @@ def gmail_summary_surface(message_id, observation, *, source, summary, timezone_
     _header(components, source.replace("Gmail label ", "Gmail · ", 1), title)
     details = ["scope"]
     notes = gmail_coverage_notes(observation)
+    if blocked:
+        answer, next_step = gmail_blocked_guidance(observation, summary)
+        notes = [note for note in notes if note != next_step]
     if notes:
         paragraphs = [_text(f"gmail_coverage_{index}", text) for index, text in enumerate(notes, 1)]
         components.extend([{"id": "gmail_coverage", "component": "Column",
                             "children": [paragraph["id"] for paragraph in paragraphs]}, *paragraphs])
         details.append("gmail_coverage")
     if blocked:
-        answer, next_step = gmail_blocked_guidance(observation, summary)
         components.extend([_text("gmail_answer", answer), _text("gmail_next_step", next_step),
                            {"id": "gmail_search_details", "component": "Disclosure",
                             "label": "Search details", "children": details}])
@@ -71,7 +73,7 @@ def gmail_summary_surface(message_id, observation, *, source, summary, timezone_
     children = ["source", "result_head", *details]
     if not messages:
         if observation["status"] == "complete":
-            components.append(_text("empty", "Gmail returned no matching messages in this search."))
+            components.append(_text("empty", GMAIL_NO_MATCHES_IN_SCOPE))
             children.append("empty")
         for index, scope in enumerate(gmail_earlier_empty_scopes(observation, searches), 1):
             key = f"earlier_scope_{index}"
