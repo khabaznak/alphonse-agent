@@ -19,6 +19,7 @@ from typing import Any
 
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.messages.experimental_claim_checkpoint import _claim_digest
+from .owner_mcp_reply import unresolved_delivery_usage, valid_write_reply
 from .single_loop_checkpoint import Checkpoint, CheckpointConflict, ExperimentalCheckpointStore, STATE_KEY, SCHEMA_VERSION
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetExhausted, TaskBudget
@@ -364,13 +365,13 @@ class OwnerAtomicCheckpoint:
             if (expected_ready is not None and md.get('owner_read_ready_handoff') == expected_ready
                     and 'owner_read_desktop_pickup_started' not in md
                     and state.status in {'completed', 'waiting_user'} and not state.inflight
-                    and not budget.usage()['in_flight'] and not budget.usage()['unknown_usage']
+                    and not budget.usage()['in_flight'] and not unresolved_delivery_usage(budget)
                     and 'owner_read_pending_action' not in md and 'owner_read_pending_decision' not in md
                     and selected.get('claim_digest') == _claim_digest(self.receipt)
                     and selected.get('answer_sha256') == hashlib.sha256(state.response.encode('utf-8')).hexdigest()):
                 return
             if (state.status not in {'completed', 'waiting_user'} or state.inflight
-                    or budget.usage()['in_flight'] or budget.usage()['unknown_usage']
+                    or budget.usage()['in_flight'] or unresolved_delivery_usage(budget)
                     or 'owner_read_pending_action' in md or 'owner_read_pending_decision' in md
                     or 'owner_read_desktop_pickup_started' in md or 'owner_read_ready_handoff' in md
                     or not isinstance(selected, dict)
@@ -493,7 +494,7 @@ class OwnerAtomicCheckpoint:
                                                                  observation, self.task, context)
                             or tool_id == owner_mcp.SETUP_TOOL and state.response != owner_mcp.SETUP_MESSAGE
                             or tool_id == owner_mcp.WRITE_TOOL and not owner_mcp.is_lookup_result(observation)
-                               and state.response != owner_mcp.write_response(observation)
+                               and not valid_write_reply(state.response, observation, selected, budget)
                             or tool_id == owner_mcp.READ_TOOL and observation['status'] == 'unavailable'
                             and state.response != owner_mcp.READ_UNAVAILABLE):
                         raise CheckpointConflict('owner_mcp_evidence_unavailable')
@@ -596,7 +597,7 @@ class OwnerAtomicCheckpoint:
             marker = raw['metadata'].get('owner_read_desktop_pickup_started')
             has_outbox = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_outbox'").fetchone()
             if (state.status not in {'completed', 'waiting_user'} or state.inflight or budget.usage()['in_flight']
-                    or budget.usage()['unknown_usage'] or not isinstance(marker, dict)
+                    or unresolved_delivery_usage(budget) or not isinstance(marker, dict)
                     or marker.get('status') != 'client_acknowledged'
                     or 'owner_read_pending_decision' in raw['metadata']
                     or 'owner_read_pending_action' in raw['metadata']

@@ -1589,6 +1589,18 @@ class OwnerReadConversationProcessor:
         # A clarification is an ordinary recorded turn: correlated task resume
         # is not yet implemented, so a later message starts a separate task.
         if result.status in {'completed', 'waiting_user'} and self.selected_draft_sink is not None:
+            control = mcp_observation(owner_mcp.WRITE_TOOL)
+            if atomic is not None and result.status == 'completed' and control and {'error', 'verification'} & control.keys():
+                from .owner_mcp_reply import localize_mcp_reply
+                try:
+                    localized = localize_mcp_reply(atomic, router=context.inference, now_ms=self.now_ms,
+                        authorized=lambda: context.is_cancelled() is False
+                            and all(access(actor, ref) for ref in result.evidence_sources))
+                    if localized:
+                        result.response = localized
+                except Exception:
+                    # The canonical, already-settled receipt remains the source of truth.
+                    pass
             try:
                 # The callback receives the server-owned checkpoint object,
                 # never a caller-supplied receipt or answer. It must itself

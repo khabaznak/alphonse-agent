@@ -224,11 +224,12 @@ def test_owner_uses_home_assistant_connection_committed_via_admin_ipc(owner_work
 
 @pytest.mark.parametrize(('case', 'state', 'error_code', 'visible'), [
     ('confirmed', True, None, 'Home Assistant reports the device is on.'),
+    ('copy_unavailable', True, None, 'Home Assistant reports the device is on.'),
     ('lost_response', True, 'mcp_endpoint_unreachable', 'Home Assistant reports the device is on.'),
     ('rejected', False, 'mcp_tool_failed', 'Home Assistant could not match the command to an exposed device.'),
     ('rpc_error', False, 'mcp_rpc_error', 'The MCP server returned a JSON-RPC error.'),
     ('denied', False, 'mcp_server_unavailable', 'Review the connection in Settings'),
-    ('mismatch', False, None, 'Home Assistant reports the device is off. The requested state was on.'),
+    ('mismatch', False, None, 'Home Assistant informa que el dispositivo está apagado.'),
     ('ambiguous', True, None, 'More than one device matched in Home Assistant'),
     ('readback_error', True, 'mcp_tool_failed', 'The follow-up state check failed.'),
     ('readback_not_approved', True, None, 'Enable GetLiveContext for this connection in Integrations.'),
@@ -270,11 +271,26 @@ def test_admin_approved_legacy_tool_controls_fixture_once(owner_worker, case, st
                     response.data['result']['content'][0]['text'] = secret_canary
             return response
 
+    class ControlProvider(ScriptedProvider):
+        def generate_json(self, request):
+            if not request.metadata.get('owner_mcp_reply_copy'):
+                return super().generate_json(request)
+            self.requests.append(request)
+            if case == 'copy_unavailable':
+                raise RuntimeError('Disposable copy transport unavailable')
+            source = json.loads(request.prompt.rsplit('\n\n', 1)[-1])
+            reply = source['receipt']
+            if case == 'mismatch':
+                assert 'apaga' not in reply and 'device is off' in reply
+                reply = ('Home Assistant informa que el dispositivo está apagado. '
+                         'Se pidió que se encendiera. Revisa el dispositivo en Home Assistant.')
+            return InferenceResult(json_value={'reply': reply}, usage={'input_tokens': 180, 'output_tokens': 32})
+
     home = ControlHome()
     home.legacy = True
     home.changed = True  # Exercise the legacy snapshot without a read-only annotation.
     home.lose_write_response = case == 'lost_response'
-    provider = ScriptedProvider(owner_mcp.WRITE_TOOL, {})
+    provider = ControlProvider(owner_mcp.WRITE_TOOL, {})
 
     def connect_runtime(runtime):
         return McpManagement(runtime.integration_store, runtime.user_store, http=home,
@@ -300,12 +316,15 @@ def test_admin_approved_legacy_tool_controls_fixture_once(owner_worker, case, st
     assert not home.lamp_on and not home.calls
     provider.arguments = {'server_id': server['id'], 'revision': server['revision'],
                           'tool_name': WRITE, 'arguments': WRITE_ARGUMENTS}
-    message_id, status = _submit(daemon, queue, 'Turn on the synthetic porch light.')
+    prompt = 'Enciende la luz del porche de prueba.' if case == 'mismatch' else 'Turn on the synthetic porch light.'
+    message_id, status = _submit(daemon, queue, prompt)
     assert status == 'ready', daemon.owner_message_status_payload(message_id)
     assert home.lamp_on is state and home.calls == expected_calls
     if case == 'denied':
         assert admin('list')['servers'][0]['status'] == 'reconnect_required'
-    assert len(provider.requests) == 1
+    assert len(provider.requests) == 2
+    assert provider.requests[1].metadata.get('owner_mcp_reply_copy') is True
+    assert provider.requests[1].tools == ()
     assert owner_mcp.WRITE_TOOL in provider.requests[0].prompt
     pickup = daemon.take_owner_desktop_draft(message_id)
     assert visible in pickup['message']

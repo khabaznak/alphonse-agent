@@ -130,7 +130,9 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
 }) {
   const [view, setView] = useState<View>("overview");
   const [servers, setServers] = useState<McpServer[] | null>(null);
-  const [server, setServer] = useState<McpServer | null>(null);
+  const [serverId, setServerId] = useState<string | null>(null);
+  const server = servers?.find(item => item.id === serverId);
+  const [toolRevision, setToolRevision] = useState<number | null>(null);
   const [draft, setDraft] = useState<McpDraft | null>(null);
   const [endpoint, setEndpoint] = useState("");
   const [name, setName] = useState("");
@@ -305,7 +307,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
   }
   function applyServer(next: McpServer) {
     ++listSequence.current;
-    setServer(next);
+    setServerId(next.id);
     setServers(current => current?.some(item => item.id === next.id)
       ? current.map(item => item.id === next.id ? next : item) : [...(current ?? []), next]);
   }
@@ -325,7 +327,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
   function update(action: "pause" | "resume" | "remove" | "update_tools") {
     if (!server) return;
     run(async () => {
-      const target = { server_id: server.id, revision: server.revision };
+      const target = { server_id: server.id, revision: action === "update_tools" ? toolRevision : server.revision };
       if (action === "remove") {
         const result = await request<{ credential_cleanup_pending: boolean }>(action, target);
         if (!mounted.current) return;
@@ -363,7 +365,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
   }, [removeOpen]);
 
   const flash = notice && <p className="mcp-notice mcp-flash" role="status">{notice}</p>;
-  if (view === "overview") {
+  if (view === "overview" || (view !== "setup" && !server)) {
     return renderOverview(<>{flash}<IntegrationsHeading /><section className="mcp-section" aria-labelledby={overviewId}>
       <div className="mcp-section-heading"><div><h2 id={overviewId}>MCP servers</h2><p>Connect a server to give Alphonse access to its tools.</p></div>
         <button ref={addButton} type="button" className="mcp-primary" onClick={() => begin()}>+ Add MCP server</button></div>
@@ -377,19 +379,21 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
             return <article className="mcp-row" key={item.id}><ServerGlyph server={item} />
               <div><h3>{item.name}</h3><p><code>{item.endpoint}</code></p><small>{access}</small></div>
               <div className="mcp-row-actions"><ConnectionStatus status={item.status} />
-                <button type="button" aria-label={`Manage ${item.name}`} onClick={() => { setError(""); setNotice(""); setServer(item); setView("detail"); }}>Manage</button></div>
+                <button type="button" aria-label={`Manage ${item.name}`} onClick={() => { setError(""); setNotice(""); setServerId(item.id); setView("detail"); }}>Manage</button></div>
             </article>;
           })}
       </div>
     </section></>);
   }
 
+  const staleToolEdit = view === "tools" && toolRevision !== server?.revision;
+  const screen = staleToolEdit ? "detail" : view;
   const tokenAction = server?.auth === "bearer" ? "Replace bearer token" : "Set bearer token";
   const reconnectTitle = requiresBearer && server?.status !== "reconnect_required" ? tokenAction : `Reconnect ${server?.name ?? name}`;
-  const title = view === "setup" ? reconnect ? reconnectTitle : "Add MCP server"
-    : view === "tools" ? "Edit tool access" : server?.name;
-  const description = view === "setup" ? source === "conversation" ? "Review the setup drafted in Conversation." : "Connect and choose which tools Alphonse can use."
-    : view === "tools" ? server?.name : server?.status === "paused" ? "Tool calls are paused. Resume to restore the saved access."
+  const title = screen === "setup" ? reconnect ? reconnectTitle : "Add MCP server"
+    : screen === "tools" ? "Edit tool access" : server?.name;
+  const description = screen === "setup" ? source === "conversation" ? "Review the setup drafted in Conversation." : "Connect and choose which tools Alphonse can use."
+    : screen === "tools" ? server?.name : server?.status === "paused" ? "Tool calls are paused. Resume to restore the saved access."
       : server?.status === "reconnect_required" ? server.auth === "bearer" ? "Enter a new bearer token and review tool access before use."
         : "The sign-in expired. Reconnect and review tool access before use."
       : "Alphonse can use the enabled tools in admin conversations.";
@@ -401,7 +405,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
     {flash}
     <header className="mcp-heading"><div className="mcp-crumb"><button type="button" disabled={busy} onClick={() => { setNotice(""); showOverview(); }}>← All integrations</button></div>
       <h1 ref={detailTitle} tabIndex={-1}>{title}</h1><p>{description}</p></header>
-    {view === "setup" && (!draft || (!needsSignIn && draft.stage === "failed")) && <form className="mcp-card mcp-panel mcp-stack" noValidate onSubmit={event => prepare(event, reconnect && server ? server : undefined)}>
+    {screen === "setup" && (!draft || (!needsSignIn && draft.stage === "failed")) && <form className="mcp-card mcp-panel mcp-stack" noValidate onSubmit={event => prepare(event, reconnect && server ? server : undefined)}>
       <div className="mcp-field"><label htmlFor={endpointId}>MCP endpoint URL</label><input ref={endpointInput} id={endpointId} type="url" inputMode="url" spellCheck={false} autoComplete="off" value={endpoint}
         onChange={event => setEndpoint(event.target.value)} disabled={busy || reconnect} aria-invalid={error && !bearerIssue ? true : undefined}
         aria-describedby={`${endpointId}-help${error && !bearerIssue ? " " + endpointId + "-error" : ""}`} placeholder="https://service.example/mcp" />
@@ -417,7 +421,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
       {bearerIssue && errorMessage}
       <div className="mcp-actions">{cancelSetup}<button type="submit" className="mcp-primary" disabled={busy}>{busy ? "Checking endpoint…" : error ? "Retry connection" : "Check endpoint"}</button></div>
     </form>}
-    {view === "setup" && draft && needsSignIn && <section className="mcp-card mcp-panel">
+    {screen === "setup" && draft && needsSignIn && <section className="mcp-card mcp-panel">
       <h2>Sign in to {draftName(draft)}</h2><p className="mcp-subtle">Continue in your browser so Alphonse can discover the tools available to your account.</p>
       <ConnectionFacts name={draftName(draft)} endpoint={draft.endpoint} auth="Browser sign-in" />
       {errorMessage}{waiting && <p className="mcp-notice" role="status">Waiting for sign-in. Return here after you finish in your browser.</p>}
@@ -427,7 +431,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
         <button type="button" className="mcp-primary" disabled={busy} onClick={signIn}>{waiting || error || draft.stage === "failed" ? "Retry sign-in" : "Open browser to sign in"}</button>
       </div>
     </section>}
-    {view === "setup" && draft?.stage === "review" && <form className="mcp-card mcp-panel" onSubmit={save}>
+    {screen === "setup" && draft?.stage === "review" && <form className="mcp-card mcp-panel" onSubmit={save}>
       <h2 ref={reviewTitle} tabIndex={-1}>Review tool access</h2><p className="mcp-subtle">Select the tools Alphonse can use in admin conversations.</p>
       <ConnectionFacts name={draft.name} endpoint={draft.endpoint} auth={draft.auth === "oauth" ? "Signed in" : authLabels[draft.auth]} />
       <div className="mcp-section"><h3>Discovered tools</h3><Tools tools={draft.tools} enabled={selected} onChange={setSelected} busy={busy} /></div>
@@ -438,7 +442,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
         {reconnect && draft.auth === "bearer" && <button type="button" disabled={busy} onClick={enterBearer}>Edit bearer token</button>}
         <button type="submit" className="mcp-primary" disabled={busy || !selected.length}>{reconnect ? "Save connection" : "Add server"}</button></div>
     </form>}
-    {view === "detail" && server && <>
+    {screen === "detail" && server && <>
       {errorMessage}<section className="mcp-card mcp-panel"><div className="mcp-section-heading"><h2>Connection</h2><ConnectionStatus status={server.status} /></div>
         <ConnectionFacts name={server.name} endpoint={server.endpoint} auth={authLabels[server.auth]} />
         <div className="mcp-actions">{(server.auth !== "bearer" || server.status !== "reconnect_required") && <button type="button" disabled={busy}
@@ -448,7 +452,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
           : <button type="button" className={server.status === "paused" ? "mcp-primary" : ""} disabled={busy} onClick={() => update(server.status === "paused" ? "resume" : "pause")}>{server.status === "paused" ? "Resume" : "Pause"}</button>}</div>
       </section>
       <section className="mcp-card mcp-panel"><div className="mcp-section-heading"><div><h2>Tool access</h2><p>Admin only</p></div>
-        <button type="button" disabled={busy || server.status === "reconnect_required"} onClick={() => { setSelected(selectableSelection(server)); setError(""); setNotice(""); setView("tools"); }}>Edit tool access</button></div>
+        <button type="button" disabled={busy || server.status === "reconnect_required"} onClick={() => { setToolRevision(server.revision); setSelected(selectableSelection(server)); setError(""); setNotice(""); setView("tools"); }}>Edit tool access</button></div>
         <Tools tools={server.tools} enabled={server.enabled_tools} /></section>
       <section className="mcp-card mcp-panel"><h2>Remove server</h2><p className="mcp-subtle">Disconnect and remove this server from Alphonse.</p>
         <div className="mcp-actions"><button ref={removeButton} type="button" className="mcp-danger" disabled={busy} onClick={() => { setError(""); setRemoveOpen(true); }}>Remove server</button></div></section>
@@ -458,7 +462,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
           <button type="button" className="mcp-danger" disabled={busy} onClick={() => update("remove")}>Remove server</button></div>
       </dialog>
     </>}
-    {view === "tools" && server && <form className="mcp-card mcp-panel" onSubmit={event => { event.preventDefault(); update("update_tools"); }}>
+    {screen === "tools" && server && <form className="mcp-card mcp-panel" onSubmit={event => { event.preventDefault(); update("update_tools"); }}>
       <h2>Choose enabled tools</h2><p className="mcp-subtle">Changes apply to admin conversations.</p>
       <Tools tools={server.tools} enabled={selected} onChange={setSelected} busy={busy} />
       <p className="mcp-tool-meta" role="status">{selected.length ? `${selected.length} selected · Admin only` : "No tools enabled after saving."}</p>
