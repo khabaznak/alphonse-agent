@@ -14,6 +14,7 @@ from alphonse.agent_v2.core.tools.registry.native.memory import (
     execute_search_memory, execute_read_memory_source, conversation_read_sequences, conversation_search_sequences,
 )
 from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, observation_digest
+from .owner_mcp_reply import delivery_budget_fits, unresolved_delivery_usage
 from .owner_clock import OWNER_CLOCK_TOOL_ID, valid_clock_observation
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, valid_reminder_observation
 from .owner_disposable_handoff import DisposableHandoffService, OWNER_DISPOSABLE_HANDOFF_TOOL_ID
@@ -58,11 +59,12 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
         state = saved.state
         if (type(allow_completed) is not bool
                 or state.status not in ({'running', 'completed', 'waiting_user'} if allow_completed else {'running'})
-                or state.inflight or saved.budget.usage()['unknown_usage']):
+                or state.inflight or (unresolved_delivery_usage(saved.budget) if allow_completed
+                                      else saved.budget.usage()['unknown_usage'])):
             raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
         # A reservation is an estimate; only actual aggregate work usage can
         # establish whether the task still fits while preserving final reserve.
-        if not saved.budget.within_work_limits():
+        if not (delivery_budget_fits(saved.budget) if allow_completed else saved.budget.within_work_limits()):
             raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
         # Recheck the live owner claim and exact checkpoint before every
         # source operation. A single check around the complete batch would

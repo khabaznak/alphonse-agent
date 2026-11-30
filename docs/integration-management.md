@@ -130,13 +130,20 @@ large to fit in a turn, Alphonse can look up additional approved tools by name
 and retrieve their argument schemas without contacting the MCP server.
 
 For a tool that can make changes, Alphonse checks the grant and current catalog
-before dispatch. One call can run in a direct admin Desktop turn. The response
-reports whether the server acknowledged the call and leaves device state
-unverified. Bounded tool output is displayed privately in Desktop when present.
-An interrupted or unconfirmed call requires checking the state
-before requesting another action. Removing the connection revokes its local
-grant and cleans up local credentials. Provider-side consent can be revoked in
-the provider's settings.
+before dispatch. One control call can run in a direct admin Desktop turn.
+The response distinguishes a server acknowledgement from an observed device
+state. Work log → Technical details records the MCP error code, stage,
+and HTTP or JSON-RPC code when available. It also records recognized Home
+Assistant error codes. Provider error text can contain credentials or
+household data, so Alphonse discards it.
+
+For named Home Assistant on and off commands, enable both the control tool
+and GetLiveContext on the same connection. Alphonse checks the reported
+state after one attempt, even when the reply to the command is lost. If the
+snapshot is unavailable, the target is ambiguous, or the command targets
+a group, the reply explains why the state remains unverified. Removing the
+connection revokes its local grant and cleans up its local credentials.
+You can revoke provider-side consent in the provider’s settings.
 
 For a Home Assistant entity lookup, Alphonse uses the returned live snapshot
 to answer privately in Desktop. It reports matching names and observed states

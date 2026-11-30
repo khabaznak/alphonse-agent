@@ -113,6 +113,34 @@ describe("MCP setup review", () => {
     }
   });
 
+  it("refreshes open connection details when the daemon marks the token as rejected", async () => {
+    const initial = { id: "server-id", status: "connected", auth: "bearer", name: "Home Assistant", endpoint, tools, enabled_tools: ["lookup"], revision: 1 };
+    let server = initial;
+    request.mockImplementation(async (_method, { action }) => {
+      if (action === "list") return { servers: [server] };
+      throw new Error("Unexpected MCP action");
+    });
+    const fixture = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(fixture);
+    const show = (active: boolean) => <McpIntegrations active={active} renderOverview={start => start} />;
+    const button = (label: string) => [...fixture.querySelectorAll("button")].find(item => item.textContent === label);
+    try {
+      await act(async () => root.render(show(true)));
+      await act(async () => button("Manage")!.click());
+      expect(button("Replace bearer token")).toBeDefined();
+      await act(async () => root.render(show(false)));
+      server = { ...initial, status: "reconnect_required", revision: 2 };
+      await act(async () => root.render(show(true)));
+      expect(fixture.textContent).toContain("Reconnect required");
+      expect(button("Reconnect")).toBeDefined();
+      expect(button("Replace bearer token")).toBeUndefined();
+      expect(button("Edit tool access")?.disabled).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+      fixture.remove();
+    }
+  });
+
   it("cancels an existing draft before returning to Conversation", async () => {
     const draft = { id: "draft-id", stage: "signin", auth: "oauth", name: "Library", endpoint, tools: [], enabled_tools: [] };
     request.mockImplementation(async (_method, { action }) => {

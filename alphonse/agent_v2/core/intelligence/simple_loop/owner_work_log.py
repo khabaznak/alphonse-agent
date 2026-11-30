@@ -241,12 +241,21 @@ def _activity(actor: str, refs: list, observations: dict, pending: object, *,
 
 
 def _events(actor: str, refs: list, observations: dict, pending: object) -> list[dict]:
+    from .owner_mcp import WRITE_TOOL, write_work_log
+
     events = []
     for ref in refs:
         item = observations[ref]
         if not isinstance(item, dict) or item.get('actor') != actor:
             raise ValueError('owner_work_log_unavailable')
         tool = item.get('tool_id')
+        if tool == WRITE_TOOL:
+            observation = item.get('mcp_observation')
+            if isinstance(observation, dict) and item.get('observation_sha256') == observation_digest(observation):
+                details = write_work_log(item.get('arguments'), observation)
+                if details:
+                    events.extend(details)
+                    continue
         if tool not in _LABELS:
             events.append({'label': 'Used an available tool', 'outcome': 'Observation recorded'})
             continue

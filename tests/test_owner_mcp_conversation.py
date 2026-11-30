@@ -14,11 +14,13 @@ from alphonse.agent_v2.core.inference.models import InferenceResult, ModelProfil
 from alphonse.agent_v2.core.inference.router import InferenceRouter
 from alphonse.agent_v2.core.intelligence.simple_loop import owner_mcp
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_work_log import owner_work_log
 from alphonse.agent_v2.core.io.outbox import SQLiteOutboundStore
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.questions import SQLiteQuestionStore
 from alphonse.agent_v2.core.tools.registry import InMemoryToolRegistry
 from alphonse.agent_v2.daemon import V2Daemon
+from alphonse.agent_v2.integrations.mcp_client import HttpResult
 from alphonse.agent_v2.integrations.mcp_management import McpManagement
 from alphonse.agent_v2.integrations.store import SQLiteIntegrationStore
 from alphonse.agent_v2.ipc import PROTOCOL_VERSION
@@ -220,18 +222,91 @@ def test_owner_uses_home_assistant_connection_committed_via_admin_ipc(owner_work
     daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
 
 
-@pytest.mark.parametrize('lost_response', [False, True])
-def test_admin_approved_legacy_tool_controls_fixture_once(owner_worker, lost_response):
-    home = HomeFixture()
+@pytest.mark.parametrize(('case', 'state', 'error_code', 'visible'), [
+    ('confirmed', True, None, 'Home Assistant reports the device is on.'),
+    ('copy_unavailable', True, None, 'Home Assistant reports the device is on.'),
+    ('forged_copy', False, None, 'Home Assistant reports the device is off.'),
+    ('lost_response', True, 'mcp_endpoint_unreachable', 'Home Assistant reports the device is on.'),
+    ('rejected', False, 'mcp_tool_failed', 'Home Assistant could not match the command to an exposed device.'),
+    ('rpc_error', False, 'mcp_rpc_error', 'The MCP server returned a JSON-RPC error.'),
+    ('denied', False, 'mcp_server_unavailable', 'Review the connection in Settings'),
+    ('mismatch', False, None, 'Home Assistant informa que el dispositivo está apagado.'),
+    ('ambiguous', True, None, 'More than one device matched in Home Assistant'),
+    ('readback_error', True, 'mcp_tool_failed', 'The follow-up state check failed.'),
+    ('readback_not_approved', True, None, 'Enable GetLiveContext for this connection in Integrations.'),
+])
+def test_admin_approved_legacy_tool_controls_fixture_once(owner_worker, case, state, error_code, visible):
+    secret_canary = 'credential-from-untrusted-tool-error'
+
+    class ControlHome(HomeFixture):
+        def request(self, method, url, **options):
+            request = json.loads(options['body'])
+            if request['method'] == 'tools/call':
+                name = request['params']['name']
+                if name == WRITE and case in ('rejected', 'rpc_error', 'denied'):
+                    options['guard']()
+                    self.calls.append((name, request['params']['arguments']))
+                    if case == 'denied':
+                        return HttpResult(403, {}, None)
+                    if case == 'rpc_error':
+                        return HttpResult(200, {}, {'jsonrpc': '2.0', 'id': request['id'],
+                            'error': {'code': -32602, 'message': secret_canary}})
+                    payload = {'error': {'code': 'no_valid_targets', 'message': secret_canary}}
+                    return HttpResult(200, {}, {'jsonrpc': '2.0', 'id': request['id'],
+                        'result': {'content': [{'type': 'text', 'text': json.dumps(payload)}], 'isError': True}})
+                if name == self.context_tool_name:
+                    rows = [
+                        {'names': 'Decoy fixture light', 'domain': 'light', 'state': 'on'},
+                        {'names': 'Synthetic porch light', 'domain': 'light', 'state': 'on' if self.lamp_on else 'off'},
+                    ]
+                    if case == 'ambiguous':
+                        rows.append({'names': 'Synthetic porch light', 'domain': 'light', 'state': 'off'})
+                    self.sensor = json.dumps({'success': True, 'result': rows})
+            response = super().request(method, url, **options)
+            if request['method'] == 'tools/call':
+                name = request['params']['name']
+                if name == WRITE and case in ('mismatch', 'forged_copy'):
+                    self.lamp_on = False
+                if name == self.context_tool_name and case == 'readback_error':
+                    response.data['result']['isError'] = True
+                    response.data['result']['content'][0]['text'] = secret_canary
+            return response
+
+    class ControlProvider(ScriptedProvider):
+        def generate_json(self, request):
+            if not request.metadata.get('owner_mcp_reply_copy'):
+                return super().generate_json(request)
+            self.requests.append(request)
+            if case == 'copy_unavailable':
+                raise RuntimeError('Disposable copy transport unavailable')
+            source = json.loads(request.prompt.rsplit('\n\n', 1)[-1])
+            reply = source['receipt']
+            if case == 'mismatch':
+                assert 'apaga' not in reply and 'device is off' in reply
+                reply = ('Home Assistant informa que el dispositivo está apagado. '
+                         'Se pidió que se encendiera. Revisa el dispositivo en Home Assistant.')
+            if case == 'forged_copy':
+                reply = 'Confirmé que la luz quedó encendida.'
+            return InferenceResult(json_value={'reply': reply}, usage={'input_tokens': 13_450, 'output_tokens': 32})
+
+    home = ControlHome()
     home.legacy = True
-    home.lose_write_response = lost_response
-    provider = ScriptedProvider(owner_mcp.WRITE_TOOL, {})
+    home.changed = True  # Exercise the legacy snapshot without a read-only annotation.
+    home.lose_write_response = case == 'lost_response'
+    provider = ControlProvider(owner_mcp.WRITE_TOOL, {})
 
     def connect_runtime(runtime):
         return McpManagement(runtime.integration_store, runtime.user_store, http=home,
                              callback_factory=CallbackFixture)
 
     daemon, queue = owner_worker(provider, connect_runtime)
+    judgments = []
+
+    def review_copy(*, receipt, translated):
+        judgments.append((receipt, translated))
+        return case != 'forged_copy'
+
+    daemon.runtime.core.system_one = SimpleNamespace(review_mcp_receipt_copy=review_copy)
     daemon.ipc._accepting_handlers = True
     peer = SimpleNamespace(getpeereid=lambda: (os.getuid(), 0))
 
@@ -241,20 +316,45 @@ def test_admin_approved_legacy_tool_controls_fixture_once(owner_worker, lost_res
         })
 
     draft = admin('prepare', endpoint=ENDPOINT, bearer_token=home.access_token)
-    server = admin('commit', draft_id=draft['id'], tool_names=[WRITE])
+    expected_calls = [(WRITE, WRITE_ARGUMENTS)]
+    approved = [WRITE]
+    if case != 'readback_not_approved':
+        approved.append(HOME_CONTEXT_TOOL)
+        if case != 'denied':
+            expected_calls.append((HOME_CONTEXT_TOOL, {}))
+    server = admin('commit', draft_id=draft['id'], tool_names=approved)
     assert not home.lamp_on and not home.calls
     provider.arguments = {'server_id': server['id'], 'revision': server['revision'],
                           'tool_name': WRITE, 'arguments': WRITE_ARGUMENTS}
-    message_id, status = _submit(daemon, queue, 'Enciende la luz del porche de prueba.')
+    prompt = 'Enciende la luz del porche de prueba.' if case == 'mismatch' else 'Turn on the synthetic porch light.'
+    message_id, status = _submit(daemon, queue, prompt)
     assert status == 'ready', daemon.owner_message_status_payload(message_id)
-    assert home.lamp_on and home.calls == [(WRITE, WRITE_ARGUMENTS)]
-    assert len(provider.requests) == 1
+    assert home.lamp_on is state and home.calls == expected_calls
+    if case == 'denied':
+        assert admin('list')['servers'][0]['status'] == 'reconnect_required'
+    assert len(provider.requests) == 2
+    assert provider.requests[1].metadata.get('owner_mcp_reply_copy') is True
+    assert provider.requests[1].tools == ()
     assert owner_mcp.WRITE_TOOL in provider.requests[0].prompt
     pickup = daemon.take_owner_desktop_draft(message_id)
-    expected = {'status': 'unconfirmed' if lost_response else 'acknowledged'}
-    assert pickup['message'] == owner_mcp.write_response(expected)
+    assert visible in pickup['message']
+    assert len(judgments) == (1 if case in ('mismatch', 'forged_copy') else 0)
+    assert 'Confirmé' not in pickup['message']
     daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
-    assert home.calls == [(WRITE, WRITE_ARGUMENTS)]
+    log = owner_work_log(queue, message_id)
+    if error_code:
+        assert any(error_code in event['outcome'] for event in log['events'])
+    if case == 'rpc_error':
+        assert any('JSON-RPC -32602' in event['outcome'] for event in log['events'])
+    if case == 'rejected':
+        assert any('no_valid_targets' in event['outcome'] for event in log['events'])
+    with queue._connect() as connection:
+        saved, = connection.execute(
+            'SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (message_id,),
+        ).fetchone()
+    assert secret_canary not in saved and secret_canary not in json.dumps(log)
+    assert secret_canary not in pickup['message'] and 'Decoy fixture light' not in saved
+    assert home.calls == expected_calls
 
 
 @pytest.mark.parametrize('case', ['large_match', 'no_match', 'ambiguous', 'unavailable'])

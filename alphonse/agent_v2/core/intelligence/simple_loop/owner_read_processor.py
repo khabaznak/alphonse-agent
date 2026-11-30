@@ -882,8 +882,7 @@ class OwnerReadConversationProcessor:
                     return owner_mcp.setup_observation(task.goal, args) == payload
                 if tool_id == owner_mcp.CATALOG_TOOL:
                     return owner_mcp.valid_catalog_result(mcp_service, actor, args, payload)
-                return (owner_mcp.valid_tool_result(tool_id, payload, arguments=args)
-                        and owner_mcp.grant_valid(mcp_service, actor, args, tool_id=tool_id))
+                return owner_mcp.valid_binding(tool_id, args, payload, task, context)
             if tool_id == OWNER_GMAIL_SEARCH_TOOL_ID:
                 return (gmail_search_enabled and actor_id == actor and self._authorized(task, context)
                         and valid_owner_gmail_search(actor_id, args, payload, context=execution_context))
@@ -1590,6 +1589,19 @@ class OwnerReadConversationProcessor:
         # A clarification is an ordinary recorded turn: correlated task resume
         # is not yet implemented, so a later message starts a separate task.
         if result.status in {'completed', 'waiting_user'} and self.selected_draft_sink is not None:
+            control = mcp_observation(owner_mcp.WRITE_TOOL)
+            if atomic is not None and result.status == 'completed' and control and {'error', 'verification'} & control.keys():
+                from .owner_mcp_reply import localize_mcp_reply
+                try:
+                    localized = localize_mcp_reply(atomic, router=context.inference, now_ms=self.now_ms,
+                        review_copy=getattr(context.system_one, 'review_mcp_receipt_copy', None),
+                        authorized=lambda: context.is_cancelled() is False
+                            and all(access(actor, ref) for ref in result.evidence_sources))
+                    if localized:
+                        result.response = localized
+                except Exception:
+                    # The canonical, already-settled receipt remains the source of truth.
+                    pass
             try:
                 # The callback receives the server-owned checkpoint object,
                 # never a caller-supplied receipt or answer. It must itself

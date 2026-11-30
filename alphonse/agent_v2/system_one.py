@@ -808,6 +808,53 @@ class JevCriterionDecisionProvider:
         return (type(probability) in {int, float} and math.isfinite(probability)
                 and 0 <= probability <= 1 and probability <= self.settings.no_threshold)
 
+    def review_mcp_receipt_copy(self, *, receipt: str, translated: str) -> bool:
+        """Screen the rendering of an already-recorded outcome."""
+        if any(not isinstance(text, str) or not 0 < len(text.encode('utf-8')) <= 1024
+               for text in (receipt, translated)):
+            return False
+        questions = {
+            'device_state': {
+                'type': 'noul',
+                'instructions': 'Does the translation preserve exactly what the receipt says about the device state?',
+                'criteria': {
+                    'true': 'Same observed state or the same lack of a verified state.',
+                    'false': 'It reverses, adds, or drops a state observation, or claims a state was verified when the receipt is uncertain.',
+                },
+            },
+            'command_outcome': {
+                'type': 'noul',
+                'instructions': 'Do the receipt and the translation make the same claims about the command outcome?',
+                'criteria': {
+                    'true': 'Both texts leave the command outcome unstated, even if they report a device state. '
+                            'When the receipt reports an acknowledgement, error, or uncertainty about the command, '
+                            'the translation reports the same outcome.',
+                    'false': 'The translation adds, drops, or changes a command outcome. '
+                             'Saying that the assistant turned a device on adds a claim when the receipt only reports that the device is on.',
+                },
+            },
+            'recovery_guidance': {
+                'type': 'noul',
+                'instructions': 'Does the translation preserve the same recovery guidance as the receipt?',
+                'criteria': {
+                    'true': 'Both texts suggest the same recovery steps or neither suggests one.',
+                    'false': 'It adds, changes, or drops a recovery step, including suggesting a blind command retry.',
+                },
+            },
+        }
+        response = self._evaluate(
+            purpose='mcp_receipt_translation', state={'receipt': receipt, 'translation': translated},
+            questions=questions, timeout_seconds=3.0, retries=0,
+        )
+        answers = response.get('answers') or {}
+        for key in questions:
+            answer = answers.get(key)
+            probability = answer.get('noul') if isinstance(answer, dict) and answer.get('type') == 'noul' else None
+            if (type(probability) not in {int, float} or not math.isfinite(probability)
+                    or not self.settings.yes_threshold <= probability <= 1):
+                return False
+        return True
+
     def review_task_failure(self, *, message: str, explanation: str) -> bool:
         """Check failure wording without rejudging evidence or reopening work."""
         import math

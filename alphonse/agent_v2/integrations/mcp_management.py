@@ -18,6 +18,7 @@ from jsonschema.exceptions import ValidationError
 from alphonse.agent_v2.database import configure_connection, connect_database
 
 from .credentials import CredentialError
+from .home_assistant_context import is_live_context
 from .mcp_client import McpClient, McpError, McpHttp, canonical_url
 from .mcp_oauth import McpBrowserCallback, OAuthAttempt, OAuthEndpoints, discover_oauth, open_browser, refresh
 
@@ -490,8 +491,8 @@ class McpManagement:
         return row, self._enabled_tool(row, tool_name, read_only=read_only)
 
     @staticmethod
-    def _enabled_tool(row, tool_name, *, read_only):
-        if row["status"] != "connected" or tool_name not in json.loads(row["enabled_json"]):
+    def _enabled_tool(row, tool_name, *, read_only, status="connected"):
+        if row["status"] != status or tool_name not in json.loads(row["enabled_json"]):
             raise PermissionError("mcp_tool_not_allowed")
         tool = next((entry for entry in json.loads(row["tools_json"])
                      if entry["name"] == tool_name and entry["read_only"] is read_only and entry["input_schema"]), None)
@@ -530,12 +531,30 @@ class McpManagement:
             return False
         return True
 
+    def valid_reconnect_receipt(self, actor, *, server_id, revision, tool_name, connection=None):
+        """An auth/schema failure can be reported to the same admin after it invalidates its grant."""
+        if self._stopped or type(revision) is not int:
+            return False
+        try:
+            if connection is None:
+                with self._lock, self._connection() as current:
+                    return self.valid_reconnect_receipt(actor, server_id=server_id, revision=revision,
+                                                        tool_name=tool_name, connection=current)
+            if not self._same_authority_database(connection) or not self._active_admin(connection, actor):
+                return False
+            self._enabled_tool(self._server(connection, actor, server_id, revision + 1),
+                               tool_name, read_only=False, status="reconnect_required")
+        except (OSError, TypeError, ValueError, sqlite3.Error):
+            return False
+        return True
+
     def _mark_reconnect(self, actor, server_id, revision):
         with self._lock, self._connection() as connection, self._write(connection, actor):
-            connection.execute("""
+            changed = connection.execute("""
                 UPDATE v2_mcp_servers SET status='reconnect_required', revision=revision+1
                 WHERE owner=? AND server_id=? AND revision=? AND status='connected'
             """, (actor, server_id, revision))
+            return changed.rowcount == 1
 
     def _access_token(self, actor, snapshot, *, deadline, guard):
         if snapshot["auth"] == "public":
@@ -586,7 +605,24 @@ class McpManagement:
             raise PermissionError("mcp_write_requires_owner_dispatch")
         return self._call_tool(actor, server_id, revision, tool_name, arguments, guard=guard, read_only=False)
 
-    def _call_tool(self, actor, server_id, revision, tool_name, arguments, *, guard, read_only):
+    def read_control_context(self, actor, *, server_id, revision, guard):
+        """Use only a uniquely selected, individually approved snapshot on the same server."""
+        guard()
+        self._admin(actor)
+        with self._lock, self._connection() as connection:
+            row = self._server(connection, actor, server_id, revision)
+            enabled = set(json.loads(row["enabled_json"]))
+            tools = [tool for tool in json.loads(row["tools_json"]) if tool["name"] in enabled
+                     and tool["input_schema"] and is_live_context(tool["name"])]
+        if len(tools) != 1:
+            return None
+        tool, = tools
+        # Older Home Assistant servers omit the read-only annotation. This
+        # exception is scoped to the approved GetLiveContext contract.
+        return self._call_tool(actor, server_id, revision, tool["name"], {},
+                               guard=guard, read_only=tool["read_only"], timeout=6)
+
+    def _call_tool(self, actor, server_id, revision, tool_name, arguments, *, guard, read_only, timeout=12):
         snapshot, tool = self._tool_grant(actor, server_id, revision, tool_name, read_only=read_only)
         schema = tool["input_schema"]
         if not isinstance(arguments, dict) or ("additionalProperties" not in schema
@@ -602,20 +638,26 @@ class McpManagement:
                 guard()
             self._tool_grant(actor, server_id, revision, tool_name, read_only=read_only)
 
-        deadline = monotonic() + 12
+        deadline = monotonic() + timeout
+        phase = "authorization"
         try:
             token = self._access_token(actor, snapshot, deadline=deadline, guard=check)
+            phase = "discovery"
             with McpClient(snapshot["endpoint"], http=self._http, token=token, deadline=deadline, guard=check) as client:
                 current = next((entry for entry in client.discover() if entry["name"] == tool_name), None)
                 if current != tool:
                     raise McpError("mcp_tool_changed")
+                phase = "invocation"
                 result = client.call(tool_name, arguments, allow_empty=not read_only)
             check()
             return result
         except McpError as exc:
+            exc.phase = phase
             if (exc.status == 401 or (exc.status == 403 and snapshot["auth"] == "bearer")
                     or str(exc) in ("mcp_signin_failed", "mcp_credential_unavailable", "mcp_tool_changed")):
-                self._mark_reconnect(actor, server_id, revision)
+                # A late response cannot invalidate a changed or cancelled grant.
+                check()
+                exc.reconnect_required = self._mark_reconnect(actor, server_id, revision)
             raise
 
     def stop(self):

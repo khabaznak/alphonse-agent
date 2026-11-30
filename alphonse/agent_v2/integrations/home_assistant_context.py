@@ -8,6 +8,8 @@ import yaml
 
 _EVIDENCE_BYTES = 20_000
 _FIELDS = ('names', 'entity_id', 'domain', 'areas', 'state')
+_POWER_INTENTS = {'HassTurnOn': 'on', 'HassTurnOff': 'off'}
+INTENT_ERROR_CODES = frozenset({'no_valid_targets', 'failed_to_handle', 'no_intent_match', 'unknown'})
 
 
 class _SnapshotLoader(yaml.BaseLoader):
@@ -21,7 +23,11 @@ def is_live_context(tool_name):
     return tool_name.rsplit('__', 1)[-1] == 'GetLiveContext'
 
 
-def _decode(result):
+def expected_power_state(tool_name):
+    return _POWER_INTENTS.get(tool_name.rsplit('__', 1)[-1])
+
+
+def _response_document(result):
     if isinstance(result.get('structuredContent'), dict):
         document = result['structuredContent']
     else:
@@ -32,7 +38,27 @@ def _decode(result):
             document = json.loads(text[0])
         except (ValueError, RecursionError):
             return None
-    if not isinstance(document, dict):
+    return document if isinstance(document, dict) else None
+
+
+def control_error(result):
+    """Extract only documented Home Assistant error codes, never remote error text."""
+    document = _response_document(result) or {}
+    error = document.get('error')
+    if isinstance(error, dict):
+        code = error.get('code')
+    else:
+        code = document.get('code', document.get('error_code'))
+    provider_code = code if isinstance(code, str) and code in INTENT_ERROR_CODES else None
+    rejected = document.get('success') is False or (
+        provider_code is not None and (isinstance(error, dict) or document.get('response_type') == 'error')
+    )
+    return rejected, provider_code
+
+
+def _decode(result):
+    document = _response_document(result)
+    if document is None:
         return None
     if document.get('success') is False:
         return {'status': 'entity_lookup', 'coverage': 'unavailable', 'entities': []}
@@ -113,3 +139,63 @@ def entity_evidence(result, *, query=''):
             selected.append(row)
         entities, coverage = selected, 'partial'
     return {'status': 'entity_lookup', 'coverage': coverage, 'entities': entities}
+
+
+def _normalized_name(value):
+    return ' '.join(value.casefold().split())
+
+
+def _exact_name(value, name):
+    if isinstance(value, str):
+        if _normalized_name(value) == name:
+            return True
+        value = value.split(', ')
+    return isinstance(value, list) and any(
+        isinstance(alias, str) and _normalized_name(alias) == name for alias in value
+    )
+
+
+def power_target(arguments):
+    """Only identify a single named target with scope visible in the snapshot."""
+    name = arguments.get('name')
+    area = arguments.get('area', '')
+    domains = arguments.get('domain', [])
+    if isinstance(domains, str):
+        domains = [domains]
+    if (set(arguments) - {'name', 'area', 'domain'}
+            or not isinstance(name, str) or not name.strip()
+            or not isinstance(area, str) or not isinstance(domains, list)
+            or any(not isinstance(domain, str) or not domain.strip() for domain in domains)):
+        return None
+    return _normalized_name(name), _normalized_name(area), {_normalized_name(domain) for domain in domains}
+
+
+def observe_power_state(result, target):
+    """Match against the full snapshot. Persist only the named target's power state."""
+    rows = _decode(result)
+    if not isinstance(rows, list):
+        return {'status': 'snapshot_unavailable'}
+    name, area, domains = target
+    matches = []
+    for row in rows:
+        if not isinstance(row, dict) or not (row.get('names') or row.get('entity_id')):
+            return {'status': 'snapshot_unavailable'}
+        if not (_exact_name(row.get('names'), name) or _exact_name(row.get('entity_id'), name)):
+            continue
+        domain = row.get('domain')
+        if domains:
+            if not isinstance(domain, str) or not domain.strip():
+                return {'status': 'snapshot_unavailable'}
+            if _normalized_name(domain) not in domains:
+                continue
+        if area and not _exact_name(row.get('areas'), area):
+            continue
+        matches.append(row)
+    if not matches:
+        return {'status': 'not_found'}
+    if len(matches) != 1:
+        return {'status': 'ambiguous'}
+    state = matches[0].get('state')
+    if state not in ('on', 'off'):
+        return {'status': 'state_unavailable'}
+    return {'status': 'observed', 'state': state}
