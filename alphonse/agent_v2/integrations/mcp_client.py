@@ -15,6 +15,8 @@ from urllib.parse import urlsplit, urlunsplit
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
+from .home_assistant_context import is_live_context
+
 
 MODERN_VERSION = "2026-07-28"
 _LEGACY_VERSIONS = {"2025-11-25", "2025-06-18", "2025-03-26"}
@@ -473,7 +475,9 @@ class McpClient:
                      and item.get("type") == "text" and isinstance(item.get("text"), str)]
             if texts:
                 bounded["content"] = texts
+        live_context = is_live_context(name)
+        limit = _MAX_BYTES if live_context else 20_000
         if (not bounded and (not allow_empty or result.get("content") != [])
-                or len(json.dumps(bounded, ensure_ascii=True).encode()) > 20_000):
+                or len(json.dumps(bounded, ensure_ascii=not live_context).encode()) > limit):
             raise McpError("mcp_tool_result_unavailable")
         return bounded

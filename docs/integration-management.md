@@ -138,6 +138,12 @@ before requesting another action. Removing the connection revokes its local
 grant and cleans up local credentials. Provider-side consent can be revoked in
 the provider's settings.
 
+For a Home Assistant entity lookup, Alphonse uses the returned live snapshot
+to answer privately in Desktop. It reports matching names and observed states
+when available and explains when the snapshot is unavailable or incomplete.
+Older servers can supply this data through an approved, unannotated
+`GetLiveContext` tool. The approval and one-call safeguards still apply.
+
 The disposable Home Assistant tests cover admin IPC, OAuth/PKCE, supplied
 bearer tokens, explicit tool selection, and owner-worker reads and writes. A
 synthetic light records one change for an approved write, including the case

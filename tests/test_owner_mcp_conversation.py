@@ -257,6 +257,72 @@ def test_admin_approved_legacy_tool_controls_fixture_once(owner_worker, lost_res
     assert home.calls == [(WRITE, WRITE_ARGUMENTS)]
 
 
+@pytest.mark.parametrize('case', ['large_match', 'no_match', 'ambiguous', 'unavailable'])
+def test_legacy_home_assistant_lookup_answers_from_snapshot(owner_worker, case):
+    home = HomeFixture()
+    home.legacy = True
+    home.context_tool_name = 'GetLiveContext'
+    home.changed = True
+    located = '- names: Lámpara del escritorio\n  domain: light\n  areas: Oficina\n  state: off\n'
+    if case == 'large_match':
+        entities = ''.join(f'- names: Fixture sensor {index:03}\n  domain: sensor\n  state: 20\n'
+                           '  attributes: {unit_of_measurement: C}\n' for index in range(520)) + located
+    elif case == 'ambiguous':
+        entities = located + '- names: Interruptor del escritorio\n  domain: switch\n  areas: Estudio\n  state: on\n'
+    else:
+        entities = '- names: Luz de la cochera\n  domain: light\n  state: on\n'
+    home.sensor = json.dumps({'success': case != 'unavailable', 'result': 'Live Context:\n' + entities}, ensure_ascii=False)
+
+    class LookupProvider(ScriptedProvider):
+        def generate_json(self, request):
+            if not self.requests:
+                return super().generate_json(request)
+            self.requests.append(request)
+            self.summary_prompt = request.prompt
+            assert 'native.owner_mcp_write' not in request.prompt
+            answer = {
+                'large_match': 'Encontré Lámpara del escritorio en Oficina. Está apagada.',
+                'ambiguous': 'Encontré Lámpara del escritorio en Oficina e Interruptor del escritorio en Estudio. ¿Cuál buscas?',
+                'no_match': 'No encontré una coincidencia en las entidades expuestas por Home Assistant.',
+                'unavailable': 'No pude recuperar el contexto. Revisa qué entidades están expuestas en Home Assistant.',
+            }[case]
+            self.answer = answer
+            action = {'kind': 'question' if case == 'ambiguous' else 'answer',
+                      'tool_id': None, 'arguments': None, 'text': answer}
+            return InferenceResult(json_value=action, raw_response=json.dumps(action),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    provider = LookupProvider(owner_mcp.WRITE_TOOL, {})
+
+    def connect_runtime(runtime):
+        return McpManagement(runtime.integration_store, runtime.user_store, http=home,
+                             callback_factory=CallbackFixture)
+
+    daemon, queue = owner_worker(provider, connect_runtime)
+    daemon.ipc._accepting_handlers = True
+    peer = SimpleNamespace(getpeereid=lambda: (os.getuid(), 0))
+
+    def admin(action, **values):
+        return daemon.ipc._mcp_management(peer, {
+            'version': PROTOCOL_VERSION, 'params': {'action': action, 'values': values},
+        })
+
+    draft = admin('prepare', endpoint=ENDPOINT, bearer_token=home.access_token)
+    server = admin('commit', draft_id=draft['id'], tool_names=['GetLiveContext', WRITE])
+    provider.arguments = {'server_id': server['id'], 'revision': server['revision'],
+                          'tool_name': 'GetLiveContext', 'arguments': {}, 'query': 'escritorio'}
+    message_id, status = _submit(daemon, queue, '¿Ves alguna entidad que tenga un nombre parecido a escritorio?')
+    assert status == 'ready', daemon.owner_message_status_payload(message_id)
+    assert ('Lámpara del escritorio' in provider.summary_prompt) is (case in ('large_match', 'ambiguous'))
+    assert ('Interruptor del escritorio' in provider.summary_prompt) is (case == 'ambiguous')
+    assert len(provider.requests) == 2 and home.calls == [('GetLiveContext', {})] and not home.lamp_on
+    pickup = daemon.take_owner_desktop_draft(message_id)
+    assert pickup['message'] == provider.answer and pickup['private_mcp_read'] is True and pickup['kind'] == 'answer'
+    daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
+    history = daemon.desktop_conversation_history(user=daemon.runtime.user_store.admin_user().user_id)
+    assert history[-1]['content'] == owner_mcp.READ_RECEIPT
+
+
 @pytest.mark.parametrize('overflow', [False, True])
 def test_settings_approval_reaches_conversation_and_delivers_legacy_context(owner_worker, overflow):
     class CatalogHome(HomeFixture):
