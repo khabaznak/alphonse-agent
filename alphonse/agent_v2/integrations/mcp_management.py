@@ -459,15 +459,27 @@ class McpManagement:
     def _available_tools(self, actor, *, read_only):
         self._admin(actor)
         with self._lock, self._connection() as connection:
-            result = []
-            for row in connection.execute("""
-                SELECT * FROM v2_mcp_servers WHERE owner=? AND status='connected' ORDER BY lower(name), server_id
-            """, (actor,)):
-                allowed = set(json.loads(row["enabled_json"]))
-                result.extend(dict(tool, server_id=row["server_id"], revision=row["revision"], server_name=row["name"])
-                              for tool in json.loads(row["tools_json"])
-                              if tool["read_only"] is read_only and tool["input_schema"] and tool["name"] in allowed)
-            return result
+            return self._approved_tools(connection, actor, read_only=read_only)
+
+    def approved_tools_locked(self, connection, actor):
+        if (self._stopped or not connection.in_transaction
+                or not self._same_authority_database(connection) or not self._active_admin(connection, actor)):
+            raise PermissionError("mcp_admin_required")
+        return self._approved_tools(connection, actor)
+
+    @staticmethod
+    def _approved_tools(connection, actor, *, read_only=None):
+        result = []
+        for row in connection.execute("""
+            SELECT server_id, name, revision, enabled_json, tools_json FROM v2_mcp_servers
+            WHERE owner=? AND status='connected' ORDER BY lower(name), server_id
+        """, (actor,)):
+            allowed = set(json.loads(row["enabled_json"]))
+            result.extend(dict(tool, server_id=row["server_id"], revision=row["revision"], server_name=row["name"])
+                          for tool in json.loads(row["tools_json"])
+                          if (read_only is None or tool["read_only"] is read_only)
+                          and tool["input_schema"] and tool["name"] in allowed)
+        return result
 
     def _tool_grant(self, actor, server_id, revision, tool_name, *, read_only):
         self._admin(actor)

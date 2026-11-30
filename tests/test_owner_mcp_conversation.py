@@ -1,4 +1,4 @@
-"""Disposable owner-worker coverage for MCP draft handoff and private reads."""
+"""Disposable owner-worker coverage for MCP settings, discovery and private results."""
 from __future__ import annotations
 
 import json
@@ -255,3 +255,86 @@ def test_admin_approved_legacy_tool_controls_fixture_once(owner_worker, lost_res
     assert pickup['message'] == owner_mcp.write_response(expected)
     daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
     assert home.calls == [(WRITE, WRITE_ARGUMENTS)]
+
+
+@pytest.mark.parametrize('overflow', [False, True])
+def test_settings_approval_reaches_conversation_and_delivers_legacy_context(owner_worker, overflow):
+    class CatalogHome(HomeFixture):
+        def request(self, method, url, **kwargs):
+            response = super().request(method, url, **kwargs)
+            if method == 'POST' and json.loads(kwargs['body'])['method'] == 'tools/list':
+                tools = response.data['result']['tools']
+                live_context = tools[0]
+                del live_context['annotations']
+                live_context['description'] = 'Returns live entity names, states and device details. ' * 15
+                controls = [{'name': f'Control{i:02}', 'title': 'Fixture control',
+                             'description': 'Set the operating mode for a named synthetic device. ' * (10 if overflow else 4),
+                             'inputSchema': {'type': 'object', 'properties': {'name': {'type': 'string'},
+                                 'mode': {'type': 'string', 'enum': ['home', 'away', 'auto', 'standby']}},
+                                 'required': ['name', 'mode'], 'additionalProperties': False}}
+                            for i in range(23)]
+                tools[:] = controls + [live_context]
+            return response
+
+    class CatalogProvider(ScriptedProvider):
+        try_revoked = False
+
+        def generate_json(self, request):
+            if not self.requests and overflow and not self.try_revoked:
+                action = {'kind': 'tool', 'tool_id': owner_mcp.CATALOG_TOOL,
+                          'arguments': {'query': 'Get Live Context'}, 'text': None}
+            else:
+                if not self.try_revoked:
+                    assert 'GetLiveContext' in request.prompt
+                action = {'kind': 'tool', 'tool_id': self.tool_id, 'arguments': self.arguments, 'text': None}
+            self.requests.append(request)
+            return InferenceResult(json_value=action, raw_response=json.dumps(action),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    home = CatalogHome()
+    home.context_tool_name = 'GetLiveContext'
+    home.sensor = 'Synthetic entity: light.desk_lamp'
+    provider = CatalogProvider(owner_mcp.WRITE_TOOL, {})
+
+    def connect_runtime(runtime):
+        return McpManagement(runtime.integration_store, runtime.user_store, http=home,
+                             callback_factory=CallbackFixture)
+
+    daemon, queue = owner_worker(provider, connect_runtime)
+    daemon.ipc._accepting_handlers = True
+    peer = SimpleNamespace(getpeereid=lambda: (os.getuid(), 0))
+
+    def admin(action, **values):
+        return daemon.ipc._mcp_management(peer, {
+            'version': PROTOCOL_VERSION, 'params': {'action': action, 'values': values},
+        })
+
+    draft = admin('prepare', endpoint=ENDPOINT, bearer_token=home.access_token)
+    approved = [tool['name'] for tool in draft['tools']]
+    server = admin('commit', draft_id=draft['id'], tool_names=approved)
+    assert len(approved) == 24 and server['enabled_tools'] == approved
+    provider.arguments = {'server_id': server['id'], 'revision': server['revision'],
+                          'tool_name': 'GetLiveContext', 'arguments': {}}
+
+    message_id, status = _submit(daemon, queue, 'Usa Get Live Context para encontrar la lámpara del escritorio.')
+    assert status == 'ready', daemon.owner_message_status_payload(message_id)
+    assert len(provider.requests) == (2 if overflow else 1)
+    assert (owner_mcp.CATALOG_TOOL in provider.requests[0].prompt) is overflow
+    first_prompt = provider.requests[0].prompt.replace('\\"', '"')
+    assert ('"tool_name":"GetLiveContext"' in first_prompt) is not overflow
+    if not overflow:
+        assert all(f'"tool_name":"{name}"' in first_prompt for name in approved)
+    assert home.calls == [('GetLiveContext', {})]
+    pickup = daemon.take_owner_desktop_draft(message_id)
+    assert pickup['private_mcp_read'] is True and 'light.desk_lamp' in pickup['message']
+    daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
+    history = daemon.desktop_conversation_history(user=daemon.runtime.user_store.admin_user().user_id)
+    assert history[-1]['content'] == owner_mcp.READ_RECEIPT
+
+    revised = admin('update_tools', server_id=server['id'], revision=server['revision'], tool_names=approved[:-1])
+    provider.requests.clear()
+    provider.try_revoked = True
+    provider.arguments['revision'] = revised['revision']
+    _submit(daemon, queue, 'Usa Get Live Context otra vez.')
+    assert '"tool_name":"GetLiveContext"' not in provider.requests[0].prompt.replace('\\"', '"')
+    assert home.calls == [('GetLiveContext', {})]

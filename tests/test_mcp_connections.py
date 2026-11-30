@@ -47,6 +47,7 @@ class HomeFixture:
         self.omit_discovery = False
         self.legacy = False
         self.sensor = "Porch light sensor: clear"
+        self.context_tool_name = READ
         self.lamp_on = False
         self.write_schema_changed = False
         self.lose_write_response = False
@@ -128,7 +129,7 @@ class HomeFixture:
             result = {"serverInfo": {"name": "home-assistant", "title": "Home Assistant"}, "capabilities": {"tools": {}}}
         elif request["method"] == "tools/list":
             result = {"tools": [
-                {"name": READ, "title": "Get live context", "description": "Read exposed entities.",
+                {"name": self.context_tool_name, "title": "Get live context", "description": "Read exposed entities.",
                  "inputSchema": {"type": "object", "properties": {}},
                  "annotations": {"readOnlyHint": not self.changed}},
                 {"name": WRITE, "title": "Turn on light", "inputSchema": {"type": "object",
@@ -145,7 +146,7 @@ class HomeFixture:
                     raise McpError("mcp_endpoint_unreachable")
                 result = {"content": [], "isError": False}
             else:
-                assert request["params"]["name"] == READ
+                assert request["params"]["name"] == self.context_tool_name
                 assert request["params"]["arguments"] == {}
                 result = {"content": [{"type": "text", "text": self.sensor}], "isError": False}
         else:

@@ -540,7 +540,8 @@ class OwnerAtomicCheckpoint:
             for binding in observations.values():
                 if binding.get('tool_id') == owner_mcp.SETUP_TOOL:
                     response['mcp_setup_draft'] = owner_mcp.setup_card(binding['mcp_observation'])
-                if binding.get('tool_id') == owner_mcp.READ_TOOL:
+                if (binding.get('tool_id') == owner_mcp.READ_TOOL
+                        or binding.get('tool_id') == owner_mcp.WRITE_TOOL and 'output' in binding['mcp_observation']):
                     response['private_mcp_read'] = True
                 if binding.get('tool_id') == OWNER_OUTLOOK_TOOL_ID:
                     outlook = binding['outlook_observation']
