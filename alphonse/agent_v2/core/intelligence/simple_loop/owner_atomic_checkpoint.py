@@ -492,7 +492,8 @@ class OwnerAtomicCheckpoint:
                             or not owner_mcp.valid_binding_locked(conn, tool_id, binding.get('arguments'),
                                                                  observation, self.task, context)
                             or tool_id == owner_mcp.SETUP_TOOL and state.response != owner_mcp.SETUP_MESSAGE
-                            or tool_id == owner_mcp.WRITE_TOOL and state.response != owner_mcp.write_response(observation)
+                            or tool_id == owner_mcp.WRITE_TOOL and not owner_mcp.is_lookup_result(observation)
+                               and state.response != owner_mcp.write_response(observation)
                             or tool_id == owner_mcp.READ_TOOL and observation['status'] == 'unavailable'
                             and state.response != owner_mcp.READ_UNAVAILABLE):
                         raise CheckpointConflict('owner_mcp_evidence_unavailable')
@@ -541,7 +542,8 @@ class OwnerAtomicCheckpoint:
                 if binding.get('tool_id') == owner_mcp.SETUP_TOOL:
                     response['mcp_setup_draft'] = owner_mcp.setup_card(binding['mcp_observation'])
                 if (binding.get('tool_id') == owner_mcp.READ_TOOL
-                        or binding.get('tool_id') == owner_mcp.WRITE_TOOL and 'output' in binding['mcp_observation']):
+                        or binding.get('tool_id') == owner_mcp.WRITE_TOOL
+                           and ('output' in binding['mcp_observation'] or owner_mcp.is_lookup_result(binding['mcp_observation']))):
                     response['private_mcp_read'] = True
                 if binding.get('tool_id') == OWNER_OUTLOOK_TOOL_ID:
                     outlook = binding['outlook_observation']
@@ -1100,6 +1102,7 @@ class OwnerAtomicCheckpoint:
                 raise CheckpointConflict('owner_atomic_failed_observation_invalid')
             from . import owner_mcp
             mcp_write = tool_id == owner_mcp.WRITE_TOOL
+            terminal_write = mcp_write and not owner_mcp.is_lookup_result(observation)
             if mcp_write:
                 write_decision = raw['metadata'].get(_MCP_WRITE_DECISION)
                 if (self.scheduled_origin or self.telegram_origin or mcp_write_context is None
@@ -1109,9 +1112,11 @@ class OwnerAtomicCheckpoint:
                         or not owner_mcp.valid_binding_locked(conn, tool_id, arguments, observation,
                                                              self.task, mcp_write_context)):
                     raise CheckpointConflict('owner_mcp_evidence_unavailable')
-                state.status = 'completed'
-                state.response = owner_mcp.write_response(observation)
-            failed = failed_web_read or mcp_write and observation['status'] == 'unconfirmed'
+                if terminal_write:
+                    state.status = 'completed'
+                    state.response = owner_mcp.write_response(observation)
+            failed = failed_web_read or mcp_write and (observation['status'] == 'unconfirmed'
+                                                      or observation.get('coverage') == 'unavailable')
             budget.settle(reservation_id, outcome='failure' if failed else 'success')
             observations[evidence_ref] = {'actor': state.actor, 'tool_id': tool_id,
                                           'arguments': deepcopy(arguments),
@@ -1145,7 +1150,7 @@ class OwnerAtomicCheckpoint:
             if tool_id in WEB_TOOL_IDS:
                 observations[evidence_ref]['web_observation'] = deepcopy(observation)
             state.evidence_sources.append(evidence_ref)
-            if mcp_write:
+            if terminal_write:
                 raw['metadata']['owner_read_selected_draft'] = {
                     'schema_version': 1, 'kind': 'answer', 'decision_sha256': write_decision['decision_sha256'],
                     'answer_sha256': hashlib.sha256(state.response.encode('utf-8')).hexdigest(),
@@ -1153,6 +1158,7 @@ class OwnerAtomicCheckpoint:
                     'model_reservation_id': write_decision['reservation_id'], 'claim_digest': write_decision['claim_digest'],
                     'evidence_refs': list(state.evidence_sources), 'evidence_bindings_sha256': _decision_digest(observations),
                 }
+            if mcp_write:
                 del raw['metadata'][_MCP_WRITE_DECISION]
             state.inflight = ''
             del raw['metadata']['owner_read_pending_action']

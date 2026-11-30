@@ -29,6 +29,21 @@ Delegate independent implementation and UI testing when they can run in
 parallel. Keep The Critic independent of implementation. Record the rendered
 fixture, viewport, observed behavior, and limitations of the review.
 
+## Home Assistant MCP merge gate
+
+For changes to Home Assistant MCP or shared integration and conversation
+paths that affect it, delegate independent reviews to [The Tester](.codex/agents/tester.toml)
+and [The Critic](.codex/agents/critic.toml). Neither reviewer implements the
+change. Start their reviews in parallel when possible. They may share fixtures
+and observations after independent checks and must issue separate verdicts.
+
+Require an explicit PASS and a score of at least **9/10 from each reviewer**
+on the final candidate before merging. An absent score, a HOLD, a score below
+9, or an unverified required scenario blocks merge. Record the revision,
+evidence, scores, and limitations in the review. Repeat affected checks and
+obtain fresh verdicts after changes that can affect either review. Follow the
+[Home Assistant MCP Dojo review](docs/agent-loop/dojo-home-assistant-mcp.md).
+
 ## Language-neutral interaction
 
 Alphonse serves people whose languages and ways of expressing themselves cannot
