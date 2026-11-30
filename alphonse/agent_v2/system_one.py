@@ -824,10 +824,13 @@ class JevCriterionDecisionProvider:
             },
             'command_outcome': {
                 'type': 'noul',
-                'instructions': 'Does the translation preserve the receipt’s account of the command attempt?',
+                'instructions': 'Do the receipt and the translation make the same claims about the command outcome?',
                 'criteria': {
-                    'true': 'Both texts attribute the same acknowledgement, error, or uncertainty to the command attempt.',
-                    'false': 'It omits an error, misstates the result, or credits the assistant with a change only observed in a state check.',
+                    'true': 'Both texts leave the command outcome unstated, even if they report a device state. '
+                            'When the receipt reports an acknowledgement, error, or uncertainty about the command, '
+                            'the translation reports the same outcome.',
+                    'false': 'The translation adds, drops, or changes a command outcome. '
+                             'Saying that the assistant turned a device on adds a claim when the receipt only reports that the device is on.',
                 },
             },
             'recovery_guidance': {
