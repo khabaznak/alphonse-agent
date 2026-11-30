@@ -287,7 +287,8 @@ def test_legacy_home_assistant_lookup_answers_from_snapshot(owner_worker, case):
                 'unavailable': 'No pude recuperar el contexto. Revisa qué entidades están expuestas en Home Assistant.',
             }[case]
             self.answer = answer
-            action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': answer}
+            action = {'kind': 'question' if case == 'ambiguous' else 'answer',
+                      'tool_id': None, 'arguments': None, 'text': answer}
             return InferenceResult(json_value=action, raw_response=json.dumps(action),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
 
@@ -316,7 +317,7 @@ def test_legacy_home_assistant_lookup_answers_from_snapshot(owner_worker, case):
     assert ('Interruptor del escritorio' in provider.summary_prompt) is (case == 'ambiguous')
     assert len(provider.requests) == 2 and home.calls == [('GetLiveContext', {})] and not home.lamp_on
     pickup = daemon.take_owner_desktop_draft(message_id)
-    assert pickup['message'] == provider.answer and pickup['private_mcp_read'] is True
+    assert pickup['message'] == provider.answer and pickup['private_mcp_read'] is True and pickup['kind'] == 'answer'
     daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
     history = daemon.desktop_conversation_history(user=daemon.runtime.user_store.admin_user().user_id)
     assert history[-1]['content'] == owner_mcp.READ_RECEIPT

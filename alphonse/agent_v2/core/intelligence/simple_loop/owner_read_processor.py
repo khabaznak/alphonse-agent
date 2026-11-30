@@ -473,7 +473,16 @@ class OwnerReadConversationProcessor:
                 mcp_read = mcp_observation(owner_mcp.READ_TOOL)
                 mcp_write = mcp_observation(owner_mcp.WRITE_TOOL)
                 if owner_mcp.is_lookup_result(mcp_read) or owner_mcp.is_lookup_result(mcp_write):
-                    return web_summary_chooser.prepare(projection, min(4096, max_output_tokens))
+                    generate = web_summary_chooser.prepare(projection, min(4096, max_output_tokens))
+
+                    def summarize_lookup():
+                        decision = generate()
+                        if decision.get('kind') == 'question':
+                            # Present clarification alongside the observed matches in the private reply.
+                            return {'kind': 'answer', 'text': decision['text'], 'usage': decision['usage']}
+                        return decision
+
+                    return summarize_lookup
                 if mcp_draft is not None or mcp_read is not None:
                     generate = web_summary_chooser.prepare(projection, min(4096, max_output_tokens))
                     if mcp_draft is not None:
