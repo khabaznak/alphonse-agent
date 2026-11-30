@@ -601,6 +601,30 @@ def test_memory_support_selection_never_guesses_on_ambiguous_or_invalid_answers(
         provider.select_memory_support(item, [item])
 
 
+@pytest.mark.parametrize(("answers", "accepted"), [
+    ({"device_state": .97, "command_outcome": .98, "recovery_guidance": .96}, True),
+    ({"device_state": .02, "command_outcome": .98, "recovery_guidance": .96}, False),
+    ({"device_state": .97, "command_outcome": .43, "recovery_guidance": .96}, False),
+    ({"device_state": .97, "command_outcome": .98, "recovery_guidance": .10}, False),
+    ({"device_state": .97, "command_outcome": .98}, False),
+])
+def test_mcp_receipt_copy_requires_each_fidelity_check(answers, accepted):
+    calls = []
+
+    def transport(url, api_key, payload, timeout):
+        calls.append(payload)
+        assert timeout == 3.0
+        assert set(payload["state"]) == {"receipt", "translation"}
+        assert set(payload["questions"]) == {"device_state", "command_outcome", "recovery_guidance"}
+        return {"answers": {key: {"type": "noul", "noul": value} for key, value in answers.items()}}
+
+    provider = JevCriterionDecisionProvider(SystemOneSettings(api_key="fixture"), transport=transport)
+    assert provider.review_mcp_receipt_copy(
+        receipt="Home Assistant reports the light is off.", translated="Home Assistant informa que la luz está apagada."
+    ) is accepted
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize("probability,expected", [(0.95, True), (0.5, False), (0.05, False), (True, False), (float("nan"), False), (1.1, False)])
 def test_failure_wording_review_cannot_turn_failed_state_into_success(probability, expected):
     def transport(url, api_key, payload, timeout):

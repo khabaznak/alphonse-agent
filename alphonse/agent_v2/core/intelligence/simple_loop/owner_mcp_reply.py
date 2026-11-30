@@ -10,7 +10,7 @@ from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
 from .owner_mcp import WRITE_TOOL, write_response
 
 _RESERVATION = 'owner-mcp-reply-copy'
-_LIMITS = {'actions': 0, 'model_calls': 1, 'input_tokens': 4096, 'output_tokens': 768}
+_LIMITS = {'actions': 0, 'model_calls': 1, 'input_tokens': 16384, 'output_tokens': 768}
 _SCHEMA = {'type': 'object', 'properties': {'reply': {'type': 'string'}},
            'required': ['reply'], 'additionalProperties': False}
 
@@ -50,10 +50,10 @@ def valid_write_reply(reply, observation, selected, budget):
             and selected.get('mcp_reply_source_sha256') == _digest(canonical) and _plain_reply(reply))
 
 
-def localize_mcp_reply(checkpoint, *, router, authorized, now_ms):
+def localize_mcp_reply(checkpoint, *, router, review_copy, authorized, now_ms):
     """Use one final copy pass after the host has durably selected the receipt."""
     task = checkpoint.task
-    if len(task.goal.encode('utf-8')) > 2048 or not authorized():
+    if not callable(review_copy) or len(task.goal.encode('utf-8')) > 2048 or not authorized():
         return None
     with checkpoint._transaction() as conn:
         row, raw, state, budget = checkpoint._load(conn, checkpoint.version)
@@ -118,6 +118,12 @@ def localize_mcp_reply(checkpoint, *, router, authorized, now_ms):
               for key in ('input_tokens', 'output_tokens')}
     if stopped() or any(count is None or count > _LIMITS[key] for key, count in tokens.items()):
         copy = None
+    if copy and copy != canonical:
+        try:
+            if review_copy(receipt=canonical, translated=copy) is not True or stopped():
+                copy = None
+        except Exception:
+            copy = None
 
     with checkpoint._transaction() as conn:
         row, raw, state, budget = checkpoint._load(conn, checkpoint.version)

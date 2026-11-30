@@ -225,6 +225,7 @@ def test_owner_uses_home_assistant_connection_committed_via_admin_ipc(owner_work
 @pytest.mark.parametrize(('case', 'state', 'error_code', 'visible'), [
     ('confirmed', True, None, 'Home Assistant reports the device is on.'),
     ('copy_unavailable', True, None, 'Home Assistant reports the device is on.'),
+    ('forged_copy', False, None, 'Home Assistant reports the device is off.'),
     ('lost_response', True, 'mcp_endpoint_unreachable', 'Home Assistant reports the device is on.'),
     ('rejected', False, 'mcp_tool_failed', 'Home Assistant could not match the command to an exposed device.'),
     ('rpc_error', False, 'mcp_rpc_error', 'The MCP server returned a JSON-RPC error.'),
@@ -264,7 +265,7 @@ def test_admin_approved_legacy_tool_controls_fixture_once(owner_worker, case, st
             response = super().request(method, url, **options)
             if request['method'] == 'tools/call':
                 name = request['params']['name']
-                if name == WRITE and case == 'mismatch':
+                if name == WRITE and case in ('mismatch', 'forged_copy'):
                     self.lamp_on = False
                 if name == self.context_tool_name and case == 'readback_error':
                     response.data['result']['isError'] = True
@@ -284,7 +285,9 @@ def test_admin_approved_legacy_tool_controls_fixture_once(owner_worker, case, st
                 assert 'apaga' not in reply and 'device is off' in reply
                 reply = ('Home Assistant informa que el dispositivo está apagado. '
                          'Se pidió que se encendiera. Revisa el dispositivo en Home Assistant.')
-            return InferenceResult(json_value={'reply': reply}, usage={'input_tokens': 180, 'output_tokens': 32})
+            if case == 'forged_copy':
+                reply = 'Confirmé que la luz quedó encendida.'
+            return InferenceResult(json_value={'reply': reply}, usage={'input_tokens': 13_450, 'output_tokens': 32})
 
     home = ControlHome()
     home.legacy = True
@@ -297,6 +300,13 @@ def test_admin_approved_legacy_tool_controls_fixture_once(owner_worker, case, st
                              callback_factory=CallbackFixture)
 
     daemon, queue = owner_worker(provider, connect_runtime)
+    judgments = []
+
+    def review_copy(*, receipt, translated):
+        judgments.append((receipt, translated))
+        return case != 'forged_copy'
+
+    daemon.runtime.core.system_one = SimpleNamespace(review_mcp_receipt_copy=review_copy)
     daemon.ipc._accepting_handlers = True
     peer = SimpleNamespace(getpeereid=lambda: (os.getuid(), 0))
 
@@ -328,6 +338,8 @@ def test_admin_approved_legacy_tool_controls_fixture_once(owner_worker, case, st
     assert owner_mcp.WRITE_TOOL in provider.requests[0].prompt
     pickup = daemon.take_owner_desktop_draft(message_id)
     assert visible in pickup['message']
+    assert len(judgments) == (1 if case in ('mismatch', 'forged_copy') else 0)
+    assert 'Confirmé' not in pickup['message']
     daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
     log = owner_work_log(queue, message_id)
     if error_code:

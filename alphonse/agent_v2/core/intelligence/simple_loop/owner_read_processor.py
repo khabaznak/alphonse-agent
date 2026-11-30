@@ -1594,6 +1594,7 @@ class OwnerReadConversationProcessor:
                 from .owner_mcp_reply import localize_mcp_reply
                 try:
                     localized = localize_mcp_reply(atomic, router=context.inference, now_ms=self.now_ms,
+                        review_copy=getattr(context.system_one, 'review_mcp_receipt_copy', None),
                         authorized=lambda: context.is_cancelled() is False
                             and all(access(actor, ref) for ref in result.evidence_sources))
                     if localized:
