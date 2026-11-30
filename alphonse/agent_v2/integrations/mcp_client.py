@@ -15,7 +15,7 @@ from urllib.parse import urlsplit, urlunsplit
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
-from .home_assistant_context import is_live_context
+from .home_assistant_context import control_error, expected_power_state, is_live_context
 
 
 MODERN_VERSION = "2026-07-28"
@@ -30,12 +30,15 @@ _RESOLVER_SLOTS = threading.BoundedSemaphore(8)
 class McpError(ValueError):
     """A stable public code. Never carry request arguments or upstream text."""
 
-    def __init__(self, reason, *, status=0, rpc_code=0, resource_metadata="", versions=()):
+    def __init__(self, reason, *, status=0, rpc_code=None, resource_metadata="", versions=(), provider_code=None):
         super().__init__(reason)
         self.status = status
         self.rpc_code = rpc_code
         self.resource_metadata = resource_metadata
         self.versions = versions
+        self.provider_code = provider_code
+        self.phase = "validation"
+        self.reconnect_required = False
 
 
 def canonical_url(value: str, *, query: bool = False) -> str:
@@ -388,7 +391,8 @@ class McpClient:
             error = wire["error"]
             data = error.get("data")
             versions = data.get("supported") if isinstance(data, dict) else None
-            raise McpError("mcp_protocol_unsupported", status=response.status, rpc_code=error.get("code"),
+            reason = "mcp_rpc_error" if method == "tools/call" else "mcp_protocol_unsupported"
+            raise McpError(reason, status=response.status, rpc_code=error.get("code"),
                            versions=tuple(version for version in versions[:12] if isinstance(version, str))
                            if isinstance(versions, list) else ())
         if response.status != 200 or not isinstance(wire.get("result"), dict):
@@ -465,8 +469,6 @@ class McpClient:
 
     def call(self, name: str, arguments: dict, *, allow_empty=False) -> dict:
         result = self._rpc("tools/call", {"name": name, "arguments": arguments})
-        if result.get("isError") not in (False, None) or result.get("resultType") not in (None, "complete"):
-            raise McpError("mcp_tool_failed")
         bounded = {}
         if isinstance(result.get("structuredContent"), dict):
             bounded["structuredContent"] = result["structuredContent"]
@@ -475,9 +477,14 @@ class McpClient:
                      and item.get("type") == "text" and isinstance(item.get("text"), str)]
             if texts:
                 bounded["content"] = texts
+        rejected, provider_code = control_error(bounded) if expected_power_state(name) else (False, None)
+        if rejected or result.get("isError") not in (False, None):
+            raise McpError("mcp_tool_failed", status=200, provider_code=provider_code)
+        if result.get("resultType") not in (None, "complete"):
+            raise McpError("mcp_tool_result_unavailable", status=200)
         live_context = is_live_context(name)
         limit = _MAX_BYTES if live_context else 20_000
         if (not bounded and (not allow_empty or result.get("content") != [])
                 or len(json.dumps(bounded, ensure_ascii=not live_context).encode()) > limit):
-            raise McpError("mcp_tool_result_unavailable")
+            raise McpError("mcp_tool_result_unavailable", status=200)
         return bounded

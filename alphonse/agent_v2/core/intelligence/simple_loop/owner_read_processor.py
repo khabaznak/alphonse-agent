@@ -882,8 +882,7 @@ class OwnerReadConversationProcessor:
                     return owner_mcp.setup_observation(task.goal, args) == payload
                 if tool_id == owner_mcp.CATALOG_TOOL:
                     return owner_mcp.valid_catalog_result(mcp_service, actor, args, payload)
-                return (owner_mcp.valid_tool_result(tool_id, payload, arguments=args)
-                        and owner_mcp.grant_valid(mcp_service, actor, args, tool_id=tool_id))
+                return owner_mcp.valid_binding(tool_id, args, payload, task, context)
             if tool_id == OWNER_GMAIL_SEARCH_TOOL_ID:
                 return (gmail_search_enabled and actor_id == actor and self._authorized(task, context)
                         and valid_owner_gmail_search(actor_id, args, payload, context=execution_context))

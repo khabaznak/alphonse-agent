@@ -9,7 +9,10 @@ from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
 from alphonse.agent_v2.core.tools.registry import ToolDefinition
-from alphonse.agent_v2.integrations.home_assistant_context import entity_evidence, is_live_context, valid_entity_evidence
+from alphonse.agent_v2.integrations.home_assistant_context import (
+    INTENT_ERROR_CODES, entity_evidence, expected_power_state, is_live_context,
+    observe_power_state, power_target, valid_entity_evidence,
+)
 from alphonse.agent_v2.integrations.mcp_client import McpError, canonical_url
 
 SETUP_TOOL = 'native.owner_mcp_setup'
@@ -24,6 +27,37 @@ READ_UNAVAILABLE = 'I could not read from the selected MCP server. Check its con
 _RESULT_BYTES = 12_000
 _CATALOG_BYTES = 12_000
 _CATALOG_PAGE_BYTES = 16_000
+_ERROR_MESSAGES = {
+    'mcp_credential_echo': 'The MCP reply contained a credential and Alphonse withheld it.',
+    'mcp_credential_unavailable': 'Alphonse could not load the saved MCP credential.',
+    'mcp_endpoint_invalid': 'Alphonse could not use the saved MCP endpoint.',
+    'mcp_endpoint_not_found': 'The server could not find the configured MCP endpoint.',
+    'mcp_endpoint_unreachable': 'The MCP connection closed or failed before Alphonse got a valid reply.',
+    'mcp_endpoint_timeout': 'The MCP request timed out.',
+    'mcp_protocol_unsupported': 'Alphonse could not interpret the MCP reply.',
+    'mcp_response_too_large': 'The MCP reply exceeded the size limit.',
+    'mcp_revision_mismatch': 'The MCP connection changed during the request.',
+    'mcp_rpc_error': 'The MCP server returned a JSON-RPC error.',
+    'mcp_server_unavailable': 'The MCP server returned an HTTP error.',
+    'mcp_signin_failed': 'The MCP sign-in could not be refreshed.',
+    'mcp_signin_required': 'The MCP server rejected the saved credential.',
+    'mcp_tool_arguments_invalid': 'Alphonse could not validate the tool arguments.',
+    'mcp_tool_changed': 'The tool changed since it was approved.',
+    'mcp_tool_failed': 'The MCP server reported a tool error.',
+    'mcp_tool_result_unavailable': 'The MCP reply did not contain a usable tool result.',
+    'mcp_tools_unavailable': 'The MCP server did not return a usable tool list.',
+    'mcp_unexpected_error': 'Alphonse encountered an error while handling the MCP request.',
+}
+_ERROR_PHASES = {'validation', 'authorization', 'discovery', 'invocation'}
+_RECONNECT_CODES = {'mcp_signin_required', 'mcp_signin_failed', 'mcp_credential_unavailable', 'mcp_tool_changed'}
+_READBACK_MESSAGES = {
+    'not_approved': 'Device state was not checked. Enable GetLiveContext for this connection in Integrations.',
+    'unsupported_target': 'Alphonse could not identify a single device to verify from the command target.',
+    'snapshot_unavailable': 'Home Assistant did not return a usable device snapshot.',
+    'not_found': 'Home Assistant’s snapshot did not include the requested device.',
+    'ambiguous': 'More than one device matched in Home Assistant, so the target state is unconfirmed.',
+    'state_unavailable': 'Home Assistant did not report an on or off state for the device.',
+}
 _SETUP_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['endpoint'],
     'properties': {
@@ -143,7 +177,7 @@ def valid_binding(tool_id, arguments, observation, task, context):
     if tool_id == CATALOG_TOOL:
         return valid_catalog_result(context.owner_mcp_service, task.user, arguments, observation)
     return (valid_tool_result(tool_id, observation, arguments=arguments)
-            and grant_valid(context.owner_mcp_service, task.user, arguments, tool_id=tool_id))
+            and _observation_grant(context.owner_mcp_service, task.user, tool_id, arguments, observation))
 
 
 def valid_binding_locked(connection, tool_id, arguments, observation, task, context):
@@ -160,9 +194,18 @@ def valid_binding_locked(connection, tool_id, arguments, observation, task, cont
             return False
     if not valid_tool_result(tool_id, observation, arguments=arguments) or not _valid_argument_keys(arguments):
         return False
+    return _observation_grant(service, task.user, tool_id, arguments, observation, connection=connection)
+
+
+def _observation_grant(service, actor, tool_id, arguments, observation, *, connection=None):
+    if tool_id == WRITE_TOOL and is_reconnect_receipt(observation):
+        return service.valid_reconnect_receipt(actor, server_id=arguments['server_id'],
+            revision=arguments['revision'], tool_name=arguments['tool_name'], connection=connection)
+    if connection is None:
+        return grant_valid(service, actor, arguments, tool_id=tool_id)
     grant = service.valid_write_grant_locked if tool_id == WRITE_TOOL else service.valid_read_grant_locked
-    return grant(connection, task.user, server_id=arguments['server_id'],
-        revision=arguments['revision'], tool_name=arguments['tool_name']) is True
+    return grant(connection, actor, server_id=arguments['server_id'],
+                 revision=arguments['revision'], tool_name=arguments['tool_name']) is True
 
 
 def valid_read_result(result):
@@ -185,11 +228,60 @@ def valid_tool_result(tool_id, result, *, arguments=None):
         return (_valid_argument_keys(arguments) and isinstance(arguments['tool_name'], str)
                 and is_live_context(arguments['tool_name']) and valid_entity_evidence(result))
     if tool_id == WRITE_TOOL:
-        return (result in ({'status': 'acknowledged'}, {'status': 'unconfirmed'})
-                or isinstance(result, dict) and result.keys() == {'status', 'output'}
-                and result['status'] == 'acknowledged' and result['output'] != {'status': 'unavailable'}
-                and valid_read_result(result['output']))
+        if not _valid_argument_keys(arguments) or not isinstance(result, dict):
+            return False
+        status = result.get('status')
+        if (status not in ('unconfirmed', 'acknowledged')
+                or not result.keys() <= {'status', 'output', 'error', 'verification'}):
+            return False
+        if 'output' in result and (status != 'acknowledged' or result['output'] == {'status': 'unavailable'}
+                                   or not valid_read_result(result['output']) or is_reconnect_receipt(result)):
+            return False
+        if 'error' in result and (status != 'unconfirmed' or not _valid_diagnostic(result['error'])):
+            return False
+        return 'verification' not in result or _valid_readback(result['verification'], arguments['tool_name'])
     return tool_id == READ_TOOL and valid_read_result(result)
+
+
+def _valid_diagnostic(error):
+    if not isinstance(error, dict) or not {'code', 'phase'} <= error.keys() <= {
+        'code', 'phase', 'http_status', 'rpc_code', 'provider_code', 'reconnect_required'
+    }:
+        return False
+    code, phase = error['code'], error['phase']
+    return (isinstance(code, str) and code in _ERROR_MESSAGES
+            and isinstance(phase, str) and phase in _ERROR_PHASES
+            and ('http_status' not in error or type(error['http_status']) is int and 100 <= error['http_status'] <= 599)
+            and ('rpc_code' not in error or type(error['rpc_code']) is int and -(2**31) <= error['rpc_code'] < 2**31)
+            and ('provider_code' not in error or isinstance(error['provider_code'], str)
+                 and error['provider_code'] in INTENT_ERROR_CODES)
+            and ('reconnect_required' not in error or error['reconnect_required'] is True
+                 and (code in _RECONNECT_CODES or error.get('http_status') == 403)))
+
+
+def _valid_readback(readback, tool_name):
+    expected = expected_power_state(tool_name)
+    if not expected or not isinstance(readback, dict):
+        return False
+    status = readback.get('status')
+    if status == 'observed':
+        return (readback.keys() == {'status', 'state', 'expected'} and readback['expected'] == expected
+                and readback['state'] in ('on', 'off'))
+    if status == 'failed':
+        return readback.keys() == {'status', 'error'} and _valid_diagnostic(readback['error'])
+    return (readback.keys() == {'status'} and isinstance(status, str) and status in _READBACK_MESSAGES)
+
+
+def is_reconnect_receipt(observation):
+    if not isinstance(observation, dict):
+        return False
+    error = observation.get('error')
+    readback = observation.get('verification')
+    if isinstance(readback, dict) and readback.get('status') == 'failed':
+        readback_error = readback.get('error')
+        if _valid_diagnostic(readback_error) and readback_error.get('reconnect_required') is True:
+            return True
+    return _valid_diagnostic(error) and error.get('reconnect_required') is True
 
 
 def is_lookup_result(observation):
@@ -215,10 +307,91 @@ def _lookup_result(arguments, result=None):
     return observation
 
 
+def _diagnostic(exc):
+    if isinstance(exc, McpError):
+        code = str(exc)
+        error = {'code': code if code in _ERROR_MESSAGES else 'mcp_unexpected_error', 'phase': exc.phase}
+        if type(exc.status) is int and 100 <= exc.status <= 599:
+            error['http_status'] = exc.status
+        if type(exc.rpc_code) is int and -(2**31) <= exc.rpc_code < 2**31:
+            error['rpc_code'] = exc.rpc_code
+        if isinstance(exc.provider_code, str) and exc.provider_code in INTENT_ERROR_CODES:
+            error['provider_code'] = exc.provider_code
+        if exc.reconnect_required:
+            error['reconnect_required'] = True
+        return error
+    if isinstance(exc, TimeoutError):
+        return {'code': 'mcp_endpoint_timeout', 'phase': 'invocation'}
+    if isinstance(exc, ConnectionError):
+        return {'code': 'mcp_endpoint_unreachable', 'phase': 'invocation'}
+    return {'code': 'mcp_unexpected_error', 'phase': 'invocation'}
+
+
+def _error_message(error):
+    if error.get('provider_code') == 'no_valid_targets':
+        return 'Home Assistant could not match the command to an exposed device.'
+    if error.get('http_status') == 403:
+        return 'The MCP server denied access to this tool.'
+    return _ERROR_MESSAGES[error['code']]
+
+
 def write_response(observation):
-    if observation['status'] == 'acknowledged':
-        return 'The MCP server reported that the tool completed. The resulting state is unverified.'
-    return 'I couldn’t confirm the MCP tool’s outcome. Check the current state before asking me to try again.'
+    error = observation.get('error')
+    readback = observation.get('verification')
+    if error:
+        reply = _error_message(error)
+        if error['phase'] != 'invocation':
+            reply += ' Alphonse did not send the command.'
+    elif observation['status'] == 'acknowledged':
+        reply = 'The MCP server reported that the tool completed.'
+    else:
+        return 'I couldn’t confirm the MCP tool’s outcome. Check the current state before asking me to try again.'
+    if readback is None:
+        if is_reconnect_receipt(observation):
+            return reply + ' Review the connection in Settings → Integrations.'
+        return reply + ' The resulting state is unverified.'
+    status = readback['status']
+    if status == 'observed':
+        state = readback['state']
+        observed = f'Home Assistant reports the device is {state}.'
+        if state != readback['expected']:
+            observed += f' The requested state was {readback["expected"]}. Check the device in Home Assistant.'
+        return reply + ' ' + observed if error else observed
+    if is_reconnect_receipt(observation):
+        if status == 'failed':
+            reply += ' The follow-up state check failed. ' + _error_message(readback['error'])
+        return reply + ' Device state is unverified. Review the connection in Settings → Integrations.'
+    if status == 'failed':
+        return (reply + ' The follow-up state check failed. ' + _error_message(readback['error'])
+                + ' Check the device in Home Assistant.')
+    guidance = ' Check the device in Home Assistant.' if status != 'not_approved' else ''
+    return reply + ' ' + _READBACK_MESSAGES[status] + guidance
+
+
+def write_work_log(arguments, observation):
+    if not valid_tool_result(WRITE_TOOL, observation, arguments=arguments) or is_lookup_result(observation):
+        return None
+    details = []
+    error = observation.get('error')
+    readback = observation.get('verification') or {}
+    readback_error = readback.get('error')
+    for label, failure in (('MCP command error', error), ('MCP state check error', readback_error)):
+        if failure:
+            parts = [failure['code'], failure['phase']]
+            if 'http_status' in failure:
+                parts.append(f'HTTP {failure["http_status"]}')
+            if 'rpc_code' in failure:
+                parts.append(f'JSON-RPC {failure["rpc_code"]}')
+            if 'provider_code' in failure:
+                parts.append(failure['provider_code'])
+            details.append({'label': label, 'outcome': ' · '.join(parts)})
+    if readback.get('status') == 'observed':
+        details.append({'label': 'Home Assistant state check', 'outcome': f'Device reported {readback["state"]}'})
+    if details:
+        return details
+    if readback:
+        return [{'label': 'Home Assistant state check', 'outcome': 'Device state unverified'}]
+    return None
 
 
 def format_write_output(observation):
@@ -246,20 +419,58 @@ def _execute_read(arguments, *, context):
     return _lookup_result(arguments, result) or _project_result(result)
 
 
+def _read_power_state(service, actor, arguments, expected, *, guard):
+    target = power_target(arguments['arguments'])
+    if target is None:
+        return {'status': 'unsupported_target'}
+    try:
+        context = service.read_control_context(actor, server_id=arguments['server_id'],
+                                               revision=arguments['revision'], guard=guard)
+    except PermissionError:
+        raise
+    except (ConnectionError, TimeoutError, ValueError, OSError) as exc:
+        if not isinstance(exc, McpError) or not exc.reconnect_required:
+            guard()
+        return {'status': 'failed', 'error': _diagnostic(exc)}
+    guard()
+    if context is None:
+        return {'status': 'not_approved'}
+    result = observe_power_state(context, target)
+    if result['status'] == 'observed':
+        result['expected'] = expected
+    return result
+
+
 def execute_write(service, actor, arguments, *, guard):
     guard()
     try:
         result = service.call_write(actor, **_remote_arguments(arguments), guard=guard)
-    except (ConnectionError, TimeoutError, ValueError, OSError):
+    except PermissionError:
+        raise
+    except (ConnectionError, TimeoutError, ValueError, OSError) as exc:
+        if not isinstance(exc, McpError) or not exc.reconnect_required:
+            guard()
+        if lookup := _lookup_result(arguments):
+            return lookup
+        observation = {'status': 'unconfirmed', 'error': _diagnostic(exc)}
+    else:
         guard()
-        return _lookup_result(arguments) or {'status': 'unconfirmed'}
-    guard()
-    if lookup := _lookup_result(arguments, result):
-        return lookup
-    output = _project_result(result)
-    if output['status'] == 'complete':
-        return {'status': 'acknowledged', 'output': output}
-    return {'status': 'acknowledged'}
+        if lookup := _lookup_result(arguments, result):
+            return lookup
+        observation = {'status': 'acknowledged'}
+        output = _project_result(result)
+        if output['status'] == 'complete':
+            observation['output'] = output
+    expected = expected_power_state(arguments['tool_name'])
+    if expected:
+        if is_reconnect_receipt(observation):
+            observation['verification'] = {'status': 'snapshot_unavailable'}
+        else:
+            observation['verification'] = _read_power_state(service, actor, arguments, expected, guard=guard)
+        # Power responses show the narrow state observation rather than the
+        # provider's unrestricted control result, which may contain inventory.
+        observation.pop('output', None)
+    return observation
 
 
 def _reject_direct_write(_arguments):

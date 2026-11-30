@@ -688,7 +688,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         host_bash = (tool_id == 'native.bash' and not disposable and descriptor is not None
                      and descriptor.read_only is False and host.atomic_checkpoint is not None
                      and callable(host.authorize_host_bash) and callable(host.execute_host_bash))
-        from .owner_mcp import MCP_TOOLS, WRITE_TOOL, is_lookup_result, write_response
+        from .owner_mcp import MCP_TOOLS, WRITE_TOOL, is_lookup_result, is_reconnect_receipt, write_response
         mcp_write = (tool_id == WRITE_TOOL and descriptor is not None and descriptor.read_only is False
                      and descriptor.metadata.get('sensitive_content') is True
                      and host.atomic_checkpoint is not None and callable(host.execute_mcp_write))
@@ -811,8 +811,12 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         # silently repeat the read or discard its result on resume.
         if _cancelled(host):
             return _terminal(host, state, 'cancelled', 'cancelled')
+        # Safe reconnect diagnostics still go through exact receipt and owner
+        # validation. A failed command never grants another tool call.
+        reconnect_receipt = (mcp_write and result.get('status') == 'success'
+                             and is_reconnect_receipt(result.get('result')))
         try:
-            permitted = permitted_action()
+            permitted = reconnect_receipt or permitted_action()
         except Exception:
             permitted = False
         if not permitted:
@@ -847,7 +851,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         if _deadline_elapsed(host):
             return _terminal(host, state, 'blocked', 'candidate_deadline_exceeded')
         try:
-            permitted = permitted_action()
+            permitted = reconnect_receipt or permitted_action()
         except Exception:
             permitted = False
         if not permitted:
