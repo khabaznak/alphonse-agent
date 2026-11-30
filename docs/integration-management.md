@@ -125,10 +125,15 @@ declaration appear as **Can make changes**, including tools from older servers.
 New tools start unchecked. Reconnect to refresh an older saved catalog and
 review any tools whose capabilities or argument schemas changed.
 
+Conversation uses the approvals in Settings. When the approved catalog is too
+large to fit in a turn, Alphonse can look up additional approved tools by name
+and retrieve their argument schemas without contacting the MCP server.
+
 For a tool that can make changes, Alphonse checks the grant and current catalog
 before dispatch. One call can run in a direct admin Desktop turn. The response
 reports whether the server acknowledged the call and leaves device state
-unverified. An interrupted or unconfirmed call requires checking the state
+unverified. Bounded tool output is displayed privately in Desktop when present.
+An interrupted or unconfirmed call requires checking the state
 before requesting another action. Removing the connection revokes its local
 grant and cleans up local credentials. Provider-side consent can be revoked in
 the provider's settings.
