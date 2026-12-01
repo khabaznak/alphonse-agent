@@ -12,6 +12,8 @@ import time
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
+
 
 _FIELDS = ('scheduled_task_id', 'owner_user_id', 'project_id', 'name', 'description', 'prompt',
            'schedule_json', 'origin_channel_json', 'timezone', 'delivery_mode', 'idempotency_key',
@@ -68,8 +70,11 @@ def create_schedule_origin_locked(conn, task, schedule_record):
             or not isinstance(owner, str) or source['owner_id'] != owner or row['owner_user_id'] != owner
             or row['idempotency_key'] != 'owner-schedule:' + source_id
             or row['prompt'] != source['prompt'] or row['prompt'] != getattr(task, 'goal', None)
-            or row['status'] != 'active' or row['job_kind'] != 'prompt' or row['job_version'] != 1
-            or row['delivery_mode'] != 'pdca' or json.loads(row['schedule_json']).get('kind') != 'once'):
+            or row['status'] != 'active' or row['job_version'] != 1
+            or json.loads(row['schedule_json']).get('kind') != 'once'):
+        raise ValueError('owner_schedule_origin_invalid')
+    job = (row['job_kind'], row['delivery_mode'])
+    if job != ('prompt', 'pdca') and (telegram is None or job != (OWNER_TELEGRAM_REMINDER, 'direct')):
         raise ValueError('owner_schedule_origin_invalid')
     conn.execute('''INSERT INTO v2_owner_schedule_origins
         (scheduled_task_id,owner_id,request_message_id,request_payload_sha256,schedule_sha256)
@@ -154,7 +159,7 @@ def stage_due_occurrence_locked(conn, schedule_id, *, now):
         raise ValueError('owner_schedule_clock_invalid')
     ensure_schedule_origin_schema(conn)
     row = verified_schedule_origin_locked(conn, schedule_id)
-    if row is None or row['status'] != 'active' or not row['next_run_at']:
+    if row is None or row['status'] != 'active' or row['job_kind'] != 'prompt' or not row['next_run_at']:
         raise ValueError('owner_schedule_origin_unavailable')
     schedule = json.loads(row['schedule_json'])
     if schedule.get('kind') != 'once' or schedule.get('run_at') != row['next_run_at']:

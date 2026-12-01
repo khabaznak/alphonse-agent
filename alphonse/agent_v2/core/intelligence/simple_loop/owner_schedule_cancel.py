@@ -33,6 +33,10 @@ def cancel_schedule_locked(conn, task, arguments, snapshot):
         FROM v2_owner_schedule_occurrences x LEFT JOIN v2_inbound_messages q ON q.message_id=x.message_id
         WHERE x.schedule_id=? AND x.owner_id=?''', (schedule_id, task.user)).fetchone()
     running = occurrence is not None and occurrence['queue_status'] != 'pending'
+    from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
+    if row['job_kind'] == OWNER_TELEGRAM_REMINDER:
+        reply = conn.execute("SELECT status FROM v2_owner_telegram_replies WHERE message_id=?", (schedule_id,)).fetchone()
+        running = reply is not None and reply['status'] != 'pending'
     changed = conn.execute("""UPDATE v2_scheduled_tasks SET status='cancelled', next_run_at=NULL
         WHERE scheduled_task_id=? AND owner_user_id=? AND status IN ('active','paused')""", (schedule_id, task.user))
     if changed.rowcount != 1:

@@ -20,6 +20,8 @@ from dateutil.rrule import rrulestr
 from alphonse.agent_v2.core.messages import CommunicationChannel
 from alphonse.agent_v2.database import connect_database, default_database_path
 
+OWNER_TELEGRAM_REMINDER = "owner_telegram_reminder"
+
 ScheduleKind = Literal["once", "rrule"]
 ScheduledTaskStatus = Literal["active", "paused", "completed", "cancelled", "failed"]
 ExecutionStatus = Literal[
@@ -195,7 +197,7 @@ class ScheduledTaskStore:
             raise ValueError("scheduled_task_owner_required")
         if not name_value:
             raise ValueError("scheduled_task_name_required")
-        if job_kind not in {"prompt", "project_check"} or type(job_version) is not int or job_version != 1:
+        if job_kind not in {"prompt", "project_check", OWNER_TELEGRAM_REMINDER} or type(job_version) is not int or job_version != 1:
             raise ValueError("unsupported_job_version")
         payload = dict(payload or {})
         if job_kind == "project_check":
@@ -204,6 +206,12 @@ class ScheduledTaskStore:
                     or type(payload["policy_revision"]) is not int or payload["policy_revision"] < 1
                     or prompt_value):
                 raise ValueError("project_check_payload_invalid")
+        elif job_kind == OWNER_TELEGRAM_REMINDER:
+            message = payload.get("message")
+            if (set(payload) != {"message"} or not isinstance(message, str) or not 1 <= len(message.strip()) <= 1000
+                    or not prompt_value or project_id or schedule_kind != "once" or delivery_mode != "direct"
+                    or connection is None):
+                raise ValueError("telegram_reminder_payload_invalid")
         elif payload:
             raise ValueError("scheduled_prompt_payload_invalid")
         if job_kind == "prompt" and not prompt_value:
@@ -382,12 +390,12 @@ class ScheduledTaskStore:
             rows = conn.execute(
                 """
                 SELECT * FROM v2_scheduled_tasks
-                WHERE status = 'active'
+                WHERE status = 'active' AND job_kind != ?
                   AND next_run_at IS NOT NULL
                   AND next_run_at <= ?
                 ORDER BY next_run_at, created_at
                 """,
-                (current,),
+                (OWNER_TELEGRAM_REMINDER, current),
             ).fetchall()
         return [_task_from_row(row) for row in rows if _task_from_row(row) is not None]
 
@@ -611,10 +619,10 @@ class ScheduledTaskStore:
             rows = conn.execute(
                 """
                 SELECT * FROM v2_scheduled_tasks
-                WHERE status = 'active' AND next_run_at IS NOT NULL AND next_run_at <= ?
+                WHERE status = 'active' AND job_kind != ? AND next_run_at IS NOT NULL AND next_run_at <= ?
                 ORDER BY next_run_at, created_at LIMIT ?
                 """,
-                (now_text, max(1, min(int(limit), 100))),
+                (OWNER_TELEGRAM_REMINDER, now_text, max(1, min(int(limit), 100))),
             ).fetchall()
             for row in rows:
                 task = _task_from_row(row)

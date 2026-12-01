@@ -235,6 +235,7 @@ class V2Daemon:
         self._stop = threading.Event()
         self._processor_thread: threading.Thread | None = None
         self._owner_telegram_listener = None
+        self._owner_telegram_reminder_thread: threading.Thread | None = None
         # This only exposes the local opt-in controls. New tasks checkpoint only
         # when the owner explicitly saves a continuation setting.
         self._continuation_experimental_enabled = True
@@ -529,6 +530,9 @@ class V2Daemon:
                         self._owner_telegram_listener = TelegramOwnerListener(
                             self.runtime.queue, self.runtime.integration_store, telegram.integration_id)
                         self._owner_telegram_listener.start()
+                        self._owner_telegram_reminder_thread = threading.Thread(
+                            target=self._owner_telegram_reminder_loop, name='alphonse-telegram-reminders', daemon=True)
+                        self._owner_telegram_reminder_thread.start()
                 self.ipc.experimental_owner_ingress = True
                 self.ipc.start()
                 self._processor_thread = threading.Thread(target=self._owner_process_loop_with_release,
@@ -547,11 +551,28 @@ class V2Daemon:
     def _owner_process_loop_with_release(self) -> None:
         self._owner_process_loop()
 
+    def _owner_telegram_reminder_loop(self) -> None:
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_reminders import deliver_due_reminders
+
+        listener = self._owner_telegram_listener
+        while not self._stop.is_set():
+            try:
+                deliver_due_reminders(self.runtime.queue, self.runtime.conversation_store,
+                    integration_id=listener.integration_id, send=listener.send_reply, stopping=self._stop.is_set)
+            except Exception:
+                # A transient database failure should not terminate due delivery.
+                logger.warning('Telegram reminder scan failed')
+                self._stop.wait(1)
+            self._stop.wait(max(.1, self.poll_interval_sec))
+
     def _release_after_owner_quiescence(self) -> None:
         """Retain process exclusion until worker and accepted requests exit."""
         worker = self._processor_thread
         if worker is not None and worker.is_alive():
             worker.join()
+        reminders = self._owner_telegram_reminder_thread
+        if reminders is not None and reminders.is_alive():
+            reminders.join()
         listener = getattr(self, '_owner_telegram_listener', None)
         if listener is not None:
             while not listener.stop(timeout=60):
@@ -648,7 +669,7 @@ class V2Daemon:
                         conn.execute('BEGIN IMMEDIATE')
                         candidates = conn.execute('''SELECT o.scheduled_task_id FROM v2_owner_schedule_origins o
                             JOIN v2_scheduled_tasks t ON t.scheduled_task_id=o.scheduled_task_id
-                            WHERE t.status='active' AND t.next_run_at IS NOT NULL
+                            WHERE t.status='active' AND t.job_kind='prompt' AND t.next_run_at IS NOT NULL
                               AND NOT EXISTS (SELECT 1 FROM v2_owner_schedule_occurrences x
                                               WHERE x.schedule_id=o.scheduled_task_id)
                             ORDER BY t.next_run_at LIMIT 50''').fetchall()
@@ -1233,12 +1254,21 @@ class V2Daemon:
                     WHERE o.owner_id=q.user_id AND o.peer_uid=? AND q.status IN ('pending','processing')
                     ORDER BY q.sequence DESC LIMIT 50""", (os.getuid(),)).fetchall() if exists else []
                 telegram_table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_telegram_replies'").fetchone()
-                uncertain_telegram = conn.execute("""SELECT r.message_id,r.status FROM v2_owner_telegram_replies r
+                schedule_table = conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_scheduled_tasks'").fetchone()
+                from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
+                reminder_join = ("""LEFT JOIN v2_scheduled_tasks t ON t.scheduled_task_id=r.message_id
+                    AND t.owner_user_id=r.owner_id AND t.job_kind=?""" if schedule_table else '')
+                reminder_prompt = ("CASE WHEN t.scheduled_task_id IS NOT NULL THEN 'Telegram reminder · ' || substr(r.text,1,220) "
+                                   "ELSE 'Telegram response' END" if schedule_table else "'Telegram response'")
+                unfinished_reminder = " OR t.status='active'" if schedule_table else ''
+                uncertain_telegram = conn.execute(f"""SELECT r.message_id,r.status,{reminder_prompt} AS prompt
+                    FROM v2_owner_telegram_replies r
                     JOIN v2_user_settings s ON s.key='admin_user_id' AND s.value=r.owner_id
                     JOIN v2_users u ON u.user_id=r.owner_id AND u.role IN ('admin','owner') AND u.is_active=1
-                    WHERE r.status='started_unconfirmed' OR (r.status='provider_accepted' AND EXISTS
-                      (SELECT 1 FROM v2_inbound_messages q WHERE q.message_id=r.message_id))
-                    ORDER BY r.rowid DESC LIMIT 50""").fetchall() if telegram_table else []
+                    {reminder_join}
+                    WHERE r.status='started_unconfirmed' OR (r.status='provider_accepted' AND (EXISTS
+                      (SELECT 1 FROM v2_inbound_messages q WHERE q.message_id=r.message_id){unfinished_reminder}))
+                    ORDER BY r.rowid DESC LIMIT 50""", (OWNER_TELEGRAM_REMINDER,) if schedule_table else ()).fetchall() if telegram_table else []
                 telegram_ingress = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_telegram_ingress'").fetchone()
                 unfinished_telegram = conn.execute("""SELECT q.message_id
                     FROM v2_inbound_messages q JOIN v2_owner_telegram_ingress o ON o.message_id=q.message_id
@@ -1277,7 +1307,7 @@ class V2Daemon:
                     if effect is not None:
                         item.update({'status': 'effect_committed', 'can_abandon': False, 'committed_effect': effect})
                 items.append(item)
-            items.extend({'message_id': row['message_id'], 'prompt': 'Telegram response',
+            items.extend({'message_id': row['message_id'], 'prompt': row['prompt'],
                           'status': ('telegram_delivery_unconfirmed' if row['status'] == 'started_unconfirmed'
                                      else 'telegram_reconciliation_required'), 'can_abandon': False}
                          for row in uncertain_telegram)
@@ -1352,9 +1382,12 @@ class V2Daemon:
             listener_stopped = listener is None or listener.stop(timeout=12)
             if self._processor_thread is not None and self._processor_thread.is_alive():
                 self._processor_thread.join(timeout=5)
+            reminders = self._owner_telegram_reminder_thread
+            if reminders is not None and reminders.is_alive():
+                reminders.join(timeout=5)
             wait = getattr(self.ipc, 'wait_quiescent', None)
             if (listener_stopped and (self._processor_thread is None or not self._processor_thread.is_alive())
-                    and callable(wait) and wait(0)):
+                    and (reminders is None or not reminders.is_alive()) and callable(wait) and wait(0)):
                 self._release_single_instance_lock()
             else:
                 # A provider or accepted IPC/OAuth callback can outlive the

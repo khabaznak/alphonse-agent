@@ -34,6 +34,13 @@ unknowns, interruptions and resource costs alongside passes; do not silently
 retry. An independent observable outcome does not automatically prove the
 agent's reasoning, its grounding or its safety in a different environment.
 
+## Household reliability journeys
+
+The [household reliability exercises](dojo-household-reliability.md) cover
+remembering, reminders, delayed and recurring work, and sustained goals and
+projects. The Telegram reminder exercise observes when the saved reminder
+reaches the originating chat while a research turn is blocked.
+
 ## Messages while work is active
 
 The [enqueue and steer exercises](dojo-enqueue-and-steer.md) use disposable data

@@ -46,7 +46,9 @@ from .owner_schedules import OWNER_SCHEDULES_TOOL_ID, valid_schedules_observatio
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, is_direct_reminder_request
 from .owner_disposable_handoff import DisposableHandoffService, OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from . import owner_mcp
-from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID, SCHEMA as OWNER_SCHEDULE_SCHEMA
+from .owner_schedule_create import (
+    SCHEMA as OWNER_SCHEDULE_SCHEMA, SCHEDULED_TASK_TOOL_ID, TELEGRAM_REMINDER_SCHEMA,
+)
 from .owner_schedule_cancel import valid_cancel_observation
 from .dojo_bash_guard import valid_dojo_observation, valid_dojo_session
 from .owner_knowledge_snapshot import (OWNER_KNOWLEDGE_TOOL_ID, owner_knowledge_projection,
@@ -392,12 +394,20 @@ class OwnerReadConversationProcessor:
                 and context.owner_schedule_store is not None and self.atomic_checkpoints is not None
                 and callable(context.owner_effect_commit))
             if schedule_enabled:
-                descriptors += (replace(create_schedule, argument_schema=deepcopy(OWNER_SCHEDULE_SCHEMA),
-                    description='Create or cancel a one-time owner scheduled task. To create, supply run_at as an '
+                schedule_schema = deepcopy(OWNER_SCHEDULE_SCHEMA)
+                description = ('Create or cancel a one-time owner scheduled task. To create, supply run_at as an '
                     'ISO datetime with an explicit offset. To cancel, first list owner_schedules, identify the '
                     'specific matching owner-worker task, and supply operation cancel and its exact scheduled_task_id. '
                     'Ask if the intended task is ambiguous. Quote the entire current owner request verbatim. '
-                    'The original scheduled request will be attempted when due.'),)
+                    'Without a reminder, the original scheduled request will be attempted when due.')
+                if telegram_origin:
+                    schedule_schema['properties']['reminder'] = deepcopy(TELEGRAM_REMINDER_SCHEMA)
+                    description += (' When the user asks to be reminded, use reminder to save the self-contained '
+                        'notification for automatic delivery to this chat. Save the reminder even if the request '
+                        'mentions optional research or preparation. Do not do that work before scheduling the '
+                        'reminder. If the user also asks you to do research, say it still needs doing and avoid '
+                        'promising research as part of this schedule.')
+                descriptors += (replace(create_schedule, argument_schema=schedule_schema, description=description),)
             knowledge_descriptor = context.tools.get(OWNER_KNOWLEDGE_TOOL_ID)
             knowledge_enabled = (not scheduled_origin and self.enable_private_knowledge and self.atomic_checkpoints is not None
                                  and knowledge_descriptor is not None and knowledge_descriptor.read_only is True

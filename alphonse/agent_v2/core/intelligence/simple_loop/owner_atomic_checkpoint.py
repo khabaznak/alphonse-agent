@@ -1642,7 +1642,9 @@ class OwnerAtomicCheckpoint:
         from zoneinfo import ZoneInfo
         from .owner_clock import OWNER_CLOCK_TOOL_ID, execute_owner_clock, valid_clock_observation
         from .prerequisite import MissingPrerequisite
-        from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID, validate_schedule_request, valid_schedule_locked
+        from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
+        from .owner_schedule_create import (SCHEDULED_TASK_TOOL_ID, format_reminder_confirmation,
+            telegram_reminder_arguments, validate_schedule_request, valid_schedule_locked)
         from .owner_schedule_origin import create_schedule_origin_locked
 
         if (context.messages is not self.queue or context.claim_receipt is not self.receipt
@@ -1691,15 +1693,22 @@ class OwnerAtomicCheckpoint:
                 if str(exc) == 'owner_schedule_time_invalid':
                     raise MissingPrerequisite('owner_schedule_time') from None
                 raise
+            reminder = telegram_reminder_arguments(args)
+            if reminder is not None and not self.telegram_origin:
+                raise CheckpointConflict('telegram_reminder_unavailable')
             reservation = 'schedule-' + secrets.token_hex(16)
             budget.reserve(reservation, kind='tool', amounts={'actions': 1, 'model_calls': 0,
                 'input_tokens': 0, 'output_tokens': 0}, now_ms=now_ms)
             effect = context.owner_schedule_store.create_task(owner_user_id=self.task.user,
                 name=self.task.goal[:100], prompt=self.task.goal, schedule_kind='once', run_at=due,
-                timezone_name=zone, delivery_mode='pdca', idempotency_key='owner-schedule:' + self.task.message_id,
-                now=now, connection=conn)
+                timezone_name=zone, idempotency_key='owner-schedule:' + self.task.message_id,
+                job_kind=OWNER_TELEGRAM_REMINDER if reminder else 'prompt',
+                payload={'message': reminder['message']} if reminder else None,
+                delivery_mode='direct' if reminder else 'pdca', now=now, connection=conn)
             create_schedule_origin_locked(conn, self.task, effect)
             observation = {'id': effect.scheduled_task_id, 'run_at': due, 'prompt': self.task.goal}
+            if reminder:
+                observation['reminder'] = reminder['message']
             if context.is_cancelled() is not False or not valid_schedule_locked(conn, state.actor, args, observation, task=self.task):
                 raise CheckpointConflict('owner_schedule_unavailable')
             ref = 'owner-schedule:' + effect.scheduled_task_id
@@ -1708,7 +1717,10 @@ class OwnerAtomicCheckpoint:
                 'schedule_observation': deepcopy(observation)}
             state.evidence_sources.append(ref)
             state.status = 'completed'
-            state.response = f"Task scheduled for {datetime.fromisoformat(due).astimezone(ZoneInfo(zone)).isoformat()} ({zone})."
+            if reminder:
+                state.response = format_reminder_confirmation(reminder, due, zone)
+            else:
+                state.response = f"Task scheduled for {datetime.fromisoformat(due).astimezone(ZoneInfo(zone)).isoformat()} ({zone})."
             budget.settle(reservation, outcome='success')
             del raw['metadata']['owner_read_pending_decision']
             raw['metadata']['owner_read_selected_draft'] = {

@@ -6,6 +6,8 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
+
 
 def record_uncertain_schedule(queue, receipt, task):
     """Persist attention while the scheduled-origin claim is still valid.
@@ -43,9 +45,12 @@ def list_schedule_attention(queue, owner_id, *, now=None):
         attention = conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_owner_schedule_attention'").fetchone()
         marker = ("EXISTS (SELECT 1 FROM v2_owner_schedule_attention a WHERE a.message_id=x.message_id "
                   "AND a.owner_id=o.owner_id)" if attention else '0')
-        rows = conn.execute(f'''SELECT o.scheduled_task_id, t.status AS schedule_status,
+        replies = conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_owner_telegram_replies'").fetchone()
+        reminder_reply = ("""(SELECT r.status FROM v2_owner_telegram_replies r
+            WHERE r.message_id=o.scheduled_task_id AND r.owner_id=o.owner_id)""" if replies else "NULL")
+        rows = conn.execute(f'''SELECT o.scheduled_task_id, t.status AS schedule_status, t.job_kind,
             x.state AS occurrence_status, q.status AS queue_status, q.lease_expires_at,
-            {marker} AS attention
+            {marker} AS attention, {reminder_reply} AS reminder_reply
             FROM v2_owner_schedule_origins o
             JOIN v2_scheduled_tasks t ON t.scheduled_task_id=o.scheduled_task_id AND t.owner_user_id=o.owner_id
             LEFT JOIN v2_owner_schedule_occurrences x ON x.schedule_id=o.scheduled_task_id AND x.owner_id=o.owner_id
@@ -67,6 +72,9 @@ def list_schedule_attention(queue, owner_id, *, now=None):
             result[row['scheduled_task_id']] = 'uncertain'
         elif state in {'completed', 'failed', 'cancelled'}:
             result[row['scheduled_task_id']] = state
+        elif (row['job_kind'] == OWNER_TELEGRAM_REMINDER and row['schedule_status'] == 'active'
+                and row['reminder_reply'] in {'started_unconfirmed', 'provider_accepted'}):
+            result[row['scheduled_task_id']] = 'uncertain'
         elif state is None:
             result[row['scheduled_task_id']] = row['schedule_status']
         elif row['attention'] or row['queue_status'] not in {'pending', 'processing'}:
