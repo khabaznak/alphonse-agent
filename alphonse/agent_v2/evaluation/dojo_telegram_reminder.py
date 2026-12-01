@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -19,6 +19,7 @@ from alphonse.agent_v2.conversations import SQLiteConversationStore
 from alphonse.agent_v2.core.io.outbox import SQLiteOutboundStore
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.questions import SQLiteQuestionStore
+from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
 from alphonse.agent_v2.daemon import V2Daemon
 from alphonse.agent_v2.inference_settings import InferenceSettingsRecord, build_inference_router_from_settings
 from alphonse.agent_v2.integrations.store import SQLiteIntegrationStore
@@ -26,17 +27,23 @@ from alphonse.agent_v2.runtime import build_runtime_host
 from alphonse.agent_v2.users import V2UserStore
 
 CASE_ID = 'telegram-real-model-reminder'
-PROMPT = 'Please remind me to water the plants in one minute.'
+CASES = {
+    'simple': ('Please remind me to water the plants in one minute.', 'UTC'),
+    'mixed': ('Alphonse, please recuérdame en un minuto que tengo que conseguir una cita '
+              'para renovar el permiso de estacionamiento. Ya se venció. (Hay que investigar horarios.)',
+              'America/Mexico_City'),
+}
 
 
 class FakeTelegram:
-    def __init__(self):
+    def __init__(self, prompt):
+        self.prompt = prompt
         self.sent = []
 
     def get_updates(self, *, offset, timeout):
         if offset is not None and offset > 1:
             return []
-        return [{'update_id': 1, 'message': {'date': 1001, 'message_id': 1, 'text': PROMPT,
+        return [{'update_id': 1, 'message': {'date': 1001, 'message_id': 1, 'text': self.prompt,
                  'from': {'id': 123}, 'chat': {'id': 123, 'type': 'private'}}}]
 
     def send_message(self, *, chat_id, text):
@@ -44,20 +51,21 @@ class FakeTelegram:
         return str(100 + len(self.sent))
 
 
-def run(model, emit, *, timeout=240):
+def run(model, emit, *, case="simple", timeout=240):
     from alphonse.agent_v2.core.intelligence.simple_loop import owner_telegram_listener
+    prompt, zone = CASES[case]
     with tempfile.TemporaryDirectory(prefix='dojo-telegram-reminder-', dir='/private/tmp') as temp:
         root = Path(temp); db = root / 'fixture.sqlite'
         users = V2UserStore(db); users.set_workspace_root(root / 'workspace')
         owner = users.onboard(display_name='Synthetic owner', users_root=root / 'users')
-        users.set_timezone('UTC', owner.user_id)
+        users.set_timezone(zone, owner.user_id)
         users.bind_address(user_id=owner.user_id, integration_id='telegram-test', provider_key='telegram', provider_user_id='123')
         store = SQLiteIntegrationStore(db)
         store.upsert(integration_id='telegram-test', provider_key='telegram', display_name='Synthetic Telegram',
                      enabled=True, config={'allowed_chat_ids': ['123']})
         queue = SQLiteMessageQueue(db, experimental_claim_fencing=True)
         conversation = SQLiteConversationStore(db)
-        fake = FakeTelegram()
+        fake = FakeTelegram(prompt)
         router = build_inference_router_from_settings(InferenceSettingsRecord(model_id=model))
         router.provider.config = replace(router.provider.config, timeout_seconds=40)
         generate = router.generate_json
@@ -85,6 +93,7 @@ def run(model, emit, *, timeout=240):
                 owner_telegram_listener, 'TelegramOwnerListener',
                 lambda q, s, i: real_listener(q, s, i, client_factory=lambda **_: fake,
                     clock=lambda: datetime.fromtimestamp(1000, timezone.utc), poll_interval=.1)):
+            offered_at = datetime.now(timezone.utc)
             daemon.start()
             try:
                 deadline = time.monotonic() + timeout
@@ -94,12 +103,13 @@ def run(model, emit, *, timeout=240):
                     with queue._connect() as conn:
                         table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_schedule_occurrences'").fetchone()
                         occurrences = [dict(row) for row in conn.execute('SELECT * FROM v2_owner_schedule_occurrences').fetchall()] if table else []
-                    state = (len(schedules), len(fake.sent), tuple(item['state'] for item in occurrences))
+                    state = (tuple(item.status for item in schedules), len(fake.sent),
+                             tuple(item['state'] for item in occurrences))
                     if state != last_state:
-                        emit({'event': 'progress', 'schedules': len(schedules), 'sent': len(fake.sent),
-                              'occurrence_states': [item['state'] for item in occurrences]})
+                        emit({'event': 'progress', 'schedule_states': list(state[0]), 'sent': len(fake.sent),
+                              'occurrence_states': list(state[2])})
                         last_state = state
-                    if len(fake.sent) >= 2 and any(item['state'] == 'completed' for item in occurrences):
+                    if len(fake.sent) >= 2 and any(item.status == 'completed' for item in schedules):
                         break
                     if fake.sent and not schedules:
                         break
@@ -118,9 +128,17 @@ def run(model, emit, *, timeout=240):
                 sent = list(fake.sent)
                 second_at = datetime.fromisoformat(sent[1]['sent_at']) if len(sent) >= 2 else None
                 due_time = datetime.fromisoformat(due) if due else None
-                return {'case': CASE_ID, 'prompt': PROMPT, 'schedule_count': len(schedules),
-                        'schedule_due_at': due, 'fake_telegram_sends': sent,
+                structured = bool(task and task.job_kind == OWNER_TELEGRAM_REMINDER)
+                return {'case': CASE_ID, 'variant': case, 'prompt': prompt, 'schedule_count': len(schedules),
+                        'schedule_status': task.status if task else None, 'schedule_timezone': zone,
+                        'offered_at': offered_at.isoformat(), 'schedule_due_at': due, 'fake_telegram_sends': sent,
+                        'due_within_requested_window': bool(due_time and
+                            offered_at + timedelta(seconds=45) <= due_time <= offered_at + timedelta(seconds=90)),
                         'due_response_not_early': bool(second_at and due_time and second_at >= due_time),
+                        'due_delivery_lag_seconds': (second_at - due_time).total_seconds() if second_at and due_time else None,
+                        'structured_reminder': structured,
+                        'delivered_saved_text_once': bool(structured and len(sent) == 2 and sent[1]['chat_id'] == '123'
+                                                          and sent[1]['text'] == task.payload.get('message')),
                         'occurrence_states': [item['state'] for item in occurrences],
                         'worker_statuses': list(daemon._owner_statuses.values()),
                         'response_semantics': 'requires_manual_review',
@@ -134,15 +152,16 @@ def run(model, emit, *, timeout=240):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--model', required=True)
+    parser.add_argument('--case', choices=CASES, default='simple')
     parser.add_argument('--journal', required=True, type=Path)
     args = parser.parse_args()
     with args.journal.open('x', encoding='utf-8') as journal:
         def emit(event):
             journal.write(json.dumps(event, ensure_ascii=False, sort_keys=True) + '\n')
             journal.flush(); os.fsync(journal.fileno())
-        emit({'event': 'started', 'case': CASE_ID, 'model': args.model, 'prompt': PROMPT})
+        emit({'event': 'started', 'case': CASE_ID, 'model': args.model, 'variant': args.case, 'prompt': CASES[args.case][0]})
         try:
-            result = run(args.model, emit)
+            result = run(args.model, emit, case=args.case)
         except Exception as exc:
             emit({'event': 'finished', 'outcome': 'runner_error', 'error_type': type(exc).__name__})
             raise

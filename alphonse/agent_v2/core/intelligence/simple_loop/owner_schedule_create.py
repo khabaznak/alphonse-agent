@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import json
 
+from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
 from alphonse.agent_v2.core.tools.registry.native.scheduled_task import SCHEDULED_TASK_TOOL_ID
 
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'properties': {
@@ -17,8 +18,46 @@ SCHEMA = {'type': 'object', 'additionalProperties': False, 'properties': {
 }, 'required': ['request_quote']}
 
 
+TELEGRAM_REMINDER_SCHEMA = {
+    'type': 'object', 'additionalProperties': False, 'required': ['message', 'confirmation'],
+    'properties': {
+        'message': {'type': 'string', 'minLength': 1, 'maxLength': 1000,
+                    'description': 'The reminder to send at the due time. Use the language of the request, name the action, and make no claims about research or other completed work.'},
+        'confirmation': {'type': 'string', 'minLength': 1, 'maxLength': 300,
+                         'description': 'Natural confirmation in the user’s language with {date} and {time} each once. The host inserts the verified date and time and appends the reminder text. Confirm the reminder. If the user also asked you to do research, disclose that it still needs doing.'},
+    },
+}
+
+
+def telegram_reminder_arguments(arguments):
+    if 'reminder' not in arguments:
+        return None
+    reminder = arguments['reminder']
+    if not isinstance(reminder, dict) or set(reminder) != {'message', 'confirmation'}:
+        raise ValueError('telegram_reminder_arguments_invalid')
+    message, confirmation = reminder['message'], reminder['confirmation']
+    if (not isinstance(message, str) or not 1 <= len(message.strip()) <= 1000
+            or not isinstance(confirmation, str) or not 1 <= len(confirmation.strip()) <= 300
+            or any(confirmation.count(field) != 1 for field in ('{date}', '{time}'))):
+        raise ValueError('telegram_reminder_arguments_invalid')
+    remainder = confirmation.replace('{date}', '').replace('{time}', '')
+    if not remainder.strip() or '{' in remainder or '}' in remainder:
+        raise ValueError('telegram_reminder_arguments_invalid')
+    return {'message': message.strip(), 'confirmation': confirmation.strip()}
+
+
+def format_reminder_confirmation(reminder, due, timezone_name):
+    local = datetime.fromisoformat(due).astimezone(ZoneInfo(timezone_name))
+    time = local.strftime('%H:%M')
+    if local.second or local.microsecond:
+        time += local.strftime(':%S')
+    confirmation = reminder['confirmation'].replace('{date}', local.date().isoformat()).replace(
+        '{time}', f'{time} ({timezone_name})')
+    return f"{confirmation}\n\n{reminder['message']}"
+
+
 def validate_schedule_request(task, arguments, timezone_name, *, observed_at, now):
-    if (not isinstance(arguments, dict) or set(arguments) not in ({'run_at', 'request_quote'}, {'operation', 'run_at', 'request_quote'})
+    if (not isinstance(arguments, dict) or (set(arguments) - {'operation', 'reminder'}) != {'run_at', 'request_quote'}
             or arguments.get('operation', 'create') != 'create'
             or not isinstance(task.goal, str) or not task.goal.strip()
             or arguments['request_quote'] != task.goal or not isinstance(arguments['run_at'], str)):
@@ -41,20 +80,25 @@ def validate_schedule_request(task, arguments, timezone_name, *, observed_at, no
 def valid_schedule_locked(conn, actor, arguments, observation, *, task):
     try:
         from .owner_schedule_origin import verified_schedule_origin_locked
-        if (not isinstance(observation, dict) or set(observation) != {'id', 'run_at', 'prompt'}
+        reminder = telegram_reminder_arguments(arguments)
+        fields = {'id', 'run_at', 'prompt'} | ({'reminder'} if reminder else set())
+        if (not isinstance(observation, dict) or set(observation) != fields
                 or observation['prompt'] != task.goal or arguments.get('request_quote') != task.goal):
             return False
-        row = conn.execute('''SELECT owner_user_id,prompt,schedule_json,status,idempotency_key,delivery_mode
-            FROM v2_scheduled_tasks WHERE scheduled_task_id=?''', (observation['id'],)).fetchone()
-        schedule = json.loads(row['schedule_json']) if row else None
-        origin = verified_schedule_origin_locked(conn, observation['id'])
-        return bool(row and origin and origin['request_message_id'] == task.message_id
-                    and row['owner_user_id'] == actor and row['prompt'] == task.goal
-                    and row['status'] in {'active', 'completed'} and row['delivery_mode'] == 'pdca'
-                    and row['idempotency_key'] == 'owner-schedule:' + task.message_id
-                    and schedule.get('kind') == 'once'
-                    and datetime.fromisoformat(schedule['run_at']).astimezone(timezone.utc).isoformat()
-                    == observation['run_at'])
+        row = verified_schedule_origin_locked(conn, observation['id'])
+        if (row is None or row['request_message_id'] != task.message_id or row['owner_user_id'] != actor
+                or row['prompt'] != task.goal or row['status'] not in {'active', 'completed'}
+                or row['idempotency_key'] != 'owner-schedule:' + task.message_id):
+            return False
+        schedule = json.loads(row['schedule_json'])
+        if (schedule.get('kind') != 'once'
+                or datetime.fromisoformat(schedule['run_at']).astimezone(timezone.utc).isoformat() != observation['run_at']):
+            return False
+        if reminder is None:
+            return row['job_kind'] == 'prompt' and row['delivery_mode'] == 'pdca'
+        return (row['job_kind'] == OWNER_TELEGRAM_REMINDER and row['delivery_mode'] == 'direct'
+                and reminder['message'] == observation['reminder']
+                and json.loads(row['payload_json']) == {'message': observation['reminder']})
     except Exception:
         return False
 

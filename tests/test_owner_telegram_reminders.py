@@ -1,0 +1,196 @@
+"""Exercise one-time reminders through the owner daemon with disposable data."""
+
+from datetime import datetime, timedelta, timezone
+import json
+import threading
+import time
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from alphonse.agent_v2.conversations import SQLiteConversationStore
+from alphonse.agent_v2.core.inference.models import InferenceResult, ModelProfile
+from alphonse.agent_v2.core.inference.router import InferenceRouter
+from alphonse.agent_v2.core.io.outbox import SQLiteOutboundStore
+from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
+from alphonse.agent_v2.core.questions import SQLiteQuestionStore
+from alphonse.agent_v2.core.tools.registry import InMemoryToolRegistry
+from alphonse.agent_v2.core.tools.registry.native.memory import (
+    build_read_memory_source_tool_definition, build_search_memory_tool_definition,
+)
+from alphonse.agent_v2.core.tools.registry.native.scheduled_task import build_scheduled_task_tool_definition
+from alphonse.agent_v2.daemon import V2Daemon
+from alphonse.agent_v2.integrations.store import SQLiteIntegrationStore
+from alphonse.agent_v2.runtime import build_runtime_host
+from alphonse.agent_v2.users import V2UserStore
+
+
+def wait_for(check, timeout=5):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if value := check():
+            return value
+        time.sleep(.02)
+    pytest.fail('Timed out waiting for the expected owner daemon state')
+
+
+@pytest.mark.parametrize('outcome', ['research_fails', 'unconfirmed', 'revoked', 'cancelled'])
+def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypatch, outcome):
+    initial = ('Alphonse please recuérdame en cinco minutos que tengo que conseguir una cita para renovar el permiso '
+               'del estacionamiento. La fecha ya pasó. (Hay que investigar horarios.)')
+    reminder = 'Recuerda conseguir cuanto antes una cita para renovar el permiso del estacionamiento.'
+    research = 'Si puedes, averigua también los horarios.'
+    cancellation = 'Cancela el recordatorio del permiso del estacionamiento.'
+    zone = 'America/Mexico_City'
+    due = (datetime.now(timezone.utc) + timedelta(minutes=5)).replace(second=0, microsecond=0)
+    clock = [due - timedelta(microseconds=1)]
+    research_started, release, research_failed = threading.Event(), threading.Event(), threading.Event()
+
+    path = tmp_path / 'owner.sqlite'
+    users = V2UserStore(path)
+    users.set_workspace_root(tmp_path / 'workspace')
+    owner = users.onboard(display_name='Synthetic owner', users_root=tmp_path / 'users')
+    users.set_timezone(zone, owner.user_id)
+    users.bind_address(user_id=owner.user_id, integration_id='telegram-test', provider_key='telegram', provider_user_id='123')
+    store = SQLiteIntegrationStore(path)
+    store.upsert(integration_id='telegram-test', provider_key='telegram', display_name='Telegram',
+                 enabled=True, config={'allowed_chat_ids': ['123']})
+    monkeypatch.setattr(store, 'resolve_credentials', lambda _: {'bot_token': 'synthetic'})
+    queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
+    queue._owner_schedule_clock = lambda: clock[0]
+    conversation = SQLiteConversationStore(path)
+    tools = InMemoryToolRegistry()
+    for definition in (build_search_memory_tool_definition(), build_read_memory_source_tool_definition(),
+                       build_scheduled_task_tool_definition()):
+        tools.register(definition)
+
+    class Provider:
+        supports_image_input = False
+
+        def __init__(self):
+            self.calls = 0
+            self.schedule_id = None
+
+        def generate_json(self, request):
+            self.calls += 1
+            if self.calls == 1:
+                action = {'kind': 'tool', 'tool_id': 'native.scheduled_task', 'text': None,
+                          'arguments': {'request_quote': initial, 'run_at': due.isoformat(),
+                                        'reminder': {'message': reminder,
+                                                     'confirmation': 'Te lo recordaré el {date} a las {time}.'}}}
+            elif outcome == 'research_fails' and self.calls == 2:
+                research_started.set()
+                release.wait(timeout=8)
+                research_failed.set()
+                raise RuntimeError('Synthetic research unavailable')
+            elif outcome == 'cancelled' and self.calls == 2:
+                action = {'kind': 'tool', 'tool_id': 'native.owner_schedules', 'arguments': {}, 'text': None}
+            elif outcome == 'cancelled' and self.calls == 3:
+                action = {'kind': 'tool', 'tool_id': 'native.scheduled_task', 'text': None,
+                          'arguments': {'operation': 'cancel', 'request_quote': cancellation,
+                                        'scheduled_task_id': self.schedule_id}}
+            elif outcome == 'cancelled' and self.calls == 4:
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Cancelé el recordatorio.'}
+            else:
+                raise AssertionError('A due reminder must never run inference')
+            return InferenceResult(json_value=action, raw_response=json.dumps(action),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    class Client:
+        def __init__(self):
+            self.updates, self.sent = [], []
+
+        def get_updates(self, *, offset, timeout):
+            return [event for event in self.updates if offset is None or event['update_id'] >= offset]
+
+        def send_message(self, *, chat_id, text):
+            self.sent.append((chat_id, text, clock[0]))
+            if outcome == 'unconfirmed' and text == reminder:
+                raise TimeoutError('Synthetic Telegram acknowledgement lost')
+            return str(200 + len(self.sent))
+
+        def add(self, update_id, text):
+            self.updates.append({'update_id': update_id, 'message': {'date': 1001, 'message_id': update_id,
+                'text': text, 'from': {'id': 123}, 'chat': {'id': 123, 'type': 'private'}}})
+
+    from alphonse.agent_v2.core.intelligence.simple_loop import owner_telegram_listener
+    listener, client, provider = owner_telegram_listener.TelegramOwnerListener, Client(), Provider()
+    monkeypatch.setattr(owner_telegram_listener, 'TelegramOwnerListener', lambda q, s, i: listener(
+        q, s, i, client_factory=lambda **_: client, clock=lambda: datetime.fromtimestamp(1000, timezone.utc), poll_interval=.1))
+    runtime = build_runtime_host(user_store=users, messages=queue, integration_store=store,
+        question_store=SQLiteQuestionStore(path), conversation_store=conversation, outbox=SQLiteOutboundStore(path),
+        tools=tools, inference=InferenceRouter(provider=provider, default_profile=ModelProfile('test', 'fixture', 'offline')),
+        coding_skill_service=object(), experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
+    schedules = runtime.owner_schedule_store
+    def start_daemon():
+        daemon = V2Daemon(runtime, daemon_id='telegram-reminder-fixture',
+                          experimental_owner_only=True, owner_telegram_enabled=True)
+        monkeypatch.setattr(daemon, '_acquire_single_instance_lock', lambda: None)
+        monkeypatch.setattr(daemon, '_release_single_instance_lock', lambda: None)
+        monkeypatch.setattr(daemon.ipc, 'start', lambda: None)
+        monkeypatch.setattr(daemon.ipc, 'stop', lambda: None)
+        daemon.start()
+        return daemon
+
+    def reply_status(message_id=None):
+        with queue._connect() as conn:
+            if message_id is None:
+                return conn.execute("SELECT 1 FROM v2_owner_telegram_replies WHERE status='finalized'").fetchone()
+            row = conn.execute('SELECT status FROM v2_owner_telegram_replies WHERE message_id=?', (message_id,)).fetchone()
+            return row['status'] if row else None
+
+    daemon = start_daemon()
+    try:
+        client.add(1, initial)
+        wait_for(reply_status)
+        saved, = schedules.list_tasks(owner_user_id=owner.user_id)
+        schedule_id = provider.schedule_id = saved.scheduled_task_id
+        assert saved.next_run_at == due.isoformat()
+        assert saved.payload == {'message': reminder}
+        local_due = due.astimezone(ZoneInfo(zone))
+        assert client.sent == [('123', f'Te lo recordaré el {local_due:%Y-%m-%d} a las {local_due:%H:%M} ({zone}).'
+                                f'\n\n{reminder}', clock[0])]
+        if outcome == 'research_fails':
+            client.add(2, research)
+            assert research_started.wait(5)
+        elif outcome == 'revoked':
+            store.upsert(integration_id='telegram-test', provider_key='telegram', display_name='Telegram',
+                         enabled=False, config={'allowed_chat_ids': ['123']})
+        elif outcome == 'cancelled':
+            client.add(2, cancellation)
+            wait_for(lambda: schedules.get_task(schedule_id).status == 'cancelled')
+            wait_for(lambda: len(client.sent) == 2)
+        assert reply_status(schedule_id) is None
+
+        clock[0] = due
+        if outcome in {'cancelled', 'revoked'}:
+            time.sleep(.3)
+            assert reply_status(schedule_id) is None
+            assert all(text != reminder for _, text, _ in client.sent)
+            return
+        expected = 'started_unconfirmed' if outcome == 'unconfirmed' else 'provider_accepted'
+        wait_for(lambda: reply_status(schedule_id) == expected)
+        sends = wait_for(lambda: [send for send in client.sent if send[1] == reminder])
+        assert sends == [('123', reminder, due)]
+        if outcome == 'research_fails':
+            assert not research_failed.is_set()
+            release.set()
+            assert research_failed.wait(5)
+            wait_for(lambda: schedules.get_task(schedule_id).status == 'completed')
+            event = conversation.event_for_source_message_id(owner_user_id=owner.user_id,
+                source_message_id=f'outbound:scheduled:{schedule_id}')
+            assert event.content == reminder
+            assert provider.calls == 2
+        else:
+            daemon.stop()
+            daemon = start_daemon()
+            items = [item for item in daemon.owner_recovery_list() if item['message_id'] == schedule_id]
+            assert items == [{'message_id': schedule_id, 'status': 'telegram_delivery_unconfirmed',
+                              'prompt': 'Telegram reminder · ' + reminder, 'can_abandon': False}]
+            assert schedules.get_task(schedule_id).status == 'active'
+            assert provider.calls == 1
+        time.sleep(.3)
+        assert sum(text == reminder for _, text, _ in client.sent) == 1
+    finally:
+        release.set()
+        daemon.stop()
