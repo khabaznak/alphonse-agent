@@ -40,14 +40,15 @@ def test_activity_refresh_and_feedback_failure_do_not_replay_the_task():
     assert kinds.index('typing') < kinds.index('model_released') < kinds.index('reply')
 
 
-def test_failed_task_stops_activity_without_a_success_reply():
+def test_failed_task_stops_activity_and_sends_a_failure_reply():
     result = run(hold_seconds=.3, activity_interval=.1, model_failure=True)
-    kinds = [event['kind'] for event in result['events']]
+    events = result['events']
+    kinds = [event['kind'] for event in events]
     assert kinds.count('model_started') == 1
-    assert 'task_failed' in kinds
-    assert 'reply' not in kinds
+    assert [event for event in events if event['kind'] == 'reply'] == [
+        {'kind': 'reply', 'chat_id': '123', 'text': 'I couldn’t finish this request or confirm the outcome.'}]
     assert 'typing' in kinds[:kinds.index('model_released')]
-    assert 'typing' not in kinds[kinds.index('task_failed') + 1:]
+    assert 'typing' not in kinds[kinds.index('reply') + 1:]
 
 
 def test_cancelled_task_stops_activity_while_model_is_blocked():

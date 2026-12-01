@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import time
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -95,9 +96,21 @@ def owner_worker(tmp_path, monkeypatch, secure_vault):
     queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
     daemons = []
 
-    def start(provider, service):
+    def start(provider, service, *, telegram_client=None):
+        integration_store = SQLiteIntegrationStore(path, credential_vault=secure_vault)
+        if telegram_client is not None:
+            from alphonse.agent_v2.core.intelligence.simple_loop import owner_telegram_listener as module
+            users.bind_address(user_id=users.admin_user().user_id, integration_id='fixture-telegram',
+                               provider_key='telegram', provider_user_id='123')
+            integration_store.upsert(integration_id='fixture-telegram', provider_key='telegram',
+                display_name='Fixture Telegram', enabled=True, config={'allowed_chat_ids': ['123']})
+            monkeypatch.setattr(integration_store, 'resolve_credentials', lambda _: {'bot_token': 'fixture'})
+            listener = module.TelegramOwnerListener
+            monkeypatch.setattr(module, 'TelegramOwnerListener', lambda q, s, i: listener(
+                q, s, i, client_factory=lambda **_: telegram_client,
+                clock=lambda: datetime.fromtimestamp(1000, timezone.utc), poll_interval=.1))
         runtime = build_runtime_host(user_store=users, messages=queue,
-            integration_store=SQLiteIntegrationStore(path, credential_vault=secure_vault),
+            integration_store=integration_store,
             question_store=SQLiteQuestionStore(path), conversation_store=SQLiteConversationStore(path),
             outbox=SQLiteOutboundStore(path), tools=InMemoryToolRegistry(), coding_skill_service=object(),
             inference=InferenceRouter(provider=provider, default_profile=ModelProfile('test', 'fixture', 'offline')),
@@ -107,7 +120,8 @@ def owner_worker(tmp_path, monkeypatch, secure_vault):
         else:
             service.actor = users.admin_user().user_id
             runtime.mcp_management = service
-        daemon = V2Daemon(runtime, daemon_id='mcp-fixture', experimental_owner_only=True)
+        daemon = V2Daemon(runtime, daemon_id='mcp-fixture', experimental_owner_only=True,
+                          owner_telegram_enabled=telegram_client is not None)
         monkeypatch.setattr(daemon, '_acquire_single_instance_lock', lambda: None)
         monkeypatch.setattr(daemon, '_release_single_instance_lock', lambda: None)
         monkeypatch.setattr(daemon.ipc, 'start', lambda: None)
@@ -504,3 +518,120 @@ def test_settings_approval_reaches_conversation_and_delivers_legacy_context(owne
     _submit(daemon, queue, 'Usa Get Live Context otra vez.')
     assert '"tool_name":"GetLiveContext"' not in provider.requests[0].prompt.replace('\\"', '"')
     assert home.calls == [('GetLiveContext', {})]
+
+
+@pytest.mark.parametrize('revoke_during_handoff', [False, True])
+def test_telegram_clarifies_and_controls_light_with_a_standing_grant(owner_worker, monkeypatch, revoke_during_handoff):
+    from alphonse.agent_v2.core.tools.registry.native.memory import SEARCH_MEMORY_TOOL_ID
+
+    class Telegram:
+        def __init__(self):
+            self.updates = []
+            self.replies = []
+
+        def get_updates(self, *, offset, timeout):
+            return [update for update in self.updates if offset is None or update['update_id'] >= offset]
+
+        def submit(self, text):
+            identifier = 41 + len(self.updates)
+            self.updates.append({'update_id': identifier, 'message': {'date': 1001,
+                'message_id': identifier, 'text': text, 'from': {'id': 123},
+                'chat': {'id': 123, 'type': 'private'}}})
+            return identifier
+
+        def send_message(self, *, chat_id, text):
+            self.replies.append((chat_id, text))
+            return str(100 + len(self.replies))
+
+    class Home(HomeFixture):
+        def request(self, method, url, **options):
+            self.sensor = json.dumps({'success': True, 'result': [{'names': 'Synthetic porch light',
+                'domain': 'light', 'state': 'on' if self.lamp_on else 'off'}]})
+            return super().request(method, url, **options)
+
+    class Provider:
+        supports_image_input = False
+
+        def __init__(self):
+            self.prompts = []
+
+        def generate_json(self, request):
+            self.prompts.append(request.prompt)
+            kind, tool, args, text = steps[len(self.prompts) - 1]
+            value = {'kind': kind, 'tool_id': tool, 'arguments': args, 'text': text}
+            return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                usage={'input_tokens': 100, 'output_tokens': 20})
+
+    telegram, home, provider = Telegram(), Home(), Provider()
+    steps = []
+    daemon, queue = owner_worker(provider, lambda runtime: McpManagement(
+        runtime.integration_store, runtime.user_store, http=home, callback_factory=CallbackFixture),
+        telegram_client=telegram)
+    daemon.runtime.core.system_one = SimpleNamespace(review_clarification_effect_claim=lambda **_: True)
+    manager = daemon.runtime.mcp_management
+    actor = daemon.runtime.user_store.admin_user().user_id
+    draft = manager.prepare(actor, endpoint=ENDPOINT, bearer_token=home.access_token)
+    server = manager.commit(actor, draft_id=draft['id'], tool_names=[WRITE, HOME_CONTEXT_TOOL])
+
+    def turn(prompt):
+        update = telegram.submit(prompt)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            with queue._connect() as conn:
+                reply = conn.execute("""SELECT r.text,r.chat_id FROM v2_owner_telegram_replies r
+                    JOIN v2_owner_telegram_ingress o ON o.message_id=r.message_id
+                    WHERE o.update_id=? AND r.status='finalized'""", (update,)).fetchone()
+                if reply:
+                    assert reply['chat_id'] == '123'
+                    return reply['text']
+            time.sleep(.02)
+        pytest.fail('The accepted Telegram turn did not deliver a reply')
+
+    steps.append(('answer', None, None, 'No tengo permiso para controlar esa luz por Telegram.'))
+    request = 'Alphonse, please prende la luz del estudio.'
+    assert turn(request) == steps[-1][-1]
+    assert owner_mcp.WRITE_TOOL not in provider.prompts[0]
+    assert not home.lamp_on and home.calls == []
+
+    server = manager.change(actor, 'telegram_tools', server_id=server['id'],
+        revision=server['revision'], tool_names=[WRITE, HOME_CONTEXT_TOOL])
+    question = '¿Te refieres a la luz del porche o a otra luz?'
+    steps.extend([
+        ('tool', SEARCH_MEMORY_TOOL_ID, {'query': 'luz estudio', 'limit': 30, 'source_types': ['conversation']}, None),
+        ('question', None, None, question),
+        ('tool', owner_mcp.WRITE_TOOL,
+            {'server_id': server['id'], 'revision': server['revision'], 'tool_name': WRITE,
+             'arguments': WRITE_ARGUMENTS}, None),
+    ])
+    assert turn(request) == question
+    assert home.calls == []
+
+    def revoke_access():
+        manager.change(actor, 'telegram_tools', server_id=server['id'],
+            revision=server['revision'], tool_names=[])
+
+    if revoke_during_handoff:
+        from alphonse.agent_v2.core.intelligence.simple_loop import owner_telegram_handoff
+        dispatch = owner_telegram_handoff.dispatch_telegram_reply
+
+        def revoke_then_dispatch(checkpoint, context, *, send):
+            revoke_access()
+            return dispatch(checkpoint, context, send=send)
+
+        monkeypatch.setattr(owner_telegram_handoff, 'dispatch_telegram_reply', revoke_then_dispatch)
+    reply = turn('La del porche.')
+    if revoke_during_handoff:
+        assert reply == 'I couldn’t finish this request or confirm the outcome.'
+        monkeypatch.setattr(owner_telegram_handoff, 'dispatch_telegram_reply', dispatch)
+    else:
+        assert 'Home Assistant reports the device is on.' in reply
+        revoke_access()
+    assert 'previous_assistant_question' in provider.prompts[3]
+    assert question in provider.prompts[3]
+    assert home.lamp_on and home.calls == [(WRITE, WRITE_ARGUMENTS), (HOME_CONTEXT_TOOL, {})]
+
+    steps.append(('answer', None, None, 'Ese control ya no está autorizado en Telegram.'))
+    assert turn('Apaga la del porche.') == steps[-1][-1]
+    assert owner_mcp.WRITE_TOOL not in provider.prompts[-1]
+    assert home.lamp_on and len(home.calls) == 2
+    assert len(telegram.replies) == 4

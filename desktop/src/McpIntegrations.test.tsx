@@ -113,6 +113,51 @@ describe("MCP setup review", () => {
     }
   });
 
+  it("saves and revokes Telegram access independently of existing Desktop approvals", async () => {
+    const existing = { id: "server-id", status: "connected", auth: "public", name: "Library", endpoint, tools, enabled_tools: ["publish"], revision: 1 };
+    let server = { ...existing, telegram_tool_names: undefined as string[] | undefined };
+    request.mockImplementation(async (_method, { action, values }) => {
+      if (action === "list") return { servers: [server] };
+      if (action === "telegram_tools") {
+        expect(values.revision).toBe(server.revision);
+        server = { ...server, telegram_tool_names: values.tool_names, revision: server.revision + 1 };
+        return server;
+      }
+      throw new Error("Unexpected MCP action");
+    });
+    const fixture = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(fixture);
+    const button = (label: string) => [...fixture.querySelectorAll("button")].find(item => item.textContent === label)!;
+    const choice = () => fixture.querySelector<HTMLInputElement>("input[type=checkbox]")!;
+    const telegramActions = () => request.mock.calls.filter(([, { action }]) => action === "telegram_tools");
+    try {
+      await act(async () => root.render(<McpIntegrations active renderOverview={start => start} />));
+      await act(async () => button("Manage").click());
+      await act(async () => button("Edit Telegram access").click());
+      expect(document.activeElement?.textContent).toBe("Edit Telegram access");
+      expect(fixture.querySelectorAll("input[type=checkbox]")).toHaveLength(1);
+      expect(choice().checked).toBe(false);
+      expect(choice().closest("label")?.textContent).toContain("Publish a reference");
+      await act(async () => choice().click());
+      expect(telegramActions()).toHaveLength(0);
+      await act(async () => button("Save Telegram access").click());
+      expect(fixture.textContent).toContain("Telegram access saved.");
+      expect(fixture.querySelectorAll(".mcp-tool-row")[1].querySelector(".mcp-tool-badges")?.textContent).toBe("Can make changesEnabledTelegram");
+      await act(async () => button("Edit Telegram access").click());
+      expect(choice().checked).toBe(true);
+      await act(async () => choice().click());
+      await act(async () => button("Save Telegram access").click());
+      expect(telegramActions()).toEqual([
+        ["mcp_management", { action: "telegram_tools", values: { server_id: "server-id", revision: 1, tool_names: ["publish"] } }],
+        ["mcp_management", { action: "telegram_tools", values: { server_id: "server-id", revision: 2, tool_names: [] } }],
+      ]);
+      expect(fixture.querySelectorAll(".mcp-tool-row")[1].querySelector(".mcp-tool-badges")?.textContent).toBe("Can make changesEnabled");
+    } finally {
+      await act(async () => root.unmount());
+      fixture.remove();
+    }
+  });
+
   it("refreshes open connection details when the daemon marks the token as rejected", async () => {
     const initial = { id: "server-id", status: "connected", auth: "bearer", name: "Home Assistant", endpoint, tools, enabled_tools: ["lookup"], revision: 1 };
     let server = initial;

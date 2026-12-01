@@ -1,4 +1,4 @@
-"""Admin-owned MCP connections and revision-bound reads."""
+"""Admin-owned MCP connections and revision-bound tool grants."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -82,12 +82,18 @@ class McpManagement:
                             name TEXT NOT NULL, auth TEXT NOT NULL, status TEXT NOT NULL,
                             revision INTEGER NOT NULL, tools_json TEXT NOT NULL, enabled_json TEXT NOT NULL,
                             credential_ref TEXT NOT NULL, credential_generation INTEGER NOT NULL,
+                            telegram_tools_json TEXT NOT NULL DEFAULT '[]',
                             UNIQUE(owner, endpoint)
                         ) STRICT;
                         CREATE TABLE IF NOT EXISTS v2_mcp_credential_cleanup (
                             reference TEXT PRIMARY KEY
                         ) STRICT;
                     """)
+                    with connection:
+                        connection.execute("BEGIN IMMEDIATE")
+                        columns = {row["name"] for row in connection.execute("PRAGMA table_info(v2_mcp_servers)")}
+                        if "telegram_tools_json" not in columns:
+                            connection.execute("ALTER TABLE v2_mcp_servers ADD COLUMN telegram_tools_json TEXT NOT NULL DEFAULT '[]'")
                     self._initialized = True
                 yield connection
         finally:
@@ -138,7 +144,8 @@ class McpManagement:
         return dict(id=row["server_id"], name=row["name"], endpoint=row["endpoint"], auth=row["auth"],
                     status=row["status"], revision=row["revision"],
                     tools=[cls._public_tool(tool) for tool in json.loads(row["tools_json"])],
-                    enabled_tools=json.loads(row["enabled_json"]))
+                    enabled_tools=json.loads(row["enabled_json"]),
+                    telegram_tool_names=json.loads(row["telegram_tools_json"]))
 
     @classmethod
     def _public_draft(cls, draft):
@@ -390,18 +397,25 @@ class McpManagement:
                 with self._write(connection, actor):
                     if row is None:
                         connection.execute("""
-                            INSERT INTO v2_mcp_servers
+                            INSERT INTO v2_mcp_servers (server_id, owner, endpoint, name, auth, status, revision,
+                                                        tools_json, enabled_json, credential_ref, credential_generation)
                             VALUES (?, ?, ?, ?, ?, 'connected', 1, ?, ?, ?, ?)
                         """, (draft.server_id, actor, draft.endpoint, draft.name, draft.auth,
                               json.dumps(draft.tools), json.dumps(selected), reference, credential_generation))
                     else:
                         status = "paused" if draft.auth == "bearer" and row["status"] == "paused" else "connected"
+                        # Preserve an unchanged public catalog scope. A reconnect or credential
+                        # replacement can change the identity or resources behind the tools.
+                        telegram_tools = []
+                        if draft.auth == row["auth"] == "public" and row["status"] in ("connected", "paused"):
+                            retained = set(self._retained_selection(row, draft.tools)).intersection(selected)
+                            telegram_tools = [name for name in json.loads(row["telegram_tools_json"]) if name in retained]
                         cursor = connection.execute("""
                             UPDATE v2_mcp_servers SET name=?, auth=?, status=?, revision=revision+1,
-                            tools_json=?, enabled_json=?, credential_ref=?, credential_generation=?
+                            tools_json=?, enabled_json=?, credential_ref=?, credential_generation=?, telegram_tools_json=?
                             WHERE owner=? AND server_id=? AND revision=?
                         """, (draft.name, draft.auth, status, json.dumps(draft.tools), json.dumps(selected), reference,
-                              credential_generation, actor, draft.server_id, draft.revision))
+                              credential_generation, json.dumps(telegram_tools), actor, draft.server_id, draft.revision))
                         if cursor.rowcount != 1:
                             raise McpError("mcp_revision_mismatch")
                         self._retire_credential(connection, row["credential_ref"])
@@ -423,12 +437,19 @@ class McpManagement:
                 raise McpError("mcp_revision_mismatch")
             current = row["status"]
             status, enabled = current, row["enabled_json"]
+            telegram_tools = json.loads(row["telegram_tools_json"])
             if action == "pause" and current == "connected":
                 status = "paused"
             elif action == "resume" and current == "paused":
                 status = "connected"
             elif action == "update_tools" and current in ("connected", "paused"):
-                enabled = json.dumps(self._selection(json.loads(row["tools_json"]), tool_names, allow_empty=True))
+                selected = self._selection(json.loads(row["tools_json"]), tool_names, allow_empty=True)
+                enabled = json.dumps(selected)
+                telegram_tools = [name for name in telegram_tools if name in selected]
+            elif action == "telegram_tools" and current in ("connected", "paused"):
+                telegram_tools = self._selection(json.loads(row["tools_json"]), tool_names, allow_empty=True)
+                if not set(telegram_tools) <= set(json.loads(enabled)):
+                    raise McpError("mcp_tool_selection_invalid")
             elif action != "remove":
                 raise McpError("mcp_revision_mismatch")
             check()
@@ -439,9 +460,9 @@ class McpManagement:
                     self._retire_credential(connection, row["credential_ref"])
                 else:
                     cursor = connection.execute("""
-                        UPDATE v2_mcp_servers SET status=?, enabled_json=?, revision=revision+1
+                        UPDATE v2_mcp_servers SET status=?, enabled_json=?, telegram_tools_json=?, revision=revision+1
                         WHERE owner=? AND server_id=? AND revision=?
-                    """, (status, enabled, actor, server_id, revision))
+                    """, (status, enabled, json.dumps(telegram_tools), actor, server_id, revision))
                 if cursor.rowcount != 1:
                     raise McpError("mcp_revision_mismatch")
             if action == "remove":
@@ -451,48 +472,54 @@ class McpManagement:
                 return {"removed": True, "credential_cleanup_pending": pending}
             return self._public_server(self._server(connection, actor, server_id))
 
-    def available_reads(self, actor):
-        return self._available_tools(actor, read_only=True)
+    def available_reads(self, actor, *, telegram=False):
+        return self._available_tools(actor, read_only=True, telegram=telegram)
 
-    def available_writes(self, actor):
-        return self._available_tools(actor, read_only=False)
+    def available_writes(self, actor, *, telegram=False):
+        return self._available_tools(actor, read_only=False, telegram=telegram)
 
-    def _available_tools(self, actor, *, read_only):
+    def _available_tools(self, actor, *, read_only, telegram):
         self._admin(actor)
         with self._lock, self._connection() as connection:
-            return self._approved_tools(connection, actor, read_only=read_only)
+            return self._approved_tools(connection, actor, read_only=read_only, telegram=telegram)
 
-    def approved_tools_locked(self, connection, actor):
+    def approved_tools_locked(self, connection, actor, *, telegram=False):
         if (self._stopped or not connection.in_transaction
                 or not self._same_authority_database(connection) or not self._active_admin(connection, actor)):
             raise PermissionError("mcp_admin_required")
-        return self._approved_tools(connection, actor)
+        return self._approved_tools(connection, actor, telegram=telegram)
 
     @staticmethod
-    def _approved_tools(connection, actor, *, read_only=None):
+    def _allowed_names(row, *, telegram):
+        allowed = set(json.loads(row["enabled_json"]))
+        if telegram:
+            allowed.intersection_update(json.loads(row["telegram_tools_json"]))
+        return allowed
+
+    def _approved_tools(self, connection, actor, *, read_only=None, telegram=False):
         result = []
         for row in connection.execute("""
-            SELECT server_id, name, revision, enabled_json, tools_json FROM v2_mcp_servers
+            SELECT server_id, name, revision, enabled_json, tools_json, telegram_tools_json FROM v2_mcp_servers
             WHERE owner=? AND status='connected' ORDER BY lower(name), server_id
         """, (actor,)):
-            allowed = set(json.loads(row["enabled_json"]))
+            allowed = self._allowed_names(row, telegram=telegram)
             result.extend(dict(tool, server_id=row["server_id"], revision=row["revision"], server_name=row["name"])
                           for tool in json.loads(row["tools_json"])
                           if (read_only is None or tool["read_only"] is read_only)
                           and tool["input_schema"] and tool["name"] in allowed)
         return result
 
-    def _tool_grant(self, actor, server_id, revision, tool_name, *, read_only):
+    def _tool_grant(self, actor, server_id, revision, tool_name, *, read_only, telegram):
         self._admin(actor)
         if type(revision) is not int:
             raise McpError("mcp_revision_mismatch")
         with self._lock, self._connection() as connection:
             row = self._server(connection, actor, server_id, revision)
-        return row, self._enabled_tool(row, tool_name, read_only=read_only)
+        return row, self._enabled_tool(row, tool_name, read_only=read_only, telegram=telegram)
 
     @staticmethod
-    def _enabled_tool(row, tool_name, *, read_only, status="connected"):
-        if row["status"] != status or tool_name not in json.loads(row["enabled_json"]):
+    def _enabled_tool(row, tool_name, *, read_only, telegram, status="connected"):
+        if row["status"] != status or tool_name not in McpManagement._allowed_names(row, telegram=telegram):
             raise PermissionError("mcp_tool_not_allowed")
         tool = next((entry for entry in json.loads(row["tools_json"])
                      if entry["name"] == tool_name and entry["read_only"] is read_only and entry["input_schema"]), None)
@@ -500,38 +527,39 @@ class McpManagement:
             raise PermissionError("mcp_tool_not_allowed")
         return tool
 
-    def valid_read_grant(self, actor, *, server_id, revision, tool_name):
-        return self._valid_grant(actor, server_id, revision, tool_name, read_only=True)
+    def valid_read_grant(self, actor, *, server_id, revision, tool_name, telegram=False):
+        return self._valid_grant(actor, server_id, revision, tool_name, read_only=True, telegram=telegram)
 
-    def valid_write_grant(self, actor, *, server_id, revision, tool_name):
-        return self._valid_grant(actor, server_id, revision, tool_name, read_only=False)
+    def valid_write_grant(self, actor, *, server_id, revision, tool_name, telegram=False):
+        return self._valid_grant(actor, server_id, revision, tool_name, read_only=False, telegram=telegram)
 
-    def _valid_grant(self, actor, server_id, revision, tool_name, *, read_only):
+    def _valid_grant(self, actor, server_id, revision, tool_name, *, read_only, telegram):
         try:
-            self._tool_grant(actor, server_id, revision, tool_name, read_only=read_only)
+            self._tool_grant(actor, server_id, revision, tool_name, read_only=read_only, telegram=telegram)
         except (McpError, PermissionError):
             return False
         return True
 
-    def valid_read_grant_locked(self, connection, actor, *, server_id, revision, tool_name):
-        return self._valid_grant_locked(connection, actor, server_id, revision, tool_name, read_only=True)
+    def valid_read_grant_locked(self, connection, actor, *, server_id, revision, tool_name, telegram=False):
+        return self._valid_grant_locked(connection, actor, server_id, revision, tool_name, read_only=True, telegram=telegram)
 
-    def valid_write_grant_locked(self, connection, actor, *, server_id, revision, tool_name):
-        return self._valid_grant_locked(connection, actor, server_id, revision, tool_name, read_only=False)
+    def valid_write_grant_locked(self, connection, actor, *, server_id, revision, tool_name, telegram=False):
+        return self._valid_grant_locked(connection, actor, server_id, revision, tool_name, read_only=False, telegram=telegram)
 
-    def _valid_grant_locked(self, connection, actor, server_id, revision, tool_name, *, read_only):
+    def _valid_grant_locked(self, connection, actor, server_id, revision, tool_name, *, read_only, telegram):
         """Recheck the grant and owner inside the caller's shared DB transaction."""
         if self._stopped or type(revision) is not int or not connection.in_transaction:
             return False
         try:
             if not self._same_authority_database(connection) or not self._active_admin(connection, actor):
                 return False
-            self._enabled_tool(self._server(connection, actor, server_id, revision), tool_name, read_only=read_only)
+            self._enabled_tool(self._server(connection, actor, server_id, revision),
+                               tool_name, read_only=read_only, telegram=telegram)
         except (OSError, TypeError, ValueError, sqlite3.Error):
             return False
         return True
 
-    def valid_reconnect_receipt(self, actor, *, server_id, revision, tool_name, connection=None):
+    def valid_reconnect_receipt(self, actor, *, server_id, revision, tool_name, connection=None, telegram=False):
         """An auth/schema failure can be reported to the same admin after it invalidates its grant."""
         if self._stopped or type(revision) is not int:
             return False
@@ -539,11 +567,11 @@ class McpManagement:
             if connection is None:
                 with self._lock, self._connection() as current:
                     return self.valid_reconnect_receipt(actor, server_id=server_id, revision=revision,
-                                                        tool_name=tool_name, connection=current)
+                                                        tool_name=tool_name, connection=current, telegram=telegram)
             if not self._same_authority_database(connection) or not self._active_admin(connection, actor):
                 return False
             self._enabled_tool(self._server(connection, actor, server_id, revision + 1),
-                               tool_name, read_only=False, status="reconnect_required")
+                               tool_name, read_only=False, telegram=telegram, status="reconnect_required")
         except (OSError, TypeError, ValueError, sqlite3.Error):
             return False
         return True
@@ -597,21 +625,21 @@ class McpManagement:
                 self._reap(connection)
             return credentials["access_token"]
 
-    def call_read(self, actor, *, server_id, revision, tool_name, arguments, guard=None):
-        return self._call_tool(actor, server_id, revision, tool_name, arguments, guard=guard, read_only=True)
+    def call_read(self, actor, *, server_id, revision, tool_name, arguments, guard=None, telegram=False):
+        return self._call_tool(actor, server_id, revision, tool_name, arguments, guard=guard, read_only=True, telegram=telegram)
 
-    def call_write(self, actor, *, server_id, revision, tool_name, arguments, guard):
+    def call_write(self, actor, *, server_id, revision, tool_name, arguments, guard, telegram=False):
         if not callable(guard):
             raise PermissionError("mcp_write_requires_owner_dispatch")
-        return self._call_tool(actor, server_id, revision, tool_name, arguments, guard=guard, read_only=False)
+        return self._call_tool(actor, server_id, revision, tool_name, arguments, guard=guard, read_only=False, telegram=telegram)
 
-    def read_control_context(self, actor, *, server_id, revision, guard):
+    def read_control_context(self, actor, *, server_id, revision, guard, telegram=False):
         """Use only a uniquely selected, individually approved snapshot on the same server."""
         guard()
         self._admin(actor)
         with self._lock, self._connection() as connection:
             row = self._server(connection, actor, server_id, revision)
-            enabled = set(json.loads(row["enabled_json"]))
+            enabled = self._allowed_names(row, telegram=telegram)
             tools = [tool for tool in json.loads(row["tools_json"]) if tool["name"] in enabled
                      and tool["input_schema"] and is_live_context(tool["name"])]
         if len(tools) != 1:
@@ -620,10 +648,10 @@ class McpManagement:
         # Older Home Assistant servers omit the read-only annotation. This
         # exception is scoped to the approved GetLiveContext contract.
         return self._call_tool(actor, server_id, revision, tool["name"], {},
-                               guard=guard, read_only=tool["read_only"], timeout=6)
+                               guard=guard, read_only=tool["read_only"], telegram=telegram, timeout=6)
 
-    def _call_tool(self, actor, server_id, revision, tool_name, arguments, *, guard, read_only, timeout=12):
-        snapshot, tool = self._tool_grant(actor, server_id, revision, tool_name, read_only=read_only)
+    def _call_tool(self, actor, server_id, revision, tool_name, arguments, *, guard, read_only, telegram, timeout=12):
+        snapshot, tool = self._tool_grant(actor, server_id, revision, tool_name, read_only=read_only, telegram=telegram)
         schema = tool["input_schema"]
         if not isinstance(arguments, dict) or ("additionalProperties" not in schema
                 and set(arguments) - set(schema.get("properties", {}))):
@@ -636,7 +664,7 @@ class McpManagement:
         def check():
             if guard is not None:
                 guard()
-            self._tool_grant(actor, server_id, revision, tool_name, read_only=read_only)
+            self._tool_grant(actor, server_id, revision, tool_name, read_only=read_only, telegram=telegram)
 
         deadline = monotonic() + timeout
         phase = "authorization"

@@ -25,6 +25,10 @@ const libraryTools: McpTool[] = [{ name: "lookup", title: "Look up a reference",
 const seed = (): McpServer[] => [
   { id: "reference", name: "Reference Library", endpoint: "https://library.example/mcp", auth: "public", status: "connected", revision: 1, tools: libraryTools, enabled_tools: ["lookup"] },
   { id: "workspace", name: "Project Workspace", endpoint: "https://workspace.abc.example/mcp", auth: "oauth", status: "reconnect_required", revision: 1, tools: abcTools, enabled_tools: ["search", "publish"] },
+  ...(options.get("telegram") === "1" ? [{
+    id: "home", name: "Home Assistant", endpoint: "http://homeassistant.local:8123/api/mcp", auth: "bearer" as const,
+    status: "connected" as const, revision: 1, tools: homeTools, enabled_tools: [homeTools[0].name, homeTools[2].name],
+  }] : []),
 ];
 let servers = seed();
 let drafts = new Map<string, McpDraft & { serverId?: string; finish?: number }>();
@@ -86,9 +90,13 @@ function mcp(action: string, values: Record<string, unknown>) {
   const server = servers.find(item => item.id === values.server_id);
   if (!server || server.revision !== values.revision) throw new Error("mcp_revision_mismatch");
   if (action === "remove") { servers = servers.filter(item => item.id !== server.id); return { removed: true, credential_cleanup_pending: false }; }
+  const enabled = action === "update_tools" ? values.tool_names as string[] : server.enabled_tools;
+  const telegram = action === "telegram_tools" ? values.tool_names as string[] : server.telegram_tool_names ?? [];
+  if (action === "telegram_tools" && telegram.some(name => !enabled.includes(name))) throw new Error("mcp_tool_selection_invalid");
   const result: McpServer = { ...server, revision: server.revision + 1,
     status: action === "pause" ? "paused" : action === "resume" ? "connected" : server.status,
-    enabled_tools: action === "update_tools" ? values.tool_names as string[] : server.enabled_tools,
+    enabled_tools: enabled,
+    telegram_tool_names: telegram.filter(name => enabled.includes(name)),
   };
   servers = servers.map(item => item.id === result.id ? result : item);
   return result;

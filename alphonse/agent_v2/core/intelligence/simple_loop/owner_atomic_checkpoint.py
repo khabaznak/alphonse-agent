@@ -1106,12 +1106,12 @@ class OwnerAtomicCheckpoint:
             terminal_write = mcp_write and not owner_mcp.is_lookup_result(observation)
             if mcp_write:
                 write_decision = raw['metadata'].get(_MCP_WRITE_DECISION)
-                if (self.scheduled_origin or self.telegram_origin or mcp_write_context is None
+                if (self.scheduled_origin or mcp_write_context is None
                         or mcp_write_context.is_cancelled() is not False
                         or not isinstance(write_decision, dict) or write_decision.get('claim_digest') != _claim_digest(self.receipt)
                         or 'owner_read_selected_draft' in raw['metadata']
                         or not owner_mcp.valid_binding_locked(conn, tool_id, arguments, observation,
-                                                             self.task, mcp_write_context)):
+                                                             self.task, mcp_write_context, telegram=self.telegram_origin)):
                     raise CheckpointConflict('owner_mcp_evidence_unavailable')
                 if terminal_write:
                     state.status = 'completed'
@@ -1145,7 +1145,7 @@ class OwnerAtomicCheckpoint:
             if tool_id == OWNER_GMAIL_SEARCH_TOOL_ID:
                 observations[evidence_ref]['gmail_search_observation'] = deepcopy(observation)
             if tool_id in owner_mcp.MCP_TOOLS:
-                if self.scheduled_origin or self.telegram_origin:
+                if self.scheduled_origin or (self.telegram_origin and tool_id == owner_mcp.SETUP_TOOL):
                     raise CheckpointConflict('owner_mcp_evidence_unavailable')
                 observations[evidence_ref]['mcp_observation'] = deepcopy(observation)
             if tool_id in WEB_TOOL_IDS:

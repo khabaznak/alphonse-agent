@@ -8,14 +8,14 @@ type McpAuth = "public" | "oauth" | "bearer";
 export type McpServer = {
   id: string; name: string; endpoint: string; auth: McpAuth;
   status: "connected" | "paused" | "reconnect_required"; revision: number;
-  tools: McpTool[]; enabled_tools: string[];
+  tools: McpTool[]; enabled_tools: string[]; telegram_tool_names?: string[];
 };
 export type McpDraft = {
   id: string; name: string; endpoint: string; auth: McpAuth;
   stage: "signin" | "review" | "failed"; error?: string;
   tools: McpTool[]; enabled_tools: string[];
 };
-type View = "overview" | "setup" | "detail" | "tools";
+type View = "overview" | "setup" | "detail" | "tools" | "telegram";
 const statuses = {
   connected: "Connected",
   paused: "Paused",
@@ -89,8 +89,9 @@ function isSelectable(tool: McpTool) {
 function selectableSelection({ tools, enabled_tools }: Pick<McpServer, "tools" | "enabled_tools">) {
   return enabled_tools.filter(name => tools.some(tool => tool.name === name && isSelectable(tool)));
 }
-function Tools({ tools, enabled, onChange, busy }: {
-  tools: McpTool[]; enabled: string[]; onChange?: (next: string[]) => void; busy?: boolean;
+function Tools({ tools, enabled, telegram, onChange, busy }: {
+  tools: McpTool[]; enabled: string[]; telegram?: string[];
+  onChange?: (next: string[]) => void; busy?: boolean;
 }) {
   const effectsId = useId();
   return <>
@@ -110,6 +111,7 @@ function Tools({ tools, enabled, onChange, busy }: {
         <div className="mcp-tool-badges">
           <span id={effectId} className={`mcp-tag${selectable && !tool.read_only ? " mcp-tool-mutation" : ""}`}>{effect}</span>
           {!onChange && selectable && <McpStatus label={checked ? "Enabled" : "Disabled"} tone={checked ? undefined : "neutral"} />}
+          {checked && telegram?.includes(tool.name) && <span className="mcp-tag">Telegram</span>}
         </div>
       </li>;
     })}</ul>
@@ -324,10 +326,17 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
         : `${result.name} ${reconnect ? "reconnected" : "added"}.`);
     });
   }
-  function update(action: "pause" | "resume" | "remove" | "update_tools") {
+  function editToolAccess(existing: McpServer, channel: "tools" | "telegram") {
+    const approved = selectableSelection(existing);
+    setToolRevision(existing.revision);
+    setSelected(channel === "telegram" ? approved.filter(tool => existing.telegram_tool_names?.includes(tool)) : approved);
+    setError(""); setNotice(""); setView(channel);
+  }
+  function update(action: "pause" | "resume" | "remove" | "update_tools" | "telegram_tools") {
     if (!server) return;
+    const editingTools = action === "update_tools" || action === "telegram_tools";
     run(async () => {
-      const target = { server_id: server.id, revision: action === "update_tools" ? toolRevision : server.revision };
+      const target = { server_id: server.id, revision: editingTools ? toolRevision : server.revision };
       if (action === "remove") {
         const result = await request<{ credential_cleanup_pending: boolean }>(action, target);
         if (!mounted.current) return;
@@ -336,11 +345,12 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
         setNotice(`${server.name} removed.${result.credential_cleanup_pending ? " Stored credential cleanup is pending." : ""}`);
         showOverview();
       } else {
-        const next = await request<McpServer>(action, { ...target, ...(action === "update_tools" ? { tool_names: selected } : {}) });
+        const next = await request<McpServer>(action, { ...target, ...(editingTools ? { tool_names: selected } : {}) });
         if (!mounted.current) return;
         applyServer(next);
         setView("detail");
-        setNotice(action === "update_tools" ? "Tool access saved." : `${server.name} ${action === "pause" ? "paused" : "resumed"}.`);
+        setNotice(action === "telegram_tools" ? "Telegram access saved." : action === "update_tools"
+          ? "Tool access saved." : `${server.name} ${action === "pause" ? "paused" : "resumed"}.`);
       }
     });
   }
@@ -386,17 +396,18 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
     </section></>);
   }
 
-  const staleToolEdit = view === "tools" && toolRevision !== server?.revision;
+  const staleToolEdit = (view === "tools" || view === "telegram") && toolRevision !== server?.revision;
   const screen = staleToolEdit ? "detail" : view;
+  const approvedTools = server?.tools.filter(tool => server.enabled_tools.includes(tool.name) && isSelectable(tool)) ?? [];
   const tokenAction = server?.auth === "bearer" ? "Replace bearer token" : "Set bearer token";
   const reconnectTitle = requiresBearer && server?.status !== "reconnect_required" ? tokenAction : `Reconnect ${server?.name ?? name}`;
   const title = screen === "setup" ? reconnect ? reconnectTitle : "Add MCP server"
-    : screen === "tools" ? "Edit tool access" : server?.name;
+    : screen === "tools" ? "Edit tool access" : screen === "telegram" ? "Edit Telegram access" : server?.name;
   const description = screen === "setup" ? source === "conversation" ? "Review the setup drafted in Conversation." : "Connect and choose which tools Alphonse can use."
-    : screen === "tools" ? server?.name : server?.status === "paused" ? "Tool calls are paused. Resume to restore the saved access."
+    : screen === "tools" || screen === "telegram" ? server?.name : server?.status === "paused" ? "Tool calls are paused. Resume to restore the saved access."
       : server?.status === "reconnect_required" ? server.auth === "bearer" ? "Enter a new bearer token and review tool access before use."
         : "The sign-in expired. Reconnect and review tool access before use."
-      : "Alphonse can use the enabled tools in admin conversations.";
+      : "Alphonse can use the enabled tools in Desktop admin conversations.";
   const errorMessage = error && <p id={`${endpointId}-error`} className="mcp-notice mcp-error" role="alert">{error}</p>;
   const bearerIssue = bearerErrors.has(error);
   const cancelSetup = <button type="button" onClick={exitSetup} disabled={busy}>Cancel</button>;
@@ -452,8 +463,14 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
           : <button type="button" className={server.status === "paused" ? "mcp-primary" : ""} disabled={busy} onClick={() => update(server.status === "paused" ? "resume" : "pause")}>{server.status === "paused" ? "Resume" : "Pause"}</button>}</div>
       </section>
       <section className="mcp-card mcp-panel"><div className="mcp-section-heading"><div><h2>Tool access</h2><p>Admin only</p></div>
-        <button type="button" disabled={busy || server.status === "reconnect_required"} onClick={() => { setToolRevision(server.revision); setSelected(selectableSelection(server)); setError(""); setNotice(""); setView("tools"); }}>Edit tool access</button></div>
-        <Tools tools={server.tools} enabled={server.enabled_tools} /></section>
+        <button type="button" disabled={busy || server.status === "reconnect_required"} onClick={() => editToolAccess(server, "tools")}>Edit tool access</button></div>
+        <Tools tools={server.tools} enabled={server.enabled_tools} telegram={server.telegram_tool_names} />
+        <div className="mcp-section-heading mcp-telegram-access"><div><h3>Telegram access</h3><p>{approvedTools.length
+          ? "Tools marked Telegram can also be used from the admin’s linked private chat."
+          : "Enable a tool before granting Telegram access."}</p></div>
+          <button type="button" disabled={busy || !approvedTools.length || server.status === "reconnect_required"}
+            onClick={() => editToolAccess(server, "telegram")}>Edit Telegram access</button></div>
+      </section>
       <section className="mcp-card mcp-panel"><h2>Remove server</h2><p className="mcp-subtle">Disconnect and remove this server from Alphonse.</p>
         <div className="mcp-actions"><button ref={removeButton} type="button" className="mcp-danger" disabled={busy} onClick={() => { setError(""); setRemoveOpen(true); }}>Remove server</button></div></section>
       <dialog ref={removeDialog} aria-labelledby={dialogId} onClose={() => { setRemoveOpen(false); removeButton.current?.focus(); }} onCancel={event => { if (busy) event.preventDefault(); }}>
@@ -463,11 +480,18 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
       </dialog>
     </>}
     {screen === "tools" && server && <form className="mcp-card mcp-panel" onSubmit={event => { event.preventDefault(); update("update_tools"); }}>
-      <h2>Choose enabled tools</h2><p className="mcp-subtle">Changes apply to admin conversations.</p>
+      <h2>Choose enabled tools</h2><p className="mcp-subtle">Disabling a tool also revokes its Telegram access.</p>
       <Tools tools={server.tools} enabled={selected} onChange={setSelected} busy={busy} />
       <p className="mcp-tool-meta" role="status">{selected.length ? `${selected.length} selected · Admin only` : "No tools enabled after saving."}</p>
       {errorMessage}<div className="mcp-actions"><button type="button" disabled={busy} onClick={() => { setError(""); setView("detail"); }}>Cancel</button>
         <button type="submit" className="mcp-primary" disabled={busy}>Save tool access</button></div>
+    </form>}
+    {screen === "telegram" && server && <form className="mcp-card mcp-panel" onSubmit={event => { event.preventDefault(); update("telegram_tools"); }}>
+      <h2>Choose tools for Telegram</h2>
+      <p className="mcp-subtle">Alphonse can reuse these tools when the admin asks from their linked private Telegram chat. Clear a tool to revoke its Telegram access.</p>
+      <Tools tools={approvedTools} enabled={selected} onChange={setSelected} busy={busy} />
+      {errorMessage}<div className="mcp-actions"><button type="button" disabled={busy} onClick={() => { setError(""); setView("detail"); }}>Cancel</button>
+        <button type="submit" className="mcp-primary" disabled={busy}>Save Telegram access</button></div>
     </form>}
   </div>;
 }

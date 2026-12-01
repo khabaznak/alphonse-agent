@@ -11,6 +11,7 @@ const labels: Record<string, string> = {
   started_unconfirmed: "Answer delivery is unconfirmed",
   action_unconfirmed: "An action may have happened; its result is unknown",
   telegram_delivery_unconfirmed: "Telegram delivery is unconfirmed",
+  telegram_reply_unavailable: "Telegram request ended without a reply",
   telegram_reconciliation_required: "Telegram accepted the response; saving its history is unconfirmed",
   effect_committed: "The scheduled task was cancelled; the response is unavailable",
   unavailable: "Result unavailable",
@@ -19,7 +20,7 @@ const labels: Record<string, string> = {
   continuation_expired: "Continuation expired before the worker resumed",
 };
 
-const noStopStatuses = new Set(["action_unconfirmed", "telegram_delivery_unconfirmed", "telegram_reconciliation_required", "effect_committed"]);
+const noStopStatuses = new Set(["action_unconfirmed", "telegram_delivery_unconfirmed", "telegram_reply_unavailable", "telegram_reconciliation_required", "effect_committed"]);
 
 function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, workLogRequest }: {
   item: OwnerRecoveryItem; ordinal: number; stopping: string; actionsEnabled: boolean; onStop: (id: string) => void; onShow: (id: string) => void; workLogRequest?: OwnerRequest;
@@ -55,6 +56,8 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
     ? "Check the relevant device or service before trying again. No stop action is available here."
     : item.status === "telegram_delivery_unconfirmed"
       ? "The response may have been sent. It will not be sent again automatically."
+      : item.status === "telegram_reply_unavailable"
+        ? "The outcome is unknown. Check the relevant device or service before trying again."
       : item.status === "telegram_reconciliation_required"
         ? "The response will not be sent again automatically."
         : item.status === "pending" && !canStop

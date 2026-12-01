@@ -817,15 +817,29 @@ class V2Daemon:
                 telegram_status = None
                 if ready and pair is not None and pair[0].telegram_origin and not cancelled.is_set():
                     from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_handoff import (
-                        stage_telegram_reply, dispatch_telegram_reply, finalize_telegram_reply,
+                        stage_telegram_reply, dispatch_telegram_reply, finalize_telegram_reply, send_failure_reply,
                     )
-                    stage_telegram_reply(pair[0], pair[1])
-                    telegram_status = dispatch_telegram_reply(pair[0], pair[1], send=self._owner_telegram_listener.send_reply)
+                    try:
+                        stage_telegram_reply(pair[0], pair[1])
+                        telegram_status = dispatch_telegram_reply(pair[0], pair[1], send=listener.send_reply)
+                        if telegram_status == 'provider_accepted':
+                            finalize_telegram_reply(pair[0], pair[1])
+                    except Exception:
+                        # Replace only a reply that has not begun dispatch.
+                        # The active chat and claim are checked again.
+                        telegram_status = send_failure_reply(queue, acquired.claim_receipt, task,
+                                                             cancelled=is_cancelled, send=listener.send_reply)
                     if telegram_status == 'provider_accepted':
-                        finalize_telegram_reply(pair[0], pair[1])
                         with self._owner_checkpoint_lock:
                             self._owner_checkpoints.pop(message_id, None)
                         ready = False
+                elif (result.status == ProcessingStatus.FAILED and listener is not None
+                        and not is_cancelled()):
+                    from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_handoff import send_failure_reply
+                    from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_ingress import verify_telegram_owner_claim
+                    if verify_telegram_owner_claim(queue, acquired.claim_receipt, task):
+                        telegram_status = send_failure_reply(queue, acquired.claim_receipt, task,
+                                                             cancelled=is_cancelled, send=listener.send_reply)
                 with self._owner_status_lock:
                     is_ready = ready and not cancelled.is_set() and result.status == ProcessingStatus.WAITING
                     is_paused = (not cancelled.is_set() and result.status == ProcessingStatus.WAITING
@@ -1225,6 +1239,15 @@ class V2Daemon:
                     WHERE r.status='started_unconfirmed' OR (r.status='provider_accepted' AND EXISTS
                       (SELECT 1 FROM v2_inbound_messages q WHERE q.message_id=r.message_id))
                     ORDER BY r.rowid DESC LIMIT 50""").fetchall() if telegram_table else []
+                telegram_ingress = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_telegram_ingress'").fetchone()
+                unfinished_telegram = conn.execute("""SELECT q.message_id
+                    FROM v2_inbound_messages q JOIN v2_owner_telegram_ingress o ON o.message_id=q.message_id
+                    JOIN v2_user_settings s ON s.key='admin_user_id' AND s.value=o.owner_id
+                    JOIN v2_users u ON u.user_id=o.owner_id AND u.role IN ('admin','owner') AND u.is_active=1
+                    LEFT JOIN v2_owner_telegram_replies r ON r.message_id=q.message_id
+                    WHERE o.owner_id=q.user_id AND (r.status IS NULL OR r.status='pending')
+                      AND (q.status='failed' OR (q.status='processing' AND datetime(q.lease_expires_at)<=datetime('now')))
+                    ORDER BY q.sequence DESC LIMIT 50""").fetchall() if telegram_table and telegram_ingress else []
             eligibility = self.runtime.queue.can_abandon_trusted_owner_messages([row['message_id'] for row in rows])
             items = []
             for row in rows:
@@ -1258,6 +1281,9 @@ class V2Daemon:
                           'status': ('telegram_delivery_unconfirmed' if row['status'] == 'started_unconfirmed'
                                      else 'telegram_reconciliation_required'), 'can_abandon': False}
                          for row in uncertain_telegram)
+            items.extend({'message_id': row['message_id'], 'prompt': 'Telegram request',
+                          'status': 'telegram_reply_unavailable', 'can_abandon': False}
+                         for row in unfinished_telegram)
             return items
         except Exception:
             raise RuntimeError('owner_recovery_unavailable') from None

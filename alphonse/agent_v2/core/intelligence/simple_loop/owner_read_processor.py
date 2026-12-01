@@ -364,13 +364,13 @@ class OwnerReadConversationProcessor:
             if calendar_edit_enabled:
                 descriptors += (calendar_edit_descriptor,)
             mcp_service = context.owner_mcp_service
-            mcp_enabled = (not scheduled_origin and not telegram_origin and self.atomic_checkpoints is not None
-                           and owner_mcp.trusted_local(task, context))
-            mcp_setup_descriptor = context.tools.get(owner_mcp.SETUP_TOOL) if mcp_enabled else None
-            mcp_read_descriptor = (owner_mcp.read_descriptor(context.tools.get(owner_mcp.READ_TOOL), mcp_service, actor)
-                                   if mcp_enabled else None)
-            mcp_write_descriptor = (owner_mcp.write_descriptor(context.tools.get(owner_mcp.WRITE_TOOL), mcp_service, actor)
-                                    if mcp_enabled else None)
+            mcp_channel = (owner_mcp.invocation_channel(task, context)
+                           if not scheduled_origin and self.atomic_checkpoints is not None else None)
+            mcp_setup_descriptor = context.tools.get(owner_mcp.SETUP_TOOL) if mcp_channel == 'desktop' else None
+            mcp_read_descriptor = (owner_mcp.read_descriptor(context.tools.get(owner_mcp.READ_TOOL), mcp_service, actor,
+                                                            telegram=telegram_origin) if mcp_channel else None)
+            mcp_write_descriptor = (owner_mcp.write_descriptor(context.tools.get(owner_mcp.WRITE_TOOL), mcp_service, actor,
+                                                              telegram=telegram_origin) if mcp_channel else None)
             mcp_catalog_descriptor = (context.tools.get(owner_mcp.CATALOG_TOOL) if any(
                 item is not None and item.metadata.get('partial_catalog') for item in (mcp_read_descriptor, mcp_write_descriptor)
             ) else None)
@@ -707,7 +707,7 @@ class OwnerReadConversationProcessor:
             if private_provider_observed():
                 return False
             if tool_id in owner_mcp.MCP_TOOLS:
-                if (not mcp_enabled or atomic is None or not owner_mcp.trusted_local(task, context)
+                if (mcp_channel is None or atomic is None or owner_mcp.invocation_channel(task, context) != mcp_channel
                         or any(tool == SCHEDULED_TASK_TOOL_ID for tool, _, _ in observations.values())):
                     return False
                 if tool_id == owner_mcp.SETUP_TOOL:
@@ -717,7 +717,7 @@ class OwnerReadConversationProcessor:
                     return mcp_catalog_descriptor is not None
                 descriptor = mcp_write_descriptor if tool_id == owner_mcp.WRITE_TOOL else mcp_read_descriptor
                 return (owner_mcp.permitted_arguments(descriptor, args)
-                        and owner_mcp.grant_valid(mcp_service, actor, args, tool_id=tool_id))
+                        and owner_mcp.grant_valid(mcp_service, actor, args, tool_id=tool_id, telegram=telegram_origin))
             if tool_id == OWNER_CALENDAR_EDIT_TOOL_ID:
                 return (calendar_edit_enabled and atomic is not None
                         and not any(tool == SCHEDULED_TASK_TOOL_ID for tool, _, _ in observations.values())
@@ -876,13 +876,8 @@ class OwnerReadConversationProcessor:
                         and context.messages.verify_trusted_local_owner_claim(context.claim_receipt, task)
                         and valid_calendar_edit_observation(payload))
             if tool_id in owner_mcp.MCP_TOOLS:
-                if not (mcp_enabled and actor_id == actor and owner_mcp.trusted_local(task, context)):
-                    return False
-                if tool_id == owner_mcp.SETUP_TOOL:
-                    return owner_mcp.setup_observation(task.goal, args) == payload
-                if tool_id == owner_mcp.CATALOG_TOOL:
-                    return owner_mcp.valid_catalog_result(mcp_service, actor, args, payload)
-                return owner_mcp.valid_binding(tool_id, args, payload, task, context)
+                return (mcp_channel is not None and actor_id == actor
+                        and owner_mcp.valid_binding(tool_id, args, payload, task, context))
             if tool_id == OWNER_GMAIL_SEARCH_TOOL_ID:
                 return (gmail_search_enabled and actor_id == actor and self._authorized(task, context)
                         and valid_owner_gmail_search(actor_id, args, payload, context=execution_context))
@@ -1077,6 +1072,13 @@ class OwnerReadConversationProcessor:
                     return _project_complete_conversation_search(payload, recent)
                 return json.dumps(payload, ensure_ascii=False, sort_keys=True)
             previous = linked_question()
+            previous_is_question = clarification is not None
+            if telegram_origin:
+                from .owner_telegram_handoff import previous_telegram_turn
+                prior = previous_telegram_turn(context.messages, context.claim_receipt, task, context)
+                if prior is not None:
+                    previous = prior[:2]
+                    previous_is_question = prior[2] == 'question'
             specific_failure = linked_failure()
             steering = atomic.steering_context() if atomic is not None else []
             history, history_coverage = recent_history(actor_id)
@@ -1084,10 +1086,15 @@ class OwnerReadConversationProcessor:
             if gmail_search_enabled and atomic is not None and (not private_provider_observed() or can_refine_gmail_search()):
                 labels = owner_gmail_planner_labels(actor_id, context=execution_context)
             has_labels = labels is not None and bool(labels['labels'])
-            if not history and previous is None and specific_failure is None and not steering and not has_labels:
+            if not telegram_origin and not history and previous is None and specific_failure is None and not steering and not has_labels:
                 return str(task.goal or '')
             payload = {'recent_conversation': history, 'recent_window_coverage': history_coverage,
                        'new_message': str(task.goal or '')}
+            if telegram_origin:
+                payload['channel_guidance'] = (
+                    'Send questions in this Telegram conversation. Use the currently listed tools when authorized. '
+                    'Those approvals are standing permissions. If a requested operation is unavailable here, '
+                    'explain the limitation without claiming it happened or asking for credentials.')
             if has_labels:
                 payload['authorized_gmail_search_labels'] = labels
             if specific_failure is not None:
@@ -1113,7 +1120,7 @@ class OwnerReadConversationProcessor:
                 payload['owner_corrections_in_order'] = steering
             if previous is not None:
                 payload['previous_request_and_corrections'] = previous[0]
-                payload['previous_assistant_question' if clarification is not None else 'previous_assistant_response'] = previous[1]
+                payload['previous_assistant_question' if previous_is_question else 'previous_assistant_response'] = previous[1]
             # Describe observed coverage explicitly rather than requiring the
             # model to infer a fact from a boolean embedded in the JSON. The
             # unknown state must never imply that the history is complete.
@@ -1517,7 +1524,7 @@ class OwnerReadConversationProcessor:
                         or not atomic.check_claim(action_id, 'tool', tool_id=owner_mcp.WRITE_TOOL, arguments=args)):
                     raise PermissionError('mcp_write_authority_unavailable')
 
-            return owner_mcp.execute_write(mcp_service, actor_id, args, guard=guard)
+            return owner_mcp.execute_write(mcp_service, actor_id, args, guard=guard, telegram=telegram_origin)
 
         host = CandidateHost(task, host_context, self.budgets, lambda snapshot: self.save_checkpoint(task, snapshot),
             chooser, access, load, allowed, lambda *_: '', provenance, self.now_ms,

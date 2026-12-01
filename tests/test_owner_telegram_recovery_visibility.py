@@ -35,3 +35,13 @@ def test_direct_telegram_delivery_needs_owner_scoped_private_recovery(ready, acc
         with queue._connect() as conn:
             conn.execute("UPDATE v2_owner_telegram_replies SET owner_id='other-user' WHERE message_id=?", (atomic.task.message_id,))
         assert not any(item['message_id'] == atomic.task.message_id for item in daemon.owner_recovery_list())
+
+
+def test_expired_telegram_turn_without_a_reply_is_visible_for_recovery(ready):
+    queue, atomic, _ = ready
+    with queue._connect() as conn:
+        conn.execute("UPDATE v2_inbound_messages SET lease_expires_at='2000-01-01T00:00:00+00:00' WHERE message_id=?",
+                     (atomic.task.message_id,))
+    assert recovery_daemon(queue).owner_recovery_list() == [{
+        'message_id': atomic.task.message_id, 'prompt': 'Telegram request',
+        'status': 'telegram_reply_unavailable', 'can_abandon': False}]
