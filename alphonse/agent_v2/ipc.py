@@ -1056,7 +1056,8 @@ class V2DaemonServer:
             if action == 'commit' and allowed == {'draft_id', 'tool_names'}:
                 return service.commit(actor, **values, guard=guard)
             if ((action in {'pause', 'resume', 'remove'} and allowed == {'server_id', 'revision'})
-                    or (action == 'update_tools' and allowed == {'server_id', 'revision', 'tool_names'})):
+                    or (action in {'update_tools', 'telegram_tools'}
+                        and allowed == {'server_id', 'revision', 'tool_names'})):
                 return service.change(actor, action, **values, guard=guard)
         except McpError:
             raise

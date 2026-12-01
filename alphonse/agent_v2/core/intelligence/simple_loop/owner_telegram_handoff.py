@@ -16,8 +16,34 @@ from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, _decision_digest
 from .owner_authority_bridge import context_authority_active
 from .owner_clock import display_response
 from .owner_read_recovery import restore_owner_read_observations
+from .owner_mcp_reply import unresolved_delivery_usage, valid_write_reply
 from .owner_telegram_delivery import TelegramReplyUnavailable, dispatch_once, stage_locked
-from .owner_telegram_ingress import verified_telegram_origin_locked, _allowed, _digest
+from .owner_telegram_ingress import telegram_owner_claim_transaction, verified_telegram_origin_locked, _allowed, _digest
+
+
+_FAILURE_REPLY = 'I couldn’t finish this request or confirm the outcome.'
+_RECIPIENT = ('message_id', 'owner_id', 'integration_id', 'provider_user_id', 'chat_id', 'provider_message_id')
+
+
+def _telegram_text(response, observations):
+    from . import owner_mcp
+    for binding in observations.values():
+        tool = binding.get('tool_id')
+        if tool == owner_mcp.READ_TOOL or tool == owner_mcp.WRITE_TOOL:
+            # Send the selected summary or narrow control receipt. The full
+            # provider payload is never pasted into the chat.
+            return response
+    return display_response(response, observations)
+
+
+def _telegram_history_text(response, observations):
+    from . import owner_mcp
+    if any(binding.get('tool_id') == owner_mcp.READ_TOOL
+            or binding.get('tool_id') == owner_mcp.WRITE_TOOL
+               and owner_mcp.is_lookup_result(binding.get('mcp_observation'))
+           for binding in observations.values()):
+        return 'An MCP result was sent privately in Telegram.'
+    return _telegram_text(response, observations)
 
 
 def _reply_locked(conn, checkpoint, context):
@@ -43,7 +69,7 @@ def _reply_locked(conn, checkpoint, context):
     selected = md.get('owner_read_selected_draft')
     ready = md.get('owner_read_ready_handoff')
     if (state.status not in {'completed', 'waiting_user'} or not state.response.strip() or state.inflight
-            or budget.usage()['in_flight'] or budget.usage()['unknown_usage']
+            or budget.usage()['in_flight'] or unresolved_delivery_usage(budget)
             or 'owner_read_pending_decision' in md or 'owner_read_pending_action' in md
             or 'owner_read_desktop_pickup_started' in md or not isinstance(selected, dict)
             or selected.get('schema_version') != 1 or selected.get('claim_digest') != _claim_digest(receipt)
@@ -60,10 +86,17 @@ def _reply_locked(conn, checkpoint, context):
     from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID, valid_schedule_locked
     from .owner_schedule_cancel import valid_cancel_locked
     from .owner_knowledge_snapshot import OWNER_KNOWLEDGE_TOOL_ID, matches_owner_knowledge_locked
+    from . import owner_mcp
     for binding in observations.values():
         if not isinstance(binding, dict):
             raise TelegramReplyUnavailable('telegram_handoff_unavailable')
         tool, args = binding.get('tool_id'), binding.get('arguments')
+        if tool in owner_mcp.MCP_TOOLS:
+            observation = binding.get('mcp_observation')
+            if (not owner_mcp.valid_binding_locked(conn, tool, args, observation, task, context, telegram=True)
+                    or tool == owner_mcp.WRITE_TOOL and not owner_mcp.is_lookup_result(observation)
+                       and (state.status != 'completed' or not valid_write_reply(state.response, observation, selected, budget))):
+                raise TelegramReplyUnavailable('telegram_handoff_source_unavailable')
         if (tool == OWNER_KNOWLEDGE_TOOL_ID and (args != {} or not matches_owner_knowledge_locked(
                 conn, task, binding.get('knowledge_snapshot_digest'), cancellation_checker=context.cancellation_checker, clock=checkpoint.clock))
                 or tool == OWNER_GMAIL_TOOL_ID and (state.status != 'completed' or not valid_owner_gmail_locked(
@@ -74,8 +107,7 @@ def _reply_locked(conn, checkpoint, context):
                     and args.get('operation') == 'cancel' else valid_schedule_locked)(
                     conn, task.user, args, binding.get('schedule_observation'), task=task)):
             raise TelegramReplyUnavailable('telegram_handoff_source_unavailable')
-    return {key: origin[key] for key in ('message_id', 'owner_id', 'integration_id', 'provider_user_id', 'chat_id', 'provider_message_id')} | {
-        'text': display_response(state.response, observations)}
+    return {key: origin[key] for key in _RECIPIENT} | {'text': _telegram_text(state.response, observations)}
 
 
 def stage_telegram_reply(checkpoint, context):
@@ -124,13 +156,14 @@ def finalize_telegram_reply(checkpoint, context):
         if (row is None or row['status'] != 'provider_accepted' or not row['reply_provider_message_id']
                 or any(row[key] != reply[key] for key in reply)):
             raise TelegramReplyUnavailable('telegram_finalize_unavailable')
+        checkpoint_row, raw, state, budget = checkpoint._load(conn, checkpoint.version)
         from alphonse.agent_v2.conversations import SQLiteConversationStore
         event = SQLiteConversationStore._record(conn, event_id=str(uuid4()),
-            owner=reply['owner_id'], project='', session='', role='assistant', message=reply['text'],
+            owner=reply['owner_id'], project='', session='', role='assistant',
+            message=_telegram_history_text(state.response, raw['metadata']['owner_read_observations']),
             source='telegram', source_id=f"outbound:owner:{reply['message_id']}", timestamp=datetime.now(timezone.utc).isoformat())
         if event is None:
             raise TelegramReplyUnavailable('telegram_finalize_unavailable')
-        checkpoint_row, raw, state, budget = checkpoint._load(conn, checkpoint.version)
         if 'owner_telegram_finalized' in raw['metadata']:
             raise TelegramReplyUnavailable('telegram_finalize_unavailable')
         raw['metadata']['owner_telegram_finalized'] = {
@@ -191,7 +224,7 @@ def verify_finalized_telegram_reply_locked(conn, message_id):
             and incoming['source_message_id'] == f'inbound:{message_id}' and incoming['content'] == raw['goal']
             and incoming['project_id'] == raw['project_id'] and incoming['visibility'] == 'private'
             and state.status in {'completed', 'waiting_user'} and state.task_id == message_id and state.actor == origin['owner_id']
-            and not state.inflight and not budget.usage()['in_flight'] and not budget.usage()['unknown_usage']
+            and not state.inflight and not budget.usage()['in_flight'] and not unresolved_delivery_usage(budget)
             and 'owner_read_pending_decision' not in md and 'owner_read_pending_action' not in md
             and 'owner_read_desktop_pickup_started' not in md
             and selected['kind'] == ('answer' if state.status == 'completed' else 'question')
@@ -203,9 +236,10 @@ def verify_finalized_telegram_reply_locked(conn, message_id):
             and selected['evidence_bindings_sha256'] == _decision_digest(observations)
             and marker['schema_version'] == 1 and marker['reply_sha256'] == hashlib.sha256(reply['text'].encode()).hexdigest()
             and marker['provider_message_id'] == reply['reply_provider_message_id']
-            and reply['text'] == display_response(state.response, observations)
+            and reply['text'] == _telegram_text(state.response, observations)
             and outgoing is not None and outgoing['source'] == 'telegram' and outgoing['role'] == 'assistant'
-            and outgoing['owner_user_id'] == origin['owner_id'] and outgoing['content'] == reply['text']
+            and outgoing['owner_user_id'] == origin['owner_id']
+            and outgoing['content'] == _telegram_history_text(state.response, observations)
             and outgoing['visibility'] == 'private' and outgoing['project_id'] == raw['project_id']
             and outgoing['source_message_id'] == f'outbound:owner:{message_id}')
     except Exception:
@@ -220,3 +254,87 @@ def verify_finalized_telegram_reply(queue, message_id):
             return verify_finalized_telegram_reply_locked(conn, message_id)
     except Exception:
         return False
+
+
+def previous_telegram_turn(queue, receipt, task, context):
+    """Recover a verified question or private lookup from the same chat."""
+    with telegram_owner_claim_transaction(queue, receipt, task) as conn:
+        current = verified_telegram_origin_locked(conn, receipt.message_id)
+        row = conn.execute('''SELECT o.message_id, incoming.content AS request, r.text, c.task_state_json
+            FROM v2_owner_telegram_ingress o
+            JOIN v2_conversation_events incoming ON incoming.event_id=o.history_event_id
+            JOIN v2_owner_telegram_ingress current_origin ON current_origin.message_id=?
+            JOIN v2_conversation_events anchor ON anchor.event_id=current_origin.history_event_id
+            LEFT JOIN v2_owner_telegram_replies r ON r.message_id=o.message_id AND r.status='finalized'
+            LEFT JOIN v2_conversation_events outgoing ON outgoing.source_message_id='outbound:owner:' || r.message_id
+                AND outgoing.sequence < anchor.sequence
+            LEFT JOIN v2_task_checkpoints c ON c.task_id=o.message_id AND outgoing.event_id IS NOT NULL
+            WHERE o.owner_id=? AND o.integration_id=? AND o.provider_user_id=? AND o.chat_id=?
+              AND incoming.sequence < anchor.sequence
+            ORDER BY incoming.sequence DESC LIMIT 1''',
+            (receipt.message_id, current['owner_id'], current['integration_id'],
+             current['provider_user_id'], current['chat_id'])).fetchone()
+        if (row is None or row['task_state_json'] is None
+                or not verify_finalized_telegram_reply_locked(conn, row['message_id'])):
+            return None
+        metadata = json.loads(row['task_state_json'])['metadata']
+        observations = metadata['owner_read_observations']
+        from . import owner_mcp
+        tools = [item for item in observations.values() if item['tool_id'] in owner_mcp.MCP_TOOLS]
+        if any(not owner_mcp.valid_binding_locked(conn, item['tool_id'], item['arguments'],
+                item['mcp_observation'], task, context, telegram=True) for item in tools):
+            return None
+        kind = metadata['owner_read_selected_draft']['kind']
+        lookup = any(owner_mcp.is_lookup_result(item['mcp_observation']) for item in tools)
+        if kind == 'question' or lookup:
+            return row['request'], row['text'], kind
+        return None
+
+
+def send_failure_reply(queue, receipt, task, *, cancelled, send):
+    """Send a minimal outcome on the existing one-shot reply ledger."""
+    def verify(conn, candidate):
+        if cancelled():
+            return False
+        _read_claim(conn, receipt, _time(datetime.now(timezone.utc)))
+        origin = verified_telegram_origin_locked(conn, receipt.message_id)
+        return (origin is not None and origin['owner_id'] == task.user
+                and candidate == ({key: origin[key] for key in _RECIPIENT} | {'text': _FAILURE_REPLY}))
+
+    with telegram_owner_claim_transaction(queue, receipt, task) as conn:
+        origin = verified_telegram_origin_locked(conn, receipt.message_id)
+        reply = {key: origin[key] for key in _RECIPIENT} | {'text': _FAILURE_REPLY}
+        if not verify(conn, reply):
+            raise TelegramReplyUnavailable('telegram_reply_unavailable')
+        # A prepared response whose sources were revoked can be replaced
+        # before dispatch. A started or accepted send must stay untouched.
+        conn.execute("""UPDATE v2_owner_telegram_replies SET text=? WHERE message_id=? AND status='pending'
+            AND owner_id=? AND integration_id=? AND provider_user_id=? AND chat_id=? AND provider_message_id=?""",
+            (_FAILURE_REPLY, *(reply[key] for key in _RECIPIENT)))
+        stage_locked(conn, reply, verify=verify)
+    status = dispatch_once(queue.db_path, receipt.message_id, verify=verify, send=send)
+    if status != 'provider_accepted':
+        return status
+
+    def finish_claim(conn):
+        deleted = conn.execute('''DELETE FROM v2_inbound_messages WHERE message_id=? AND user_id=?
+            AND status='processing' AND lease_owner=? AND claim_generation=?''',
+            (receipt.message_id, receipt.user_id, receipt.lease_owner, receipt.claim_generation))
+        if deleted.rowcount != 1:
+            raise TelegramReplyUnavailable('telegram_finalize_unavailable')
+
+    with telegram_owner_claim_transaction(queue, receipt, task, _finalize=finish_claim) as conn:
+        if not verify(conn, reply):
+            raise TelegramReplyUnavailable('telegram_finalize_unavailable')
+        from alphonse.agent_v2.conversations import SQLiteConversationStore
+        timestamp = datetime.now(timezone.utc).isoformat()
+        changed = conn.execute("""UPDATE v2_owner_telegram_replies SET status='finalized'
+            WHERE message_id=? AND status='provider_accepted' AND text=? AND reply_provider_message_id<>''""",
+            (receipt.message_id, _FAILURE_REPLY))
+        if changed.rowcount != 1 or SQLiteConversationStore._record(conn, event_id=str(uuid4()),
+                owner=receipt.user_id, project='', session='', role='assistant', message=_FAILURE_REPLY,
+                source='telegram', source_id=f'outbound:owner-failure:{receipt.message_id}', timestamp=timestamp) is None:
+            raise TelegramReplyUnavailable('telegram_finalize_unavailable')
+        conn.execute("""UPDATE v2_task_checkpoints SET status='failed', version=version+1, updated_at=?
+            WHERE task_id=? AND owner_id=? AND status='running'""", (timestamp, receipt.message_id, receipt.user_id))
+    return status

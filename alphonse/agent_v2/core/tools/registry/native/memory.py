@@ -277,6 +277,7 @@ def _current_owner_conversation_id(context: ToolExecutionContext, requester: str
         return None
     from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
     from alphonse.agent_v2.conversations import SQLiteConversationStore
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_direct_claim import verify_direct_owner_claim
     queue = context.messages
     conversations = context.conversation_store
     receipt = context.claim_receipt
@@ -292,7 +293,7 @@ def _current_owner_conversation_id(context: ToolExecutionContext, requester: str
                 or not os.path.samefile(queue.db_path, conversations.db_path)
                 or requester != task.user or task.message_id != receipt.message_id
                 or task.task_id != receipt.message_id or receipt.user_id != requester
-                or not queue.verify_trusted_local_owner_claim(receipt, task)):
+                or not verify_direct_owner_claim(queue, receipt, task)):
             raise ValueError('owner_memory_claim_unavailable')
         event = conversations.event_for_source_message_id(
             owner_user_id=requester, source_message_id=f'inbound:{receipt.message_id}')

@@ -265,6 +265,87 @@ def test_restart_and_catalog_drift_requires_new_review(mcp):
     assert [tool["name"] for tool in service.available_writes("owner")] == [READ]
 
 
+def test_telegram_scope_requires_explicit_approval_and_survives_restart(mcp):
+    service, home = mcp.service, mcp.home
+    home.auth_required = False
+    connected = _connect(mcp)
+    assert connected["telegram_tool_names"] == []
+    assert service.available_reads("owner") and not service.available_reads("owner", telegram=True)
+    identity = {"server_id": connected["id"], "revision": connected["revision"]}
+    with pytest.raises(PermissionError, match="mcp_tool_not_allowed"):
+        service.call_read("owner", **identity, tool_name=READ, arguments={}, telegram=True)
+    with pytest.raises(PermissionError, match="mcp_admin_required"):
+        service.change("member", "telegram_tools", **identity, tool_names=[READ])
+    with pytest.raises(McpError, match="mcp_tool_selection_invalid"):
+        service.change("owner", "telegram_tools", **identity, tool_names=[WRITE])
+    assert not home.calls
+
+    approved = service.change("owner", "update_tools", **identity, tool_names=[READ, WRITE])
+    granted = service.change("owner", "telegram_tools", server_id=approved["id"],
+                             revision=approved["revision"], tool_names=[WRITE])
+    service = McpManagement(mcp.store, mcp.users, http=home, callback_factory=CallbackFixture)
+    assert service.list("owner") == {"servers": [granted]}
+    assert not service.available_reads("owner", telegram=True)
+    assert [tool["name"] for tool in service.available_writes("owner", telegram=True)] == [WRITE]
+    identity["revision"] = granted["revision"]
+    assert service.read_control_context("owner", **identity, guard=lambda: None, telegram=True) is None
+    assert service.call_write("owner", **identity, tool_name=WRITE, arguments=WRITE_ARGUMENTS,
+                              guard=lambda: None, telegram=True) == {}
+    assert home.lamp_on and home.calls == [(WRITE, WRITE_ARGUMENTS)]
+    with connect_database(mcp.path) as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        assert service.valid_write_grant_locked(connection, "owner", **identity, tool_name=WRITE, telegram=True)
+        assert not service.valid_read_grant_locked(connection, "owner", **identity, tool_name=READ, telegram=True)
+
+    draft = service.prepare("owner", endpoint=ENDPOINT, server_id=granted["id"])
+    refreshed = service.commit("owner", draft_id=draft["id"], tool_names=[READ, WRITE])
+    assert refreshed["telegram_tool_names"] == [WRITE]
+    assert not service.valid_write_grant("owner", **identity, tool_name=WRITE, telegram=True)
+    identity["revision"] = refreshed["revision"]
+    revoked = service.change("owner", "update_tools", **identity, tool_names=[READ])
+    assert revoked["telegram_tool_names"] == []
+    assert not service.valid_write_grant("owner", **identity, tool_name=WRITE, telegram=True)
+    reenabled = service.change("owner", "update_tools", server_id=revoked["id"],
+                               revision=revoked["revision"], tool_names=[READ, WRITE])
+    assert not service.valid_write_grant("owner", server_id=reenabled["id"], revision=reenabled["revision"],
+                                         tool_name=WRITE, telegram=True)
+    assert home.calls == [(WRITE, WRITE_ARGUMENTS)]
+
+
+def test_existing_mcp_catalog_migrates_without_granting_telegram(mcp):
+    mcp.home.auth_required = False
+    connected = _connect(mcp)
+    with connect_database(mcp.path) as connection:
+        connection.execute("ALTER TABLE v2_mcp_servers DROP COLUMN telegram_tools_json")
+    service = McpManagement(mcp.store, mcp.users, http=mcp.home, callback_factory=CallbackFixture)
+    assert service.list("owner") == {"servers": [connected]}
+    assert service.available_reads("owner") and not service.available_reads("owner", telegram=True)
+
+
+def test_telegram_reconnect_preserves_diagnostic_only_until_review(mcp):
+    service, home = mcp.service, mcp.home
+    draft = service.prepare("owner", endpoint=ENDPOINT, bearer_token=home.access_token)
+    connected = service.commit("owner", draft_id=draft["id"], tool_names=[READ, WRITE])
+    granted = service.change("owner", "telegram_tools", server_id=connected["id"],
+                             revision=connected["revision"], tool_names=[WRITE])
+    identity = {"server_id": granted["id"], "revision": granted["revision"], "tool_name": WRITE}
+    home.token_revoked = True
+    with pytest.raises(McpError) as caught:
+        service.call_write("owner", **identity, arguments=WRITE_ARGUMENTS, guard=lambda: None, telegram=True)
+    assert caught.value.reconnect_required
+    assert not service.available_writes("owner", telegram=True)
+    assert not service.valid_write_grant("owner", **identity, telegram=True)
+    assert service.valid_reconnect_receipt("owner", **identity, telegram=True)
+    assert not home.calls
+
+    home.token_revoked = False
+    draft = service.prepare("owner", endpoint=ENDPOINT, server_id=granted["id"], bearer_token=home.access_token)
+    renewed = service.commit("owner", draft_id=draft["id"], tool_names=[READ, WRITE])
+    assert renewed["telegram_tool_names"] == []
+    assert not service.valid_reconnect_receipt("owner", **identity, telegram=True)
+    assert service.available_writes("owner") and not service.available_writes("owner", telegram=True)
+
+
 def test_unannotated_tool_requires_individual_grant_and_unchanged_schema(mcp):
     service, home = mcp.service, mcp.home
     draft = service.prepare("owner", endpoint=ENDPOINT, bearer_token=home.access_token)
@@ -410,7 +491,18 @@ def test_desktop_ipc_uses_kernel_peer_and_ignores_claimed_actor(mcp, monkeypatch
     spoofed["params"]["values"] = {"actor": "owner"}
     with pytest.raises(ValueError, match="mcp_management_payload_invalid"):
         ipc._mcp_management(transport, spoofed)
-    assert peers == [transport] * 3
+    mcp.home.auth_required = False
+    connected = _connect(mcp)
+    request = {
+        "version": PROTOCOL_VERSION,
+        "params": {"action": "telegram_tools", "values": {
+            "server_id": connected["id"], "revision": connected["revision"], "tool_names": [READ],
+        }},
+    }
+    assert ipc._mcp_management(transport, request)["telegram_tool_names"] == [READ]
+    with pytest.raises(McpError, match="mcp_revision_mismatch"):
+        ipc._mcp_management(transport, request)
+    assert peers == [transport] * 5
 
 
 @pytest.mark.parametrize("endpoint", (

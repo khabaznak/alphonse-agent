@@ -17,6 +17,21 @@ unfinalized reply requires reconciliation. Provider acceptance is not evidence
 that a person read the message. These controls rely on the trusted local OS
 user and database; they are not an isolation boundary against same-user Bash.
 
+Clarifications go to the private chat that supplied the request. A subsequent
+turn can use a verified question from the immediately preceding turn in that
+chat as context. It uses its own current claim and tool permissions. If
+processing fails before the reply is sent, the worker can send a brief failure
+notice through the same one-shot ledger. If the lease expires before a reply
+can be attempted, Desktop shows the request in its unfinished-request list.
+
+In **Settings → Integrations → Manage → Edit Telegram access**, the owner can
+grant the mapped private Telegram chat access to individual MCP tools that are
+already approved. Existing tool approvals start with no Telegram access. These
+grants survive a restart and can be revoked independently of Desktop access.
+Connection or tool changes can invalidate a grant. Credential replacement
+requires the owner to review Telegram access again. Home Assistant state
+verification also requires Telegram access to the state-reading tool.
+
 The current implementation handles text in the configured owner's private
 chat. It exposes host Bash only when the existing trusted-local Bash setting is
 enabled, and Gmail only with the existing account grants. Owner-created

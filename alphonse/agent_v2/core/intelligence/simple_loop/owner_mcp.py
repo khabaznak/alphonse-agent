@@ -52,6 +52,8 @@ _ERROR_PHASES = {'validation', 'authorization', 'discovery', 'invocation'}
 _RECONNECT_CODES = {'mcp_signin_required', 'mcp_signin_failed', 'mcp_credential_unavailable', 'mcp_tool_changed'}
 _READBACK_MESSAGES = {
     'not_approved': 'Device state was not checked. Enable GetLiveContext for this connection in Integrations.',
+    'not_approved_telegram': 'Device state was not checked. If this connection offers GetLiveContext, '
+                             'enable it and allow it under Edit Telegram access in Integrations.',
     'unsupported_target': 'Alphonse could not identify a single device to verify from the command target.',
     'snapshot_unavailable': 'Home Assistant did not return a usable device snapshot.',
     'not_found': 'Home Assistant’s snapshot did not include the requested device.',
@@ -87,6 +89,17 @@ def trusted_local(task, context):
     return (context.owner_mcp_service is not None and type(context.messages) is SQLiteMessageQueue
             and callable(context.cancellation_checker) and context.cancellation_checker() is False
             and context.messages.verify_trusted_local_owner_claim(context.claim_receipt, task))
+
+
+def invocation_channel(task, context):
+    if trusted_local(task, context):
+        return 'desktop'
+    from .owner_telegram_ingress import verify_telegram_owner_claim
+    if (context.owner_mcp_service is not None and type(context.messages) is SQLiteMessageQueue
+            and callable(context.cancellation_checker) and context.cancellation_checker() is False
+            and verify_telegram_owner_claim(context.messages, context.claim_receipt, task)):
+        return 'telegram'
+    return None
 
 
 def setup_observation(goal, arguments):
@@ -139,12 +152,12 @@ def _execute_setup(arguments, *, context):
     return result
 
 
-def grant_valid(service, actor, arguments, *, tool_id=READ_TOOL):
+def grant_valid(service, actor, arguments, *, tool_id=READ_TOOL, telegram=False):
     if service is None or not _valid_argument_keys(arguments):
         return False
     grant = service.valid_write_grant if tool_id == WRITE_TOOL else service.valid_read_grant
     return grant(actor, server_id=arguments['server_id'],
-        revision=arguments['revision'], tool_name=arguments['tool_name']) is True
+        revision=arguments['revision'], tool_name=arguments['tool_name'], **({'telegram': True} if telegram else {})) is True
 
 
 def _valid_argument_keys(arguments):
@@ -170,42 +183,47 @@ def _project_result(result):
 
 
 def valid_binding(tool_id, arguments, observation, task, context):
-    if not trusted_local(task, context):
+    channel = invocation_channel(task, context)
+    if channel is None:
         return False
+    telegram = channel == 'telegram'
     if tool_id == SETUP_TOOL:
-        return setup_observation(task.goal, arguments) == observation
+        return not telegram and setup_observation(task.goal, arguments) == observation
     if tool_id == CATALOG_TOOL:
-        return valid_catalog_result(context.owner_mcp_service, task.user, arguments, observation)
+        return valid_catalog_result(context.owner_mcp_service, task.user, arguments, observation, telegram=telegram)
     return (valid_tool_result(tool_id, observation, arguments=arguments)
-            and _observation_grant(context.owner_mcp_service, task.user, tool_id, arguments, observation))
+            and _observation_grant(context.owner_mcp_service, task.user, tool_id, arguments, observation, telegram=telegram))
 
 
-def valid_binding_locked(connection, tool_id, arguments, observation, task, context):
-    """Revalidate inside the checkpoint's locally authenticated claim transaction."""
+def valid_binding_locked(connection, tool_id, arguments, observation, task, context, *, telegram=False):
+    """Revalidate within the claim transaction for the verified origin."""
     service = context.owner_mcp_service
     if service is None:
         return False
     if tool_id == SETUP_TOOL:
-        return setup_observation(task.goal, arguments) == observation
+        return not telegram and setup_observation(task.goal, arguments) == observation
     if tool_id == CATALOG_TOOL:
         try:
-            return _catalog_page(service.approved_tools_locked(connection, task.user), arguments) == observation
+            return _catalog_page(service.approved_tools_locked(connection, task.user,
+                **({'telegram': True} if telegram else {})), arguments) == observation
         except (PermissionError, ValueError):
             return False
     if not valid_tool_result(tool_id, observation, arguments=arguments) or not _valid_argument_keys(arguments):
         return False
-    return _observation_grant(service, task.user, tool_id, arguments, observation, connection=connection)
+    return _observation_grant(service, task.user, tool_id, arguments, observation,
+                              connection=connection, telegram=telegram)
 
 
-def _observation_grant(service, actor, tool_id, arguments, observation, *, connection=None):
+def _observation_grant(service, actor, tool_id, arguments, observation, *, connection=None, telegram=False):
+    scope = {'telegram': True} if telegram else {}
     if tool_id == WRITE_TOOL and is_reconnect_receipt(observation):
         return service.valid_reconnect_receipt(actor, server_id=arguments['server_id'],
-            revision=arguments['revision'], tool_name=arguments['tool_name'], connection=connection)
+            revision=arguments['revision'], tool_name=arguments['tool_name'], connection=connection, **scope)
     if connection is None:
-        return grant_valid(service, actor, arguments, tool_id=tool_id)
+        return grant_valid(service, actor, arguments, tool_id=tool_id, telegram=telegram)
     grant = service.valid_write_grant_locked if tool_id == WRITE_TOOL else service.valid_read_grant_locked
     return grant(connection, actor, server_id=arguments['server_id'],
-                 revision=arguments['revision'], tool_name=arguments['tool_name']) is True
+                 revision=arguments['revision'], tool_name=arguments['tool_name'], **scope) is True
 
 
 def valid_read_result(result):
@@ -404,14 +422,18 @@ def format_write_output(observation):
 def _execute_read(arguments, *, context):
     actor = context.task.user
     service = context.owner_mcp_service
+    channel = invocation_channel(context.task, context)
+    telegram = channel == 'telegram'
 
     def guard():
-        if not trusted_local(context.task, context) or not grant_valid(service, actor, arguments):
+        if (channel is None or invocation_channel(context.task, context) != channel
+                or not grant_valid(service, actor, arguments, telegram=telegram)):
             raise PermissionError('mcp_read_authority_unavailable')
 
     guard()
     try:
-        result = service.call_read(actor, **_remote_arguments(arguments), guard=guard)
+        result = service.call_read(actor, **_remote_arguments(arguments), guard=guard,
+                                   **({'telegram': True} if telegram else {}))
     except (ConnectionError, TimeoutError, ValueError, OSError):
         guard()
         return _lookup_result(arguments) or {'status': 'unavailable'}
@@ -419,13 +441,14 @@ def _execute_read(arguments, *, context):
     return _lookup_result(arguments, result) or _project_result(result)
 
 
-def _read_power_state(service, actor, arguments, expected, *, guard):
+def _read_power_state(service, actor, arguments, expected, *, guard, telegram=False):
     target = power_target(arguments['arguments'])
     if target is None:
         return {'status': 'unsupported_target'}
     try:
         context = service.read_control_context(actor, server_id=arguments['server_id'],
-                                               revision=arguments['revision'], guard=guard)
+                                               revision=arguments['revision'], guard=guard,
+                                               **({'telegram': True} if telegram else {}))
     except PermissionError:
         raise
     except (ConnectionError, TimeoutError, ValueError, OSError) as exc:
@@ -434,17 +457,18 @@ def _read_power_state(service, actor, arguments, expected, *, guard):
         return {'status': 'failed', 'error': _diagnostic(exc)}
     guard()
     if context is None:
-        return {'status': 'not_approved'}
+        return {'status': 'not_approved_telegram' if telegram else 'not_approved'}
     result = observe_power_state(context, target)
     if result['status'] == 'observed':
         result['expected'] = expected
     return result
 
 
-def execute_write(service, actor, arguments, *, guard):
+def execute_write(service, actor, arguments, *, guard, telegram=False):
     guard()
     try:
-        result = service.call_write(actor, **_remote_arguments(arguments), guard=guard)
+        result = service.call_write(actor, **_remote_arguments(arguments), guard=guard,
+                                    **({'telegram': True} if telegram else {}))
     except PermissionError:
         raise
     except (ConnectionError, TimeoutError, ValueError, OSError) as exc:
@@ -466,7 +490,8 @@ def execute_write(service, actor, arguments, *, guard):
         if is_reconnect_receipt(observation):
             observation['verification'] = {'status': 'snapshot_unavailable'}
         else:
-            observation['verification'] = _read_power_state(service, actor, arguments, expected, guard=guard)
+            observation['verification'] = _read_power_state(service, actor, arguments, expected, guard=guard,
+                                                            telegram=telegram)
         # Power responses show the narrow state observation rather than the
         # provider's unrestricted control result, which may contain inventory.
         observation.pop('output', None)
@@ -500,18 +525,24 @@ def _catalog_page(tools, arguments):
     return {'tools': items, 'next_offset': end if items and end < len(matches) else None}
 
 
-def valid_catalog_result(service, actor, arguments, observation):
+def valid_catalog_result(service, actor, arguments, observation, *, telegram=False):
     try:
-        return _catalog_page(service.available_reads(actor) + service.available_writes(actor), arguments) == observation
+        return _available_catalog_page(service, actor, arguments, telegram=telegram) == observation
     except (PermissionError, ValueError):
         return False
 
 
 def _execute_catalog(arguments, *, context):
-    if not trusted_local(context.task, context):
-        raise PermissionError('mcp_local_admin_required')
+    channel = invocation_channel(context.task, context)
+    if channel is None:
+        raise PermissionError('mcp_owner_claim_required')
     service, actor = context.owner_mcp_service, context.task.user
-    return _catalog_page(service.available_reads(actor) + service.available_writes(actor), arguments)
+    return _available_catalog_page(service, actor, arguments, telegram=channel == 'telegram')
+
+
+def _available_catalog_page(service, actor, arguments, *, telegram):
+    scope = {'telegram': True} if telegram else {}
+    return _catalog_page(service.available_reads(actor, **scope) + service.available_writes(actor, **scope), arguments)
 
 
 def build_tool_definitions():
@@ -549,12 +580,14 @@ def build_tool_definitions():
             ToolDefinition(catalog, _execute_catalog, _CATALOG_SCHEMA, accepts_context=True))
 
 
-def read_descriptor(descriptor, service, actor):
-    return _catalog_descriptor(descriptor, service.available_reads(actor)) if descriptor is not None else None
+def read_descriptor(descriptor, service, actor, *, telegram=False):
+    scope = {'telegram': True} if telegram else {}
+    return _catalog_descriptor(descriptor, service.available_reads(actor, **scope)) if descriptor is not None else None
 
 
-def write_descriptor(descriptor, service, actor):
-    return _catalog_descriptor(descriptor, service.available_writes(actor)) if descriptor is not None else None
+def write_descriptor(descriptor, service, actor, *, telegram=False):
+    scope = {'telegram': True} if telegram else {}
+    return _catalog_descriptor(descriptor, service.available_writes(actor, **scope)) if descriptor is not None else None
 
 
 def _catalog_descriptor(descriptor, tools):

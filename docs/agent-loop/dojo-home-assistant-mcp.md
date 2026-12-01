@@ -54,3 +54,40 @@ Report each verdict separately with revision, scores, evidence, and
 limitations. A material failure or an unknown required scenario is a HOLD.
 Both reviewers must give PASS and at least 9/10 on the final candidate before
 merge.
+
+## Telegram standing permissions review
+
+The candidate uses base revision `814bbf8e` with product and test diff
+SHA-256 `3fb9d90f689ce460bca81116ae08717cb9b05866f9cf2c6fc421c96fafe67f9e`
+from `git diff --binary -- alphonse desktop tests`.
+
+**Tester · PASS 10/10.** Settings and authorization, discoverability,
+invocation and delivery, effect accuracy, and recovery each scored 2/2.
+The independent run passed 122 tests, including 13 independent scenarios,
+through the owner daemon and settings handler on disposable SQLite and
+local transport. Simulated Telegram and Home Assistant providers let the
+reviewer check actual fixture state and call counts. The checks covered
+default denial, persistence and revocation, a same-chat question and action,
+large-catalog discovery, missing or ambiguous targets, readback, and lost
+acknowledgement without replay. The Tester used scripted inference and a
+fixed clarification judgment. Live delivery and real-model comprehension
+were outside this review.
+
+**Critic · PASS 9/10.** Usability, Settings and conversation consistency,
+intent, and reply accuracy each scored 2/2. Recovery scored 1/2 because
+generic recovery cards are hard to match to individual requests. The Critic
+also gave an independent Desktop UI PASS after rendering Settings and
+unfinished-request fixtures in Chrome at 1280×900 and 390×844. The reviewer
+saved and revoked individual Telegram permissions, checked the updated tool
+labels, and verified the separate recovery states.
+
+The independent worker exercise passed nine scripted scenarios. A disposable
+run with configured model `gpt-6.1-terra` matched a Spanish partial-name
+lookup to an unannotated Home Assistant tool and reported the fixture's
+observed off state. It asked a same-chat clarification on an ambiguous
+light command, with zero mutations. The successful run took 17.31 seconds
+and reported 48,298 input and 174 output tokens. Provider billing is unknown.
+The initial sandboxed model attempt failed and sent the generic failure
+notice. The successful run still used fake Telegram and Home Assistant
+providers and a stubbed clarification check. The review did not establish
+live delivery, household effects, or real clarification-review behavior.

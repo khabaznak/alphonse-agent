@@ -62,9 +62,11 @@ describe("owner request recovery", () => {
     const html = renderToStaticMarkup(<OwnerRecovery items={[
       { message_id: id, prompt: "Telegram response", status: "telegram_delivery_unconfirmed", can_abandon: false },
       { message_id: "b".repeat(32), prompt: "Telegram response", status: "telegram_reconciliation_required", can_abandon: false },
+      { message_id: "c".repeat(32), prompt: "Telegram request", status: "telegram_reply_unavailable", can_abandon: false },
     ]} stopping="" onStop={() => {}} onShow={() => {}} />);
     expect(html).toContain("Telegram delivery is unconfirmed");
     expect(html).toContain("Telegram accepted the response; saving its history is unconfirmed");
+    expect(html).toContain("Telegram request ended without a reply");
     expect(html).toContain("will not be sent again automatically");
     expect(html).not.toContain("Show answer");
   });
