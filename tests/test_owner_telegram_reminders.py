@@ -170,7 +170,8 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
             return
         expected = 'started_unconfirmed' if outcome == 'unconfirmed' else 'provider_accepted'
         wait_for(lambda: reply_status(schedule_id) == expected)
-        assert [send for send in client.sent if send[1] == reminder] == [('123', reminder, due)]
+        sends = wait_for(lambda: [send for send in client.sent if send[1] == reminder])
+        assert sends == [('123', reminder, due)]
         if outcome == 'research_fails':
             assert not research_failed.is_set()
             release.set()
