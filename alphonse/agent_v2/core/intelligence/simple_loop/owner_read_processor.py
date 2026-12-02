@@ -369,10 +369,10 @@ class OwnerReadConversationProcessor:
             mcp_channel = (owner_mcp.invocation_channel(task, context)
                            if not scheduled_origin and self.atomic_checkpoints is not None else None)
             mcp_setup_descriptor = context.tools.get(owner_mcp.SETUP_TOOL) if mcp_channel == 'desktop' else None
-            mcp_read_descriptor = (owner_mcp.read_descriptor(context.tools.get(owner_mcp.READ_TOOL), mcp_service, actor,
-                                                            telegram=telegram_origin) if mcp_channel else None)
-            mcp_write_descriptor = (owner_mcp.write_descriptor(context.tools.get(owner_mcp.WRITE_TOOL), mcp_service, actor,
-                                                              telegram=telegram_origin) if mcp_channel else None)
+            mcp_read_descriptor = (owner_mcp.read_descriptor(context.tools.get(owner_mcp.READ_TOOL), mcp_service, actor)
+                                   if mcp_channel else None)
+            mcp_write_descriptor = (owner_mcp.write_descriptor(context.tools.get(owner_mcp.WRITE_TOOL), mcp_service, actor)
+                                    if mcp_channel else None)
             mcp_catalog_descriptor = (context.tools.get(owner_mcp.CATALOG_TOOL) if any(
                 item is not None and item.metadata.get('partial_catalog') for item in (mcp_read_descriptor, mcp_write_descriptor)
             ) else None)
@@ -727,7 +727,7 @@ class OwnerReadConversationProcessor:
                     return mcp_catalog_descriptor is not None
                 descriptor = mcp_write_descriptor if tool_id == owner_mcp.WRITE_TOOL else mcp_read_descriptor
                 return (owner_mcp.permitted_arguments(descriptor, args)
-                        and owner_mcp.grant_valid(mcp_service, actor, args, tool_id=tool_id, telegram=telegram_origin))
+                        and owner_mcp.grant_valid(mcp_service, actor, args, tool_id=tool_id))
             if tool_id == OWNER_CALENDAR_EDIT_TOOL_ID:
                 return (calendar_edit_enabled and atomic is not None
                         and not any(tool == SCHEDULED_TASK_TOOL_ID for tool, _, _ in observations.values())
@@ -1534,7 +1534,7 @@ class OwnerReadConversationProcessor:
                         or not atomic.check_claim(action_id, 'tool', tool_id=owner_mcp.WRITE_TOOL, arguments=args)):
                     raise PermissionError('mcp_write_authority_unavailable')
 
-            return owner_mcp.execute_write(mcp_service, actor_id, args, guard=guard, telegram=telegram_origin)
+            return owner_mcp.execute_write(mcp_service, actor_id, args, guard=guard)
 
         host = CandidateHost(task, host_context, self.budgets, lambda snapshot: self.save_checkpoint(task, snapshot),
             chooser, access, load, allowed, lambda *_: '', provenance, self.now_ms,

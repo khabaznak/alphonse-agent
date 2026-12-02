@@ -113,14 +113,14 @@ describe("MCP setup review", () => {
     }
   });
 
-  it("saves and revokes Telegram access independently of existing Desktop approvals", async () => {
-    const existing = { id: "server-id", status: "connected", auth: "public", name: "Library", endpoint, tools, enabled_tools: ["publish"], revision: 1 };
-    let server = { ...existing, telegram_tool_names: undefined as string[] | undefined };
+  it("uses one approval for Desktop and the admin's linked Telegram chat", async () => {
+    let server = { id: "server-id", status: "connected", auth: "public", name: "Library", endpoint, tools,
+      enabled_tools: ["publish"], revision: 1, telegram_tool_names: ["publish"] };
     request.mockImplementation(async (_method, { action, values }) => {
       if (action === "list") return { servers: [server] };
-      if (action === "telegram_tools") {
+      if (action === "update_tools") {
         expect(values.revision).toBe(server.revision);
-        server = { ...server, telegram_tool_names: values.tool_names, revision: server.revision + 1 };
+        server = { ...server, enabled_tools: values.tool_names, revision: server.revision + 1 };
         return server;
       }
       throw new Error("Unexpected MCP action");
@@ -128,30 +128,32 @@ describe("MCP setup review", () => {
     const fixture = document.body.appendChild(document.createElement("div"));
     const root = createRoot(fixture);
     const button = (label: string) => [...fixture.querySelectorAll("button")].find(item => item.textContent === label)!;
-    const choice = () => fixture.querySelector<HTMLInputElement>("input[type=checkbox]")!;
-    const telegramActions = () => request.mock.calls.filter(([, { action }]) => action === "telegram_tools");
+    const choices = () => [...fixture.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+    const toolActions = () => request.mock.calls.filter(([, { action }]) => action === "update_tools");
     try {
       await act(async () => root.render(<McpIntegrations active renderOverview={start => start} />));
       await act(async () => button("Manage").click());
-      await act(async () => button("Edit Telegram access").click());
-      expect(document.activeElement?.textContent).toBe("Edit Telegram access");
-      expect(fixture.querySelectorAll("input[type=checkbox]")).toHaveLength(1);
-      expect(choice().checked).toBe(false);
-      expect(choice().closest("label")?.textContent).toContain("Publish a reference");
-      await act(async () => choice().click());
-      expect(telegramActions()).toHaveLength(0);
-      await act(async () => button("Save Telegram access").click());
-      expect(fixture.textContent).toContain("Telegram access saved.");
-      expect(fixture.querySelectorAll(".mcp-tool-row")[1].querySelector(".mcp-tool-badges")?.textContent).toBe("Can make changesEnabledTelegram");
-      await act(async () => button("Edit Telegram access").click());
-      expect(choice().checked).toBe(true);
-      await act(async () => choice().click());
-      await act(async () => button("Save Telegram access").click());
-      expect(telegramActions()).toEqual([
-        ["mcp_management", { action: "telegram_tools", values: { server_id: "server-id", revision: 1, tool_names: ["publish"] } }],
-        ["mcp_management", { action: "telegram_tools", values: { server_id: "server-id", revision: 2, tool_names: [] } }],
+      expect(fixture.textContent).toContain("Desktop and in their linked private Telegram chat");
+      expect(button("Edit Telegram access")).toBeUndefined();
+      expect(fixture.querySelectorAll(".mcp-tool-badges")[1].textContent).toBe("Can make changesEnabled");
+      await act(async () => button("Edit tool access").click());
+      expect(document.activeElement?.textContent).toBe("Edit tool access");
+      expect(choices().map(choice => choice.checked)).toEqual([false, true, false]);
+      expect(fixture.textContent).toContain("Changes apply to Desktop and the admin’s linked private Telegram chat.");
+      await act(async () => choices()[0].click());
+      expect(toolActions()).toHaveLength(0);
+      await act(async () => button("Save tool access").click());
+      expect(fixture.textContent).toContain("Tool access saved.");
+      expect(fixture.querySelectorAll(".mcp-tool-badges")[0].textContent).toBe("Read-onlyEnabled");
+      await act(async () => button("Edit tool access").click());
+      expect(choices().map(choice => choice.checked)).toEqual([true, true, false]);
+      await act(async () => choices()[1].click());
+      await act(async () => button("Save tool access").click());
+      expect(toolActions()).toEqual([
+        ["mcp_management", { action: "update_tools", values: { server_id: "server-id", revision: 1, tool_names: ["publish", "lookup"] } }],
+        ["mcp_management", { action: "update_tools", values: { server_id: "server-id", revision: 2, tool_names: ["lookup"] } }],
       ]);
-      expect(fixture.querySelectorAll(".mcp-tool-row")[1].querySelector(".mcp-tool-badges")?.textContent).toBe("Can make changesEnabled");
+      expect(fixture.querySelectorAll(".mcp-tool-badges")[1].textContent).toBe("Can make changesDisabled");
     } finally {
       await act(async () => root.unmount());
       fixture.remove();

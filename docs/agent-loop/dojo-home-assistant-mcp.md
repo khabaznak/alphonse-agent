@@ -91,3 +91,92 @@ The initial sandboxed model attempt failed and sent the generic failure
 notice. The successful run still used fake Telegram and Home Assistant
 providers and a stubbed clarification check. The review did not establish
 live delivery, household effects, or real clarification-review behavior.
+
+## Shared admin tool access review
+
+The local candidate uses the installed launcher baseline `8fd64817` with
+product and test diff SHA-256
+`ab8601066913bb1f8ead8711132c90aa0e4a4e2b3085d047cfb4e97868d872d0`.
+The existing enabled tool selection now applies to the admin's Desktop and
+verified private Telegram conversations. The legacy channel column stays
+in existing databases for compatibility.
+
+**Tester · PASS 9/10.** Settings and authorization, discoverability,
+invocation and delivery, and effect accuracy each scored 2/2. Recovery
+scored 1/2. The tester passed 12 independent scenarios, 141 focused suite
+checks, and 3 separately run loopback protocol checks with disposable
+accounts and scripted inference. A late tool in a 46-tool catalog read a
+snapshot of more than 500 synthetic entities. The same enabled selection
+applied in Desktop and private Telegram. The cases also checked member,
+group and forged-origin denial, revocation before invocation and delivery,
+credential failure and retry, and control with exactly one attempt.
+Revocation during a request can still lead to a generic failure, and the
+annotated read's credential diagnosis still needs another inference call.
+
+**Critic · PASS 9/10.** Usability, Settings and conversation consistency,
+intent, and reply accuracy each scored 2/2. Recovery scored 1/2 because
+generic uncertain-delivery entries are still difficult to match to requests.
+The Critic also gave an independent Desktop UI PASS on the final candidate.
+The full-shell Chrome fixture used mocked IPC at 1280×900 and 390×844.
+The reviewer disabled and re-enabled the same tool with the shared editor,
+checked the resulting labels and compact wrapping, and inspected the
+non-admin state.
+
+The Critic passed 11 scripted scenarios on the staged daemon. A configured
+`gpt-6.1-terra` run selected an unannotated GetLiveContext tool, reported a
+synthetic climate device's off state in Spanish after one provider read, and
+asked for clarification on an ambiguous control request with zero writes.
+The initial launcher attempt failed authentication before inference. A retry
+with the installed launcher path took 27.10 seconds and reported 48,291 input
+and 176 output tokens across three calls. Billing is unknown. This review
+used disposable Home Assistant and Telegram providers.
+
+### Live Telegram lookup
+
+On December 1, 2026, a direct, read-only call with the saved local Home
+Assistant connection returned a complete snapshot containing one matching
+climate entity in the off state. The installed candidate kept the existing
+tool selection and received the owner's original question through the live
+private bot chat at 08:02 and 08:05 Mexico City time. Both turns selected
+GetLiveContext with empty provider arguments and a local entity query.
+Both recorded the snapshot as unavailable and delivered a reply stating
+that the state was unknown. No device-control tool was recorded.
+
+The replies were delivered after 18.32 and 17.24 seconds. The model reported
+40,867 input and 151 output tokens for the first turn, and 41,011 input and
+147 output tokens for the second. Billing is unknown. macOS local-network
+diagnostics identified the signed helper by its executable ID during both
+attempts. Adding the app bundle association to the LaunchAgent did not
+change the result. The lookup receipt did not retain the underlying transport
+error, so the reason the live daemon failed remains unconfirmed.
+
+### Scoped merge candidate
+
+The merge candidate uses `85e009ed` and product and test diff SHA-256
+`9f043b6ef6d50cbf2ccf98145a497dbf3a3fc47e7cdc0a9a067dcd06ba8b1605`.
+It carries the shared-permission change onto upstream main. The local
+rollout above also included separate launcher and credential work.
+
+**Tester · PASS 9/10.** Settings and authorization, discoverability,
+invocation and delivery, and effect accuracy each scored 2/2. Recovery
+scored 1/2 for the generic reply when the global approval is revoked
+during an active turn. The Tester passed 138 focused regressions, 10
+independent scenarios, and all three separately run localhost protocol
+checks. With simulated inference and providers, a late unannotated
+tool returned the state of a synthetic climate entity in both channels
+without a device change. Other checks covered fresh and in-flight
+revocation, denied member and unverified origins, missing and ambiguous
+entities, timeout and retry, and a single control attempt with readback
+or a truthful account of uncertainty.
+
+**Critic · PASS 9/10.** Usability, Settings and conversation consistency,
+intent, and reply accuracy each scored 2/2. Recovery scored 1/2 because
+generic delivery recovery entries remain hard to match to requests.
+The Desktop UI PASS carries forward because the changed Desktop files
+match the rendered candidate byte for byte. The Critic passed 11
+independent scripted scenarios, 70 focused product tests, and three
+separately run localhost protocol checks. With disposable providers,
+a fresh `gpt-6.1-terra` run used GetLiveContext once, reported the
+fixture's off state in Spanish, and asked clarification about an
+ambiguous control request with zero writes. The run took 16.31 seconds
+and reported 46,962 input and 175 output tokens. Billing is unknown.
