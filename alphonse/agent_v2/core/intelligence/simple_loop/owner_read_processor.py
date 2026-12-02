@@ -473,7 +473,8 @@ class OwnerReadConversationProcessor:
                     'If an empty query relied on an exact phrase or unverified sender filter, try a simpler distinctive '
                     'search term in the most relevant authorized label. Consider a different relevant authorized label '
                     'if the previous scope may have excluded the result. '
-                    'Respect any scope and dates the user specified. If no useful authorized refinement remains, '
+                    'Respect any scope and dates the user specified. Keep reply_language from the current request. '
+                    'If no useful authorized refinement remains, '
                     'return an answer. The host will report the verified search result.')
                 mail_refinement_chooser = RouterCandidateChooser(router=context.inference, task=task,
                     tools=(refinement_descriptor,), max_input_tokens=65536, cancellation_checker=context.is_cancelled)
@@ -515,6 +516,17 @@ class OwnerReadConversationProcessor:
                 if mail is not None:
                     refining = can_refine_gmail_search()
                     selected = mail_refinement_chooser if refining else mail_summary_chooser
+                    if not refining:
+                        searches = sorted(gmail_searches(), key=lambda item: item[1].get('observed_at', ''))
+                        language = next((args['reply_language'] for args, _ in searches if 'reply_language' in args), None)
+                        request = {'current_user_request': str(task.goal or '')}
+                        if language:
+                            request['reply_language'] = language
+                        projection += ('\nWrite all prose of the reply in the language identified by reply_language '
+                                       'below. This language was selected from the owner’s request before viewing Gmail. '
+                                       'If the tag is absent, use the language of the current user request below. '
+                                       'Follow a more recent owner correction if it changes the requested reply language. '
+                                       'Preserve source quotations verbatim.\n' + json.dumps(request, ensure_ascii=False))
                     generate = selected.prepare(projection, min(4096, max_output_tokens))
                     return lambda: finish_decision(generate(), mail=mail, refining=refining)
                 if web_research_needs_summary():
@@ -1521,9 +1533,9 @@ class OwnerReadConversationProcessor:
 
         host_context = context
         if gmail_search_enabled and atomic is not None and context.owner_gmail_approval_until is not None:
-            def review_batch(arguments, messages, guard):
+            def review_batch(arguments, messages, guard, *, deep=False):
                 return review_gmail_batch(mail_summary_chooser, atomic, arguments=arguments, messages=messages,
-                    guard=guard, deadline=context.owner_gmail_approval_until, now_ms=self.now_ms)
+                    guard=guard, deadline=context.owner_gmail_approval_until, now_ms=self.now_ms, deep=deep)
 
             host_context = copy(context)
             host_context.owner_gmail_batch_review = review_batch

@@ -29,6 +29,14 @@ GMAIL_LABEL_SEARCH_MAX_PAGES = 5
 _OWNER_SEARCH_CANDIDATE_LIMIT = 100
 _WINDOW_BODY_BYTES = 192 * 1024
 _WINDOW_PREVIEW_CHARS = 1024
+_BODY_SIZE_LIMITS = {'gmail_bytes_budget', 'gmail_response_budget', 'gmail_mime_budget'}
+_BODY_READ_STOPS = {
+    'gmail_deadline', 'gmail_throttled_or_unavailable', 'gmail_transport_unavailable',
+    'gmail_provider_approval_required', 'gmail_provider_approval_denied',
+    'gmail_provider_approval_expired', 'gmail_provider_approval_unsupported',
+    'gmail_body_request_unavailable', 'gmail_response_invalid', 'gmail_read_denied',
+}
+_BODY_READ_LIMITS = _BODY_READ_STOPS | _BODY_SIZE_LIMITS
 GMAIL_OMISSION_REASONS = (
     'SPAM', 'CONFIDENTIAL', 'ENCRYPTED', 'SUSPICIOUS_SENDER', 'SUSPICIOUS_CONTENT',
     'PROMPT_INJECTION_SUSPECTED', 'DATA_PROTECTION_POLICY', 'OMISSION_REASON_UNSPECIFIED',
@@ -42,6 +50,9 @@ class GmailReadContext(ReadContext):
     approval: GmailApprovalSession | None = None
     window_review: bool = False
     on_batch_progress: Callable[[int, int], object] | None = None
+
+
+GmailBodyReader = Callable[[SourceRecord], tuple[SourceRecord | None, str | None]]
 
 
 class ScopeMoved(PermissionError):
@@ -728,8 +739,9 @@ class GmailAdapter:
                 msg[header['name']] = header['value']
         return SourceRecord(resource, source_id, str(value['historyId']), received.isoformat(), msg.as_bytes())
 
-    def search_label(self, context, *, query, since, until, diagnostics=None):
-        """Read Gmail results within the owner's exact authorized label and dates."""
+    def search_label(self, context, *, query, since, until, diagnostics=None,
+                     on_body_reader: Callable[[GmailBodyReader], object] | None = None):
+        """Read one authorized label. The managed review reader accepts exact previews from this search."""
         operation = GMAIL_CONTENT_OPERATION
         resources = context.grant.resources
         window_review = self._mcp and isinstance(context, GmailReadContext) and context.window_review
@@ -742,7 +754,8 @@ class GmailAdapter:
         resource, = resources
         budget = [context.limits.bytes]
         if self._mcp:
-            return self._mcp_search_label(context, resource, query, (since, until), budget, diagnostics)
+            return self._mcp_search_label(context, resource, query, (since, until), budget, diagnostics,
+                                          on_body_reader=on_body_reader)
         # Gmail query syntax is only a search filter. Recheck both the exact
         # provider label and returned message time before accepting any body.
         bounds = f'after:{int(since.timestamp()) - 1} before:{int(until.timestamp()) + 1}'
@@ -783,7 +796,7 @@ class GmailAdapter:
         return SourcePage(tuple(records), complete=not continuation, coverage_complete=covered,
                           bytes_read=context.limits.bytes - budget[0])
 
-    def _mcp_search_label(self, context, resource, query, window, budget, diagnostics):
+    def _mcp_search_label(self, context, resource, query, window, budget, diagnostics, *, on_body_reader=None):
         diagnostics = diagnostics if diagnostics is not None else GmailSearchDiagnostics()
         gaps, counts = diagnostics.coverage_gaps, diagnostics.counts
         window_review = isinstance(context, GmailReadContext) and context.window_review
@@ -846,55 +859,102 @@ class GmailAdapter:
         bytes_read = context.limits.bytes - budget[0]
         if window_review:
             detail_budget = [context.limits.bytes]
+            body_outcomes = {}
+            body_stop = diagnostics.stopped_reason
             if not diagnostics.stopped_reason:
-                try:
-                    records, enrichment_covered = self._mcp_enrich_window(
-                        context, resource, records, window, detail_budget, diagnostics)
-                    covered = covered and enrichment_covered
-                finally:
-                    counts['detail_bytes_read'] = context.limits.bytes - detail_budget[0]
-                    counts['bytes_read'] = counts['discovery_bytes_read'] + counts['detail_bytes_read']
+                records, enrichment_covered, body_stop = self._mcp_enrich_window(
+                    context, resource, records, window, detail_budget, diagnostics, body_outcomes)
+                covered = covered and enrichment_covered
             bytes_read = counts['bytes_read']
             counts['records_verified'] = len(records)
             counts['preview_only_records'] = sum(record.preview_only for record in records)
+            if on_body_reader is not None:
+                previews = {record.source_id: record for record in records if record.preview_only}
+                on_body_reader(self._mcp_window_body_reader(
+                    context, resource, window, detail_budget, diagnostics, previews, body_outcomes, body_stop))
         context.guard()
         return SourcePage(tuple(records), complete=complete, coverage_complete=covered,
                           bytes_read=bytes_read)
 
-    def _mcp_enrich_window(self, context, resource, previews, window, budget, diagnostics):
+    def _mcp_window_body(self, context, resource, preview, window, budget, diagnostics, *, targeted=False):
+        counts, rejections = diagnostics.counts, diagnostics.rejections
+        try:
+            record = self._mcp_record(context, resource, preview.source_id, budget,
+                operation=GMAIL_CONTENT_OPERATION, window=window, diagnostics=diagnostics,
+                body_format='plain', response_limit=_WINDOW_BODY_BYTES)
+        except ScopeMoved as exc:
+            rejections[exc.args[0]] += 1
+            return None, 'gmail_message_scope_changed'
+        except GmailHTTPError as exc:
+            if exc.status == 400:
+                rejections['gmail_body_request_unavailable'] += 1
+                return None, 'gmail_body_request_unavailable'
+            if exc.status not in (404, 410):
+                raise
+            rejections['message_not_found'] += 1
+            return None, 'gmail_message_not_found'
+        except CheckStopped as exc:
+            if exc.outcome != 'partial' and not (targeted and exc.code == 'gmail_read_denied'):
+                raise
+            if exc.code in _BODY_SIZE_LIMITS:
+                rejections['gmail_enrichment_size_limit'] += 1
+                if budget[0] > 0:
+                    return None, exc.code
+            rejections['gmail_enrichment_incomplete'] += 1
+            return None, exc.code if exc.code in _BODY_READ_LIMITS else 'gmail_body_unverified'
+        except (OverflowError, TypeError, ValueError):
+            rejections['gmail_enrichment_unverified'] += 1
+            return None, 'gmail_body_unverified'
+        finally:
+            counts['detail_bytes_read'] = context.limits.bytes - budget[0]
+            counts['bytes_read'] = counts['discovery_bytes_read'] + counts['detail_bytes_read']
+        counts['records_enriched'] += 1
+        return record, None
+
+    def _mcp_enrich_window(self, context, resource, previews, window, budget, diagnostics, outcomes):
         records = list(previews)
-        rejections = diagnostics.rejections
-        covered = True
+        covered, stop = True, None
         for index, preview in enumerate(previews[:GMAIL_LABEL_SEARCH_MAX]):
-            try:
-                records[index] = self._mcp_record(context, resource, preview.source_id, budget,
-                    operation=GMAIL_CONTENT_OPERATION, window=window, diagnostics=diagnostics,
-                    body_format='plain', response_limit=_WINDOW_BODY_BYTES)
-                diagnostics.counts['records_enriched'] += 1
-            except ScopeMoved as exc:
-                rejections[exc.args[0]] += 1
+            record, reason = self._mcp_window_body(context, resource, preview, window, budget, diagnostics)
+            if record is not None:
+                records[index] = record
+                continue
+            outcomes[preview.source_id] = (record, reason)
+            if reason in ('gmail_message_scope_changed', 'gmail_message_not_found'):
                 records[index] = None
-            except GmailHTTPError as exc:
-                if exc.status == 400:
-                    rejections['gmail_body_request_unavailable'] += 1
-                    break
-                if exc.status not in (404, 410):
-                    raise
-                rejections['message_not_found'] += 1
-                records[index] = None
-                covered = False
-            except CheckStopped as exc:
-                if exc.outcome != 'partial':
-                    raise
-                if exc.code in ('gmail_bytes_budget', 'gmail_response_budget', 'gmail_mime_budget'):
-                    rejections['gmail_enrichment_size_limit'] += 1
-                    if budget[0] > 0:
-                        continue
-                rejections['gmail_enrichment_incomplete'] += 1
+                covered = covered and reason != 'gmail_message_not_found'
+            if budget[0] <= 0:
+                stop = 'gmail_bytes_budget'
                 break
-            except (OverflowError, TypeError, ValueError):
-                rejections['gmail_enrichment_unverified'] += 1
-        return [record for record in records if record is not None], covered
+            if reason in _BODY_READ_STOPS:
+                stop = reason
+                break
+        return [record for record in records if record is not None], covered, stop
+
+    def _mcp_window_body_reader(self, context, resource, window, budget, diagnostics, previews, outcomes, stop):
+        def read_body(preview):
+            nonlocal stop
+            if not isinstance(preview, SourceRecord) or previews.get(preview.source_id) is not preview:
+                raise ValueError('gmail_targeted_preview_invalid')
+            self._authorize(context, GMAIL_CONTENT_OPERATION, check_deadline=False)
+            if preview.source_id in outcomes:
+                return outcomes[preview.source_id]
+            if stop:
+                return None, stop if stop in _BODY_READ_LIMITS else 'gmail_body_unverified'
+            diagnostics.counts['targeted_body_attempts'] += 1
+            record, reason = self._mcp_window_body(context, resource, preview, window, budget, diagnostics, targeted=True)
+            self._authorize(context, GMAIL_CONTENT_OPERATION, check_deadline=False)
+            if record is not None:
+                diagnostics.counts['targeted_body_responses'] += 1
+                diagnostics.counts['preview_only_records'] -= 1
+            if budget[0] <= 0:
+                stop = 'gmail_bytes_budget'
+            elif reason in _BODY_READ_STOPS:
+                stop = reason
+            outcomes[preview.source_id] = (record, reason)
+            return record, reason
+
+        return read_body
 
     def search(self, context, *, query, since, cursor=None):
         if self._mcp:

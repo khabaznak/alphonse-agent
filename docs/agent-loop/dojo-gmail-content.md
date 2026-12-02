@@ -492,3 +492,233 @@ and model were scripted. The reply rendered the wide evidence panel and made
 the valid `[1]` a button. Selecting it focused the exact visible excerpt.
 Unmatched `[2]` stayed literal. After pickup, the conversation ledger retained
 the user and assistant turns and omitted the private excerpt.
+
+## Deep reading after evidence compaction
+
+The owner asks for the next steps, deadlines and source emails in a three-day
+Inbox review. The same two synthetic winter market notices appear in a
+four-message Inbox and a 27-message Inbox. Each contains a required action
+past byte 5,500. The larger Inbox adds routine mail and puts the badge notice
+at position 23, where the initial provider scan can verify its preview while
+its action remains in the body. In the unavailable case, the badge body is
+larger than the provider request’s read allowance. The permit action remains
+verifiable, and the badge preview signals an unresolved follow-up.
+
+Run each case with a fresh receipt and a configured model from the repository
+root. The runner needs a temporary Unix socket and access to the configured
+inference service. It uses a disposable Gmail MCP response fixture, synthetic
+credentials and the owner worker’s local IPC path.
+
+```sh
+PYTHONPATH=.:tests .venv/bin/python docs/agent-loop/evidence/dojo-gmail-depth-runner.py \
+  MODEL small /tmp/dojo-gmail-depth-small.jsonl
+```
+
+Repeat for `large` and `unavailable` with fresh receipt paths. The receipts
+record source-file hashes, fixture facts, Gmail reads and response bytes,
+observed model decisions and token usage, private draft delivery, client
+acknowledgement and the exact envelopes delivered to the Desktop client.
+The request leaves the retrieval route open. Compare actions, dates, local
+times and citations against the fixture. For the unavailable case, verify
+the permit action remains usable and the digest identifies what the badge
+preview established, which details are unresolved and what prevented a
+deeper read. The prompt probes show what the model could see, and the pickup
+receipt records acknowledgement by the test client. Judge the answer by
+checking it against the fixture.
+
+The [first fixture attempt](evidence/dojo-gmail-depth-fixture-first-20261201.jsonl)
+returned zero candidates because the simulator did not interpret the planner’s
+`newer_than:3d` filter. The search fixture was corrected before qualification.
+
+The first qualification attempts ran concurrently with `gpt-6-luna`. The
+[small Inbox](evidence/dojo-gmail-depth-small-20261201-01.jsonl) recovered both
+actions and cited their exact text. It took 51.806 seconds and reported 34,086
+input and 252 output tokens over two calls. The reply switched to Spanish and
+repeated citation numbers. The [larger Inbox](evidence/dojo-gmail-depth-large-20261201-01.jsonl)
+also recovered both actions. Its compact scan selected the two sources for
+deeper review. Alphonse read the retained permit text and made a targeted
+Gmail read for the badge text. The receipt reported 78,025 input and 531
+output tokens across five calls and took 124.304 seconds. The final draft
+repeated citations and introduced uncertainty about additional requirements
+after the deeper reads had verified the two actions.
+
+The [unavailable attempt](evidence/dojo-gmail-depth-unavailable-20261201-01.jsonl)
+recovered the permit action before the badge body exceeded the read allowance.
+The final model call timed out, so the client received no digest. The run took
+109.595 seconds. The three completed model calls reported 45,925 input and
+190 output tokens. Usage for the timed-out call was unavailable.
+
+The serial second attempts preserved the findings in the [small Inbox](evidence/dojo-gmail-depth-small-20261201-02.jsonl)
+and delivered a partial digest when the [badge text exceeded the read allowance](evidence/dojo-gmail-depth-unavailable-20261201-02.jsonl).
+Both replies used Spanish for an English request. The partial digest repeated
+the badge uncertainty in its summary and action rows. In the [larger Inbox](evidence/dojo-gmail-depth-large-20261201-02.jsonl),
+the compact scan identified both notices but omitted the empty source-selection
+field. Alphonse rejected the selection before reading deeper and accurately
+reported that it had assessed none of the 27 matches. The harness was updated
+to accept a valid deepen-only selection.
+
+The third attempts delivered both dated actions in the [small Inbox](evidence/dojo-gmail-depth-small-20261201-03.jsonl)
+and the [larger Inbox](evidence/dojo-gmail-depth-large-20261201-03.jsonl). The
+larger case cited the two recovered sentences directly. The [unavailable case](evidence/dojo-gmail-depth-unavailable-20261201-03.jsonl)
+preserved the permit action, cited the badge preview, named the missing
+location and deadline, and pointed the owner to the affected email. These
+attempts took 13.290, 32.465 and 55.690 seconds, respectively. The configured
+model still answered in Spanish even though the English request was present
+in the final model input. The small Inbox also displayed both long cited
+bodies, split into shorter components. A further candidate prepares focused
+citation excerpts when a long message would exceed the Desktop component’s
+text limit.
+
+The model’s Gmail evidence envelope is limited to 32 KiB of encoded text per
+call. A compact scan keeps source identifiers and indicates shortened text and
+Gmail previews. The model can identify material gaps for deeper review, using
+retained bodies or a targeted read under the same scope, authorization and
+cancellation checks. A longer body can be reviewed in successive windows.
+The existing provider response allowances, read deadlines and task budget
+still apply. The Desktop citation’s 4,000 UTF-16 code-unit text capacity is
+a display constraint. When long messages would exceed that capacity, Alphonse
+can select precise quotations after seeing the authorized text. A quote must
+occur in the evidence the model saw. An unavailable body keeps its verified
+preview and the reason deeper reading stopped.
+
+### Qualification with an explicit reply language
+
+The fourth attempts retained the same Inbox review goal and added “Please
+write the brief in English.” Use `--reply-language English` to reproduce that
+request. The language preference is a condition of these results. Earlier
+attempts leave ordinary reply-language consistency unresolved.
+
+- The [small Inbox](evidence/dojo-gmail-depth-small-20261201-04.jsonl) reviewed
+  four bodies on one page. The evidence scan contained both late actions and
+  selected their exact sentences directly. The digest cited the permit waiver
+  due December 5 at 4:30 p.m. and the orange badge exchange due December 6 at
+  10:15 a.m., both in Mexico City time. The citations displayed 116 and 104
+  bytes of source text. The run took 52.308 seconds over three model calls,
+  reporting 49,674 input and 362 output tokens. Gmail fixture responses totaled
+  20,646 bytes.
+- The [larger Inbox](evidence/dojo-gmail-depth-large-20261201-04.jsonl) reviewed
+  27 messages on two pages, including six routine previews. Neither deadline
+  appeared in the compact scan. The model chose both notices for deeper review.
+  The permit action came from its retained body. A targeted Gmail read verified
+  the badge body at Inbox position 23. The English digest cited both exact
+  sentences, with the same action dates and times as the small case. The run
+  took 59.870 seconds over five model calls, reporting 97,603 input and 527
+  output tokens. Gmail fixture responses totaled 77,125 bytes.
+- The [unavailable case](evidence/dojo-gmail-depth-unavailable-20261201-04.jsonl)
+  verified 20 bodies and seven previews across the two pages. The badge body
+  would have returned 2,212,196 bytes against a 196,608-byte response allowance.
+  The digest retained the cited permit action and cited the badge preview. It
+  said the badge location and deadline remained unknown and directed the owner
+  to the affected Gmail message. The run took 57.083 seconds over four model
+  calls, reporting 82,685 input and 599 output tokens. The Gmail read budget
+  charged 267,049 bytes, including the bounded read of the oversized response.
+
+All three drafts were delivered privately through owner IPC and acknowledged by
+the test client. The durable conversation ledger omitted private message text.
+The receipts include sampled Work log responses that recorded Gmail progress
+and completion. These runs exercised disposable Gmail responses with real
+`gpt-6-luna` inference. The independent Critic reviews the delivered envelopes
+in the Desktop renderer. Live Gmail reliability and the installed Desktop
+conversation path remain outside this qualification.
+
+### Independent Critic review
+
+The Critic passed all three explicit-English interactions using the actual
+private cards and sampled Work log responses in the production Chromium
+renderer with mock Tauri IPC. The review covered 1120×760 and 420×760. Tab and
+Enter focused the cited permit excerpt, pointer selection focused the badge
+source, and history restored one card. In the partial result, the verified
+permit remained actionable, the badge source showed its preview, and the card
+explained which details remained unknown and how to check them in Gmail.
+
+| Inbox | Usefulness | Usability | User delight | Overall |
+| --- | ---: | ---: | ---: | ---: |
+| Four messages | 9.6 | 9.3 | 9.0 | 9.3 |
+| 27 messages | 9.8 | 9.4 | 9.1 | 9.4 |
+| Unavailable body | 9.4 | 9.2 | 9.0 | 9.2 |
+
+The Work log showed the selected dates and checked counts during the review.
+Counts stayed at the last observed Gmail state while private inference ran.
+The Tester passed the owner IPC and authorization review. The final regression
+run passed 198 Python tests, and six Desktop private digest tests passed.
+
+### Reply language from the current request
+
+The December 2 [baseline](evidence/dojo-gmail-depth-language-baseline-20261202.jsonl)
+used the original English request. The words of the request were visible in
+the final model input. The model still wrote its reply in Spanish. It also
+asked for deeper reads of two bodies that fit in the first scan. The review
+rejected that selection and assessed none of the four verified matches.
+
+The revised Gmail planner records the reply language it infers from the current
+request before seeing message text. The final private summary receives the
+language tag together with the current request. An explicit language request or
+a later owner correction can change the choice. Source titles and quoted
+passages retain the mail’s wording. A valid request to investigate a source
+already visible in the scan can select a focused quotation from the retained
+body. It uses the same private model and task budget as other deeper reads.
+
+Run the same cases with the original English request by omitting
+`--reply-language`. For the multilingual control, add `--request-language es`
+and keep the same English mailbox. Neither request tells Alphonse which language
+to write in. The receipts record the language selected before mail access,
+the tag presented to the summary model, and the exact prose and citations
+delivered through owner IPC.
+
+- The [four-message English request](evidence/dojo-gmail-depth-small-20261202-05.jsonl)
+  produced an English digest with both deadlines and verbatim English citations.
+  The planner selected `en` before Gmail access and the summary received `en`.
+  The scan saw both actions in full and selected the supporting sentences without
+  another Gmail read. It took 18.832 seconds over three model calls, using 49,813
+  input and 349 output tokens. Gmail responses totaled 20,646 bytes.
+- The [27-message English request](evidence/dojo-gmail-depth-large-20261202-05.jsonl)
+  selected `en` and the summary received `en`. The compact scan saw neither
+  action and selected both notices for deeper review. Alphonse recovered the
+  permit from the retained body and the badge from a targeted Gmail read. The
+  English digest cited the exact English text for both actions. It took 35.125
+  seconds over five model calls, using 79,956 input and 551 output tokens. Gmail
+  responses totaled 77,125 bytes.
+- The [unavailable-body English request](evidence/dojo-gmail-depth-unavailable-20261202-05.jsonl)
+  selected and kept `en`. The English digest retained the verified permit
+  deadline and cited the badge preview. It named the missing location and
+  deadline and directed the owner to the original message. The verified
+  coverage line identified Alphonse’s read-size limit. The summary repeated
+  the next step and used less precise wording for the limit. The run took
+  28.456 seconds over four model calls, using 82,990 input and 411 output tokens.
+  The Gmail read budget charged 267,049 bytes, including the bounded read of
+  the oversized response.
+- The [Spanish request](evidence/dojo-gmail-depth-small-es-20261202-05.jsonl)
+  used the same four English messages. The planner selected `es` before reading
+  mail and the summary received `es`. The digest’s generated title, action rows
+  and dates were in Spanish. The original English source titles and both exact
+  quotations appeared in the citations. The run took 22.408 seconds over three
+  calls, using 49,836 input and 370 output tokens. Gmail responses totaled
+  20,646 bytes.
+
+The four test clients acknowledged their private replies. The durable
+conversation ledger omitted private mail text. The receipts cover these English
+and Spanish requests through owner IPC, using real `gpt-6-luna` inference and a
+disposable Gmail provider. Other languages and live mailbox behavior remain
+unassessed by these runs.
+
+### Independent reply-language review
+
+The Critic passed all four interactions. Each reply’s generated title,
+findings, actions, and dates matched the request language. The Spanish digest
+kept the original English source titles and quotations. Fixed Desktop
+interface labels appeared in English. The unavailable-body reply retained the
+verified action and named the unresolved details. Its generated prose attributed
+the limit less precisely than the verified coverage note.
+
+| Request and case | Usefulness | Usability | User delight | Overall |
+| --- | ---: | ---: | ---: | ---: |
+| English, four messages | 9.8 | 9.5 | 9.5 | 9.6 |
+| English, 27 messages | 9.8 | 9.4 | 9.3 | 9.5 |
+| English, unavailable body | 9.4 | 9.2 | 9.1 | 9.2 |
+| Spanish, four English messages | 9.7 | 9.3 | 9.3 | 9.4 |
+
+The Critic’s overall score was 9.4/10. The production Desktop renderer in
+Chromium replayed the delivered cards at 1120×760 and 420×760 with mock Tauri
+IPC. Keyboard and pointer selection focused the exact cited source, and history
+restored one private card per request. The focused regression suite passed
+202 Python tests.

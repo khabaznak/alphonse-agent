@@ -46,6 +46,23 @@ def test_gmail_private_result_supports_a_full_review_window_and_labels_preview_q
         gmail_summary_surface('fixture', observation, source='Gmail Inbox', summary='')
 
 
+@pytest.mark.parametrize('quote_is_observed', [True, False])
+def test_long_citation_shows_only_a_verified_quote_when_the_model_provides_one(quote_is_observed):
+    supporting_text = 'Envoyez le formulaire signé avant vendredi.'
+    body = 'Historique de la galerie et du matériel. ' * 90 + supporting_text
+    proposed = supporting_text if quote_is_observed else 'Envoyez le formulaire signé avant samedi.'
+    observation = {'status': 'complete', 'lookback_days': 1, 'messages': [{
+        'subject': 'Confirmation de l’atelier', 'sender': 'fixture@example.invalid',
+        'received_at': '2026-11-29T02:00:00+00:00', 'excerpt': body,
+    }]}
+    _, update = gmail_summary_surface('fixture', observation, source='Gmail Inbox', summary=json.dumps({
+        'summary': '', 'actions': [action([1])], 'source_quotes': [{'source': 1, 'quote': proposed}],
+    }))
+    components = {item['id']: item for item in update['updateComponents']['components']}
+    assert components['source_1_excerpt']['text'] == (supporting_text if quote_is_observed else body)
+    assert ('Excerpt shortened' in components['source_1_meta']['text']) is quote_is_observed
+
+
 def test_large_review_without_retained_sources_has_an_honest_summary_fallback():
     observation = {'status': 'complete', 'lookback_days': 30, 'messages': [],
                    'batch_review': {'checked': 311, 'reviewed': 311, 'previews': 291}}

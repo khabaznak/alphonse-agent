@@ -3,7 +3,9 @@ from datetime import date, datetime, time, timedelta
 from email.utils import parseaddr
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from alphonse.agent_v2.core.intelligence.simple_loop.gmail_digest import GMAIL_DIGEST_MAX_SOURCES, parse_gmail_digest
+from alphonse.agent_v2.core.intelligence.simple_loop.gmail_digest import (
+    GMAIL_CITATION_TEXT_LIMIT, GMAIL_DIGEST_MAX_SOURCES, parse_gmail_digest,
+)
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_search import (
     GMAIL_NO_MATCHES_IN_SCOPE, gmail_blocked_guidance, gmail_coverage_notes, gmail_earlier_empty_scopes,
     gmail_review_blocked, gmail_review_scope, gmail_reviewed_count,
@@ -17,6 +19,20 @@ def _text(identifier, text, *, component="Text", variant=None):
     if variant:
         item["variant"] = variant
     return item
+
+
+def _gmail_excerpt_parts(text):
+    # Desktop bounds each text component by its JavaScript string length.
+    # Keep the supporting text usable even when the final model omits a quote.
+    while len(text.encode('utf-16-le')) > 2 * GMAIL_CITATION_TEXT_LIMIT:
+        end = GMAIL_CITATION_TEXT_LIMIT // 2
+        boundary = text.rfind('\n', end // 2, end)
+        if boundary != -1:
+            end = boundary + 1
+        yield text[:end]
+        text = text[end:]
+    if text:
+        yield text
 
 
 def _surface(message_id, provider, components, children):
@@ -132,16 +148,18 @@ def gmail_summary_surface(message_id, observation, *, source, summary, timezone_
             annotations.append("Gmail preview")
         if index in superseded:
             annotations.append("Superseded")
-        if cited and message.get("excerpt_truncated"):
+        excerpt = digest.source_excerpt(index, message["excerpt"])
+        if cited and (message.get("excerpt_truncated") or excerpt != message["excerpt"]):
             annotations.append("Excerpt shortened")
         components.extend([
             {"id": row, "component": "Column", "children": details},
             _text(details[0], f"[{index}] {subject}", variant="strong"),
             _text(details[1], " · ".join(annotations)),
         ])
-        if cited and message.get("excerpt"):
-            details.append(f"{row}_excerpt")
-            components.append(_text(details[-1], message["excerpt"], variant="quote"))
+        if cited:
+            for part, text in enumerate(_gmail_excerpt_parts(excerpt)):
+                details.append(f"{row}_excerpt" if part == 0 else f"{row}_excerpt_{part + 1}")
+                components.append(_text(details[-1], text, variant="quote"))
     if not source_ids:
         return _surface(message_id, "gmail", components, children)
     source_label = (f"Cited emails ({len(cited)} of {reviewed_count} reviewed)" if cited else
