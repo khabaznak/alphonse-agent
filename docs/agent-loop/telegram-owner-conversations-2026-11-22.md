@@ -24,13 +24,12 @@ processing fails before the reply is sent, the worker can send a brief failure
 notice through the same one-shot ledger. If the lease expires before a reply
 can be attempted, Desktop shows the request in its unfinished-request list.
 
-In **Settings → Integrations → Manage → Edit Telegram access**, the owner can
-grant the mapped private Telegram chat access to individual MCP tools that are
-already approved. Existing tool approvals start with no Telegram access. These
-grants survive a restart and can be revoked independently of Desktop access.
-Connection or tool changes can invalidate a grant. Credential replacement
-requires the owner to review Telegram access again. Home Assistant state
-verification also requires Telegram access to the state-reading tool.
+In **Settings → Integrations → Manage → Edit tool access**, the admin can
+enable individual MCP tools for both Desktop and their linked private
+Telegram chat. The shared selection survives restart. Disabling a tool or
+pausing its connection revokes access in both places. Connection and catalog
+changes can invalidate a grant. Home Assistant state verification uses the
+same approval for its state-reading tool in both channels.
 
 The current implementation handles text in the configured owner's private
 chat. It exposes host Bash only when the existing trusted-local Bash setting is

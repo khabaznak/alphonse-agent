@@ -521,7 +521,7 @@ def test_settings_approval_reaches_conversation_and_delivers_legacy_context(owne
 
 
 @pytest.mark.parametrize('revoke_during_handoff', [False, True])
-def test_telegram_clarifies_and_controls_light_with_a_standing_grant(owner_worker, monkeypatch, revoke_during_handoff):
+def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, monkeypatch, revoke_during_handoff):
     from alphonse.agent_v2.core.tools.registry.native.memory import SEARCH_MEMORY_TOOL_ID
 
     class Telegram:
@@ -546,7 +546,8 @@ def test_telegram_clarifies_and_controls_light_with_a_standing_grant(owner_worke
     class Home(HomeFixture):
         def request(self, method, url, **options):
             self.sensor = json.dumps({'success': True, 'result': [{'names': 'Synthetic porch light',
-                'domain': 'light', 'state': 'on' if self.lamp_on else 'off'}]})
+                'domain': 'light', 'state': 'on' if self.lamp_on else 'off'},
+                {'names': 'Aire Taller Ficticio', 'domain': 'climate', 'state': 'off'}]})
             return super().request(method, url, **options)
 
     class Provider:
@@ -587,14 +588,19 @@ def test_telegram_clarifies_and_controls_light_with_a_standing_grant(owner_worke
             time.sleep(.02)
         pytest.fail('The accepted Telegram turn did not deliver a reply')
 
-    steps.append(('answer', None, None, 'No tengo permiso para controlar esa luz por Telegram.'))
-    request = 'Alphonse, please prende la luz del estudio.'
-    assert turn(request) == steps[-1][-1]
-    assert owner_mcp.WRITE_TOOL not in provider.prompts[0]
-    assert not home.lamp_on and home.calls == []
+    lookup = 'El Aire Taller Ficticio está apagado.'
+    steps.extend([
+        ('tool', owner_mcp.READ_TOOL,
+         {'server_id': server['id'], 'revision': server['revision'], 'tool_name': HOME_CONTEXT_TOOL,
+          'arguments': {}, 'query': 'aire del taller'}, None),
+        ('answer', None, None, lookup),
+    ])
+    assert turn('Hola Alphonse, ¿sabes si está encendido el aire del taller?') == lookup
+    assert HOME_CONTEXT_TOOL in provider.prompts[0]
+    assert 'Aire Taller Ficticio' in provider.prompts[1]
+    assert not home.lamp_on and home.calls == [(HOME_CONTEXT_TOOL, {})]
 
-    server = manager.change(actor, 'telegram_tools', server_id=server['id'],
-        revision=server['revision'], tool_names=[WRITE, HOME_CONTEXT_TOOL])
+    request = 'Alphonse, please prende la luz del estudio.'
     question = '¿Te refieres a la luz del porche o a otra luz?'
     steps.extend([
         ('tool', SEARCH_MEMORY_TOOL_ID, {'query': 'luz estudio', 'limit': 30, 'source_types': ['conversation']}, None),
@@ -604,11 +610,12 @@ def test_telegram_clarifies_and_controls_light_with_a_standing_grant(owner_worke
              'arguments': WRITE_ARGUMENTS}, None),
     ])
     assert turn(request) == question
-    assert home.calls == []
+    assert home.calls == [(HOME_CONTEXT_TOOL, {})]
 
     def revoke_access():
-        manager.change(actor, 'telegram_tools', server_id=server['id'],
+        updated = manager.change(actor, 'update_tools', server_id=server['id'],
             revision=server['revision'], tool_names=[])
+        assert updated['enabled_tools'] == []
 
     if revoke_during_handoff:
         from alphonse.agent_v2.core.intelligence.simple_loop import owner_telegram_handoff
@@ -626,12 +633,21 @@ def test_telegram_clarifies_and_controls_light_with_a_standing_grant(owner_worke
     else:
         assert 'Home Assistant reports the device is on.' in reply
         revoke_access()
-    assert 'previous_assistant_question' in provider.prompts[3]
-    assert question in provider.prompts[3]
-    assert home.lamp_on and home.calls == [(WRITE, WRITE_ARGUMENTS), (HOME_CONTEXT_TOOL, {})]
+    assert 'previous_assistant_question' in provider.prompts[4]
+    assert question in provider.prompts[4]
+    expected_calls = [(HOME_CONTEXT_TOOL, {}), (WRITE, WRITE_ARGUMENTS), (HOME_CONTEXT_TOOL, {})]
+    assert home.lamp_on and home.calls == expected_calls
 
-    steps.append(('answer', None, None, 'Ese control ya no está autorizado en Telegram.'))
+    steps.append(('answer', None, None, 'Ese control ya no está habilitado.'))
     assert turn('Apaga la del porche.') == steps[-1][-1]
     assert owner_mcp.WRITE_TOOL not in provider.prompts[-1]
-    assert home.lamp_on and len(home.calls) == 2
+    assert owner_mcp.READ_TOOL not in provider.prompts[-1]
+    assert home.lamp_on and home.calls == expected_calls
     assert len(telegram.replies) == 4
+
+    steps.append(('answer', None, None, 'Ese control ya no está habilitado.'))
+    prior = len(provider.prompts)
+    _submit(daemon, queue, 'Apaga la del porche.')
+    assert len(provider.prompts) == prior + 1
+    assert owner_mcp.WRITE_TOOL not in provider.prompts[-1] and owner_mcp.READ_TOOL not in provider.prompts[-1]
+    assert home.calls == expected_calls
