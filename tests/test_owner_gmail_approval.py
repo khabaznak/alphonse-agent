@@ -250,9 +250,10 @@ def test_window_review_reaches_later_pages_after_an_oversized_body(f, tmp_path, 
                     assert arguments['messageFormat'] in ('METADATA_ONLY', 'MINIMAL')
             return Response(envelope({'resultType': 'complete', 'structuredContent': payload}, request_id=call['id']))
 
-    model = ScriptedSummary(arguments={'query': '', 'lookback_days': 1}, summary=json.dumps({
-        'title': 'Workshop mail', 'summary': 'Check the registration [28](#source-28).', 'actions': [],
-    }))
+    model = ScriptedSummary(
+        arguments={'query': '', 'lookback_days': 1}, batch_sources=[28],
+        summary=json.dumps({'title': 'Workshop mail', 'summary': 'Check the registration [1](#source-1).', 'actions': []}),
+    )
     prepare = configure(f, DisposableMailbox(), monkeypatch)
     with calendar_worker(f, tmp_path, None, model, socket=True, configure_runtime=prepare) as (_, _, _, client):
         mid = client.request('experimental_owner_ingress', prompt='What needs my attention in today’s workshop mail?')['message_id']
@@ -262,8 +263,8 @@ def test_window_review_reaches_later_pages_after_an_oversized_body(f, tmp_path, 
         assert by_id['scope']['text'].startswith('28 messages reviewed · Past 1 day · 2 Gmail pages checked')
         assert 'reviewed from previews' in by_id['scope']['text']
         assert 'gmail_coverage' not in by_id
-        assert '[28] Disposable notice 28' == by_id['source_28_title']['text']
-        assert 'Gmail preview' in by_id['source_28_meta']['text']
+        assert '[1] Disposable notice 28' == by_id['source_1_title']['text']
+        assert 'Gmail preview' in by_id['source_1_meta']['text']
         assert 'Confirm the workshop registration.' in model.prompts[-1]
         assert 'disposable-second-page' not in draft['message']
         client.request('experimental_owner_ack_draft', message_id=mid,
@@ -310,9 +311,11 @@ def test_desktop_announces_scope_and_continues_across_byte_and_page_batches(f, t
                     payload['plaintextBody'] = BODY
             return Response(envelope({'resultType': 'complete', 'structuredContent': payload}, request_id=call['id']))
 
-    model = ScriptedSummary(arguments={'query': '', 'lookback_days': 30}, summary=json.dumps({
-        'title': 'Workshop mail', 'summary': 'Confirm registration [123](#source-123).', 'actions': [],
-    }))
+    model = ScriptedSummary(
+        arguments={'query': '', 'lookback_days': 30},
+        batch_sources=[{'source': 123, 'quote': 'Confirm registration by Friday.'}],
+        summary=json.dumps({'title': 'Workshop mail', 'summary': 'Confirm registration [1](#source-1).', 'actions': []}),
+    )
     prepare = configure(f, PagedMailbox(), monkeypatch)
     with calendar_worker(f, tmp_path, None, model, socket=True, configure_runtime=prepare) as (_, _, history, client):
         mid = client.request('experimental_owner_ingress', prompt='What workshop mail needs my attention?')['message_id']
@@ -335,9 +338,9 @@ def test_desktop_announces_scope_and_continues_across_byte_and_page_batches(f, t
         by_id = {item['id']: item for item in draft['private_a2ui'][1]['updateComponents']['components']}
         assert draft['kind'] == 'answer'
         assert by_id['scope']['text'] == '123 messages reviewed · Past 30 days · 7 Gmail pages checked · 103 reviewed from previews'
-        assert 'gmail_coverage' not in by_id and by_id['source_123_title']['text'] == '[123] Disposable notice 123'
+        assert 'gmail_coverage' not in by_id and by_id['source_1_title']['text'] == '[1] Disposable notice 123'
         assert 'Confirm registration by Friday.' in model.prompts[-1]
-        assert 'message_columns' in model.prompts[-1]
+        assert any('This is one batch' in prompt and 'message_columns' in prompt for prompt in model.prompts)
         assert 'unused_fixture_field' not in model.prompts[-1] and 'opaque-' not in draft['message']
         client.request('experimental_owner_ack_draft', message_id=mid,
                        acknowledgement_token=draft['acknowledgement_token'])
@@ -444,7 +447,7 @@ def test_desktop_finishes_same_window_beyond_30_pages_and_300_messages(f, tmp_pa
 
 
 def test_once_asks_again_and_denied_detail_keeps_search_preview(f, tmp_path, monkeypatch):
-    google, model = GoogleMailbox(), ScriptedSummary(summary='There is a pottery workshop update. [1]')
+    google, model = GoogleMailbox(), ScriptedSummary(summary='There is a pottery workshop update. [1]', batch_sources=[1])
     prepare = configure(f, google, monkeypatch)
     with calendar_worker(f, tmp_path, None, model, socket=True, configure_runtime=prepare) as (daemon, _, _, client):
         first = client.request('experimental_owner_ingress', prompt=GOAL)['message_id']

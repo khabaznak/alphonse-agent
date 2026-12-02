@@ -51,12 +51,14 @@ def inbox_fixture():
 class ScriptedSummary:
     supports_image_input = False
 
-    def __init__(self, *, request_tool_after_mail=False, question_after_mail=False, summary=SUMMARY, arguments=None):
+    def __init__(self, *, request_tool_after_mail=False, question_after_mail=False, summary=SUMMARY, arguments=None,
+                 batch_sources=None):
         self.prompts = []
         self.request_tool_after_mail = request_tool_after_mail
         self.question_after_mail = question_after_mail
         self.summary = summary
         self.arguments = {'query': 'pottery workshop'} if arguments is None else arguments
+        self.batch_sources = batch_sources
 
     def generate_json(self, request):
         self.prompts.append(request.prompt)
@@ -68,7 +70,10 @@ class ScriptedSummary:
         elif self.question_after_mail:
             action = {'kind': 'question', 'tool_id': None, 'arguments': None, 'text': 'Can you grant access?'}
         else:
-            action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': self.summary}
+            text = self.summary
+            if self.batch_sources is not None and 'This is one batch in the same Gmail review.' in request.prompt:
+                text = json.dumps({'sources': self.batch_sources})
+            action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': text}
         return InferenceResult(json_value=action, raw_response=json.dumps(action),
                                usage={'input_tokens': 100, 'output_tokens': 45})
 
@@ -229,7 +234,8 @@ def test_review_reports_date_scope_and_verified_stops_in_desktop(f, tmp_path, da
         responses.append(stop)
     responses.extend([metadata, dict(metadata, subject=SUBJECT, plaintextBody=BODY)])
     wire = McpWire(*responses)
-    provider = ScriptedSummary(summary=SUMMARY + ' [1]', arguments={'query': '', 'label': label, 'lookback_days': days})
+    provider = ScriptedSummary(summary=SUMMARY + ' [1]', batch_sources=[1],
+                               arguments={'query': '', 'label': label, 'lookback_days': days})
 
     def configure(runtime):
         runtime.owner_gmail_search_service = OwnerGmailSearchService(

@@ -5,6 +5,8 @@ import json
 import re
 
 GMAIL_DIGEST_MAX_SOURCES = 300
+GMAIL_EVIDENCE_QUOTE_BYTES = 1200
+GMAIL_CITATION_TEXT_LIMIT = 4000  # Desktop A2UI text limit, in UTF-16 code units.
 _CITATION = re.compile(r"(?<![\\\[])\[([1-9][0-9]{0,2})\](?:\(#source-\1\)|(?![\[(]))")
 
 
@@ -24,6 +26,7 @@ class GmailDigest:
     actions: tuple[GmailDigestAction, ...] = ()
     title: str = ''
     replaced_sources: tuple[int, ...] = ()
+    source_quotes: tuple[tuple[int, str], ...] = ()
 
     def cited_sources(self, count: int) -> set[int]:
         return set(self.source_order(count))
@@ -39,6 +42,9 @@ class GmailDigest:
 
     def superseded_sources(self) -> set[int]:
         return set(self.replaced_sources).union(number for action in self.actions for number in action.superseded_sources)
+
+    def source_excerpt(self, number, excerpt):
+        return next((quote for source, quote in self.source_quotes if source == number and quote in excerpt), excerpt)
 
     def as_text(self) -> str:
         lines = [
@@ -62,7 +68,7 @@ def parse_gmail_digest(text: str, count: int) -> GmailDigest:
         value = json.loads(candidate)
     except (ValueError, RecursionError):
         return GmailDigest('')
-    if (not isinstance(value, dict) or set(value) - {'title', 'superseded_sources'} != {'summary', 'actions'}
+    if (not isinstance(value, dict) or set(value) - {'title', 'superseded_sources', 'source_quotes'} != {'summary', 'actions'}
             or not isinstance(value['summary'], str) or len(value['summary']) > 2000
             or not isinstance(value['actions'], list) or len(value['actions']) > 12):
         return GmailDigest('')
@@ -101,4 +107,12 @@ def parse_gmail_digest(text: str, count: int) -> GmailDigest:
     replaced = ()
     if isinstance(marked, list) and len(marked) < len(cited):
         replaced = tuple(dict.fromkeys(number for number in marked if type(number) is int and number in cited))
-    return GmailDigest(summary, tuple(items), title, replaced)
+    quotes = []
+    requested_quotes = value.get('source_quotes')
+    if isinstance(requested_quotes, list):
+        for quote in requested_quotes:
+            if (isinstance(quote, dict) and set(quote) == {'source', 'quote'}
+                    and type(quote['source']) is int and quote['source'] in cited and isinstance(quote['quote'], str)
+                    and quote['quote'].strip() and len(quote['quote'].encode('utf-8', errors='replace')) <= GMAIL_EVIDENCE_QUOTE_BYTES):
+                quotes.append((quote['source'], quote['quote']))
+    return GmailDigest(summary, tuple(items), title, replaced, tuple(quotes))
