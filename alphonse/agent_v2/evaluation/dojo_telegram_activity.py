@@ -12,7 +12,6 @@ from pathlib import Path
 import tempfile
 import threading
 import time
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from alphonse.agent_v2.conversations import SQLiteConversationStore
@@ -71,6 +70,9 @@ def run(*, timeout: float = 12, hold_seconds: float = 6, feedback_failure: bool 
     class Provider:
         supports_image_input = False
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review'):
+                return InferenceResult(json_value={'supported': True}, raw_response='{"supported":true}',
+                                       usage={'input_tokens': 0, 'output_tokens': 0})
             events.append({'kind': 'model_started'})
             entered.set()
             if not release.wait(timeout):
@@ -129,10 +131,6 @@ def run(*, timeout: float = 12, hold_seconds: float = 6, feedback_failure: bool 
             conversation_store=SQLiteConversationStore(db), outbox=SQLiteOutboundStore(db), integration_store=store,
             inference=InferenceRouter(provider=Provider(), default_profile=ModelProfile('test', 'fixture', 'offline')),
             experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
-        if needs_input:
-            # Exercise the question handoff with a deterministic, bounded
-            # judgment; this is not evidence of Jev's real-model performance.
-            runtime.core.system_one = SimpleNamespace(review_clarification_effect_claim=lambda **_: True)
         daemon = V2Daemon(runtime, daemon_id='telegram-activity-dojo', experimental_owner_only=True,
                           owner_telegram_enabled=True)
         daemon._acquire_single_instance_lock = lambda: None

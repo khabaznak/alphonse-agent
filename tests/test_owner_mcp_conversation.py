@@ -557,6 +557,9 @@ def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, m
             self.prompts = []
 
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review'):
+                return InferenceResult(json_value={'supported': True}, raw_response='{"supported":true}',
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
             self.prompts.append(request.prompt)
             kind, tool, args, text = steps[len(self.prompts) - 1]
             value = {'kind': kind, 'tool_id': tool, 'arguments': args, 'text': text}
@@ -568,7 +571,6 @@ def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, m
     daemon, queue = owner_worker(provider, lambda runtime: McpManagement(
         runtime.integration_store, runtime.user_store, http=home, callback_factory=CallbackFixture),
         telegram_client=telegram)
-    daemon.runtime.core.system_one = SimpleNamespace(review_clarification_effect_claim=lambda **_: True)
     manager = daemon.runtime.mcp_management
     actor = daemon.runtime.user_store.admin_user().user_id
     draft = manager.prepare(actor, endpoint=ENDPOINT, bearer_token=home.access_token)

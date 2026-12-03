@@ -20,15 +20,14 @@ was acknowledged by the synthetic client; that is a different event.
 
 ### Mixed English and Spanish
 
-The Desktop creation path now lets the reasoning model interpret the current
-owner's words. A separate Jev review compares the scope, reminder text and due
-time with the original request and observed local clock. The host verifies the
-exact request and the active owner claim, then rechecks the proposed time
-against the owner timezone and clock when committing. An unavailable or
-uncertain review leaves the request uncommitted. The review uses the existing
-three-second conversational judgment timeout so a provider outage cannot hold
-up the owner loop through the provider client's longer retries. The owner can
-retry through a fresh turn and clock read once the reviewer is available.
+The configured reasoning model interprets the current owner's words and
+checks the scope, reminder text, and due time against the request and observed
+local clock. That reasoning is charged against the task's existing budget
+and is bound to the exact proposal. The host verifies the active owner claim,
+the exact request, cancellation and the proposed time against the owner
+timezone and clock when committing. The stored reminder is the evidence for
+the confirmation. Jev can assess recorded progress after an action; it does
+not authorize or validate a proposed reminder.
 
 In the [December 2 Dojo run](evidence/dojo-multilingual-reminder-20261202.jsonl),
 the live `gpt-6.1-terra` model checked the clock and interpreted a fictional
@@ -53,6 +52,15 @@ time. The run took 11.631 seconds. Reported usage was 36,207 input and 154
 output tokens across two planning calls and 714 input and 58 output tokens
 for one Jev call. Installed Desktop rendering and human receipt remain
 unassessed.
+
+The [December 3 reasoning-model run](evidence/dojo-system2-reminder-20261203.jsonl)
+repeated the same fictional request with Jev disabled. The live
+`gpt-6.1-terra` model chose the clock and reminder actions and checked the
+selected proposal. SQLite readback found one pending row for December 4 at
+6 p.m. Mexico City time. The synthetic client acknowledged the confirmation
+and the simulated due-time poll offered the reminder once. The run took
+17.530 seconds and reported 49,992 input and 169 output tokens across three
+model calls. Installed Desktop rendering and human receipt were not tested.
 
 ## B: delayed work
 

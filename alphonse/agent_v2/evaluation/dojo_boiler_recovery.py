@@ -12,7 +12,6 @@ import json
 from pathlib import Path
 import tempfile
 import time
-from types import SimpleNamespace
 
 from alphonse.agent_v2.conversations import SQLiteConversationStore
 from alphonse.agent_v2.core.inference.router import InferenceRouter
@@ -25,6 +24,7 @@ from alphonse.agent_v2.core.tools.registry.native.web import build_web_search_to
 from alphonse.agent_v2.core.intelligence.simple_loop import owner_read_processor
 from alphonse.agent_v2.daemon import V2Daemon
 from alphonse.agent_v2.evaluation.dojo_failure_diagnosis import _wait
+from alphonse.agent_v2.core.inference.models import InferenceResult
 from alphonse.agent_v2.inference_settings import InferenceSettingsRecord, build_inference_router_from_settings
 from alphonse.agent_v2.ipc import V2DaemonClient, V2DaemonServer
 from alphonse.agent_v2.runtime import build_runtime_host
@@ -84,6 +84,11 @@ def run(router: InferenceRouter, case: str, *, timeout: float = 30,
     web_calls = []
 
     def trace(request):
+        if simulated_clarification_review and request.metadata.get('owner_reasoning_review') == 'question':
+            evidence = json.loads(request.prompt.split('\n\n', 1)[1])
+            clarification_reviews.append({'question': evidence['proposed_reply'], 'allowed': True})
+            return InferenceResult(json_value={'supported': True}, raw_response='{"supported":true}',
+                                   usage={'input_tokens': 0, 'output_tokens': 0})
         try:
             result = original_generate(request)
         except Exception:
@@ -99,7 +104,7 @@ def run(router: InferenceRouter, case: str, *, timeout: float = 30,
     def fixture_host(*args, **kwargs):
         host = original_factory(*args, **kwargs)
         if phase == 'initial':
-            original_verify = host.verify_response
+            original_verify = host.verify_selected_answer
             def verify(*verify_args):
                 if mode == 'terminal-followup' or not verification_attempts:
                     verification_attempts.append('injected_rejection')
@@ -108,11 +113,11 @@ def run(router: InferenceRouter, case: str, *, timeout: float = 30,
                 verification_attempts.append('accepted' if result is True else 'rejected')
                 return result
             if mode == 'terminal-followup':
-                host = replace(host, verify_response=verify,
+                host = replace(host, verify_selected_answer=verify,
                                retry_unverified_answer=False,
                                remaining_advertised_evidence=lambda *_: False)
             else:
-                host = replace(host, verify_response=verify)
+                host = replace(host, verify_selected_answer=verify)
         return host
 
     router.generate_json = trace
@@ -175,11 +180,6 @@ def run(router: InferenceRouter, case: str, *, timeout: float = 30,
                 question_store=SQLiteQuestionStore(db), conversation_store=conversation,
                 outbox=SQLiteOutboundStore(db), inference=router, tools=registry, experimental_owner_read=True,
                 owner_selected_draft_sink=lambda *_: None)
-            if simulated_clarification_review:
-                def review_clarification_effect_claim(*, message, clarification):
-                    clarification_reviews.append({'question': clarification, 'allowed': True})
-                    return True  # Fixture plumbing only: this reviews no safety claim.
-                runtime.core.system_one = SimpleNamespace(review_clarification_effect_claim=review_clarification_effect_claim)
             daemon = V2Daemon(runtime, daemon_id='dojo-boiler', experimental_owner_only=True)
             daemon.ipc = V2DaemonServer(daemon, socket_path=root / 'owner.sock', experimental_owner_ingress=True)
             daemon._acquire_single_instance_lock = lambda: None

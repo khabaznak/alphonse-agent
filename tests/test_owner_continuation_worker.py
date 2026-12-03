@@ -28,6 +28,9 @@ def test_owner_conversation_checkpoint_after_restart(tmp_path, monkeypatch, use_
         supports_image_input = False
         calls = 0
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review'):
+                return InferenceResult(json_value={'supported': True}, raw_response='{"supported":true}',
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
             self.calls += 1
             if with_steering and self.calls == 1:
                 assert steering_ready.wait(5)
@@ -61,9 +64,6 @@ def test_owner_conversation_checkpoint_after_restart(tmp_path, monkeypatch, use_
         conversation_store=SQLiteConversationStore(path), outbox=SQLiteOutboundStore(path),
         inference=InferenceRouter(provider=provider, default_profile=ModelProfile('test', 'fixture', 'offline')),
         experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
-    if with_steering:
-        from types import SimpleNamespace
-        runtime.core.system_one = SimpleNamespace(review_freeform_effect_claim=lambda **_: True)
     judgments = []
     if with_progress:
         from types import SimpleNamespace

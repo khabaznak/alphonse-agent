@@ -23,7 +23,7 @@ from alphonse.agent_v2.core.tools.registry.native.skill_catalog import SKILL_CAT
 from alphonse.agent_v2.users import V2UserStore
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from .router_candidate_chooser import RouterCandidateChooser
-from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateHost, CandidateState, ClarificationReviewUnavailable, run_candidate
+from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateHost, CandidateState, run_candidate
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetLimits, SQLiteTaskBudgetStore, TaskBudget
 from .single_loop_checkpoint import ExperimentalCheckpointStore
 from .owner_atomic_checkpoint import OwnerAtomicCheckpoint
@@ -59,6 +59,9 @@ from .owner_private_knowledge_read import read_private_knowledge
 from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
 from .study import REVISE_CHECKS_DESCRIPTOR
 from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, pause_owner_work, restorable_deferred_observation
+from .owner_reasoning_review import (
+    REMINDER_INSTRUCTIONS, REPLY_INSTRUCTIONS, review_owner_proposal,
+)
 from datetime import datetime, timezone
 
 
@@ -1230,15 +1233,16 @@ class OwnerReadConversationProcessor:
             knowledge_bindings[ref] = digest
             return ref
 
-        # This verifies only retained source access/provenance, never the
-        # semantic truth of free-form model output. The result remains a draft.
-        def provenance(actor_id: str, text: str, refs: tuple[str, ...]) -> bool:
+        def provenance(state, decision, fingerprint) -> bool:
+            """Check source access and review protected replies before draft selection."""
             from .owner_authority_bridge import context_authority_active
+            actor_id, text, refs = state.actor, decision['text'], state.evidence_sources
+            after_withheld_question = state.has_withheld_question()
             if not context_authority_active(context):
                 return False
             # A reminder success is selected only by the atomic mutation path;
             # free-form model answers cannot establish that an effect occurred.
-            if (not scheduled_origin and is_direct_reminder_request(task.goal)
+            if (not after_withheld_question and not scheduled_origin and is_direct_reminder_request(task.goal)
                     and OWNER_REMINDER_CREATE_TOOL_ID not in fixture_outcomes()
                     and not any(tool == SCHEDULED_TASK_TOOL_ID and args.get('operation') == 'cancel'
                                 and valid(actor_id, tool, args, payload)
@@ -1265,20 +1269,6 @@ class OwnerReadConversationProcessor:
             if mcp_read is not None:
                 return (len(text.encode('utf-8')) <= 4096 if mcp_read['status'] == 'complete'
                         else text == owner_mcp.read_unavailable_response(mcp_read))
-            # New multi-turn paths must not turn a free-form model claim into
-            # evidence of a persistent effect. Deterministic atomic effect
-            # handlers select their own confirmations separately. Until a
-            # generic claim-to-receipt binding exists, even a real effect
-            # observation cannot authorize a free-form completion claim.
-            if followup is not None or clarification is not None or (atomic is not None and atomic.steering_context()):
-                review = getattr(context.system_one, 'review_freeform_effect_claim', None)
-                if not callable(review):
-                    return False
-                try:
-                    if review(request_context=load(actor_id, 'goal'), response_text=text) is not True:
-                        return False
-                except Exception:
-                    return False
             name = explicit_requested_name(task.goal)
             if name and not any(tool == OWNER_NAMED_SKILL_TOOL_ID and args == {'skill_id': 'skill:' + name}
                                 and payload.get('status') == 'activated'
@@ -1300,7 +1290,19 @@ class OwnerReadConversationProcessor:
                     has_complete_result = any(item['truncated'] is False for item in payload['results'])
                     if not has_complete_result and not reads.intersection(shortened):
                         return False
-            return not overflow_pending
+            if overflow_pending:
+                return False
+            if (after_withheld_question or followup is not None or clarification is not None
+                    or (atomic is not None and atomic.steering_context())):
+                review_context = str(task.goal or '') if after_withheld_question else load(actor_id, 'goal')
+                return reason_about(decision, fingerprint, 'answer', REPLY_INSTRUCTIONS,
+                    {'owner_request': review_context, 'proposed_reply': text})
+            return True
+
+        def reason_about(decision, fingerprint, purpose, instructions, evidence):
+            return review_owner_proposal(atomic, router=context.inference, decision=decision, fingerprint=fingerprint,
+                purpose=purpose, instructions=instructions, evidence=evidence,
+                cancelled=context.is_cancelled, now_ms=self.now_ms)
 
         def commit_reminder(state, decision, fingerprint):
             if (scheduled_origin or telegram_origin or private_provider_observed()
@@ -1310,9 +1312,7 @@ class OwnerReadConversationProcessor:
             reviewed_proposal = None
             clock = next((payload for tool, _, payload in reversed(observations.values())
                           if tool == OWNER_CLOCK_TOOL_ID), None)
-            review = getattr(context.system_one, 'review_reminder_request', None)
-            if (clock is not None and valid_clock_observation(actor, {}, clock, context=execution_context)
-                    and callable(review)):
+            if clock is not None and valid_clock_observation(actor, {}, clock, context=execution_context):
                 arguments = decision['arguments']
                 try:
                     proposal = validate_reminder_request(task, arguments, clock['timezone'],
@@ -1320,10 +1320,10 @@ class OwnerReadConversationProcessor:
                 except ValueError:
                     pass  # The commit checks the arguments and records the rejection.
                 else:
-                    # Review only the current authenticated request and this proposal.
-                    # No network work runs under the cancellation lock or SQLite transaction.
-                    if review(request=task.goal, message=proposal['message'],
-                              clock=deepcopy(clock), due_at=arguments['due_at']) is True:
+                    evidence = {'owner_request': task.goal, 'proposed_message': proposal['message'],
+                                'observed_local_time': clock['local_time'], 'owner_timezone': clock['timezone'],
+                                'proposed_local_due_time': arguments['due_at']}
+                    if reason_about(decision, fingerprint, 'reminder', REMINDER_INSTRUCTIONS, evidence):
                         reviewed_proposal = (deepcopy(clock), proposal)
             saved = context.owner_effect_commit(lambda: atomic.commit_owner_reminder(
                 context=context, decision=decision, projection_fingerprint=fingerprint, now_ms=self.now_ms(),
@@ -1418,10 +1418,11 @@ class OwnerReadConversationProcessor:
                 owner_authority.returned(task, authority_action, result)
             return result
 
-        def allow_question(text):
+        def allow_question(decision, fingerprint):
             from .owner_authority_bridge import context_authority_active
             if private_provider_observed() or not context_authority_active(context):
                 return False
+            text = decision['text']
             name = explicit_requested_name(task.goal)
             if name:
                 matching = [(tool, args, payload) for tool, args, payload in observations.values()
@@ -1432,16 +1433,8 @@ class OwnerReadConversationProcessor:
                     # unavailable observation, not a new reminder template.
                     return (text.strip() == "I couldn't use the requested skill. Could you check its installation and access?"
                             and any(payload.get('status') == 'unavailable' for _, _, payload in matching))
-            # A question can contain an unsupported claim of an effect. Screen
-            # every language alike; a Jev judgment is not evidence of an effect
-            # and only the atomic mutation path can commit a reminder.
-            review = getattr(context.system_one, 'review_clarification_effect_claim', None)
-            if not callable(review):
-                raise ClarificationReviewUnavailable()
-            try:
-                return review(message=str(task.goal or ''), clarification=text) is True
-            except Exception:
-                raise ClarificationReviewUnavailable() from None
+            return len(text) <= 1200 and reason_about(decision, fingerprint, 'question', REPLY_INSTRUCTIONS,
+                {'owner_request': task.goal, 'proposed_reply': text})
 
         def defer_identical_failed_read(actor_id, tool_id, args, refs):
             if actor_id != actor or tool_id not in WEB_TOOL_IDS or not refs:
@@ -1621,7 +1614,7 @@ class OwnerReadConversationProcessor:
             return owner_mcp.execute_write(mcp_service, actor_id, args, guard=guard)
 
         host = CandidateHost(task, host_context, self.budgets, lambda snapshot: self.save_checkpoint(task, snapshot),
-            chooser, access, load, allowed, lambda *_: '', provenance, self.now_ms,
+            chooser, access, load, allowed, lambda *_: '', lambda *_: False, self.now_ms,
             input_reservation=65536, output_reservation=16384, projection_budget=65536,
             validate_observation=validate, record_bound_observation=record, atomic_checkpoint=atomic,
             retry_unverified_answer=True,
@@ -1630,6 +1623,7 @@ class OwnerReadConversationProcessor:
             commit_disposable_handoff=commit_disposable_handoff if handoff_scope else None,
             execute_mcp_write=execute_mcp_write if mcp_write_descriptor is not None else None,
             allow_question=allow_question,
+            verify_selected_answer=provenance,
             read_private_knowledge=(lambda: read_private_knowledge(context, task)) if knowledge_enabled else None,
             record_private_knowledge=record_private if knowledge_enabled else None,
             authorize_disposable_tool=allowed if dojo_enabled else None,

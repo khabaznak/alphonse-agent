@@ -34,6 +34,28 @@ decision, and that a repeated rejected proposal never reaches the adapter.
 .venv/bin/python -m pytest -q tests/test_owner_conversational_reminder.py -k studies_a_rejected
 ```
 
+## Recover after a withheld follow-up question
+
+A disposable Desktop owner retries a pair of reminders in Spanish. The
+scripted planner checks the clock, then proposes a follow-up that implies the
+reminders were saved. The scripted reviewer withholds it. The next model
+decision sees the refusal reason and the clock observation. The prior
+question's text is absent. When the planner gives a checked explanation, the
+daemon supplies an ordinary answer draft and SQLite shows no reminder writes.
+A control with a false completion claim is withheld. A mixed English/Spanish
+pantry variant has the planner recover by proposing an authorized reminder.
+SQLite readback checks that exactly one reminder was saved at the requested time.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_owner_conversational_reminder.py -k 'withheld_followup or reviewer_failure'
+```
+
+This regression exercise uses the owner worker and temporary SQLite stores
+with scripted reasoning decisions. The reply review uses the configured
+reasoning model and consumes a model call from the existing budget. It
+observes draft pickup and stored effects. It does not assess live model
+behavior or Desktop rendering.
+
 ## Wait for a confirmation email
 
 Use a disposable owner and an authorized fake Gmail Inbox. Ask Alphonse to

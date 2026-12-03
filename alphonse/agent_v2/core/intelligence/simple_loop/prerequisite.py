@@ -1,4 +1,4 @@
-"""Host-declared prerequisites that are known to have made no effect."""
+"""Feedback for host refusals before an action or communication is sent."""
 
 import hashlib
 import json
@@ -24,7 +24,15 @@ FEEDBACK = {
 }
 
 
+QUESTION_REJECTED = 'candidate_question_not_verified'
+QUESTION_PROPOSAL = 'follow-up question'
+
 REJECTION_FEEDBACK = {
+    QUESTION_REJECTED: 'The proposed question was withheld because the host could not '
+                                       'verify it was free of unconfirmed effect claims. Reconsider the goal '
+                                       'with the evidence already gathered. Continue the work if possible. '
+                                       'Ask only for an essential missing detail, or explain the specific '
+                                       'blocker and what remains undone in the owner’s language.',
     'owner_reminder_request_invalid': 'The reminder proposal could not be matched to the exact current request. '
                                       'Check the quoted request and the proposed reminder text.',
     'owner_reminder_time_invalid': 'The proposed reminder time is invalid for the owner clock and timezone. '
@@ -49,6 +57,8 @@ class ActionRejected(Exception):
 
 
 def proposal_key(decision: dict) -> str:
-    """Identify an action independently of model usage and activity labels."""
+    """Identify a proposal independently of model usage and activity labels."""
+    if decision.get('kind') == 'question':
+        decision = {'tool_id': QUESTION_PROPOSAL, 'arguments': {'text': decision['text'].strip()}}
     encoded = json.dumps([decision['tool_id'], decision['arguments']], sort_keys=True, allow_nan=False)
     return hashlib.sha256(encoded.encode()).hexdigest()

@@ -4,7 +4,6 @@ import json
 import os
 import subprocess
 import sys
-from types import SimpleNamespace
 
 from alphonse.agent_v2.conversations import SQLiteConversationStore
 from alphonse.agent_v2.core.core import CoreLoopContext, LoopStepStatus, ProcessingStatus
@@ -88,7 +87,8 @@ def test_registered_processor_hands_server_checkpoint_to_sink_after_selection(tm
     class Provider:
         supports_image_input = False
         def generate_json(self, request):
-            decision = {'kind': kind, 'tool_id': None, 'arguments': None, 'text': 'Synthetic answer.'}
+            decision = ({'supported': True} if request.metadata.get('owner_reasoning_review')
+                        else {'kind': kind, 'tool_id': None, 'arguments': None, 'text': 'Synthetic answer.'})
             return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
     path = tmp_path / 'owner.sqlite'
@@ -114,8 +114,7 @@ def test_registered_processor_hands_server_checkpoint_to_sink_after_selection(tm
     task = TaskState.from_message(acquired.message, message_id=message_id)
     task.task_id = message_id
     context = CoreLoopContext(messages=queue, claim_receipt=acquired.claim_receipt, tools=registry,
-        inference=inference, conversation_store=conversations, cancellation_checker=lambda: False,
-        system_one=SimpleNamespace(review_clarification_effect_claim=lambda **_: True))
+        inference=inference, conversation_store=conversations, cancellation_checker=lambda: False)
     result = runtime.processor.owner_read_candidate.process(task, context)
     assert result.status == ProcessingStatus.WAITING, result.error
     assert result.snapshot.metadata['draft'] == 'Synthetic answer.'
