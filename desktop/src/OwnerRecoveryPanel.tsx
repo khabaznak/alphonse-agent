@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import type { OwnerRecoveryItem } from "./ownerRecovery";
+import { decodeOwnerDeferral, type OwnerRecoveryItem } from "./ownerRecovery";
 import type { OwnerRequest } from "./ownerConversation";
 import { ConversationWorkLog } from "./ConversationWorkLog";
 import "./ownerRecoveryPanel.css";
 
 const labels: Record<string, string> = {
   pending: "Pending or in progress",
+  deferred: "Scheduled to resume",
   ready: "An answer is ready",
   failed: "Request needs attention",
   started_unconfirmed: "Answer delivery is unconfirmed",
@@ -34,8 +35,10 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
   const restoreStopFocus = useRef(false);
   const title = item.prompt || "Untitled request";
   const canShow = actionsEnabled && item.status === "ready" && !item.can_abandon;
+  const deferral = item.status === "deferred" ? decodeOwnerDeferral(item) : undefined;
   // The server remains authoritative and rechecks eligibility during the action.
-  const canStop = actionsEnabled && item.can_abandon && !noStopStatuses.has(item.status);
+  const canStop = actionsEnabled && item.can_abandon && !noStopStatuses.has(item.status)
+    && (item.status !== "deferred" || deferral !== undefined);
   const showConfirmation = canStop && confirming;
   useEffect(() => {
     if (showConfirmation && !wasConfirming.current) {
@@ -69,12 +72,18 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
               : item.status === "continuation_expired"
                 ? "Earlier work needs review."
                 : "";
-  return <li ref={cardRef} className="owner-request-card" id={`owner-recovery-${item.message_id}`} tabIndex={-1} aria-describedby={description ? detailsId : undefined}>
+  return <li ref={cardRef} className="owner-request-card" id={`owner-recovery-${item.message_id}`} tabIndex={-1} aria-describedby={description || deferral ? detailsId : undefined}>
     <div className="owner-request-card-main">
       <h3 id={`owner-recovery-prompt-${item.message_id}`}>{title}</h3>
       {Array.from(item.prompt).length >= 240 && <p className="owner-request-excerpt-note">Request text may be shortened.</p>}
       <p className="owner-request-status"><strong>{status}</strong></p>
       {description && <p id={detailsId}>{description}</p>}
+      {deferral && <div id={detailsId}>
+        <p>Alphonse will check again on <time dateTime={deferral.resume_at}>{new Date(deferral.resume_at).toLocaleString(undefined, {
+          year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "numeric", timeZoneName: "short",
+        })}</time>.</p>
+        <p><strong>Condition to check</strong><br />{deferral.condition}</p>
+      </div>}
       {item.committed_effect && <p>Scheduled task: {item.committed_effect.name}.{item.committed_effect.execution_may_have_started && " The task may already have started."}</p>}
       {!actionsEnabled && <p>Check requests again before acting.</p>}
       {actionsEnabled && !canStop && !canShow && item.status !== "action_unconfirmed" && item.status !== "pending" && <p>No stop action is available here.</p>}
@@ -127,13 +136,15 @@ export function OwnerRecovery({ items, stopping, actionsEnabled = true, onStop, 
   if (!items.length) return null;
   // Surface possible effects first without changing the order within each group.
   const important = items.filter(item => noStopStatuses.has(item.status) || item.status === "started_unconfirmed" || (item.status === "ready" && !item.can_abandon));
-  const earlier = items.filter(item => !important.includes(item));
+  const deferred = items.filter(item => item.status === "deferred");
+  const earlier = items.filter(item => item.status !== "deferred" && !important.includes(item));
   const renderCard = (item: OwnerRecoveryItem) => <RequestCard key={item.message_id} item={item} ordinal={items.indexOf(item) + 1} stopping={stopping} actionsEnabled={actionsEnabled} onStop={onStop} onShow={onShow} workLogRequest={workLogRequest} />;
   return <section aria-label="Earlier requests" className="owner-recovery">
     <h2>Earlier requests</h2>
     {onReturnToConversation && <button type="button" onClick={onReturnToConversation}>Back to conversation</button>}
-    <p>These requests have unfinished or unconfirmed results. Alphonse will not retry them automatically.</p>
+    {!deferred.length && <p>These requests have unfinished or unconfirmed results. Alphonse will not retry them automatically.</p>}
     {important.length > 0 && <><h3>Results or effects to review</h3><ul className="owner-request-list">{important.map(renderCard)}</ul></>}
+    {deferred.length > 0 && <><h3>Deferred requests</h3><ul className="owner-request-list">{deferred.map(renderCard)}</ul></>}
     {earlier.length > 0 && <details><summary>Other earlier requests ({earlier.length})</summary><p>These records may overlap with the paused work count.</p><ul className="owner-request-list">{earlier.map(renderCard)}</ul></details>}
   </section>;
 }

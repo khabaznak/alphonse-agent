@@ -94,6 +94,8 @@ def _reply_locked(conn, checkpoint, context):
         if tool in owner_mcp.MCP_TOOLS:
             observation = binding.get('mcp_observation')
             if (not owner_mcp.valid_binding_locked(conn, tool, args, observation, task, context, telegram=True)
+                    or tool == owner_mcp.READ_TOOL and observation['status'] == 'unavailable'
+                       and (state.status != 'completed' or state.response != owner_mcp.read_unavailable_response(observation))
                     or tool == owner_mcp.WRITE_TOOL and not owner_mcp.is_lookup_result(observation)
                        and (state.status != 'completed' or not valid_write_reply(state.response, observation, selected, budget))):
                 raise TelegramReplyUnavailable('telegram_handoff_source_unavailable')

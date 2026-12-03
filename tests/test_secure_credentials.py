@@ -261,21 +261,43 @@ def test_secure_binding_delivery_redaction_and_denied_actor(binding_store, tmp_p
         {'name': 'account', 'status': 'credential_backend_unavailable'}]
 
 
-def test_keychain_selects_only_native_backend_and_sanitizes_locked_errors(monkeypatch):
+@pytest.mark.parametrize('initially_allowed, interactive', [(True, False), (False, False), (True, True)])
+def test_keychain_selects_native_backend_and_controls_interaction(monkeypatch, initially_allowed, interactive):
+    import ctypes
     import sys
-    from types import ModuleType
+    from types import ModuleType, SimpleNamespace
+
     calls = []
+    allowed = initially_allowed
+
+    def get_interaction(pointer):
+        ctypes.cast(pointer, ctypes.POINTER(ctypes.c_ubyte)).contents.value = allowed
+        return 0
+
+    def set_interaction(value):
+        nonlocal allowed
+        allowed = bool(value)
+        return 0
+
+    security = SimpleNamespace(SecKeychainGetUserInteractionAllowed=get_interaction,
+                               SecKeychainSetUserInteractionAllowed=set_interaction)
     module = ModuleType('keyring.backends.macOS')
+
     class Keyring:
         def set_password(self, service, reference, value):
-            calls.append((service, reference))
+            calls.append((service, allowed))
             raise RuntimeError(SECRET)
+
     module.Keyring = Keyring
     monkeypatch.setitem(sys.modules, 'keyring.backends.macOS', module)
     monkeypatch.setattr(sys, 'platform', 'darwin')
+    backend = MacOSKeychainBackend(allow_interaction=interactive)
+    monkeypatch.setattr(backend, '_security_framework', lambda: security)
+
     with pytest.raises(CredentialError, match='^credential_backend_unavailable$'):
-        CredentialVault(MacOSKeychainBackend()).put('one', 1, {'refresh_token': SECRET})
-    assert calls[0][0] == 'org.alphonse.oauth.v1'
+        CredentialVault(backend).put('one', 1, {'refresh_token': SECRET})
+    assert calls == [('org.alphonse.oauth.v1', interactive)]
+    assert allowed == initially_allowed
 
 
 def test_failed_migration_preserves_legacy_row_for_explicit_recovery(store):

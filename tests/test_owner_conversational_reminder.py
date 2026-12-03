@@ -1,6 +1,7 @@
 """Disposable owner worker tests for an atomic, local one-time reminder."""
 import json
 import os
+import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -21,7 +22,8 @@ from alphonse.agent_v2.runtime import build_runtime_host
 from alphonse.agent_v2.users import V2UserStore
 
 
-def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, interrupt=False, on_commit=None, decision_override=None, question_judgment=None, recover_clock=False):
+def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, interrupt=False, on_commit=None,
+           decision_override=None, question_judgment=None, recover_clock=False, reminder_judgment=lambda **_: True):
     due = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(microsecond=0).isoformat()
     goal = goal or f'Please remind me to call the plumber at {due}'
     args = args or {'message': 'call the plumber', 'due_at': due, 'request_quote': goal}
@@ -31,7 +33,9 @@ def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, inter
         calls = 0
         def generate_json(self, request):
             self.calls += 1
-            if decision_override is not None:
+            if callable(decision_override):
+                decision = decision_override(request, self.calls)
+            elif decision_override is not None:
                 decision = decision_override
             elif (use_clock and self.calls == 1) or (recover_clock and self.calls == 2):
                 decision = {'kind': 'tool', 'tool_id': 'native.owner_clock', 'arguments': {}, 'text': None}
@@ -54,8 +58,8 @@ def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, inter
         conversation_store=conversations, outbox=SQLiteOutboundStore(path), tools=tools,
         inference=InferenceRouter(provider=Provider(), default_profile=ModelProfile('test', 'fixture', 'offline')),
         coding_skill_service=object(), experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
-    if question_judgment is not None:
-        runtime.core.system_one = SimpleNamespace(review_clarification_effect_claim=question_judgment)
+    runtime.core.system_one = SimpleNamespace(review_clarification_effect_claim=question_judgment,
+                                             review_reminder_request=reminder_judgment)
     daemon = V2Daemon(runtime, daemon_id='fixture', experimental_owner_only=True)
     holder.update(daemon=daemon, owner=owner)
     if on_commit is not None:
@@ -111,6 +115,81 @@ def test_owner_conversation_creates_tomorrow_reminder(tmp_path, monkeypatch):
         daemon.stop()
 
 
+@pytest.mark.parametrize('goal, message', [
+    ('Excelente! Please pónme un recordatorio mañana a las 6pm para revisar la despensa.', 'Revisar qué hay en la despensa'),
+    ('¿Me puedes recordar revisar la despensa mañana a las 6pm?', 'Revisar la despensa'),
+    ('明日の午後6時にパントリーの在庫確認を思い出させてください。', 'パントリーの在庫確認'),
+])
+def test_reminder_review_and_commit_preserve_multilingual_meaning(tmp_path, monkeypatch, goal, message):
+    tomorrow = (datetime.now(timezone.utc) + timedelta(days=1)).date()
+    due = datetime(tomorrow.year, tomorrow.month, tomorrow.day, 18, tzinfo=timezone.utc).isoformat()
+    reviewed = []
+    def judge(**proposal):
+        reviewed.append(proposal)
+        return True
+    args = {'message': message, 'due_at': due, 'request_quote': goal}
+    daemon, owner, request_id, status, path, _ = worker(tmp_path, monkeypatch, goal=goal, args=args,
+                                                         reminder_judgment=judge)
+    try:
+        assert status == 'ready'
+        [proposal] = reviewed
+        assert proposal['request'] == goal and proposal['message'] == message and proposal['due_at'] == due
+        assert proposal['clock']['timezone'] == 'UTC'
+        [reminder] = OwnerDesktopReminders(str(path)).list_open(owner.user_id)
+        assert reminder['message'] == message and reminder['due_at'] == due
+        assert message in daemon.take_owner_desktop_draft(request_id)['message']
+    finally:
+        daemon.stop()
+
+
+@pytest.mark.parametrize('verdict', [None, False])
+def test_unavailable_or_negative_intent_review_cannot_create_reminder(tmp_path, monkeypatch, verdict):
+    judge = None if verdict is None else lambda **_: verdict
+    daemon, owner, _, status, path, _ = worker(tmp_path, monkeypatch, reminder_judgment=judge)
+    try:
+        assert status != 'ready'
+        assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []
+    finally:
+        daemon.stop()
+
+
+def test_reminder_commit_rechecks_the_clock_zone_after_review(tmp_path, monkeypatch):
+    def change_timezone(**_):
+        users = V2UserStore(tmp_path / 'fixture.sqlite')
+        users.set_timezone('America/Mexico_City', users.admin_user().user_id)
+        return True
+    daemon, owner, _, status, path, _ = worker(tmp_path, monkeypatch, reminder_judgment=change_timezone)
+    try:
+        assert status == 'failed'
+        assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []
+    finally:
+        daemon.stop()
+
+
+@pytest.mark.parametrize('rejected_field', [None, 'one_time_request', 'reminder_content', 'reminder_time', 'missing'])
+def test_jev_reviews_scope_content_and_timing_together(rejected_field):
+    from alphonse.agent_v2.system_one import JevCriterionDecisionProvider, SystemOneSettings
+    request = 'Please recuérdame revisar la despensa hoy a las 6pm'
+    clock = {'local_time': '2026-12-02T14:22:00-06:00', 'timezone': 'America/Mexico_City'}
+    calls = []
+    def transport(_url, _key, payload, _timeout):
+        calls.append(payload)
+        return {'answers': {key: {'type': 'noul', 'noul': .6 if key == rejected_field else .99}
+                            for key in payload['questions']
+                            if not (rejected_field == 'missing' and key == 'reminder_time')}}
+    reviewer = JevCriterionDecisionProvider(SystemOneSettings(api_key='fixture'), transport=transport)
+    verdict = reviewer.review_reminder_request(request=request, message='Revisar la despensa',
+                                             clock=clock, due_at='2026-12-02T18:00:00-06:00')
+    assert verdict is (rejected_field is None)
+    [payload] = calls
+    assert set(payload['questions']) == {'one_time_request', 'reminder_content', 'reminder_time'}
+    assert payload['state'] == {
+        'owner_request': request, 'proposed_message': 'Revisar la despensa', 'owner_timezone': clock['timezone'],
+        'observed_local_time': clock['local_time'], 'proposed_local_due_time': '2026-12-02T18:00:00-06:00',
+        'calendar_days_after_observation': 0, 'seconds_after_observation': 13080,
+    }
+
+
 def test_one_minute_relative_reminder_can_be_saved(tmp_path, monkeypatch):
     due = (datetime.now(timezone.utc) + timedelta(minutes=1)).replace(microsecond=0).isoformat()
     goal = 'Remind me to drink water in 1 minute'
@@ -139,6 +218,61 @@ def test_reminder_missing_clock_recovers_before_creating_exactly_one_effect(tmp_
         daemon.stop()
 
 
+def test_dojo_reminder_studies_a_rejected_action_and_saves_a_corrected_one(tmp_path, monkeypatch):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
+    from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
+
+    due = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(microsecond=0)
+    goal = f'Please recuérdame revisar la despensa a las {due.isoformat()}'
+    arguments = {'message': 'Revisar la despensa', 'due_at': due.isoformat(), 'request_quote': goal}
+    missing_offset = {**arguments, 'due_at': due.replace(tzinfo=None).isoformat()}
+    checks = ['Verify the pantry reminder has the requested UTC offset.',
+              'Read back exactly one saved reminder for the requested time.']
+    prompts = []
+    attempted = []
+    commit = OwnerAtomicCheckpoint.commit_owner_reminder
+
+    def observe_commit(self, **kwargs):
+        attempted.append(kwargs['decision']['arguments'])
+        return commit(self, **kwargs)
+
+    def choose(request, call):
+        prompts.append(request.prompt)
+        if call == 1:
+            return {'kind': 'tool', 'tool_id': 'native.owner_clock', 'arguments': {}, 'text': None}
+        if call == 4:
+            return {'kind': 'tool', 'tool_id': 'native.owner_revise_progress_checks',
+                    'arguments': {'checks': checks}, 'text': None}
+        return {'kind': 'tool', 'tool_id': 'native.owner_reminder_create',
+                'arguments': missing_offset if call in (2, 3) else arguments, 'text': None}
+
+    monkeypatch.setattr(OwnerAtomicCheckpoint, 'commit_owner_reminder', observe_commit)
+    daemon, owner, request_id, status, path, _ = worker(
+        tmp_path, monkeypatch, goal=goal, decision_override=choose)
+    try:
+        assert status == 'ready'
+        assert len(prompts) == 5 and attempted == [missing_offset, arguments]
+        for prompt in prompts[2:]:
+            assert 'invalid for the owner clock and timezone' in prompt
+            assert 'what evidence would establish the remaining outcomes' in prompt
+            assert 'Identical refused proposals will not be dispatched again' in prompt
+        assert 'native.owner_revise_progress_checks' in prompts[3]
+        assert all(check in prompts[4] for check in checks)
+        [reminder] = OwnerDesktopReminders(str(path)).list_open(owner.user_id)
+        assert reminder['due_at'] == due.isoformat() and reminder['message'] == arguments['message']
+        with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as conn:
+            encoded = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?',
+                                   (request_id,)).fetchone()[0]
+        snapshot = json.loads(encoded)['metadata']['single_loop_checkpoint']['state']
+        state = CandidateState.restore(snapshot)
+        assert state.snapshot() == snapshot
+        assert list(state.action_rejections.values()) == [
+            {'tool': 'native.owner_reminder_create', 'reason': 'owner_reminder_time_invalid'}]
+        assert state.working_checks == checks
+    finally:
+        daemon.stop()
+
+
 def test_elapsed_relative_reminder_is_not_saved(tmp_path, monkeypatch):
     # Simulate a valid interpretation whose due time has elapsed by commit.
     # The atomic host must independently reject it even after validation.
@@ -162,7 +296,8 @@ def test_reminder_rejects_missing_authority_or_clock_without_effect(tmp_path, mo
     args = {'message': 'invented secret', 'due_at': (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
             'request_quote': 'remind me to call the plumber'} if mode == 'invented' else None
     daemon, owner, _, status, path, _ = worker(tmp_path, monkeypatch, use_clock=mode != 'no_clock',
-                                              goal=goal, args=args, interrupt=mode == 'cancel')
+                                              goal=goal, args=args, interrupt=mode == 'cancel',
+                                              reminder_judgment=lambda **_: mode != 'negated')
     try:
         assert status != 'ready'
         assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []
@@ -184,7 +319,8 @@ def test_ambiguous_or_recurring_reminder_never_creates_an_effect(tmp_path, monke
     spanish = 'Recuérdame' in goal
     args = {'message': 'llamar al plomero' if spanish else 'call the plumber',
             'due_at': due, 'request_quote': goal}
-    daemon, owner, _, status, path, _ = worker(tmp_path, monkeypatch, goal=goal, args=args)
+    daemon, owner, _, status, path, _ = worker(tmp_path, monkeypatch, goal=goal, args=args,
+                                              reminder_judgment=lambda **_: False)
     try:
         assert status != 'ready'
         assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []
@@ -268,7 +404,8 @@ def test_reminder_cannot_take_content_from_unrelated_prior_clause(tmp_path, monk
     due = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(microsecond=0).isoformat()
     goal = f'I took medicine. Remind me to check mail at {due}'
     args = {'message': 'took medicine', 'due_at': due, 'request_quote': goal}
-    daemon, owner, _, status, path, _ = worker(tmp_path, monkeypatch, goal=goal, args=args)
+    daemon, owner, _, status, path, _ = worker(tmp_path, monkeypatch, goal=goal, args=args,
+                                              reminder_judgment=lambda **_: False)
     try:
         assert status != 'ready'
         assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []
@@ -282,7 +419,8 @@ def test_relative_time_does_not_override_temporal_qualifier(tmp_path, monkeypatc
     due = (datetime.now(timezone.utc) + timedelta(minutes=10)).replace(microsecond=0).isoformat()
     goal = f'Remind me to {content} in 10 minutes.'
     args = {'message': content, 'due_at': due, 'request_quote': goal}
-    daemon, owner, _, status, path, _ = worker(tmp_path, monkeypatch, goal=goal, args=args)
+    daemon, owner, _, status, path, _ = worker(tmp_path, monkeypatch, goal=goal, args=args,
+                                              reminder_judgment=lambda **_: False)
     try:
         assert status != 'ready'
         assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []
@@ -349,49 +487,36 @@ def test_reminder_offered_before_confirmation_is_still_truthful(tmp_path, monkey
         daemon.stop()
 
 
-def test_relative_reminder_time_must_match_owner_clock():
-    from alphonse.agent_v2.core.intelligence.simple_loop.owner_reminder_create import validate_reminder_request
-    now = datetime(2026, 11, 15, 12, tzinfo=timezone.utc)
-    task = SimpleNamespace(goal='Please remind me to call the plumber in 10 minutes')
-    args = {'message': 'call the plumber', 'request_quote': task.goal,
-            'due_at': (now + timedelta(minutes=10)).isoformat()}
-    assert validate_reminder_request(task, args, 'UTC', observed_at=now.isoformat())['due_at'] == args['due_at']
-    args['due_at'] = (now + timedelta(hours=10)).isoformat()
-    with pytest.raises(ValueError, match='owner_reminder_time_invalid'):
-        validate_reminder_request(task, args, 'UTC', observed_at=now.isoformat())
-    task.goal += ' and in 30 minutes'
-    args['request_quote'] = task.goal
-    with pytest.raises(ValueError, match='owner_reminder_time_invalid'):
-        validate_reminder_request(task, args, 'UTC', observed_at=now.isoformat())
-
-
-@pytest.mark.parametrize('goal,message,due', [
-    ('Remind me to call the plumber tomorrow at 9 am', 'call the plumber', '2026-11-16T09:00:00-06:00'),
-    ('Please remind me to check mail today at 12:30 pm.', 'check mail', '2026-11-15T12:30:00-06:00'),
+@pytest.mark.parametrize('due_at', [
+    '2026-11-15T07:59:59-06:00',  # Past
+    '2026-11-15T08:00:00-06:00',  # Present
+    '2026-11-15T18:00:00',        # Missing offset
+    '2026-11-15T18:00:00-05:00',  # Wrong owner offset
+    '2027-11-20T18:00:00-06:00',  # Beyond the supported horizon
 ])
-def test_owner_local_calendar_time_matches_requested_day_and_time(goal, message, due):
+def test_host_rejects_invalid_reminder_times(due_at):
     from alphonse.agent_v2.core.intelligence.simple_loop.owner_reminder_create import validate_reminder_request
+    goal = 'Hoy a las 6pm recuérdame revisar la despensa'
+    args = {'message': 'Revisar la despensa', 'request_quote': goal, 'due_at': due_at}
+    with pytest.raises(ValueError, match='owner_reminder_time_invalid'):
+        validate_reminder_request(SimpleNamespace(goal=goal), args, 'America/Mexico_City',
+                                  observed_at='2026-11-15T14:00:00+00:00')
+
+
+def test_host_requires_observed_clock_and_exact_request():
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_reminder_create import validate_reminder_request
+    goal = 'Hoy a las 6pm recuérdame revisar la despensa'
     task = SimpleNamespace(goal=goal)
-    args = {'message': message, 'request_quote': goal, 'due_at': due}
+    due = '2026-11-15T18:00:00-06:00'
+    args = {'message': 'Revisar la despensa', 'request_quote': goal, 'due_at': due}
     observed = '2026-11-15T14:00:00+00:00'
-    result = validate_reminder_request(task, args, 'America/Mexico_City', observed_at=observed)
-    assert result['due_at'] == datetime.fromisoformat(due).astimezone(timezone.utc).isoformat()
-    args['due_at'] = (datetime.fromisoformat(due) + timedelta(hours=1)).isoformat()
+    assert validate_reminder_request(task, args, 'America/Mexico_City', observed_at=observed)['due_at'] == (
+        '2026-11-16T00:00:00+00:00')
     with pytest.raises(ValueError, match='owner_reminder_time_invalid'):
-        validate_reminder_request(task, args, 'America/Mexico_City', observed_at=observed)
-
-
-@pytest.mark.parametrize('goal,due,observed', [
-    ('Remind me to call the plumber after I confirm tomorrow at 9 am', '2026-11-16T09:00:00-06:00', '2026-11-15T14:00:00+00:00'),
-    ('Remind me to call the plumber tomorrow at 9 am', '2026-11-15T09:00:00-06:00', '2026-11-15T14:00:00+00:00'),
-    ('Remind me to call the plumber tomorrow at 9 am', '2026-11-16T09:00:00-06:00', None),
-    ('Remind me to call the plumber tomorrow at 13 pm', '2026-11-16T13:00:00-06:00', '2026-11-15T14:00:00+00:00'),
-])
-def test_calendar_time_rejects_conditions_or_invalid_interpretation(goal, due, observed):
-    from alphonse.agent_v2.core.intelligence.simple_loop.owner_reminder_create import validate_reminder_request
-    args = {'message': 'call the plumber', 'request_quote': goal, 'due_at': due}
-    with pytest.raises(ValueError):
-        validate_reminder_request(SimpleNamespace(goal=goal), args, 'America/Mexico_City', observed_at=observed)
+        validate_reminder_request(task, args, 'America/Mexico_City', observed_at=None)
+    with pytest.raises(ValueError, match='owner_reminder_request_invalid'):
+        validate_reminder_request(task, {**args, 'request_quote': 'recuérdame revisar la despensa'},
+                                  'America/Mexico_City', observed_at=observed)
 
 
 def test_calendar_time_rejects_dst_repeated_wall_time():

@@ -7,6 +7,7 @@ import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -40,6 +41,7 @@ def _build(root, socket_dir, daemon_id, provider):
     runtime = build_runtime_host(user_store=users, messages=queue, question_store=SQLiteQuestionStore(db),
         conversation_store=conversation, outbox=SQLiteOutboundStore(db), tools=registry, inference=router,
         coding_skill_service=object(), experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
+    runtime.core.system_one = SimpleNamespace(review_reminder_request=lambda **_: True)
     daemon = V2Daemon(runtime, daemon_id=daemon_id, experimental_owner_only=True)
     daemon.ipc = V2DaemonServer(daemon, str(Path(socket_dir) / f'{daemon_id}.sock'))
     return daemon, users, conversation

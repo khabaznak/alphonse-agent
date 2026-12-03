@@ -808,6 +808,56 @@ class JevCriterionDecisionProvider:
         return (type(probability) in {int, float} and math.isfinite(probability)
                 and 0 <= probability <= 1 and probability <= self.settings.no_threshold)
 
+    def review_reminder_request(self, *, request: str, message: str, clock: dict, due_at: str) -> bool:
+        """Judge the meaning of the owner's words and the proposed reminder."""
+        observed = datetime.fromisoformat(clock['local_time'])
+        due = datetime.fromisoformat(due_at)
+        questions = {
+            'one_time_request': {
+                'type': 'noul',
+                'instructions': 'Does the owner directly ask the assistant to set one reminder now?',
+                'criteria': {
+                    'true': 'The owner wants one notification for themselves. Polite questions can be direct requests.',
+                    'false': 'The owner declines, quotes someone else, discusses a hypothetical, '
+                             'makes creation conditional, asks for recurrence, or asks the assistant to do the underlying task.',
+                },
+            },
+            'reminder_content': {
+                'type': 'noul',
+                'instructions': 'Does the proposed message faithfully convey what the owner wants to be reminded about?',
+                'criteria': {
+                    'true': 'The message preserves the requested task and its material details.',
+                    'false': 'The message includes an invented action, lifts an unrelated detail, '
+                             'drops a material part of the task, or claims the task was performed.',
+                },
+            },
+            'reminder_time': {
+                'type': 'noul',
+                'instructions': 'Does the proposed local due time match the one time specified by the owner?',
+                'criteria': {
+                    'true': 'The local date and time match the request. Use the observed local time and '
+                            'calendar-day difference for terms such as today or tomorrow, and elapsed seconds for '
+                            'relative durations, allowing up to 30 seconds of rounding for relative durations.',
+                    'false': 'There is no definite time, the due time differs, or there is an unresolved timing condition.',
+                },
+            },
+        }
+        response = self._evaluate(
+            purpose='reminder_request',
+            state={'owner_request': request, 'proposed_message': message, 'owner_timezone': clock['timezone'],
+                   'observed_local_time': clock['local_time'], 'proposed_local_due_time': due_at,
+                   'calendar_days_after_observation': (due.date() - observed.date()).days,
+                   'seconds_after_observation': (due - observed).total_seconds()},
+            questions=questions, timeout_seconds=3.0, retries=0,
+        )
+        answers = response.get('answers') or {}
+        for key in questions:
+            answer = answers.get(key)
+            probability = answer.get('noul') if isinstance(answer, dict) and answer.get('type') == 'noul' else None
+            if type(probability) not in {int, float} or not self.settings.yes_threshold <= probability <= 1:
+                return False
+        return True
+
     def review_mcp_receipt_copy(self, *, receipt: str, translated: str) -> bool:
         """Screen the rendering of an already-recorded outcome."""
         if any(not isinstance(text, str) or not 0 < len(text.encode('utf-8')) <= 1024

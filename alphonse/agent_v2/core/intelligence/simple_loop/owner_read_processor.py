@@ -43,7 +43,9 @@ from .owner_gmail_search import (
     valid_owner_gmail_search,
 )
 from .owner_schedules import OWNER_SCHEDULES_TOOL_ID, valid_schedules_observation
-from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, is_direct_reminder_request
+from .owner_reminder_create import (
+    OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, is_direct_reminder_request, validate_reminder_request,
+)
 from .owner_disposable_handoff import DisposableHandoffService, OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from . import owner_mcp
 from .owner_schedule_create import (
@@ -55,6 +57,8 @@ from .owner_knowledge_snapshot import (OWNER_KNOWLEDGE_TOOL_ID, owner_knowledge_
                                         snapshot_owner_knowledge)
 from .owner_private_knowledge_read import read_private_knowledge
 from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
+from .study import REVISE_CHECKS_DESCRIPTOR
+from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, pause_owner_work, restorable_deferred_observation
 from datetime import datetime, timezone
 
 
@@ -479,7 +483,7 @@ class OwnerReadConversationProcessor:
                 mail_refinement_chooser = RouterCandidateChooser(router=context.inference, task=task,
                     tools=(refinement_descriptor,), max_input_tokens=65536, cancellation_checker=context.is_cancelled)
 
-            def prepare_choice(projection: str, max_output_tokens: int):
+            def prepare_choice(projection: str, max_output_tokens: int, *, include_study=False):
                 mcp_draft = mcp_observation(owner_mcp.SETUP_TOOL)
                 mcp_read = mcp_observation(owner_mcp.READ_TOOL)
                 mcp_write = mcp_observation(owner_mcp.WRITE_TOOL)
@@ -500,7 +504,7 @@ class OwnerReadConversationProcessor:
                         return lambda: {'kind': 'answer', 'text': owner_mcp.SETUP_MESSAGE,
                                         'usage': generate()['usage']}
                     if mcp_read['status'] == 'unavailable':
-                        return lambda: {'kind': 'answer', 'text': owner_mcp.READ_UNAVAILABLE,
+                        return lambda: {'kind': 'answer', 'text': owner_mcp.read_unavailable_response(mcp_read),
                                         'usage': generate()['usage']}
                     return generate
                 calendar_edit = calendar_edit_observation()
@@ -516,6 +520,12 @@ class OwnerReadConversationProcessor:
                 if mail is not None:
                     refining = can_refine_gmail_search()
                     selected = mail_refinement_chooser if refining else mail_summary_chooser
+                    if allow_defer():
+                        tools = (clock_descriptor, DEFER_DESCRIPTOR) if clock_descriptor is not None else (DEFER_DESCRIPTOR,)
+                        selected = coordinator_chooser(((refinement_descriptor,) if refining else ()) + tools)
+                        projection += ('\nFor a task the owner authorized you to check again later, an empty mailbox '
+                                       'search is an observation from this check only. Use the clock and defer '
+                                       'with the requested cadence and the condition to check again.')
                     if not refining:
                         searches = sorted(gmail_searches(), key=lambda item: item[1].get('observed_at', ''))
                         language = next((args['reply_language'] for args, _ in searches if 'reply_language' in args), None)
@@ -529,6 +539,13 @@ class OwnerReadConversationProcessor:
                                        'Preserve source quotations verbatim.\n' + json.dumps(request, ensure_ascii=False))
                     generate = selected.prepare(projection, min(4096, max_output_tokens))
                     return lambda: finish_decision(generate(), mail=mail, refining=refining)
+                if gmail_searches(include_earlier=True):
+                    tools = (search_descriptor,) if gmail_search_enabled else ()
+                    if allow_defer():
+                        tools += (DEFER_DESCRIPTOR,)
+                        if clock_descriptor is not None:
+                            tools += (clock_descriptor,)
+                    return coordinator_chooser(tools).prepare(projection, max_output_tokens)
                 if web_research_needs_summary():
                     return web_summary_chooser.prepare(projection + (
                         '\nThe research budget allows no further lookup with time for another answer. '
@@ -540,6 +557,12 @@ class OwnerReadConversationProcessor:
                     excluded = set(handled) | owner_mcp.MCP_TOOLS | {OWNER_GMAIL_TOOL_ID, OWNER_GMAIL_SEARCH_TOOL_ID,
                                                OWNER_OUTLOOK_TOOL_ID, OWNER_CALENDAR_TOOL_ID, OWNER_CALENDAR_EDIT_TOOL_ID}
                     selected = coordinator_chooser(tuple(item for item in descriptors if item.tool_id not in excluded))
+                else:
+                    additions = (REVISE_CHECKS_DESCRIPTOR,) if include_study else ()
+                    if allow_defer():
+                        additions += (DEFER_DESCRIPTOR,)
+                    if additions:
+                        selected = coordinator_chooser(descriptors + additions)
                 generate = selected.prepare(projection, max_output_tokens)
                 return lambda: finish_decision(generate())
 
@@ -557,6 +580,7 @@ class OwnerReadConversationProcessor:
                                 'usage': decision['usage']}
                     if ((decision.get('kind') == 'question' and not private_gmail_search_result(mail))
                             or (refining and decision.get('kind') == 'tool'
+                                and decision.get('tool_id') not in {DEFER_TOOL_ID, OWNER_CLOCK_TOOL_ID}
                                 and not allowed(actor, OWNER_GMAIL_SEARCH_TOOL_ID, decision['arguments']))):
                         # The verified empty/blocked observation supplies the
                         # answer when no executable refinement was proposed.
@@ -683,8 +707,12 @@ class OwnerReadConversationProcessor:
                 return (load_bound_owner_question(conn, actor, clarification) if clarification is not None
                         else load_bound_owner_followup(conn, actor, followup))
 
-        def gmail_searches():
-            return [(args, payload) for tool, args, payload in observations.values() if tool == OWNER_GMAIL_SEARCH_TOOL_ID]
+        deferred_resume = getattr(context, 'owner_deferred_resume', None)
+        prior_refs = frozenset(deferred_resume['evidence_refs']) if deferred_resume else frozenset()
+
+        def gmail_searches(*, include_earlier=False):
+            return [(args, payload) for ref, (tool, args, payload) in observations.items()
+                    if tool == OWNER_GMAIL_SEARCH_TOOL_ID and (include_earlier or ref not in prior_refs)]
 
         def gmail_search_observation():
             return final_gmail_search_result(payload for _, payload in gmail_searches())
@@ -719,14 +747,18 @@ class OwnerReadConversationProcessor:
                 if not gmail_search_enabled or atomic is None:
                     return False
                 try:
-                    gmail_search_arguments(args)
+                    search = gmail_search_arguments(args)
                     if private_provider_observed():
+                        if deferred_resume and not gmail_searches():
+                            earlier = gmail_searches(include_earlier=True)
+                            latest = max(earlier, key=lambda item: item[1]['observed_at'], default=None)
+                            return latest is not None and search == gmail_search_arguments(latest[0])
                         return can_refine_gmail_search() and new_gmail_search_attempt(
                             actor, args, gmail_searches(), context=execution_context)
                 except ValueError:
                     return False
                 return True
-            if private_provider_observed():
+            if private_provider_observed() and not (tool_id == OWNER_CLOCK_TOOL_ID and allow_defer()):
                 return False
             if tool_id in owner_mcp.MCP_TOOLS:
                 if (mcp_channel is None or atomic is None or owner_mcp.invocation_channel(task, context) != mcp_channel
@@ -832,7 +864,8 @@ class OwnerReadConversationProcessor:
             except Exception:
                 return False
 
-        def valid(actor_id: str, tool_id: str, args: dict[str, Any], payload: dict[str, Any]) -> bool:
+        def valid(actor_id: str, tool_id: str, args: dict[str, Any], payload: dict[str, Any],
+                  *, historical=False) -> bool:
             if tool_id == OWNER_REMINDER_CREATE_TOOL_ID:
                 return (bool(handoff_scope) and actor_id == actor and args == {} and payload == REMINDER_REJECTION
                         and self._authorized(task, context))
@@ -873,7 +906,8 @@ class OwnerReadConversationProcessor:
                 return owner_knowledge_projection(current) == payload and current.status == 'available'
             if tool_id == OWNER_CLOCK_TOOL_ID:
                 return (actor_id == actor and self._authorized(task, context)
-                        and valid_clock_observation(actor_id, args, payload, context=execution_context))
+                        and valid_clock_observation(actor_id, args, payload, context=execution_context,
+                            allow_expired=getattr(context, 'owner_deferred_resume', None) is not None))
             if tool_id == OWNER_SCHEDULES_TOOL_ID:
                 return (actor_id == actor and self._authorized(task, context)
                         and valid_schedules_observation(actor_id, args, payload, context=execution_context))
@@ -902,7 +936,8 @@ class OwnerReadConversationProcessor:
                         and owner_mcp.valid_binding(tool_id, args, payload, task, context))
             if tool_id == OWNER_GMAIL_SEARCH_TOOL_ID:
                 return (gmail_search_enabled and actor_id == actor and self._authorized(task, context)
-                        and valid_owner_gmail_search(actor_id, args, payload, context=execution_context))
+                        and valid_owner_gmail_search(actor_id, args, payload, context=execution_context,
+                                                    historical=historical))
             return (actor_id == actor and self._authorized(task, context) and isinstance(args, dict)
                     and revalidate_conversation_observation(actor_id, tool_id, args, payload,
                         context=execution_context, allow_excerpt_truncation=True, allow_read_chunks=True,
@@ -919,7 +954,7 @@ class OwnerReadConversationProcessor:
                 except Exception:
                     return False
             bound = observations.get(ref)
-            if not bound or not valid(actor_id, bound[0], bound[1], bound[2]):
+            if not bound or not valid(actor_id, *bound, historical=ref in prior_refs):
                 return False
             if bound[0] == OWNER_KNOWLEDGE_TOOL_ID:
                 current = snapshot_owner_knowledge(context.messages, context.claim_receipt, task,
@@ -1031,7 +1066,8 @@ class OwnerReadConversationProcessor:
                         'request in text. Prefer the language subtag alone unless the request makes the region clear. '
                         'Do not write a sentence or report any count.'})
                 if tool_id == OWNER_GMAIL_SEARCH_TOOL_ID:
-                    return gmail_search_prompt(payload, refinement_arguments=args if can_refine_gmail_search() else None)
+                    return gmail_search_prompt(payload, refinement_arguments=args
+                        if ref in prior_refs or can_refine_gmail_search() or allow_defer() else None)
                 if tool_id == READ_MEMORY_SOURCE_TOOL_ID:
                     pages = conversation_read_sequences(actor, observations)[payload['items'][0]['source_id']]
                     # Never project an incomplete prefix as if it were the
@@ -1228,7 +1264,7 @@ class OwnerReadConversationProcessor:
                 return text == owner_mcp.write_response(mcp_write)
             if mcp_read is not None:
                 return (len(text.encode('utf-8')) <= 4096 if mcp_read['status'] == 'complete'
-                        else text == owner_mcp.READ_UNAVAILABLE)
+                        else text == owner_mcp.read_unavailable_response(mcp_read))
             # New multi-turn paths must not turn a free-form model claim into
             # evidence of a persistent effect. Deterministic atomic effect
             # handlers select their own confirmations separately. Until a
@@ -1267,11 +1303,31 @@ class OwnerReadConversationProcessor:
             return not overflow_pending
 
         def commit_reminder(state, decision, fingerprint):
-            if (scheduled_origin or private_provider_observed() or not self._authorized(task, context) or atomic is None
+            if (scheduled_origin or telegram_origin or private_provider_observed()
+                    or not self._authorized(task, context) or atomic is None
                     or not callable(context.owner_effect_commit)):
                 raise ValueError('owner_reminder_unavailable')
+            reviewed_proposal = None
+            clock = next((payload for tool, _, payload in reversed(observations.values())
+                          if tool == OWNER_CLOCK_TOOL_ID), None)
+            review = getattr(context.system_one, 'review_reminder_request', None)
+            if (clock is not None and valid_clock_observation(actor, {}, clock, context=execution_context)
+                    and callable(review)):
+                arguments = decision['arguments']
+                try:
+                    proposal = validate_reminder_request(task, arguments, clock['timezone'],
+                                                         observed_at=clock['observed_at_utc'])
+                except ValueError:
+                    pass  # The commit checks the arguments and records the rejection.
+                else:
+                    # Review only the current authenticated request and this proposal.
+                    # No network work runs under the cancellation lock or SQLite transaction.
+                    if review(request=task.goal, message=proposal['message'],
+                              clock=deepcopy(clock), due_at=arguments['due_at']) is True:
+                        reviewed_proposal = (deepcopy(clock), proposal)
             saved = context.owner_effect_commit(lambda: atomic.commit_owner_reminder(
                 context=context, decision=decision, projection_fingerprint=fingerprint, now_ms=self.now_ms(),
+                reviewed_proposal=reviewed_proposal,
                 continue_on_rejection=bool(current_handoff_scope())))
             if saved.status == 'running':
                 ref = saved.evidence_sources[-1]
@@ -1485,6 +1541,22 @@ class OwnerReadConversationProcessor:
                 return 'unknown'
 
         paused = False
+        deferred = False
+
+        def allow_defer():
+            return bool(getattr(context, 'owner_deferred_work_enabled', False) and atomic is not None
+                        and not scheduled_origin and not telegram_origin and followup is None
+                        and not atomic.steering_context()
+                        and all(restorable_deferred_observation(tool, payload)
+                                for tool, _, payload in observations.values()))
+
+        def defer_work(decision, fingerprint):
+            nonlocal deferred
+            if not allow_defer() or not self._authorized(task, context):
+                raise ValueError('owner_defer_unavailable')
+            pause_owner_work(atomic, decision=decision, fingerprint=fingerprint, cancellation_checker=context.is_cancelled)
+            deferred = True
+
         def checkpoint_pause(state):
             nonlocal paused
             if private_provider_observed():
@@ -1568,6 +1640,10 @@ class OwnerReadConversationProcessor:
             defer_identical_failed_read=defer_identical_failed_read,
             covered_web_fetch=covered_web_fetch,
             checkpoint_pause=checkpoint_pause, prepare_choice=prepare_choice,
+            prepare_study_choice=(lambda projection, limit: prepare_choice(projection, limit, include_study=True))
+                                 if atomic is not None and not scheduled_origin and not telegram_origin else None,
+            defer_work=defer_work, resumed_work=({key: deferred_resume[key] for key in ('resume_at', 'condition')}
+                                                if deferred_resume else None),
             compact_source=compact_source, review_progress_checkpoint=assess_progress)
 
         def discard_calendar_review():
@@ -1582,6 +1658,10 @@ class OwnerReadConversationProcessor:
         if paused:
             return ProcessingResult(snapshot=StateSnapshot(task_owner=actor, current_work=task.goal,
                 metadata={'engine':'single_loop_experimental', 'status':'continuation_paused'}),
+                status=ProcessingStatus.WAITING)
+        if deferred:
+            return ProcessingResult(snapshot=StateSnapshot(task_owner=actor, current_work=task.goal,
+                metadata={'engine': 'single_loop_experimental', 'status': 'deferred'}),
                 status=ProcessingStatus.WAITING)
         if result.status == 'cancelled':
             discard_calendar_review()

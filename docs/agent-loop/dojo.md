@@ -41,6 +41,10 @@ remembering, reminders, delayed and recurring work, and sustained goals and
 projects. The Telegram reminder exercise observes when the saved reminder
 reaches the originating chat while a research turn is blocked.
 
+The [study and deferred work exercises](dojo-study-and-deferred-work.md)
+test correction after a refused proposal and a confirmation email that
+arrives after two empty checks.
+
 ## Messages while work is active
 
 The [enqueue and steer exercises](dojo-enqueue-and-steer.md) use disposable data

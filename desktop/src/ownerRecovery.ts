@@ -1,6 +1,8 @@
 import type { OwnerRequest } from "./ownerConversation";
 import type { CommittedEffect } from "./types";
 
+type OwnerDeferral = { resume_at: string; condition: string };
+
 /** Only the peer-verified server can return the current owner's requests. */
 export type OwnerRecoveryItem = {
   message_id: string;
@@ -8,13 +10,23 @@ export type OwnerRecoveryItem = {
   status: string;
   can_abandon: boolean;
   committed_effect?: CommittedEffect;
-};
+} & Partial<OwnerDeferral>;
+
+export function decodeOwnerDeferral(value: unknown): OwnerDeferral | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { resume_at, condition } = value as Record<string, unknown>;
+  if (typeof resume_at !== "string" || resume_at.length > 40
+      || !/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(resume_at) || !Number.isFinite(Date.parse(resume_at))
+      || typeof condition !== "string" || !condition.trim()) return undefined;
+  return { resume_at, condition };
+}
 
 export async function listOwnerRecovery(request: OwnerRequest): Promise<OwnerRecoveryItem[]> {
   const result = await request<{ items: OwnerRecoveryItem[] }>("experimental_owner_recovery_list", {});
   if (!result || !Array.isArray(result.items) || result.items.some((item) =>
     !item || !/^[0-9a-f]{32}$/.test(item.message_id) || typeof item.prompt !== "string"
       || typeof item.status !== "string" || typeof item.can_abandon !== "boolean"
+      || (item.status === "deferred" && !decodeOwnerDeferral(item))
       || (item.committed_effect !== undefined && (!item.committed_effect
         || item.committed_effect.kind !== "scheduled_task_cancelled"
         || typeof item.committed_effect.schedule_id !== "string"

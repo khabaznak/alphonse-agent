@@ -24,11 +24,15 @@ SETUP_MESSAGE = ('I drafted a connection using the endpoint you provided. '
                  'Review the endpoint in Settings to continue.')
 READ_RECEIPT = 'An MCP result was displayed privately in Desktop.'
 READ_UNAVAILABLE = 'I could not read from the selected MCP server. Check its connection in Integrations.'
+_STORAGE_UNAVAILABLE = 'mcp_credential_storage_unavailable'
+_READ_STORAGE_UNAVAILABLE = {'status': 'unavailable', 'reason': _STORAGE_UNAVAILABLE}
 _RESULT_BYTES = 12_000
 _CATALOG_BYTES = 12_000
 _CATALOG_PAGE_BYTES = 16_000
 _ERROR_MESSAGES = {
     'mcp_credential_echo': 'The MCP reply contained a credential and Alphonse withheld it.',
+    _STORAGE_UNAVAILABLE: 'Alphonse could not read the saved MCP credential on this Mac. '
+                          'Check credential storage on the Mac and retry.',
     'mcp_credential_unavailable': 'Alphonse could not load the saved MCP credential.',
     'mcp_endpoint_invalid': 'Alphonse could not use the saved MCP endpoint.',
     'mcp_endpoint_not_found': 'The server could not find the configured MCP endpoint.',
@@ -224,7 +228,7 @@ def _observation_grant(service, actor, tool_id, arguments, observation, *, conne
 
 
 def valid_read_result(result):
-    if result == {'status': 'unavailable'}:
+    if result in ({'status': 'unavailable'}, _READ_STORAGE_UNAVAILABLE):
         return True
     if (not isinstance(result, dict) or result.get('status') != 'complete'
             or not {'status', 'text'} <= result.keys() <= {'status', 'text', 'structured'}
@@ -249,7 +253,8 @@ def valid_tool_result(tool_id, result, *, arguments=None):
         if (status not in ('unconfirmed', 'acknowledged')
                 or not result.keys() <= {'status', 'output', 'error', 'verification'}):
             return False
-        if 'output' in result and (status != 'acknowledged' or result['output'] == {'status': 'unavailable'}
+        if 'output' in result and (status != 'acknowledged' or not isinstance(result['output'], dict)
+                                   or result['output'].get('status') != 'complete'
                                    or not valid_read_result(result['output']) or is_reconnect_receipt(result)):
             return False
         if 'error' in result and (status != 'unconfirmed' or not _valid_diagnostic(result['error'])):
@@ -350,11 +355,17 @@ def _error_message(error):
     return _ERROR_MESSAGES[error['code']]
 
 
+def read_unavailable_response(observation):
+    return _ERROR_MESSAGES[_STORAGE_UNAVAILABLE] if observation == _READ_STORAGE_UNAVAILABLE else READ_UNAVAILABLE
+
+
 def write_response(observation):
     error = observation.get('error')
     readback = observation.get('verification')
     if error:
         reply = _error_message(error)
+        if error['code'] == _STORAGE_UNAVAILABLE and error['phase'] == 'authorization':
+            return reply + ' Alphonse did not call the MCP tool.'
         if error['phase'] != 'invocation':
             reply += ' Alphonse did not send the command.'
     elif observation['status'] == 'acknowledged':
@@ -420,7 +431,6 @@ def _execute_read(arguments, *, context):
     actor = context.task.user
     service = context.owner_mcp_service
     channel = invocation_channel(context.task, context)
-
     def guard():
         if (channel is None or invocation_channel(context.task, context) != channel
                 or not grant_valid(service, actor, arguments)):
@@ -429,8 +439,10 @@ def _execute_read(arguments, *, context):
     guard()
     try:
         result = service.call_read(actor, **_remote_arguments(arguments), guard=guard)
-    except (ConnectionError, TimeoutError, ValueError, OSError):
+    except (ConnectionError, TimeoutError, ValueError, OSError) as exc:
         guard()
+        if isinstance(exc, McpError) and str(exc) == _STORAGE_UNAVAILABLE:
+            return dict(_READ_STORAGE_UNAVAILABLE)
         return _lookup_result(arguments) or {'status': 'unavailable'}
     guard()
     return _lookup_result(arguments, result) or _project_result(result)
@@ -467,6 +479,8 @@ def execute_write(service, actor, arguments, *, guard):
     except (ConnectionError, TimeoutError, ValueError, OSError) as exc:
         if not isinstance(exc, McpError) or not exc.reconnect_required:
             guard()
+        if isinstance(exc, McpError) and str(exc) == _STORAGE_UNAVAILABLE:
+            return {'status': 'unconfirmed', 'error': _diagnostic(exc)}
         if lookup := _lookup_result(arguments):
             return lookup
         observation = {'status': 'unconfirmed', 'error': _diagnostic(exc)}

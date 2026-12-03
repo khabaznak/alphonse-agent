@@ -85,4 +85,13 @@ describe("owner request recovery", () => {
     const request = vi.fn(async () => ({ items: [{ message_id: id, prompt: "x", status: "pending", can_abandon: "yes" }] }));
     await expect(listOwnerRecovery(request as OwnerRequest)).rejects.toThrow("could not be checked");
   });
+
+  it("requires the daemon's wake-up instant and condition for deferred entries", async () => {
+    const item = { message_id: id, prompt: "Check the reference", status: "deferred", can_abandon: true,
+      resume_at: "2026-12-03T10:00:00-06:00", condition: "The reference is available" };
+    const valid = vi.fn(async () => ({ items: [item] }));
+    expect(await listOwnerRecovery(valid as OwnerRequest)).toEqual([item]);
+    const missingOffset = vi.fn(async () => ({ items: [{ ...item, resume_at: "2026-12-03T10:00:00" }] }));
+    await expect(listOwnerRecovery(missingOffset as OwnerRequest)).rejects.toThrow("could not be checked");
+  });
 });

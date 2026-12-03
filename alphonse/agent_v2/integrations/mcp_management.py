@@ -571,7 +571,7 @@ class McpManagement:
             try:
                 credentials = self._vault.get(old_reference, server_id, generation)
             except CredentialError:
-                raise McpError("mcp_credential_unavailable") from None
+                raise McpError("mcp_credential_storage_unavailable") from None
             if row["auth"] == "bearer":
                 token = credentials.get("access_token")
                 if not _valid_bearer_token(token):

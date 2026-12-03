@@ -19,8 +19,9 @@ from alphonse.agent_v2.core.inference.models import ModelResponseParseError
 from alphonse.agent_v2.core.intelligence.context_projection import ContextBudgetExceeded
 from .evidence_projection import EvidenceAccessError, EvidenceSource, project_evidence
 from .task_budget import BudgetExhausted, SQLiteTaskBudgetStore, SyntheticEvaluationBudgetStore
-from .prerequisite import FEEDBACK, MissingPrerequisite
+from .prerequisite import ActionRejected, FEEDBACK, MissingPrerequisite, REJECTION_FEEDBACK, proposal_key
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
+from .study import REVISE_CHECKS_TOOL_ID, revised_checks, valid_working_checks
 from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
 
 
@@ -74,6 +75,8 @@ class CandidateState:
     progress_reviewed_count: int = 0
     progress_assessment: str = 'unknown'
     reused_web_fetch_ref: str = ''
+    action_rejections: dict[str, dict[str, str]] = field(default_factory=dict)
+    working_checks: list[str] = field(default_factory=list)
 
     def request_parse_repair(self, budget) -> bool:
         if self.invalid_decision_retries or budget.usage()['unknown_usage'] or not budget.within_work_limits():
@@ -84,7 +87,13 @@ class CandidateState:
         return True
 
     def snapshot(self) -> dict[str, Any]:
-        return {'schema_version': 9, **deepcopy(asdict(self))}
+        data = asdict(self)
+        if not self.action_rejections and not self.working_checks:
+            # Existing continuation receipts bind the exact v9 snapshot.
+            data.pop('action_rejections')
+            data.pop('working_checks')
+            return {'schema_version': 9, **data}
+        return {'schema_version': 10, **data}
 
     @classmethod
     def restore(cls, snapshot: dict[str, Any]) -> 'CandidateState':
@@ -92,7 +101,7 @@ class CandidateState:
             raise ValueError('candidate_checkpoint_invalid')
         version = snapshot.get('schema_version')
         base = {'schema_version', 'task_id', 'actor', 'goal_source', 'evidence_sources', 'status', 'response', 'blocker', 'inflight'}
-        if type(version) is not int or version not in (1, 2, 3, 4, 5, 6, 7, 8, 9):
+        if type(version) is not int or version not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
             raise ValueError('candidate_checkpoint_version_unsupported')
         expected = base if version == 1 else base | {'unsupported_retries', 'recovery_pending'}
         if version >= 3:
@@ -109,6 +118,8 @@ class CandidateState:
             expected |= {'progress_reviewed_count', 'progress_assessment'}
         if version >= 9:
             expected |= {'reused_web_fetch_ref'}
+        if version >= 10:
+            expected |= {'action_rejections', 'working_checks'}
         if set(snapshot) != expected:
             raise ValueError('candidate_checkpoint_invalid')
         state = cls(**{key: deepcopy(value) for key, value in snapshot.items() if key != 'schema_version'})
@@ -138,6 +149,14 @@ class CandidateState:
                 or type(state.retry_feedback_pending) is not bool
                 or not isinstance(state.reused_web_fetch_ref, str)
                 or (state.reused_web_fetch_ref and state.reused_web_fetch_ref not in state.evidence_sources)):
+            raise ValueError('candidate_checkpoint_invalid')
+        if (not valid_working_checks(state.working_checks) or not isinstance(state.action_rejections, dict)
+                or any(not isinstance(key, str) or len(key) != 64
+                       or any(letter not in '0123456789abcdef' for letter in key)
+                       or not isinstance(item, dict) or set(item) != {'tool', 'reason'}
+                       or not isinstance(item['tool'], str) or not item['tool']
+                       or not isinstance(item['reason'], str) or item['reason'] not in REJECTION_FEEDBACK
+                       for key, item in state.action_rejections.items())):
             raise ValueError('candidate_checkpoint_invalid')
         return state
 
@@ -217,6 +236,9 @@ class CandidateHost:
     # fence the pause before returning True; this callback grants no authority.
     checkpoint_pause: Callable[[CandidateState], bool] | None = None
     prepare_choice: Callable[[str, int], Callable[[], dict]] | None = None
+    prepare_study_choice: Callable[[str, int], Callable[[], dict]] | None = None
+    defer_work: Callable[[dict, str], None] | None = None
+    resumed_work: dict[str, str] | None = None
     compact_source: Callable[[str, str, int], str] | None = None
     review_progress_checkpoint: Callable[[CandidateState], str] | None = None
 
@@ -359,11 +381,39 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             # add framing, tool schemas or other material; its complete cap and
             # the output cap must be enforced by the external transport.
             decision_input = ''
-            if (not repairing_parse and state.progress_assessment == 'no_progress'
-                    and state.progress_reviewed_count == len(state.evidence_sources)):
-                decision_input += ('\nA checkpoint review found no clear progress. Reassess the approach '
-                                   'using the evidence so far. Choose a materially different authorized route if '
-                                   'one can resolve an open question, or explain what prevents progress.')
+            if host.resumed_work:
+                decision_input += ('\nThis same task resumed at its wake-up time. Recheck the condition in the '
+                                   'following checkpoint data before retrying the blocked action. Keep the '
+                                   'original goal, scope and work allowance.\n'
+                                   + json.dumps(host.resumed_work, ensure_ascii=False))
+            reviewed_current_evidence = (state.progress_reviewed_count > 0
+                                         and state.progress_reviewed_count == len(state.evidence_sources))
+            stalled = reviewed_current_evidence and state.progress_assessment == 'no_progress'
+            if stalled and not repairing_parse:
+                decision_input += ('\nA checkpoint review found no clear progress. Reassess the approach. '
+                                   'Consider whether your current progress measure captures what you are learning. '
+                                   'Use the original goal and the evidence so far to refine what would show progress. '
+                                   'Choose a materially different authorized route if it can resolve an open question, '
+                                   'or explain what condition prevents progress.')
+            if reviewed_current_evidence and state.progress_assessment == 'progress' and not repairing_parse:
+                decision_input += ('\nThe checkpoint review found progress. If progress is slow, weigh what '
+                                   'the next step could resolve against the remaining work allowance.')
+            if state.working_checks:
+                decision_input += ('\nWorking progress checks proposed for this task. Use the original goal '
+                                   'and verified observations to assess them.\n'
+                                   + json.dumps(state.working_checks, ensure_ascii=False))
+            if state.action_rejections and not repairing_parse:
+                rejections = {(item['tool'], item['reason']) for item in state.action_rejections.values()}
+                decision_input += '\nThe host refused these action proposals before they made a change.\n'
+                decision_input += '\n'.join(f'- {tool}: {REJECTION_FEEDBACK[reason]}' for tool, reason in sorted(rejections))
+                decision_input += ('\nStudy which outcomes are already verified, what caused the refusal, and '
+                                   'what evidence would establish the remaining outcomes. Update your approach '
+                                   'and progress checks if the evidence calls for it. Try a corrected action or '
+                                   'another authorized route. When you cannot proceed now, explain the condition '
+                                   'needed to resume. Identical refused proposals will not be dispatched again.')
+            study_available = (not repairing_parse and (reviewed_current_evidence or bool(state.action_rejections))
+                               and host.prepare_study_choice is not None)
+            prepare = host.prepare_study_choice if study_available else host.prepare_choice
             if state.recovery_pending:
                 decision_input += ('\nA previous answer was not verified; the reason may be unknown. '
                                    'Consider relevant authorized sources or another approach. If you cannot '
@@ -407,8 +457,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 if len(prompt.encode('utf-8')) > host.input_reservation:
                     continue
                 try:
-                    prepared = (host.prepare_choice(prompt, host.output_reservation)
-                                if host.prepare_choice else lambda: host.choose(prompt, host.output_reservation))
+                    prepared = (prepare(prompt, host.output_reservation)
+                                if prepare else lambda: host.choose(prompt, host.output_reservation))
                 except ValueError as exc:
                     category = _chooser_failure_category(exc)
                     if category == 'input_exceeds_reservation':
@@ -420,7 +470,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             if prepared is None:
                 return _terminal(host, state, 'blocked', repair_failure or 'candidate_input_reservation_too_small')
             fingerprint = _projection_fingerprint(projection)
-            if host.prepare_choice is not None and not _is_fresh(host, state, fingerprint, compact_limit):
+            if prepare is not None and not _is_fresh(host, state, fingerprint, compact_limit):
                 return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
             call_id = 'model-' + uuid4().hex
             amounts = {'actions': 0, 'model_calls': 1, 'input_tokens': host.input_reservation,
@@ -614,6 +664,25 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         if kind != 'tool' or not isinstance(decision.get('tool_id'), str) or not isinstance(decision.get('arguments'), dict):
             return _terminal(host, state, 'blocked', 'candidate_decision_invalid')
         tool_id, args = decision['tool_id'], deepcopy(decision['arguments'])
+        from .owner_deferred_work import DEFER_TOOL_ID
+        if tool_id == DEFER_TOOL_ID:
+            if host.defer_work is None or _cancelled(host) or _deadline_elapsed(host):
+                return _terminal(host, state, 'blocked', 'owner_defer_unavailable')
+            try:
+                host.defer_work(decision, fingerprint)
+            except Exception:
+                return _terminal(host, state, 'blocked', 'owner_defer_unavailable')
+            return state
+        if tool_id == REVISE_CHECKS_TOOL_ID:
+            if not study_available or _cancelled(host) or _deadline_elapsed(host):
+                return _terminal(host, state, 'blocked', 'candidate_study_unavailable')
+            try:
+                checks = revised_checks(decision)
+            except ValueError:
+                return _terminal(host, state, 'blocked', 'candidate_study_invalid')
+            state.working_checks = checks
+            _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
+            continue
         if host.covered_web_fetch is not None and tool_id == 'native.web_fetch':
             try:
                 covered = host.covered_web_fetch(state.actor, tool_id, deepcopy(args), tuple(state.evidence_sources))
@@ -662,6 +731,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     or _cancelled(host) or _deadline_elapsed(host)
                     or not _is_fresh(host, state, fingerprint, compact_limit)):
                 return _terminal(host, state, 'blocked', unavailable)
+            action_key = proposal_key(decision)
+            if action_key in state.action_rejections:
+                _save(host, state, consume_decision=True)
+                continue
             try:
                 if not _mark_steering_included(host, decision, fingerprint):
                     return _terminal(host, state, 'blocked', 'candidate_steering_unavailable')
@@ -677,6 +750,14 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 state.prerequisite_feedback = exc.code
                 state.prerequisite_retries += 1
                 _save(host, state, consume_decision=True)
+                continue
+            except ActionRejected as exc:
+                if _cancelled(host):
+                    return _terminal(host, state, 'cancelled', 'cancelled')
+                if not _is_fresh(host, state, fingerprint, compact_limit):
+                    return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+                state.action_rejections[action_key] = {'tool': tool_id, 'reason': exc.code}
+                _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
                 continue
             except Exception:
                 return _terminal(host, state, 'blocked', unavailable)

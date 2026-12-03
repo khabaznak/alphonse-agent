@@ -242,6 +242,28 @@ def test_home_assistant_oauth_scope_setup_read_and_revoke(mcp):
     assert service.list("owner") == {"servers": []}
 
 
+def test_unavailable_local_storage_preserves_tool_grant(mcp, monkeypatch):
+    server = _connect(mcp)
+    service = mcp.service
+    request = dict(server_id=server["id"], revision=server["revision"], tool_name=READ, arguments={})
+
+    def unavailable(*args):
+        raise CredentialError("credential_backend_unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(mcp.store.credential_vault, "get", unavailable)
+        with pytest.raises(McpError, match="^mcp_credential_storage_unavailable$") as error:
+            service.call_read("owner", **request)
+        assert error.value.phase == "authorization"
+        assert not error.value.reconnect_required
+        assert service.list("owner")["servers"] == [server]
+        assert service.available_reads("owner")
+        assert not mcp.home.calls
+
+    assert service.call_read("owner", **request) == {"content": [mcp.home.sensor]}
+    assert mcp.home.calls == [(READ, {})]
+
+
 def test_restart_and_catalog_drift_requires_new_review(mcp):
     mcp.home.auth_required = False
     connected = _connect(mcp)

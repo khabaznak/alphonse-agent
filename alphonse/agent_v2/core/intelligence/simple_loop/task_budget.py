@@ -336,7 +336,7 @@ class TaskBudget:
     def apply_continuation_window(self, *, grant_id: str, pause_started_ms: int, resumed_ms: int,
                                   increment: Mapping[str, int], increment_caps: Mapping[str, int],
                                   elapsed_increment_ms: int, elapsed_increment_cap_ms: int) -> int:
-        """Apply one externally authenticated and bounded continuation grant.
+        """Apply an authenticated, bounded continuation or idle interval.
 
         Experimental and unwired. The caller MUST authenticate and atomically
         consume a grant tied to this task/checkpoint, attest the exact quiescent
@@ -360,7 +360,7 @@ class TaskBudget:
                        or self.limits.total[k] + increments[k] > _MAX_COUNTER for k in DIMENSIONS)
                 or self.limits.elapsed_ms + elapsed > _MAX_COUNTER
                 or self._excluded_pause_ms + end - begin > _MAX_COUNTER
-                or (not any(increments.values()) and elapsed == 0)):
+                or (not any(increments.values()) and elapsed == 0 and end == begin)):
             raise ValueError('budget_invalid:continuation_bounds')
         usage = self.usage()
         if usage['in_flight'] or usage['unknown_usage']:

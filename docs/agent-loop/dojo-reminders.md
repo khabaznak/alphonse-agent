@@ -18,10 +18,41 @@ the reminder at the deadline. This is not a test that an installed Desktop
 displayed a notification or that a person received it. The conversation reply
 was acknowledged by the synthetic client; that is a different event.
 
-The existing reminder mutation validator uses a narrow English grammar. One
-successful phrasing does not establish general language or phrasing support.
-The next experiments should vary language and wording without encoding those
-examples as new production keyword rules.
+### Mixed English and Spanish
+
+The Desktop creation path now lets the reasoning model interpret the current
+owner's words. A separate Jev review compares the scope, reminder text and due
+time with the original request and observed local clock. The host verifies the
+exact request and the active owner claim, then rechecks the proposed time
+against the owner timezone and clock when committing. An unavailable or
+uncertain review leaves the request uncommitted. The review uses the existing
+three-second conversational judgment timeout so a provider outage cannot hold
+up the owner loop through the provider client's longer retries. The owner can
+retry through a fresh turn and clock read once the reviewer is available.
+
+In the [December 2 Dojo run](evidence/dojo-multilingual-reminder-20261202.jsonl),
+the live `gpt-6.1-terra` model checked the clock and interpreted a fictional
+pantry request for “mañana a las 6pm.” Independent SQLite readback found one
+reminder linked to the request, due December 3 at 6 p.m. in Mexico City. A
+synthetic client acknowledged the confirmation through Desktop IPC. The
+reminder store offered it once when the test advanced the poll to the due
+time. The run took 11.364 seconds and two model calls, with 36,203 input and
+154 output tokens reported. The Jev transport was scripted. This run
+exercised planning and the host path with a simulated positive judgment.
+It did not assess live Jev judgments, installed Desktop rendering, or human
+receipt.
+
+The [live Jev rerun](evidence/dojo-multilingual-reminder-live-jev-20261202.jsonl)
+used the same fictional request. `gpt-6.1-terra` again checked the clock and
+proposed 6 p.m. on December 3 in Mexico City. Live `jev-1.14.0` returned
+probabilities of 0.96 for scope, 0.96 for content, and 0.98 for time. SQLite
+readback found exactly one pending row linked to the synthetic owner and
+request, due at midnight UTC on December 4. The synthetic client acknowledged
+the confirmation. The simulated poll offered the reminder once at the due
+time. The run took 11.631 seconds. Reported usage was 36,207 input and 154
+output tokens across two planning calls and 714 input and 58 output tokens
+for one Jev call. Installed Desktop rendering and human receipt remain
+unassessed.
 
 ## B: delayed work
 
