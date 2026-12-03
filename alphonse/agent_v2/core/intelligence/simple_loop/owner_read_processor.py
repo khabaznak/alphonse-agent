@@ -43,7 +43,9 @@ from .owner_gmail_search import (
     valid_owner_gmail_search,
 )
 from .owner_schedules import OWNER_SCHEDULES_TOOL_ID, valid_schedules_observation
-from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, is_direct_reminder_request
+from .owner_reminder_create import (
+    OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, is_direct_reminder_request, validate_reminder_request,
+)
 from .owner_disposable_handoff import DisposableHandoffService, OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from . import owner_mcp
 from .owner_schedule_create import (
@@ -500,7 +502,7 @@ class OwnerReadConversationProcessor:
                         return lambda: {'kind': 'answer', 'text': owner_mcp.SETUP_MESSAGE,
                                         'usage': generate()['usage']}
                     if mcp_read['status'] == 'unavailable':
-                        return lambda: {'kind': 'answer', 'text': owner_mcp.READ_UNAVAILABLE,
+                        return lambda: {'kind': 'answer', 'text': owner_mcp.read_unavailable_response(mcp_read),
                                         'usage': generate()['usage']}
                     return generate
                 calendar_edit = calendar_edit_observation()
@@ -1228,7 +1230,7 @@ class OwnerReadConversationProcessor:
                 return text == owner_mcp.write_response(mcp_write)
             if mcp_read is not None:
                 return (len(text.encode('utf-8')) <= 4096 if mcp_read['status'] == 'complete'
-                        else text == owner_mcp.READ_UNAVAILABLE)
+                        else text == owner_mcp.read_unavailable_response(mcp_read))
             # New multi-turn paths must not turn a free-form model claim into
             # evidence of a persistent effect. Deterministic atomic effect
             # handlers select their own confirmations separately. Until a
@@ -1267,11 +1269,31 @@ class OwnerReadConversationProcessor:
             return not overflow_pending
 
         def commit_reminder(state, decision, fingerprint):
-            if (scheduled_origin or private_provider_observed() or not self._authorized(task, context) or atomic is None
+            if (scheduled_origin or telegram_origin or private_provider_observed()
+                    or not self._authorized(task, context) or atomic is None
                     or not callable(context.owner_effect_commit)):
                 raise ValueError('owner_reminder_unavailable')
+            reviewed_proposal = None
+            clock = next((payload for tool, _, payload in reversed(observations.values())
+                          if tool == OWNER_CLOCK_TOOL_ID), None)
+            review = getattr(context.system_one, 'review_reminder_request', None)
+            if (clock is not None and valid_clock_observation(actor, {}, clock, context=execution_context)
+                    and callable(review)):
+                arguments = decision['arguments']
+                try:
+                    proposal = validate_reminder_request(task, arguments, clock['timezone'],
+                                                         observed_at=clock['observed_at_utc'])
+                except ValueError:
+                    pass  # The commit checks the arguments and records the rejection.
+                else:
+                    # Review only the current authenticated request and this proposal.
+                    # No network work runs under the cancellation lock or SQLite transaction.
+                    if review(request=task.goal, message=proposal['message'],
+                              clock=deepcopy(clock), due_at=arguments['due_at']) is True:
+                        reviewed_proposal = (deepcopy(clock), proposal)
             saved = context.owner_effect_commit(lambda: atomic.commit_owner_reminder(
                 context=context, decision=decision, projection_fingerprint=fingerprint, now_ms=self.now_ms(),
+                reviewed_proposal=reviewed_proposal,
                 continue_on_rejection=bool(current_handoff_scope())))
             if saved.status == 'running':
                 ref = saved.evidence_sources[-1]

@@ -1,10 +1,10 @@
 # Language-neutral reminder proposal boundary
 
-The current conversational reminder mutation accepts only a narrow English
-grammar. It does not support an ordinary multilingual reminder request, and
-its English-only direct-request detection cannot reliably block an unverified
-model claim in other languages. Do not expand that grammar with more phrase
-lists or remove its checks and treat the model's interpretation as authority.
+At the time of this design sketch, the conversational reminder mutation
+accepted only a narrow English grammar. The creation path has since moved to
+[model interpretation and bounded review](dojo-reminders.md#mixed-english-and-spanish).
+The existing English-only publication guard for free-form answers remains
+a separate limitation.
 
 An actor-bound confirmation path is one possible design for a language-neutral
 replacement, not a requirement chosen by the owner. The owner wants clear

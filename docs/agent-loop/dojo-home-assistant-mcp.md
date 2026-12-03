@@ -92,6 +92,37 @@ notice. The successful run still used fake Telegram and Home Assistant
 providers and a stubbed clarification check. The review did not establish
 live delivery, household effects, or real clarification-review behavior.
 
+## Local credential storage recovery review
+
+The reviewed candidate uses base revision `a57effa1` and product and test diff
+SHA-256 `55e8b81183931f948d106afcf4abcf8f09432afcc10bebaa48f5359c8a1388c0`,
+computed with `git diff --binary -- alphonse desktop tests`.
+
+**Tester · PASS 9/10.** Settings and authorization, discoverability, invocation
+and delivery, and effect accuracy scored 2/2 each. Recovery scored 1/2 because
+the fixed read-failure reply still depends on a second inference call. The
+Tester passed 191 suite checks, 3 separately run localhost protocol checks,
+and 3 independent Desktop and Telegram scenarios. The checks observed zero
+provider calls during the vault failure, a successful retry with the same
+grant, one authorized write with state readback, and no calls after revocation.
+A native Security framework probe used an injected Keyring and checked that
+the process restores its interaction setting. It read no Keychain entries.
+
+**Critic · PASS 9/10.** Usability, Settings consistency, understanding, and
+reply accuracy scored 2/2 each. Recovery scored 1/2 because the reply identifies
+local credential storage as the blocker with limited repair guidance. The
+Critic exercised Desktop draft pickup and simulated Telegram delivery for
+failed reads and writes. Each failure made one credential attempt and zero
+Home Assistant calls. The connection stayed available for retry. Provider
+token rejection still moved it to Reconnect required. The Critic inspected
+the Desktop conversation and Integrations views in Chromium at 1280×900 and
+390×844 using disposable data and mocked IPC. The reply was readable and the
+integration remained visibly connected during the simulated storage failure.
+
+The independent reviews used scripted inference and disposable providers.
+They did not assess the owner's migration, the installed Mac while locked,
+live Telegram delivery, or actual household effects.
+
 ## Shared admin tool access review
 
 The local candidate uses the installed launcher baseline `8fd64817` with

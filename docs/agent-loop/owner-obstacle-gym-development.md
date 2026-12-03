@@ -55,7 +55,8 @@ an exact fixture representation, so valid paraphrases need a future semantic
 grader. Response meaning remains unassessed; even a scripted fixture effect is
 not an autonomous task pass. No adapter currently exercises this case against
 the real owner processor. Without one it is reported unavailable, not passed;
-the existing English-only reminder gate is still a known product limitation.
+the [mixed-language reminder Dojo](dojo-reminders.md#mixed-english-and-spanish)
+exercises a separate case against the owner processor.
 
 Before using this for broader qualification, add independent semantic and
 evidence-quality grading, independently designed held-out cases, multilingual

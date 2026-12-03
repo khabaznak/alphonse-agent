@@ -4,12 +4,15 @@ Only trusted setup/managed executors may call these APIs. References are not gra
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+import ctypes
 import json
 import os
 from pathlib import Path
 import re
 import stat
 import sys
+from threading import Lock
 from typing import Protocol
 import uuid
 
@@ -35,27 +38,59 @@ def _reference(reference: str) -> str:
 class MacOSKeychainBackend:
     """Select the OS backend directly, never user-configured keyring fallbacks."""
     service = "org.alphonse.oauth.v1"
+    _interaction_lock = Lock()
 
+    def __init__(self, *, allow_interaction: bool = False):
+        self.allow_interaction = allow_interaction
+
+    @staticmethod
+    def _security_framework():
+        return ctypes.CDLL("/System/Library/Frameworks/Security.framework/Security")
+
+    @contextmanager
     def _keyring(self):
         if sys.platform != "darwin":
             raise CredentialError("credential_backend_unsupported")
         from keyring.backends.macOS import Keyring
-        return Keyring()
+
+        # This service uses the file-based Keychain. Per-query authentication UI
+        # settings are insufficient there. Serialize changes to the process flag.
+        with self._interaction_lock:
+            if self.allow_interaction:
+                yield Keyring()
+                return
+            security = self._security_framework()
+            get_interaction = security.SecKeychainGetUserInteractionAllowed
+            get_interaction.argtypes = (ctypes.POINTER(ctypes.c_ubyte),)
+            set_interaction = security.SecKeychainSetUserInteractionAllowed
+            set_interaction.argtypes = (ctypes.c_ubyte,)
+            allowed = ctypes.c_ubyte()
+            if get_interaction(ctypes.byref(allowed)) != 0:
+                raise CredentialError("credential_backend_unavailable")
+            if allowed.value and set_interaction(0) != 0:
+                raise CredentialError("credential_backend_unavailable")
+            try:
+                yield Keyring()
+            finally:
+                if allowed.value and set_interaction(allowed.value) != 0:
+                    raise CredentialError("credential_backend_unavailable")
 
     def put(self, reference: str, payload: bytes) -> None:
-        self._keyring().set_password(self.service, _reference(reference), payload.decode("utf-8"))
+        with self._keyring() as backend:
+            backend.set_password(self.service, _reference(reference), payload.decode("utf-8"))
 
     def get(self, reference: str) -> bytes:
-        value = self._keyring().get_password(self.service, _reference(reference))
+        with self._keyring() as backend:
+            value = backend.get_password(self.service, _reference(reference))
         if value is None:
             raise CredentialError("credential_unavailable")
         return value.encode("utf-8")
 
     def delete(self, reference: str) -> None:
-        backend = self._keyring()
         reference = _reference(reference)
-        if backend.get_password(self.service, reference) is not None:
-            backend.delete_password(self.service, reference)
+        with self._keyring() as backend:
+            if backend.get_password(self.service, reference) is not None:
+                backend.delete_password(self.service, reference)
 
 
 class EncryptedFileBackend:

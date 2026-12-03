@@ -496,7 +496,7 @@ class OwnerAtomicCheckpoint:
                             or tool_id == owner_mcp.WRITE_TOOL and not owner_mcp.is_lookup_result(observation)
                                and not valid_write_reply(state.response, observation, selected, budget)
                             or tool_id == owner_mcp.READ_TOOL and observation['status'] == 'unavailable'
-                            and state.response != owner_mcp.READ_UNAVAILABLE):
+                            and (state.status != 'completed' or state.response != owner_mcp.read_unavailable_response(observation))):
                         raise CheckpointConflict('owner_mcp_evidence_unavailable')
                 if (binding.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID
                         and (state.status != 'completed' or not valid_owner_gmail_search_locked(
@@ -1463,7 +1463,7 @@ class OwnerAtomicCheckpoint:
         return result
 
     def commit_owner_reminder(self, *, context, decision, projection_fingerprint, now_ms,
-                              continue_on_rejection=False):
+                              reviewed_proposal=None, continue_on_rejection=False):
         """Atomically create one local reminder and select its truthful confirmation.
 
         The caller must serialize this entire operation with owner cancellation.
@@ -1477,7 +1477,8 @@ class OwnerAtomicCheckpoint:
         from .prerequisite import MissingPrerequisite
         from alphonse.agent_v2.owner_desktop_reminders import OwnerDesktopReminders
 
-        if (context.messages is not self.queue or context.claim_receipt is not self.receipt
+        if (self.scheduled_origin or self.telegram_origin or context.messages is not self.queue
+                or context.claim_receipt is not self.receipt
                 or context.is_cancelled() is not False or not isinstance(decision, dict)
                 or decision.get('kind') != 'tool' or decision.get('tool_id') != OWNER_REMINDER_CREATE_TOOL_ID
                 or not isinstance(decision.get('arguments'), dict)):
@@ -1501,13 +1502,13 @@ class OwnerAtomicCheckpoint:
                 # Nothing has been mutated: let the loop request the missing
                 # observation and retry under the same claim and cancellation fence.
                 raise MissingPrerequisite('owner_clock')
-            if (not valid_clock_observation(self.task.user, {},
-                    clock_bindings[-1].get('clock_observation'), context=execution)):
+            clock = clock_bindings[-1].get('clock_observation')
+            if not valid_clock_observation(self.task.user, {}, clock, context=execution):
                 raise CheckpointConflict('owner_reminder_clock_required')
             zone_row = conn.execute('SELECT timezone FROM v2_user_timezones WHERE user_id=?', (self.task.user,)).fetchone()
             setting = conn.execute("SELECT value FROM v2_user_settings WHERE key='timezone'").fetchone()
             zone = str((zone_row[0] if zone_row and zone_row[0] else None) or (setting[0] if setting else None) or 'UTC')
-            if zone != clock_bindings[-1]['clock_observation']['timezone']:
+            if zone != clock['timezone']:
                 raise CheckpointConflict('owner_reminder_clock_required')
             if self.task.metadata.get('owner_clarification') is not None:
                 # Preserve the distinct actor-bound turns and recheck their
@@ -1517,11 +1518,13 @@ class OwnerAtomicCheckpoint:
                 from .owner_clarification import load_bound_owner_exchange
                 load_bound_owner_exchange(conn, self.task)
             try:
-                canonical = validate_reminder_request(self.task, args, zone,
-                    observed_at=clock_bindings[-1]['clock_observation']['observed_at_utc'])
+                canonical = validate_reminder_request(self.task, args, zone, observed_at=clock['observed_at_utc'])
+                if reviewed_proposal != (clock, canonical):
+                    raise ValueError('owner_reminder_scope_unconfirmed')
             except ValueError as exc:
                 if (continue_on_rejection is not True
-                        or exc.args not in (('owner_reminder_request_invalid',), ('owner_reminder_time_invalid',))):
+                        or exc.args not in (('owner_reminder_request_invalid',), ('owner_reminder_time_invalid',),
+                                            ('owner_reminder_scope_unconfirmed',))):
                     raise
                 reservation = 'reminder-' + secrets.token_hex(16)
                 budget.reserve(reservation, kind='tool',
