@@ -764,14 +764,17 @@ class OwnerAtomicCheckpoint:
                         or revised_checks(selected_decision) != state.working_checks):
                     raise CheckpointConflict('owner_atomic_study_update_unbound')
             if state.action_rejections != previous.action_rejections:
-                from .prerequisite import proposal_key
+                from .prerequisite import QUESTION_PROPOSAL, QUESTION_REJECTED, proposal_key
                 if (not consume_decision or state.status != 'running' or state.inflight
-                        or not isinstance(selected_decision, dict) or selected_decision.get('kind') != 'tool'
+                        or not isinstance(selected_decision, dict) or selected_decision.get('kind') not in ('tool', 'question')
                         or not _matches_decision(marker, self.receipt, selected_decision, projection_fingerprint)):
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
+                question = selected_decision['kind'] == 'question'
+                proposal = QUESTION_PROPOSAL if question else selected_decision['tool_id']
                 key = proposal_key(selected_decision)
                 rejected = state.action_rejections.get(key)
-                if (key in previous.action_rejections or rejected is None or rejected['tool'] != selected_decision['tool_id']
+                if (key in previous.action_rejections or rejected is None or rejected['tool'] != proposal
+                        or (rejected['reason'] == QUESTION_REJECTED) != question
                         or state.action_rejections != {**previous.action_rejections, key: rejected}):
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
             if state.status in {'completed', 'waiting_user'}:
@@ -879,15 +882,19 @@ class OwnerAtomicCheckpoint:
             pending_decision = raw['metadata'].get('owner_read_pending_decision')
             if budget.usage()['unknown_usage']:
                 raise CheckpointConflict('owner_atomic_unknown_usage')
-            if kind == 'tool' and pending_decision is None:
+            # A reasoning review charges a model call against the already
+            # selected proposal while leaving its original selection intact.
+            reviewing = kind == 'model' and selected_decision is not None
+            if (kind == 'tool' or reviewing) and pending_decision is None:
                 raise CheckpointConflict('owner_atomic_pending_decision_unresolved')
             if pending_decision is not None:
-                if (kind != 'tool' or not isinstance(selected_decision, dict)
-                        or selected_decision.get('kind') != 'tool'
+                if (not isinstance(selected_decision, dict)
+                        or not _matches_decision(pending_decision, self.receipt, selected_decision, projection_fingerprint)):
+                    raise CheckpointConflict('owner_atomic_pending_decision_unresolved')
+                if kind == 'tool' and (selected_decision.get('kind') != 'tool'
                         or selected_decision.get('tool_id') != tool_id
                         or json.dumps(selected_decision.get('arguments'), sort_keys=True, allow_nan=False)
-                           != json.dumps(arguments, sort_keys=True, allow_nan=False)
-                        or not _matches_decision(pending_decision, self.receipt, selected_decision, projection_fingerprint)):
+                           != json.dumps(arguments, sort_keys=True, allow_nan=False)):
                     raise CheckpointConflict('owner_atomic_pending_decision_unresolved')
             old_revision = budget.revision
             try:
@@ -898,7 +905,7 @@ class OwnerAtomicCheckpoint:
                     result = self.store._write(conn, row, raw, state, budget)
             else:
                 state.inflight = reservation_id
-                if pending_decision is not None:
+                if pending_decision is not None and not reviewing:
                     del raw['metadata']['owner_read_pending_decision']
                     from .owner_mcp import WRITE_TOOL
                     if tool_id == WRITE_TOOL:
@@ -950,7 +957,8 @@ class OwnerAtomicCheckpoint:
 
     def settle_model(self, *, expected_version: int, reservation_id: str, outcome: str,
                      input_tokens: int | None, output_tokens: int | None, decision: Any = None,
-                     projection_fingerprint: str = '', parse_stage: str | None = None) -> Checkpoint:
+                     projection_fingerprint: str = '', parse_stage: str | None = None,
+                     reviewed_decision: dict | None = None) -> Checkpoint:
         if outcome not in {'success', 'failure', 'timeout'}:
             raise ValueError('owner_atomic_outcome_invalid')
         decision_digest = _decision_digest(decision)
@@ -964,6 +972,11 @@ class OwnerAtomicCheckpoint:
             if (state.status != 'running' or state.inflight != reservation_id
                     or raw['metadata'].get('owner_read_pending_action') != expected):
                 raise CheckpointConflict('owner_atomic_reservation_mismatch')
+            pending_decision = raw['metadata'].get('owner_read_pending_decision')
+            if (reviewed_decision is not None or pending_decision is not None) and (
+                    reviewed_decision is None or not _matches_decision(
+                        pending_decision, self.receipt, reviewed_decision, projection_fingerprint)):
+                raise CheckpointConflict('owner_atomic_pending_decision_unresolved')
             budget.settle(reservation_id, outcome=outcome, input_tokens=input_tokens, output_tokens=output_tokens,
                           parse_stage=parse_stage)
             state.inflight = ''
@@ -996,7 +1009,10 @@ class OwnerAtomicCheckpoint:
                         or projection_marker['steering_sha256'] != _decision_digest([[item['id'], item['content_digest']] for item in included])):
                     raise CheckpointConflict('owner_steering_projection_unavailable')
             retry_parse = parse_stage is not None and state.request_parse_repair(budget)
-            if not stale and not retry_parse:
+            if stale:
+                raw['metadata'].pop('owner_read_pending_decision', None)
+                raw['metadata'].pop('owner_steering_pending_projection', None)
+            elif not retry_parse and reviewed_decision is None:
                 raw['metadata']['owner_read_pending_decision'] = {
                     'reservation_id': reservation_id, 'claim_digest': _claim_digest(self.receipt),
                     'decision_sha256': decision_digest, 'projection_sha256': projection_fingerprint,

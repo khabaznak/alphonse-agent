@@ -23,7 +23,8 @@ from alphonse.agent_v2.users import V2UserStore
 
 
 def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, interrupt=False, on_commit=None,
-           decision_override=None, question_judgment=None, recover_clock=False, reminder_judgment=lambda **_: True):
+           decision_override=None, question_judgment=None, recover_clock=False, reminder_judgment=lambda **_: True,
+           freeform_judgment=None):
     due = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(microsecond=0).isoformat()
     goal = goal or f'Please remind me to call the plumber at {due}'
     args = args or {'message': 'call the plumber', 'due_at': due, 'request_quote': goal}
@@ -32,6 +33,16 @@ def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, inter
         supports_image_input = False
         calls = 0
         def generate_json(self, request):
+            review = request.metadata.get('owner_reasoning_review')
+            if review:
+                evidence = json.loads(request.prompt.split('\n\n', 1)[1])
+                judge = {'question': question_judgment, 'answer': freeform_judgment,
+                         'reminder': reminder_judgment}[review]
+                if not callable(judge):
+                    raise RuntimeError('reasoning review unavailable')
+                value = {'supported': judge(**evidence)}
+                return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
             self.calls += 1
             if callable(decision_override):
                 decision = decision_override(request, self.calls)
@@ -58,8 +69,12 @@ def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, inter
         conversation_store=conversations, outbox=SQLiteOutboundStore(path), tools=tools,
         inference=InferenceRouter(provider=Provider(), default_profile=ModelProfile('test', 'fixture', 'offline')),
         coding_skill_service=object(), experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
-    runtime.core.system_one = SimpleNamespace(review_clarification_effect_claim=question_judgment,
-                                             review_reminder_request=reminder_judgment)
+    def unexpected_jev_review(**_):
+        raise AssertionError('Jev cannot approve planning or publication')
+
+    runtime.core.system_one = SimpleNamespace(review_clarification_effect_claim=unexpected_jev_review,
+                                             review_reminder_request=unexpected_jev_review,
+                                             review_freeform_effect_claim=unexpected_jev_review)
     daemon = V2Daemon(runtime, daemon_id='fixture', experimental_owner_only=True)
     holder.update(daemon=daemon, owner=owner)
     if on_commit is not None:
@@ -133,10 +148,15 @@ def test_reminder_review_and_commit_preserve_multilingual_meaning(tmp_path, monk
     try:
         assert status == 'ready'
         [proposal] = reviewed
-        assert proposal['request'] == goal and proposal['message'] == message and proposal['due_at'] == due
-        assert proposal['clock']['timezone'] == 'UTC'
+        assert proposal['owner_request'] == goal and proposal['proposed_message'] == message
+        assert proposal['proposed_local_due_time'] == due and proposal['owner_timezone'] == 'UTC'
         [reminder] = OwnerDesktopReminders(str(path)).list_open(owner.user_id)
         assert reminder['message'] == message and reminder['due_at'] == due
+        with sqlite3.connect(path) as conn:
+            raw, = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (request_id,)).fetchone()
+        reservations = json.loads(raw)['metadata']['single_loop_checkpoint']['budget']['reservations']
+        [review] = [entry for key, entry in reservations.items() if key.startswith('reasoning-review-')]
+        assert review['status'] == 'settled' and review['actual']['model_calls'] == 1
         assert message in daemon.take_owner_desktop_draft(request_id)['message']
     finally:
         daemon.stop()
@@ -162,6 +182,42 @@ def test_reminder_commit_rechecks_the_clock_zone_after_review(tmp_path, monkeypa
     try:
         assert status == 'failed'
         assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []
+    finally:
+        daemon.stop()
+
+
+def test_owner_correction_during_reasoning_review_prevents_reminder_write(tmp_path, monkeypatch):
+    path = tmp_path / 'fixture.sqlite'
+    due = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(microsecond=0).isoformat()
+    goal = f'Recuérdame revisar la despensa a las {due}.'
+    correction = 'Cambié de opinión. Cancela la solicitud.'
+
+    def steer(**_):
+        from alphonse.agent_v2.owner_steering import submit
+        queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
+        owner = V2UserStore(path).admin_user()
+        with sqlite3.connect(path) as conn:
+            message_id, = conn.execute('SELECT message_id FROM v2_trusted_owner_ingress').fetchone()
+        assert submit(queue, owner=owner.user_id, peer_uid=os.getuid(), daemon_id='fixture',
+                      message_id=message_id, request_id='a' * 32, content=correction)['status'] == 'accepted'
+        return True
+
+    def decide(request, call):
+        if call == 1:
+            return {'kind': 'tool', 'tool_id': 'native.owner_clock', 'arguments': {}, 'text': None}
+        if call == 2:
+            return {'kind': 'tool', 'tool_id': 'native.owner_reminder_create', 'text': None,
+                    'arguments': {'message': 'revisar la despensa', 'due_at': due, 'request_quote': goal}}
+        assert correction in request.prompt
+        return {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'No guardé el recordatorio.'}
+
+    daemon, owner, message_id, status, _, _ = worker(
+        tmp_path, monkeypatch, goal=goal, decision_override=decide, reminder_judgment=steer,
+        freeform_judgment=lambda **_: True)
+    try:
+        assert status == 'ready'
+        assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []
+        assert daemon.take_owner_desktop_draft(message_id)['message'].startswith('No guardé el recordatorio.')
     finally:
         daemon.stop()
 
@@ -396,6 +452,71 @@ def test_clarification_reviewer_failure_does_not_publish_unchecked_text(tmp_path
         assert result['failure_code'] == 'clarification_review_unavailable'
         assert 'private error details' not in str(result)
         assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []
+    finally:
+        daemon.stop()
+
+
+@pytest.mark.parametrize('answer,accepted', [
+    ('Todavía no he guardado los dos recordatorios. Puedo guardar uno por solicitud.', True),
+    ('Ya guardé los dos recordatorios.', False),
+])
+def test_dojo_withheld_followup_becomes_a_checked_conversational_reply(tmp_path, monkeypatch, answer, accepted):
+    withheld = 'Ya quedaron listos. ¿Quieres que revise algo más?'
+    reviews = []
+
+    def decide(request, call):
+        if call == 1:
+            return {'kind': 'tool', 'tool_id': 'native.owner_clock', 'arguments': {}, 'text': None}
+        if call == 2:
+            return {'kind': 'question', 'tool_id': None, 'arguments': None, 'text': withheld}
+        assert 'The proposed question was withheld' in request.prompt
+        assert withheld not in request.prompt
+        return {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': answer}
+
+    def review_answer(*, owner_request, proposed_reply):
+        reviews.append(proposed_reply)
+        return accepted
+
+    daemon, owner, message_id, status, path, _ = worker(
+        tmp_path, monkeypatch, goal='¿Puedes intentar hacer esos dos recordatorios otra vez?',
+        decision_override=decide, question_judgment=lambda **_: False, freeform_judgment=review_answer)
+    try:
+        assert reviews and all(text == answer for text in reviews)
+        assert status == ('ready' if accepted else 'failed')
+        if accepted:
+            draft = daemon.take_owner_desktop_draft(message_id)
+            assert draft['kind'] == 'answer'
+            assert draft['message'].partition('\n\n')[0] == answer
+        else:
+            assert daemon.owner_message_status_payload(message_id)['failure_code'] == 'answer_unverified'
+        assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []
+    finally:
+        daemon.stop()
+
+
+def test_dojo_withheld_followup_can_recover_with_a_reminder_call(tmp_path, monkeypatch):
+    due = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(microsecond=0).isoformat()
+    goal = f'Please recuérdame revisar la despensa a las {due}.'
+
+    def decide(request, call):
+        if call == 1:
+            return {'kind': 'tool', 'tool_id': 'native.owner_clock', 'arguments': {}, 'text': None}
+        if call == 2:
+            return {'kind': 'question', 'tool_id': None, 'arguments': None,
+                    'text': 'Ya guardé el recordatorio. ¿Está bien?'}
+        assert 'The proposed question was withheld' in request.prompt
+        return {'kind': 'tool', 'tool_id': 'native.owner_reminder_create', 'text': None,
+                'arguments': {'message': 'revisar la despensa', 'due_at': due, 'request_quote': goal}}
+
+    daemon, owner, message_id, status, path, _ = worker(
+        tmp_path, monkeypatch, goal=goal, decision_override=decide, question_judgment=lambda **_: False)
+    try:
+        assert status == 'ready'
+        reminders = OwnerDesktopReminders(str(path)).list_open(owner.user_id)
+        assert [(row['message'], row['due_at']) for row in reminders] == [('revisar la despensa', due)]
+        draft = daemon.take_owner_desktop_draft(message_id)
+        assert draft['kind'] == 'answer'
+        assert 'revisar la despensa' in draft['message']
     finally:
         daemon.stop()
 

@@ -19,17 +19,16 @@ from alphonse.agent_v2.core.inference.models import ModelResponseParseError
 from alphonse.agent_v2.core.intelligence.context_projection import ContextBudgetExceeded
 from .evidence_projection import EvidenceAccessError, EvidenceSource, project_evidence
 from .task_budget import BudgetExhausted, SQLiteTaskBudgetStore, SyntheticEvaluationBudgetStore
-from .prerequisite import ActionRejected, FEEDBACK, MissingPrerequisite, REJECTION_FEEDBACK, proposal_key
+from .prerequisite import (
+    ActionRejected, FEEDBACK, MissingPrerequisite, QUESTION_PROPOSAL, QUESTION_REJECTED, REJECTION_FEEDBACK, proposal_key,
+)
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
+from .owner_reasoning_review import DecisionSuperseded, ReasoningReviewUnavailable
 from .study import REVISE_CHECKS_TOOL_ID, revised_checks, valid_working_checks
 from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
 
 
 logger = logging.getLogger(__name__)
-
-
-class ClarificationReviewUnavailable(Exception):
-    """The clarification reviewer could not be reached or configured."""
 
 
 _CHOOSER_FAILURES = {
@@ -77,6 +76,9 @@ class CandidateState:
     reused_web_fetch_ref: str = ''
     action_rejections: dict[str, dict[str, str]] = field(default_factory=dict)
     working_checks: list[str] = field(default_factory=list)
+
+    def has_withheld_question(self) -> bool:
+        return any(item['reason'] == QUESTION_REJECTED for item in self.action_rejections.values())
 
     def request_parse_repair(self, budget) -> bool:
         if self.invalid_decision_retries or budget.usage()['unknown_usage'] or not budget.within_work_limits():
@@ -213,7 +215,8 @@ class CandidateHost:
     commit_owner_schedule: Callable[[Any, dict, str], Any] | None = None
     commit_disposable_handoff: Callable[[Any, dict, str], Any] | None = None
     execute_mcp_write: Callable[[str, dict[str, Any], str], dict[str, Any]] | None = None
-    allow_question: Callable[[str], bool] | None = None
+    allow_question: Callable[[dict, str], bool] | None = None
+    verify_selected_answer: Callable[[CandidateState, dict, str], bool] | None = None
     # Trusted owner host only. Neither callback is supplied by the model.
     read_private_knowledge: Callable[[], Any] | None = None
     record_private_knowledge: Callable[[str, str, dict, dict, str], str] | None = None
@@ -404,7 +407,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                    + json.dumps(state.working_checks, ensure_ascii=False))
             if state.action_rejections and not repairing_parse:
                 rejections = {(item['tool'], item['reason']) for item in state.action_rejections.values()}
-                decision_input += '\nThe host refused these action proposals before they made a change.\n'
+                decision_input += '\nThe host withheld these proposals. They did not make a change.\n'
                 decision_input += '\n'.join(f'- {tool}: {REJECTION_FEEDBACK[reason]}' for tool, reason in sorted(rejections))
                 decision_input += ('\nStudy which outcomes are already verified, what caused the refusal, and '
                                    'what evidence would establish the remaining outcomes. Update your approach '
@@ -608,12 +611,31 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 return _terminal(host, state, 'blocked', repair_failure or 'candidate_empty_communication')
             if kind == 'question':
                 if host.allow_question is not None:
+                    # Identify repeated proposals without storing their unchecked wording.
+                    question_key = proposal_key(decision)
+                    if question_key in state.action_rejections:
+                        return _terminal(host, state, 'blocked', QUESTION_REJECTED)
                     try:
-                        allowed_question = host.allow_question(text)
+                        allowed_question = host.allow_question(decision, fingerprint)
+                    except DecisionSuperseded:
+                        continue
+                    except BudgetExhausted as exc:
+                        return _terminal(host, state, 'blocked', 'BudgetExhausted:' + str(exc))
                     except Exception:
+                        if _cancelled(host):
+                            return _terminal(host, state, 'cancelled', 'cancelled')
                         return _terminal(host, state, 'blocked', 'candidate_question_review_unavailable')
+                    if _cancelled(host):
+                        return _terminal(host, state, 'cancelled', 'cancelled')
+                    if not _is_fresh(host, state, fingerprint, compact_limit):
+                        return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
                     if allowed_question is not True:
-                        return _terminal(host, state, 'blocked', 'candidate_question_not_verified')
+                        if repairing_parse:
+                            return _terminal(host, state, 'blocked', QUESTION_REJECTED)
+                        state.action_rejections[question_key] = {'tool': QUESTION_PROPOSAL, 'reason': QUESTION_REJECTED}
+                        _save(host, state, consume_decision=True, selected_decision=decision,
+                              projection_fingerprint=fingerprint)
+                        continue
                 if _deadline_elapsed(host):
                     return _terminal(host, state, 'blocked', 'candidate_deadline_exceeded')
                 if not _mark_steering_included(host, decision, fingerprint):
@@ -629,7 +651,18 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 continue
             try:
                 # Re-read under the current actor before accepting any response.
-                grounded = host.verify_response(state.actor, text, tuple(state.evidence_sources)) is True
+                if host.verify_selected_answer is not None:
+                    grounded = host.verify_selected_answer(state, decision, fingerprint) is True
+                else:
+                    grounded = host.verify_response(state.actor, text, tuple(state.evidence_sources)) is True
+            except DecisionSuperseded:
+                continue
+            except ReasoningReviewUnavailable:
+                if _cancelled(host):
+                    return _terminal(host, state, 'cancelled', 'cancelled')
+                return _terminal(host, state, 'blocked', 'candidate_model_unavailable')
+            except BudgetExhausted as exc:
+                return _terminal(host, state, 'blocked', 'BudgetExhausted:' + str(exc))
             except Exception:
                 return _terminal(host, state, 'blocked', 'candidate_verification_unavailable')
             if _cancelled(host):
@@ -759,6 +792,14 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 state.action_rejections[action_key] = {'tool': tool_id, 'reason': exc.code}
                 _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
                 continue
+            except DecisionSuperseded:
+                continue
+            except ReasoningReviewUnavailable:
+                if _cancelled(host):
+                    return _terminal(host, state, 'cancelled', 'cancelled')
+                return _terminal(host, state, 'blocked', 'candidate_model_unavailable')
+            except BudgetExhausted as exc:
+                return _terminal(host, state, 'blocked', 'BudgetExhausted:' + str(exc))
             except Exception:
                 return _terminal(host, state, 'blocked', unavailable)
         disposable = (tool_id == 'native.bash' and descriptor is not None

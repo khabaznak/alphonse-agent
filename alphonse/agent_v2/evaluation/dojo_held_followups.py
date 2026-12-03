@@ -41,6 +41,9 @@ class PausedProvider:
         self.reported_usage = []
 
     def generate_json(self, request):
+        if self.delegate is None and request.metadata.get('owner_reasoning_review'):
+            return InferenceResult(json_value={'supported': True}, raw_response='{"supported":true}',
+                                   usage={'input_tokens': 0, 'output_tokens': 0})
         self.calls += 1
         self.prompts.append(request.prompt)
         self.entered.set()
@@ -86,10 +89,6 @@ def run(*, timeout=10, scenario="normal", model=None):
         runtime = build_runtime_host(user_store=users, messages=queue, question_store=SQLiteQuestionStore(path),
             conversation_store=conversation, outbox=SQLiteOutboundStore(path), inference=router,
             experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
-        if model is None:
-            # Scripted plumbing only; this is not a Jev evaluation.
-            from types import SimpleNamespace
-            runtime.core.system_one = SimpleNamespace(review_freeform_effect_claim=lambda **_: True)
         daemon = V2Daemon(runtime, daemon_id='dojo-held-followups', experimental_owner_only=True)
         daemon.ipc = V2DaemonServer(daemon, socket_path=root / 'owner.sock', experimental_owner_ingress=True)
         daemon._acquire_single_instance_lock = lambda: None

@@ -97,6 +97,14 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
             self.source_id = source_id
             self.calls = 0
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review'):
+                evidence = json.loads(request.prompt.split('\n\n', 1)[1])
+                reviews.append(evidence)
+                if mode == 'effect_missing':
+                    raise RuntimeError('reasoning review unavailable')
+                value = {'supported': mode not in {'effect_claim', 'effect_uncertain'}}
+                return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
             self.calls += 1
             self.last_prompt = request.prompt
             if mode in {'steer', 'steer_question', 'steer_cancel'} and self.calls == 1:
@@ -151,15 +159,7 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
     runtime = build_runtime_host(user_store=users, messages=queue, question_store=SQLiteQuestionStore(path),
         conversation_store=conversation, outbox=SQLiteOutboundStore(path), tools=tools, inference=router, coding_skill_service=object(),
         experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
-    # This fixture tests plumbing, not Jev's semantic judgment.
     reviews = []
-    def effect_review(**kwargs):
-        reviews.append(kwargs)
-        if mode == 'effect_missing':
-            raise RuntimeError('judgment unavailable')
-        return mode not in {'effect_claim', 'effect_uncertain'}
-    runtime.core.system_one = SimpleNamespace(review_clarification_effect_claim=lambda **_: True,
-                                               review_freeform_effect_claim=effect_review)
     daemon = V2Daemon(runtime, daemon_id='fixture', experimental_owner_only=True)
     holder['daemon'] = daemon
     # The exclusive owner worker must retain the same protected package and
@@ -396,8 +396,9 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
                         break
                     time.sleep(.02)
                 assert next_status == 'failed'
-                assert client.request('experimental_owner_status', message_id='e' * 32)['failure_code'] == 'answer_unverified'
-                assert reviews and reviews[-1]['response_text'] == 'I saved the shopping list.'
+                failure = 'model_unavailable' if mode == 'effect_missing' else 'answer_unverified'
+                assert client.request('experimental_owner_status', message_id='e' * 32)['failure_code'] == failure
+                assert reviews and reviews[-1]['proposed_reply'] == 'I saved the shopping list.'
                 with pytest.raises(RuntimeError, match='owner_desktop_pickup_unavailable'):
                     client.request('experimental_owner_take_draft', message_id='e' * 32)
                 return
@@ -598,7 +599,7 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
                     time.sleep(.02)
                 assert next_status == 'ready'
                 assert 'Focus on the blue apples.' in provider.last_prompt
-                assert 'Focus on the blue apples.' in reviews[-1]['request_context']
+                assert 'Focus on the blue apples.' in reviews[-1]['owner_request']
                 followup = client.request('experimental_owner_take_draft', message_id=steer_followup_id)
                 client.request('experimental_owner_ack_draft', message_id=steer_followup_id,
                                acknowledgement_token=followup['acknowledgement_token'])

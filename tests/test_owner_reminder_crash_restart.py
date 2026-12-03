@@ -7,7 +7,6 @@ import tempfile
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -41,7 +40,6 @@ def _build(root, socket_dir, daemon_id, provider):
     runtime = build_runtime_host(user_store=users, messages=queue, question_store=SQLiteQuestionStore(db),
         conversation_store=conversation, outbox=SQLiteOutboundStore(db), tools=registry, inference=router,
         coding_skill_service=object(), experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
-    runtime.core.system_one = SimpleNamespace(review_reminder_request=lambda **_: True)
     daemon = V2Daemon(runtime, daemon_id=daemon_id, experimental_owner_only=True)
     daemon.ipc = V2DaemonServer(daemon, str(Path(socket_dir) / f'{daemon_id}.sock'))
     return daemon, users, conversation
@@ -54,6 +52,9 @@ def _child_after_commit(root, socket_dir, signal, due, goal, before_commit=False
         supports_image_input = False
         calls = 0
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review'):
+                return InferenceResult(json_value={'supported': True}, raw_response='{"supported":true}',
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
             self.calls += 1
             if self.calls == 1:
                 value = {'kind': 'tool', 'tool_id': 'native.owner_clock', 'arguments': {}, 'text': None}

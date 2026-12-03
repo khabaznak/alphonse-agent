@@ -3,7 +3,6 @@ import json
 import os
 import tempfile
 import time
-from types import SimpleNamespace
 
 import pytest
 
@@ -29,6 +28,9 @@ def test_opt_in_owner_can_use_host_process_and_read_back_without_default_exposur
         supports_image_input = False
         calls = 0
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review'):
+                return InferenceResult(json_value={'supported': True}, raw_response='{"supported":true}',
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
             self.calls += 1
             if self.calls == 1:
                 decision = {'kind': 'tool', 'tool_id': 'native.bash',
@@ -68,7 +70,6 @@ def test_opt_in_owner_can_use_host_process_and_read_back_without_default_exposur
         conversation_store=conversation, outbox=SQLiteOutboundStore(path), tools=registry,
         inference=InferenceRouter(provider=Provider(), default_profile=ModelProfile('test', 'fixture', 'offline')),
         coding_skill_service=object(), experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
-    runtime.core.system_one = SimpleNamespace(review_freeform_effect_claim=lambda **_: True)
     candidate = runtime.processor.owner_read_candidate
     assert candidate._owner_host_bash_enabled is False
     if trusted_local:

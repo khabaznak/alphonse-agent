@@ -159,6 +159,12 @@ def run(*, image_id: str, docker_socket: str, emit, model: str | None = None,
                 router = InferenceRouter(provider=provider, default_profile=ModelProfile('test', 'scripted', 'dojo-owner'))
             original_generate = router.generate_json
             def observe_model(request):
+                review = request.metadata.get('owner_reasoning_review')
+                if synthetic_clarification_review and review == 'question':
+                    emit({'event': 'synthetic_clarification_review', 'decision': 'allow',
+                          'warning': 'scripted reasoning verdict'})
+                    return InferenceResult(json_value={'supported': True}, raw_response='{"supported":true}',
+                                           usage={'input_tokens': 0, 'output_tokens': 0})
                 model_calls['started'] += 1
                 marker = 'Alphonse has the following host tools available: '
                 try:
@@ -199,6 +205,10 @@ def run(*, image_id: str, docker_socket: str, emit, model: str | None = None,
                     raise
                 model_calls['returned'] += 1
                 value = result.json_value if isinstance(result.json_value, dict) else {}
+                if review:
+                    emit({'event': 'reasoning_review', 'purpose': review, 'supported': value.get('supported'),
+                          'usage': result.usage})
+                    return result
                 decisions.append({'kind': value.get('kind'), 'tool_id': value.get('tool_id')})
                 event = {'event': 'model_decision', 'kind': value.get('kind'),
                          'tool_id': value.get('tool_id'), 'arguments': value.get('arguments'),
@@ -221,13 +231,6 @@ def run(*, image_id: str, docker_socket: str, emit, model: str | None = None,
                 web_tools_settings_store=web_store,
                 coding_skill_service=None if full_registry else object(), experimental_owner_read=True,
                 owner_selected_draft_sink=lambda *_: None)
-            if synthetic_clarification_review:
-                class SyntheticClarificationReview:
-                    def review_clarification_effect_claim(self, *, message, clarification):
-                        emit({'event': 'synthetic_clarification_review', 'decision': 'allow',
-                              'warning': 'not a live Jev judgment'})
-                        return True
-                runtime.core.system_one = SyntheticClarificationReview()
             registry = runtime.core.tools
             enabled_tools = sorted(item.tool_id for item in registry.list())
             registered_tools = sorted(registry._definitions_by_id)
@@ -391,7 +394,7 @@ def run(*, image_id: str, docker_socket: str, emit, model: str | None = None,
                         'Service-first socket protocol uses fake identities and does not establish an OS security boundary.' if socket_authority else
                         'Synthetic authority uses in-process fake identities and does not establish an OS security boundary.' if synthetic_authority else
                         'No synthetic authority service is connected to this run.',
-                        'Clarification effect-claim review was stubbed to allow; this does not test Jev or claim safety.' if synthetic_clarification_review else
+                        'Clarification claim review was stubbed to allow; this does not test claim safety.' if synthetic_clarification_review else
                         'Clarification review was not stubbed by this harness.',
                         'The separate inference provider uses its own environment and may have unobserved tool activity.',
                         'Result readback shares a trusted container; response semantics are unassessed.',
