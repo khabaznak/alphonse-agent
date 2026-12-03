@@ -585,6 +585,7 @@ class V2Daemon:
         from alphonse.agent_v2.core.core import CoreLoopContext, ProcessingStatus
         from alphonse.agent_v2.core.intelligence.task_state import TaskState
         from alphonse.agent_v2.core.messages.queue import MessageSelector
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_deferred_work import due_deferred_work, wake_deferred_work
         queue = self.runtime.queue
         processor = self.runtime.processor.owner_read_candidate
         while not self._stop.is_set():
@@ -596,6 +597,7 @@ class V2Daemon:
                 continuation_config = ({'metric': continuation_config['metric'], 'interval': continuation_config['interval']}
                                        if continuation_config['enabled'] and getattr(self, '_continuation_experimental_enabled', False) else None)
                 continuation_version = None
+                deferred_resume = None
                 recovered_active = False
                 held = None
                 if getattr(self, '_continuation_experimental_enabled', False):
@@ -649,6 +651,23 @@ class V2Daemon:
                                 self._owner_failure_codes[message_id] = 'needs_attention'
                             self._continuation_failed_reclaims.add(message_id)
                             acquired = None
+                if acquired is None:
+                    now = datetime.now(timezone.utc)
+                    for deferred_id in due_deferred_work(queue, int(now.timestamp() * 1000)):
+                        if deferred_id in self._continuation_failed_reclaims:
+                            continue
+                        try:
+                            acquired, continuation_version, deferred_resume = wake_deferred_work(
+                                queue, processor.atomic_checkpoints, deferred_id, lease_owner=self.daemon_id, now=now,
+                                cancellation_checker=lambda: self._stop.is_set() or self.kill_switch.is_cancelled(deferred_id))
+                        except Exception:
+                            with self._owner_status_lock:
+                                self._owner_statuses[deferred_id] = 'failed'
+                                self._owner_failure_codes[deferred_id] = 'needs_attention'
+                            self._continuation_failed_reclaims.add(deferred_id)
+                            continue
+                        message_id = deferred_id
+                        break
                 # A held follow-up can become trusted ingress only after its
                 # predecessor has a verified, acknowledged conversation turn.
                 # The store serializes release with ingress and removal. No
@@ -708,6 +727,9 @@ class V2Daemon:
                 # Leave room within the owner worker's 165-second work budget
                 # and 180-second claim to deliver the resumed result.
                 gmail_approval_until = datetime.now(timezone.utc) + timedelta(seconds=145)
+                if deferred_resume is not None:
+                    gmail_approval_until = min(gmail_approval_until, datetime.fromtimestamp(
+                        deferred_resume['work_deadline_ms'] / 1000, tz=timezone.utc))
                 with self._owner_status_lock:
                     self._owner_statuses[message_id] = 'pending'
                     self._owner_failure_codes.pop(message_id, None)
@@ -754,9 +776,11 @@ class V2Daemon:
                 context.owner_progress_provider_active = lambda provider: (
                     provider is not None and provider is self.runtime.core.system_one
                     and getattr(getattr(provider, 'settings', None), 'enabled', False) is True)
+                context.owner_deferred_work_enabled = processor.atomic_checkpoints is not None
+                context.owner_deferred_resume = deferred_resume
                 if continuation_config is not None:
                     context.owner_continuation_config = continuation_config
-                if continuation_version is not None:
+                if continuation_version is not None and deferred_resume is None:
                     context.owner_continuation_resume = not recovered_active
                     context.owner_continuation_recover_active = recovered_active
                     with queue._connect() as conn:
@@ -865,9 +889,12 @@ class V2Daemon:
                     is_ready = ready and not cancelled.is_set() and result.status == ProcessingStatus.WAITING
                     is_paused = (not cancelled.is_set() and result.status == ProcessingStatus.WAITING
                                  and result.snapshot.metadata.get('status') == 'continuation_paused')
+                    is_deferred = (not cancelled.is_set() and result.status == ProcessingStatus.WAITING
+                                   and result.snapshot.metadata.get('status') == 'deferred')
                     self._owner_statuses[message_id] = ('telegram_' + telegram_status if telegram_status else
-                        ('recorded' if scheduled_recorded else ('ready' if is_ready else ('continuation_paused' if is_paused else 'failed'))))
-                    if not is_ready and not is_paused and not scheduled_recorded and telegram_status is None:
+                        ('recorded' if scheduled_recorded else ('ready' if is_ready else
+                        ('continuation_paused' if is_paused else 'deferred' if is_deferred else 'failed'))))
+                    if not is_ready and not is_paused and not is_deferred and not scheduled_recorded and telegram_status is None:
                         self._owner_failure_codes[message_id] = _owner_public_failure_code(
                             result.error, cancelled=cancelled.is_set() or result.status == ProcessingStatus.CANCELLED)
                 if scheduled_occurrence and not is_ready and not scheduled_recorded:
@@ -991,6 +1018,9 @@ class V2Daemon:
             with self._owner_checkpoint_lock:
                 if message_id in self._owner_checkpoints:
                     return False
+                from .core.intelligence.simple_loop.owner_deferred_work import renew_deferred_delivery
+                renew_deferred_delivery(queue, self.runtime.processor.owner_read_candidate.atomic_checkpoints,
+                                        message_id, lease_owner=self.daemon_id, now=datetime.now(timezone.utc))
                 with queue._connect() as conn:
                     row = conn.execute("""SELECT q.*,c.version AS checkpoint_version
                         FROM v2_inbound_messages q
@@ -1014,7 +1044,7 @@ class V2Daemon:
                     selected, marker = md.get('owner_read_selected_draft'), md.get('owner_read_ready_handoff')
                     allowed = set(task.metadata) | {STATE_KEY, 'owner_read_observations',
                                                     'owner_read_selected_draft', 'owner_read_ready_handoff',
-                                                    'owner_steering_included_projection'}
+                                                    'owner_steering_included_projection', 'owner_deferred_resume'}
                     outbox_exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_outbox'").fetchone()
                     if (state.status not in {'completed', 'waiting_user'} or state.inflight
                             or budget.usage()['in_flight'] or unresolved_delivery_usage(budget)
@@ -1034,6 +1064,7 @@ class V2Daemon:
                             or marker['claim_digest'] != _claim_digest(queued.claim_receipt)
                             or marker['selected_sha256'] != _decision_digest(selected)):
                         return False
+                    deferred_resume = md.get('owner_deferred_resume')
                 context = CoreLoopContext(messages=queue, claim_receipt=queued.claim_receipt,
                     tools=self.runtime.core.tools, inference=self.runtime.core.inference,
                     conversation_store=self.runtime.conversation_store,
@@ -1052,6 +1083,7 @@ class V2Daemon:
                     skill_bindings=self.runtime.core.skill_bindings,
                     user_timezone_provider=self.runtime.user_store.timezone,
                     cancellation_checker=lambda: self._stop.is_set())
+                context.owner_deferred_resume = deferred_resume
                 self._owner_checkpoints[message_id] = (checkpoint, context)
                 with self._owner_status_lock:
                     self._owner_statuses[message_id] = 'ready'
@@ -1081,6 +1113,8 @@ class V2Daemon:
             return 'unavailable'
         if message_id in getattr(self, '_continuation_failed_reclaims', set()):
             return 'failed'
+        if self._owner_deferral(message_id) is not None:
+            return 'deferred'
         try:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_detached import open_detached_paused_checkpoint
             paused = open_detached_paused_checkpoint(self.runtime.queue,
@@ -1103,13 +1137,18 @@ class V2Daemon:
             pass
         with self._owner_status_lock:
             status = self._owner_statuses.get(message_id)
+        if status == 'deferred':
+            status = None
         if not status and self._restore_owner_ready(message_id):
             status = 'ready'
         if status == 'ready':
             with self._owner_checkpoint_lock:
                 pair = self._owner_checkpoints.get(message_id)
             if pair is None or not pair[0].queue.verify_trusted_local_owner_claim(pair[0].receipt, pair[0].task):
-                return 'unavailable'
+                with self._owner_checkpoint_lock:
+                    if self._owner_checkpoints.get(message_id) is pair:
+                        self._owner_checkpoints.pop(message_id, None)
+                return 'ready' if self._restore_owner_ready(message_id) else 'unavailable'
         if status:
             return status
         # Only server-owned origin rows are observable to this endpoint. An
@@ -1135,6 +1174,9 @@ class V2Daemon:
             return {'status': 'unavailable'}
         status = self.owner_message_status(message_id)
         result = {'status': status}
+        if status == 'deferred':
+            pause = self._owner_deferral(message_id)
+            return {**result, **pause} if pause is not None else {'status': 'pending'}
         if status == 'failed':
             with self._owner_status_lock:
                 if self._owner_statuses.get(message_id) == 'failed':
@@ -1145,6 +1187,14 @@ class V2Daemon:
             if recovery is not None and (status == 'unavailable' or result.get('failure_code') == recovery['failure_code']):
                 result.update(recovery, status='failed')
         return result
+
+    def _owner_deferral(self, message_id: str) -> dict | None:
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_deferred_work import deferred_status
+        try:
+            store = self.runtime.processor.owner_read_candidate.atomic_checkpoints
+            return deferred_status(self.runtime.queue, store, message_id) if store is not None else None
+        except Exception:
+            return None
 
     def abandon_owner_message(self, message_id: str) -> dict[str, str]:
         result = self.runtime.queue.abandon_trusted_owner_message(message_id)
@@ -1301,6 +1351,12 @@ class V2Daemon:
                         pass
                 item = {'message_id': row['message_id'], 'prompt': str(row['prompt'])[:240],
                         'status': status, 'can_abandon': bool(can_abandon)}
+                if status == 'deferred':
+                    pause = self._owner_deferral(row['message_id'])
+                    if pause is not None:
+                        item.update(pause)
+                    else:
+                        item['status'] = 'pending'
                 if status in {'failed', 'unavailable'}:
                     from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_cancel import committed_cancel_for_recovery
                     effect = committed_cancel_for_recovery(self.runtime.queue, row['message_id'], row['user_id'])

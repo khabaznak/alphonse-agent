@@ -11,6 +11,25 @@ async function openEarlierRequests(element: HTMLElement) {
   expect(details?.open).toBe(false);
   await act(async () => { details!.open = true; });
 }
+
+it("shows a deferred request and uses the existing stop confirmation", async () => {
+  const element = document.createElement("div"), root = createRoot(element), stop = vi.fn(), show = vi.fn();
+  const item = { message_id: id, prompt: "Check the reference", status: "deferred", can_abandon: true,
+    resume_at: "2026-12-03T10:00:00-06:00", condition: "The reference is available" };
+  await act(async () => root.render(<OwnerRecovery items={[item]} stopping="" onStop={stop} onShow={show} />));
+  expect(element.textContent).toContain("Scheduled to resume");
+  expect(element.textContent).toContain(item.condition);
+  expect(element.querySelector("time")?.dateTime).toBe(item.resume_at);
+  expect(element.querySelector("details")).toBeNull();
+  expect(element.querySelector('button[aria-label^="Show answer"]')).toBeNull();
+  await act(async () => element.querySelector<HTMLButtonElement>('button[aria-label^="Stop request"]')!.click());
+  expect(stop).not.toHaveBeenCalled();
+  await act(async () => element.querySelector<HTMLButtonElement>('button[aria-label^="Confirm stop request"]')!.click());
+  expect(stop).toHaveBeenCalledExactlyOnceWith(id);
+  expect(show).not.toHaveBeenCalled();
+  await act(async () => root.unmount());
+});
+
 it("confirms stopping the specific eligible request and allows keeping it", async () => {
   const element = document.createElement("div"), root = createRoot(element), stop = vi.fn();
   const item = { message_id: id, prompt: "A prior request", status: "unavailable", can_abandon: true };

@@ -719,9 +719,16 @@ def _valid_payload(arguments, payload, *, presented_at=None):
     return True
 
 
-def valid_owner_gmail_search(actor, arguments, payload, *, context):
+def _empty_snapshot_time(payload, historical):
+    if historical and isinstance(payload, dict) and _empty_gmail_search(payload) and payload.get('messages') == []:
+        return datetime.now(timezone.utc)
+    return None
+
+
+def valid_owner_gmail_search(actor, arguments, payload, *, context, historical=False, presented_at=None):
     try:
-        if not _authorized(actor, context) or not _valid_payload(arguments, payload):
+        if not _authorized(actor, context) or not _valid_payload(
+                arguments, payload, presented_at=presented_at or _empty_snapshot_time(payload, historical)):
             return False
         if _failure_message(payload):
             return True
@@ -736,9 +743,10 @@ def valid_owner_gmail_search(actor, arguments, payload, *, context):
         return False
 
 
-def valid_owner_gmail_search_locked(conn, actor, arguments, payload, *, context):
+def valid_owner_gmail_search_locked(conn, actor, arguments, payload, *, context, historical=False, presented_at=None):
     try:
-        if not _same_database(context) or not _valid_payload(arguments, payload):
+        if not _same_database(context) or not _valid_payload(
+                arguments, payload, presented_at=presented_at or _empty_snapshot_time(payload, historical)):
             return False
         if _failure_message(payload):
             return True

@@ -4,6 +4,7 @@ This is a read-only component, not an enabled daemon recovery path. It never
 replays an in-flight operation or settles an uncertain model call or delivery.
 """
 from __future__ import annotations
+from datetime import datetime
 
 import json
 import hmac
@@ -97,6 +98,11 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
         historical_schedule_clock = (allow_completed and state.status == 'completed'
             and any(isinstance(item, dict) and item.get('tool_id') == SCHEDULED_TASK_TOOL_ID
                     for item in bindings.values()))
+        deferred = getattr(context, 'owner_deferred_resume', None)
+        historical_refs = frozenset(deferred['evidence_refs']) if deferred else frozenset()
+        delivery_as_of = (datetime.fromisoformat(deferred['delivery_as_of'])
+                          if allow_completed and deferred and 'delivery_as_of' in deferred else None)
+        historical_clock = historical_schedule_clock or bool(historical_refs) or delivery_as_of is not None
         reconstructed = {}
         for ref in state.evidence_sources:
             item = bindings[ref]
@@ -179,7 +185,7 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                 recheck()
                 observation = item['clock_observation']
                 if not valid_clock_observation(state.actor, args, observation, context=execution,
-                                               allow_expired=historical_schedule_clock):
+                                               allow_expired=historical_clock):
                     raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
             elif tool == OWNER_REMINDER_CREATE_TOOL_ID:
                 recheck()
@@ -224,7 +230,8 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
             elif tool == OWNER_GMAIL_SEARCH_TOOL_ID:
                 recheck()
                 observation = item['gmail_search_observation']
-                if not valid_owner_gmail_search(state.actor, args, observation, context=execution):
+                if not valid_owner_gmail_search(state.actor, args, observation, context=execution,
+                                               historical=ref in historical_refs, presented_at=delivery_as_of):
                     raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
             elif tool in owner_mcp.MCP_TOOLS:
                 recheck()
@@ -263,7 +270,7 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                             valid_dojo_session(context, item['dojo_session_id']) and valid_dojo_observation(observation)
                             if tool == 'native.bash' else True if tool == OWNER_KNOWLEDGE_TOOL_ID else
                             valid_clock_observation(state.actor, args, observation, context=execution,
-                                                    allow_expired=historical_schedule_clock)
+                                                    allow_expired=historical_clock)
                             if tool == OWNER_CLOCK_TOOL_ID else
                             (reminder_rejected or valid_reminder_observation(state.actor, args, observation, context=execution))
                             if tool == OWNER_REMINDER_CREATE_TOOL_ID else
@@ -279,7 +286,8 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                             if tool == OWNER_CALENDAR_TOOL_ID else
                             valid_calendar_edit_observation(observation)
                             if tool == OWNER_CALENDAR_EDIT_TOOL_ID else
-                            valid_owner_gmail_search(state.actor, args, observation, context=execution)
+                            valid_owner_gmail_search(state.actor, args, observation, context=execution,
+                                                    historical=ref in historical_refs, presented_at=delivery_as_of)
                             if tool == OWNER_GMAIL_SEARCH_TOOL_ID else
                             True if tool in owner_mcp.MCP_TOOLS else
                             valid_schedules_observation(state.actor, args, observation, context=execution)

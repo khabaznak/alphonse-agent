@@ -3,14 +3,28 @@ import type { CommittedEffect, McpSetupDraft, OutlookInboxOutcome, OutlookInboxR
 import { decodePrivateProviderSurface, type A2uiSurface } from "./a2ui";
 import { decodeFailureRecovery, type FailureRecovery } from "./conversationFailures";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
+import { decodeOwnerDeferral } from "./ownerRecovery";
 export type OwnerRequest = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
 
-type Pending = { messageId: string; pickupStarted: boolean; paused?: boolean; acknowledgementToken?: string; acknowledgementInFlight?: boolean; acknowledgementRetryAttempted?: boolean };
-type Status = "pending" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
+type Pending = {
+  messageId: string;
+  pickupStarted: boolean;
+  paused?: boolean;
+  background?: boolean;
+  acknowledgementToken?: string;
+  acknowledgementInFlight?: boolean;
+  acknowledgementRetryAttempted?: boolean;
+};
+type Status = "pending" | "deferred" | "abandoned" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
 export type OwnerCapability = { owner_only?: boolean; processing_ready?: boolean; continuation_available?: boolean; blocking_reason?: string | null; paused_legacy_requests?: number };
-type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown };
+type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; resume_at?: unknown; condition?: unknown };
 type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_a2ui?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true };
 type OwnerIngressReply = { message_id: string; accepted_at?: string };
+type OwnerAnswer = (
+  messageId: string, answer: string, kind: "answer" | "question", effect?: CommittedEffect,
+  privateReply?: "calendar" | "gmail" | "outlook" | "mcp", privateSurface?: A2uiSurface,
+  outlookInbox?: OutlookInboxOutcome, mcpDraft?: McpSetupDraft,
+) => void;
 const OUTLOOK_INBOX_STATUSES: ReadonlySet<OutlookInboxStatus> = new Set([
   "complete", "inbox_access_required", "account_ambiguous", "paused", "refresh_required",
   "reconnect_required", "provider_denied", "provider_busy", "read_unavailable",
@@ -124,13 +138,14 @@ export class OwnerConversation {
   private submissionUncertain = false;
   constructor(private readonly request: OwnerRequest) {}
 
-  hasPending(): boolean { return this.submitting || this.submissionUncertain || this.pending.size > 0; }
-  /** Only claim active work while submission or an uncollected request is pending. */
-  isWorking(): boolean { return this.submitting || [...this.pending.values()].some((item) => !item.pickupStarted && !item.paused); }
+  /** Background work stays in the polling set without blocking an independent request. */
+  hasPending(): boolean { return this.blockingState() !== "idle"; }
+  /** Identify work the user can address through the active composer. */
+  isWorking(): boolean { return this.submitting || this.activeMessageId() !== undefined; }
   hasUncertainSubmission(): boolean { return this.submissionUncertain; }
   activeMessageId(): string | undefined {
-    if (this.blockingState() !== "working" || this.submitting) return undefined;
-    return [...this.pending.values()].find((item) => !item.pickupStarted)?.messageId;
+    if (this.submissionUncertain || this.submitting) return undefined;
+    return [...this.pending.values()].find((item) => !item.pickupStarted && !item.paused && !item.background)?.messageId;
   }
 
   async queueFollowup(prompt: string, activeMessageId: string, requestId: string): Promise<"queued" | "late"> {
@@ -154,9 +169,10 @@ export class OwnerConversation {
   /** Distinguish active work from a one-shot delivery requiring recovery. */
   blockingState(): "idle" | "working" | "acknowledgement" | "uncertain" {
     if (this.submissionUncertain) return "uncertain";
-    if (this.submitting || [...this.pending.values()].some((item) => !item.pickupStarted)) return "working";
-    if ([...this.pending.values()].some((item) => !item.acknowledgementToken)) return "uncertain";
-    return this.pending.size ? "acknowledgement" : "idle";
+    const tracked = [...this.pending.values()];
+    if (this.submitting || tracked.some((item) => !item.pickupStarted && !item.background)) return "working";
+    if (tracked.some((item) => item.pickupStarted && !item.acknowledgementToken)) return "uncertain";
+    return tracked.some((item) => item.pickupStarted) ? "acknowledgement" : "idle";
   }
 
   /** Remove a locally tracked request only after the server confirms a stop. */
@@ -164,8 +180,9 @@ export class OwnerConversation {
 
   /** Explicitly resume a listed ready answer after the Desktop app reloads. */
   adoptReady(messageId: string): void {
+    const hasBlockingRequest = [...this.pending.values()].some((item) => !item.background || item.pickupStarted);
     if (!/^[0-9a-f]{32}$/.test(messageId) || this.submitting
-        || (this.pending.size > 0 && !this.pending.has(messageId))) {
+        || (hasBlockingRequest && !this.pending.has(messageId))) {
       throw new Error("Resolve the current request before opening another answer.");
     }
     const current = this.pending.get(messageId);
@@ -213,108 +230,124 @@ export class OwnerConversation {
     }
   }
 
-  async poll(onAnswer: (messageId: string, answer: string, kind: "answer" | "question", effect?: CommittedEffect, privateReply?: "calendar" | "gmail" | "outlook" | "mcp", privateSurface?: A2uiSurface, outlookInbox?: OutlookInboxOutcome, mcpDraft?: McpSetupDraft) => void): Promise<boolean> {
+  async poll(onAnswer: OwnerAnswer): Promise<boolean> {
     let acknowledgementRecovered = false;
-    for (const pending of this.pending.values()) {
-      if (pending.pickupStarted) {
-        // Only the exact-token acknowledgement is retryable. Never ask for
-        // the draft again, even after an unknown socket outcome.
-        if (!pending.acknowledgementToken || pending.acknowledgementInFlight) continue;
-        const state = await this.request<StatusReply>("experimental_owner_status", { message_id: pending.messageId });
-        if (!this.pending.has(pending.messageId) || pending.acknowledgementInFlight) continue;
-        if (state.status === "client_acknowledged") {
-          this.pending.delete(pending.messageId);
-          acknowledgementRecovered = true;
-          continue;
-        }
-        // A daemon restart loses its in-memory status cache even when the
-        // original acknowledgment committed. The server's exact-token
-        // acknowledgment endpoint verifies the durable owner, checkpoint,
-        // history and token before returning success, so the same bounded
-        // retry is safe when status is unavailable too. This never repeats
-        // the one-shot pickup or proves that a person read the answer.
-        if (state.status !== "started_unconfirmed" && state.status !== "unavailable") {
-          throw new Error("The answer is shown, but saving it to conversation history could not be confirmed.");
-        }
-        if (pending.acknowledgementRetryAttempted) {
-          throw new Error("The answer is shown, but saving it to conversation history could not be confirmed.");
-        }
-        // A bounded same-token retry cannot start another pickup. Repeated
-        // failures need explicit recovery rather than an endless retry loop.
-        pending.acknowledgementRetryAttempted = true;
-        await this.acknowledge(pending);
-        acknowledgementRecovered = true;
-        continue;
-      }
-      const state = await this.request<StatusReply>("experimental_owner_status", { message_id: pending.messageId });
-      // Poll cycles can overlap; another cycle may have started the pickup
-      // while this status call was in flight.
-      if (!this.pending.has(pending.messageId) || pending.pickupStarted) continue;
-      if (state.status === "pending" || state.status === "continuation_accepted" || state.status === "continuation_paused") {
-        pending.paused = state.status === "continuation_paused";
-        continue;
-      }
-      if (state.status === "continuation_declined") { this.pending.delete(pending.messageId); continue; }
-      if (state.status !== "ready") {
-        if (state.status === "failed") this.pending.delete(pending.messageId);
-        pending.pickupStarted = true;
-        if (state.status === "failed") throw new OwnerRequestFailed(pending.messageId, state.failure_code, decodeFailureRecovery(state.failure_recovery));
-        throw new Error(state.status === "started_unconfirmed"
-          ? "The answer could not be confirmed. It will not be fetched again automatically."
-          : "This conversation needs attention; its result may be unavailable or unconfirmed.");
-      }
-      // Mark locally before making the one-shot call, including if the network
-      // fails after the server has durably started the response.
-      pending.pickupStarted = true;
-      let pickup: Pickup;
+    let failure: { cause: unknown } | undefined;
+    for (const pending of [...this.pending.values()]) {
       try {
-        pickup = await this.request("experimental_owner_take_draft", { message_id: pending.messageId });
-      } catch {
-        throw new Error("The answer could not be confirmed. It will not be fetched again automatically.");
+        acknowledgementRecovered = await this.pollRequest(pending, onAnswer) || acknowledgementRecovered;
+      } catch (cause) {
+        // Keep polling independent work while the affected request retains its original delivery guards.
+        failure ??= { cause };
       }
-      const outlookStatus = pickup?.outlook_inbox_status;
-      const mcpDraft = decodeMcpSetupDraft(pickup?.mcp_setup_draft);
-      const hasMcp = pickup?.mcp_setup_draft !== undefined || pickup?.private_mcp_read !== undefined;
-      const outlookResult = decodeOutlookInboxResult(pickup?.outlook_inbox_result);
-      const outlookInbox: OutlookInboxOutcome | undefined = outlookStatus === "complete"
-        ? outlookResult && { status: outlookStatus, result: outlookResult }
-        : outlookStatus && { status: outlookStatus };
-      if (!pickup || pickup.message_id !== pending.messageId || typeof pickup.message !== "string"
-          || typeof pickup.acknowledgement_token !== "string" || pickup.delivery_status !== "started_unconfirmed"
-          || (pickup.kind !== undefined && pickup.kind !== "answer" && pickup.kind !== "question")
-          || (pickup.private_calendar !== undefined && (pickup.private_calendar !== true || pickup.kind !== "answer"))
-          || (pickup.private_gmail !== undefined && (pickup.private_gmail !== true || pickup.kind !== "answer"))
-          || (hasMcp && (pickup.kind !== "answer" || pickup.private_calendar !== undefined
-            || pickup.private_gmail !== undefined || outlookStatus !== undefined || pickup.committed_effect !== undefined
-            || (mcpDraft ? pickup.private_mcp_read !== undefined : pickup.private_mcp_read !== true || pickup.mcp_setup_draft !== undefined)))
-          || (outlookStatus !== undefined && (pickup.kind !== "answer" || pickup.private_calendar !== undefined
-            || pickup.private_gmail !== undefined || pickup.committed_effect !== undefined
-            || !OUTLOOK_INBOX_STATUSES.has(outlookStatus)))
-          || (outlookStatus === "complete" ? !outlookResult : pickup.outlook_inbox_result !== undefined)
-          || (pickup.committed_effect !== undefined && (!pickup.committed_effect
-            || pickup.committed_effect.kind !== "scheduled_task_cancelled"
-            || typeof pickup.committed_effect.name !== "string"
-            || typeof pickup.committed_effect.schedule_id !== "string"
-            || typeof pickup.committed_effect.execution_may_have_started !== "boolean"))) {
-        throw new Error("The answer could not be confirmed. It will not be fetched again automatically.");
-      }
-      const provider = pickup.private_gmail ? "gmail" : pickup.private_calendar ? "calendar" : undefined;
-      if (provider) {
-        const surface = decodePrivateProviderSurface(pickup.private_a2ui, pending.messageId, provider);
-        onAnswer(pending.messageId, pickup.message, "answer", pickup.committed_effect, provider, surface);
-      }
-      else if (outlookInbox) {
-        onAnswer(pending.messageId, pickup.message, "answer", undefined, "outlook", undefined, outlookInbox);
-      }
-      else if (hasMcp) {
-        onAnswer(pending.messageId, pickup.message, "answer", undefined, "mcp", undefined, undefined, mcpDraft);
-      }
-      else if (pickup.committed_effect) onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer", pickup.committed_effect);
-      else onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer");
-      pending.acknowledgementToken = pickup.acknowledgement_token;
-      await this.acknowledge(pending);
     }
+    if (failure) throw failure.cause;
     return acknowledgementRecovered;
+  }
+
+  private async pollRequest(pending: Pending, onAnswer: OwnerAnswer): Promise<boolean> {
+    if (!this.pending.has(pending.messageId)) return false;
+    if (pending.pickupStarted) {
+      // Only the exact-token acknowledgement is retryable. Never ask for
+      // the draft again, even after an unknown socket outcome.
+      if (!pending.acknowledgementToken || pending.acknowledgementInFlight) return false;
+      const state = await this.request<StatusReply>("experimental_owner_status", { message_id: pending.messageId });
+      if (!this.pending.has(pending.messageId) || pending.acknowledgementInFlight) return false;
+      if (state.status === "client_acknowledged") {
+        this.pending.delete(pending.messageId);
+        return true;
+      }
+      // A daemon restart loses its in-memory status cache even when the
+      // original acknowledgment committed. The server's exact-token
+      // acknowledgment endpoint verifies the durable owner, checkpoint,
+      // history and token before returning success, so the same bounded
+      // retry is safe when status is unavailable too. This never repeats
+      // the one-shot pickup or proves that a person read the answer.
+      if (state.status !== "started_unconfirmed" && state.status !== "unavailable") {
+        throw new Error("The answer is shown, but saving it to conversation history could not be confirmed.");
+      }
+      if (pending.acknowledgementRetryAttempted) {
+        throw new Error("The answer is shown, but saving it to conversation history could not be confirmed.");
+      }
+      // A bounded same-token retry cannot start another pickup. Repeated
+      // failures need explicit recovery rather than an endless retry loop.
+      pending.acknowledgementRetryAttempted = true;
+      await this.acknowledge(pending);
+      return true;
+    }
+    const state = await this.request<StatusReply>("experimental_owner_status", { message_id: pending.messageId });
+    // Poll cycles can overlap; another cycle may have started the pickup
+    // while this status call was in flight.
+    if (!this.pending.has(pending.messageId) || pending.pickupStarted) return false;
+    if (state.status === "deferred") {
+      if (!decodeOwnerDeferral(state)) throw new Error("The deferred request could not be confirmed.");
+      pending.background = true;
+      return false;
+    }
+    if (state.status === "pending" || state.status === "continuation_accepted" || state.status === "continuation_paused") {
+      pending.paused = state.status === "continuation_paused";
+      return false;
+    }
+    if (state.status === "continuation_declined" || state.status === "abandoned") { this.pending.delete(pending.messageId); return false; }
+    if (state.status !== "ready") {
+      if (state.status === "failed") this.pending.delete(pending.messageId);
+      pending.pickupStarted = true;
+      if (state.status === "failed") throw new OwnerRequestFailed(pending.messageId, state.failure_code, decodeFailureRecovery(state.failure_recovery));
+      throw new Error(state.status === "started_unconfirmed"
+        ? "The answer could not be confirmed. It will not be fetched again automatically."
+        : "This conversation needs attention; its result may be unavailable or unconfirmed.");
+    }
+    // Mark locally before making the one-shot call, including if the network
+    // fails after the server has durably started the response.
+    pending.pickupStarted = true;
+    let pickup: Pickup;
+    try {
+      pickup = await this.request("experimental_owner_take_draft", { message_id: pending.messageId });
+    } catch {
+      throw new Error("The answer could not be confirmed. It will not be fetched again automatically.");
+    }
+    const outlookStatus = pickup?.outlook_inbox_status;
+    const mcpDraft = decodeMcpSetupDraft(pickup?.mcp_setup_draft);
+    const hasMcp = pickup?.mcp_setup_draft !== undefined || pickup?.private_mcp_read !== undefined;
+    const outlookResult = decodeOutlookInboxResult(pickup?.outlook_inbox_result);
+    const outlookInbox: OutlookInboxOutcome | undefined = outlookStatus === "complete"
+      ? outlookResult && { status: outlookStatus, result: outlookResult }
+      : outlookStatus && { status: outlookStatus };
+    if (!pickup || pickup.message_id !== pending.messageId || typeof pickup.message !== "string"
+        || typeof pickup.acknowledgement_token !== "string" || pickup.delivery_status !== "started_unconfirmed"
+        || (pickup.kind !== undefined && pickup.kind !== "answer" && pickup.kind !== "question")
+        || (pickup.private_calendar !== undefined && (pickup.private_calendar !== true || pickup.kind !== "answer"))
+        || (pickup.private_gmail !== undefined && (pickup.private_gmail !== true || pickup.kind !== "answer"))
+        || (hasMcp && (pickup.kind !== "answer" || pickup.private_calendar !== undefined
+          || pickup.private_gmail !== undefined || outlookStatus !== undefined || pickup.committed_effect !== undefined
+          || (mcpDraft ? pickup.private_mcp_read !== undefined : pickup.private_mcp_read !== true || pickup.mcp_setup_draft !== undefined)))
+        || (outlookStatus !== undefined && (pickup.kind !== "answer" || pickup.private_calendar !== undefined
+          || pickup.private_gmail !== undefined || pickup.committed_effect !== undefined
+          || !OUTLOOK_INBOX_STATUSES.has(outlookStatus)))
+        || (outlookStatus === "complete" ? !outlookResult : pickup.outlook_inbox_result !== undefined)
+        || (pickup.committed_effect !== undefined && (!pickup.committed_effect
+          || pickup.committed_effect.kind !== "scheduled_task_cancelled"
+          || typeof pickup.committed_effect.name !== "string"
+          || typeof pickup.committed_effect.schedule_id !== "string"
+          || typeof pickup.committed_effect.execution_may_have_started !== "boolean"))) {
+      throw new Error("The answer could not be confirmed. It will not be fetched again automatically.");
+    }
+    const provider = pickup.private_gmail ? "gmail" : pickup.private_calendar ? "calendar" : undefined;
+    if (provider) {
+      const surface = decodePrivateProviderSurface(pickup.private_a2ui, pending.messageId, provider);
+      onAnswer(pending.messageId, pickup.message, "answer", pickup.committed_effect, provider, surface);
+    }
+    else if (outlookInbox) {
+      onAnswer(pending.messageId, pickup.message, "answer", undefined, "outlook", undefined, outlookInbox);
+    }
+    else if (hasMcp) {
+      onAnswer(pending.messageId, pickup.message, "answer", undefined, "mcp", undefined, undefined, mcpDraft);
+    }
+    else if (pickup.committed_effect) onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer", pickup.committed_effect);
+    else onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer");
+    pending.acknowledgementToken = pickup.acknowledgement_token;
+    await this.acknowledge(pending);
+    return false;
   }
 
   /** Retry only a previously received exact token; never repeat pickup or execution. */

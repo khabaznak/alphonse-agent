@@ -1,0 +1,66 @@
+# Study and deferred work Dojo
+
+A tool adapter can tell the shared owner loop that it rejected a proposal
+before making a change. The loop records a fixed reason and the proposal
+digest against the selected decision. The next model decision receives the
+reason and can correct the proposal or find another authorized way to make
+progress. An identical refused proposal cannot be dispatched again. Unknown
+effects still require reconciliation. The first adapters are Desktop
+reminders and scheduled-work validation.
+
+After a progress review or a known refusal, the planner can revise the working
+checks in the task's checkpoint. These checks clarify what evidence would
+establish progress against the original request. Changing them grants no
+additional access or work budget. The checklist is bounded to eight short
+checks to keep repeated context proportionate to the existing ten-action work
+allowance. The planner can update or clear it as evidence changes.
+
+## Correct an invalid proposal
+
+In the [live reminder attempt](evidence/dojo-study-reminder-20261202.jsonl),
+the live `gpt-6.1-terra` model proposed a suitable time for a fictional pantry
+reminder. The fixture removed the UTC offset before the host saw the proposal.
+The host rejected it before saving anything. The next model decision received
+that refusal and supplied the corrected time. SQLite readback found one
+reminder due at 6 p.m. in Mexico City on December 3. A synthetic Desktop client
+acknowledged the confirmation and a simulated poll offered the reminder once.
+The run took 19.919 seconds with 54,623 reported input and 271 output tokens
+across three planning decisions. Jev was scripted. The live planner chose to
+correct the proposal directly. The scripted companion exercise checks that a
+working-check revision survives in the checkpoint and reaches the next
+decision, and that a repeated rejected proposal never reaches the adapter.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_owner_conversational_reminder.py -k studies_a_rejected
+```
+
+## Wait for a confirmation email
+
+Use a disposable owner and an authorized fake Gmail Inbox. Ask Alphonse to
+check for a fictional pottery workshop confirmation and check again at the
+requested cadence until it arrives. A product request might say “every hour.”
+The scripted fixture uses two-second intervals and releases the confirmation
+on the third check. The evaluator checks the underlying calls and timestamps,
+the original owner request, one final private result, and the unchanged
+work limits. The fixture restarts the daemon during the first wait. Controls
+stop the request, revoke the mail grant during the wait, or simulate a
+Desktop client returning after the final reply's original pickup lease expired.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_dojo_deferred_gmail.py
+```
+
+A delay parks the current claim at a quiescent boundary. The wake-up time
+opens the next decision on the same task. It establishes when to recheck a
+condition and carries no evidence that the condition is already true. Time
+spent waiting is not charged as work. Model and tool reservations, token
+charges, and the active work allowance persist. Each wake revalidates the
+owner and evidence. A deferred Gmail task can repeat its authorized search
+scope after a complete empty result. The provider result retains its observed
+time. Unconfirmed effects, unresolved usage, and private result types without
+a recovery path are excluded from automatic deferral.
+
+The email exercise simulates Gmail, inference, and the local client. It
+exercises the real daemon, owner IPC, mailbox authorization, and durable
+checkpoint. It does not assess live Gmail, live model choice of recheck
+cadence, or human receipt.

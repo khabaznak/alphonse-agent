@@ -418,6 +418,9 @@ class SQLiteMessageQueue:
                     from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
                     from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_checkpoint import STATE_KEY, ExperimentalCheckpointStore
                     from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import TaskBudget
+                    from alphonse.agent_v2.core.intelligence.simple_loop.owner_deferred_work import (
+                        DEFERRED_KEY, RESUMED_KEY, verify_deferred_pause,
+                    )
                     raw = ExperimentalCheckpointStore._validate_identity(checkpoint, message_id, row['user_id'], checkpoint['version'])
                     metadata = raw['metadata']
                     if (checkpoint['owner_id'] != row['user_id'] or checkpoint['status'] != 'running'
@@ -430,7 +433,7 @@ class SQLiteMessageQueue:
                     allowed_keys = set(expected_metadata) | {STATE_KEY, 'owner_read_observations',
                         'owner_read_pending_action', 'owner_read_pending_decision',
                         'owner_read_selected_draft', 'owner_read_desktop_pickup_started',
-                        'owner_read_ready_handoff'}
+                        'owner_read_ready_handoff', DEFERRED_KEY, RESUMED_KEY}
                     if (set(metadata) - allowed_keys or type(metadata.get('intelligence_schema_version')) is not int
                             or any(metadata.get(key) != value for key, value in expected_metadata.items())):
                         raise ValueError
@@ -442,6 +445,8 @@ class SQLiteMessageQueue:
                         raise ValueError
                     state = CandidateState.restore(envelope['state'])
                     budget = TaskBudget.from_dict(envelope['budget'])
+                    if DEFERRED_KEY in metadata:
+                        verify_deferred_pause(conn, ExperimentalCheckpointStore, message_id)
                     inflight = budget.usage()['in_flight']
                     if (state.task_id != message_id or state.actor != row['user_id']
                             or (state.inflight and inflight != [state.inflight])

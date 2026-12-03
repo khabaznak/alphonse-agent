@@ -40,6 +40,67 @@ describe("explicit owner conversation transport", () => {
     await client.poll(() => {});
     expect(client.hasPending()).toBe(false);
   });
+
+  it("keeps deferred work in the background while a separate request runs", async () => {
+    const otherId = "c".repeat(32);
+    const deferred = { status: "deferred", resume_at: "2026-12-03T10:00:00-06:00", condition: "The reference is available" };
+    const status = new Map<string, object>([[id, deferred], [otherId, { status: "pending" }]]);
+    const request = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      const messageId = String(params?.message_id ?? "");
+      if (method === "experimental_owner_status") return messageId ? status.get(messageId) : { processing_ready: true };
+      if (method === "experimental_owner_ingress") return { message_id: params?.prompt === "Wait for the reference" ? id : otherId };
+      if (method === "experimental_owner_take_draft") return { message_id: messageId, message: "answer", acknowledgement_token: token, delivery_status: "started_unconfirmed" };
+      if (method === "experimental_owner_ack_draft") return { status: "client_acknowledged" };
+      throw new Error("unexpected request");
+    });
+    const client = new OwnerConversation(request as OwnerRequest);
+    const seen = vi.fn();
+    await client.send("Wait for the reference");
+    await client.poll(seen);
+    expect(client.blockingState()).toBe("idle");
+    expect(client.isWorking()).toBe(false);
+    expect(client.activeMessageId()).toBeUndefined();
+    await client.send("Independent question");
+    status.set(id, { status: "pending" });
+    await client.poll(seen);
+    expect(client.activeMessageId()).toBe(otherId);
+    status.set(otherId, { status: "ready" });
+    await client.poll(seen);
+    expect(client.blockingState()).toBe("idle");
+    status.set(id, { status: "ready" });
+    await client.poll(seen);
+    await client.poll(seen);
+    expect(seen.mock.calls).toEqual([[otherId, "answer", "answer"], [id, "answer", "answer"]]);
+    expect(request.mock.calls.filter(([method]) => method === "experimental_owner_take_draft")).toHaveLength(2);
+  });
+
+  it("continues polling independent work while retaining an unconfirmed background acknowledgement", async () => {
+    const otherId = "c".repeat(32);
+    let deferred = true;
+    const request = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+      const messageId = String(params?.message_id ?? "");
+      if (method === "experimental_owner_status") {
+        if (!messageId) return { processing_ready: true };
+        if (messageId === id && deferred) return { status: "deferred", resume_at: "2026-12-03T10:00:00Z", condition: "The reference is available" };
+        return { status: "ready" };
+      }
+      if (method === "experimental_owner_ingress") return { message_id: params?.prompt === "Deferred task" ? id : otherId };
+      if (method === "experimental_owner_take_draft") return { message_id: messageId, message: "answer", acknowledgement_token: token, delivery_status: "started_unconfirmed" };
+      if (method === "experimental_owner_ack_draft" && messageId === otherId) return { status: "client_acknowledged" };
+      throw new Error("acknowledgment lost");
+    });
+    const client = new OwnerConversation(request as OwnerRequest);
+    const seen = vi.fn();
+    await client.send("Deferred task");
+    await client.poll(seen);
+    await client.send("Separate task");
+    deferred = false;
+    await expect(client.poll(seen)).rejects.toThrow("saving it to conversation history");
+    expect(seen.mock.calls).toEqual([[id, "answer", "answer"], [otherId, "answer", "answer"]]);
+    expect(client.blockingState()).toBe("acknowledgement");
+    await expect(client.send("Third task")).rejects.toThrow("saving it to conversation history");
+  });
+
   it("keeps a request pending through polling, scopes it to the conversation, and clears it on acknowledgement", async () => {
     let status = "pending";
     const request = vi.fn(async (method: string, params?: Record<string, unknown>) => {

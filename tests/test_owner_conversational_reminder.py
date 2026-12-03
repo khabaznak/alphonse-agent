@@ -1,6 +1,7 @@
 """Disposable owner worker tests for an atomic, local one-time reminder."""
 import json
 import os
+import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -32,7 +33,9 @@ def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, inter
         calls = 0
         def generate_json(self, request):
             self.calls += 1
-            if decision_override is not None:
+            if callable(decision_override):
+                decision = decision_override(request, self.calls)
+            elif decision_override is not None:
                 decision = decision_override
             elif (use_clock and self.calls == 1) or (recover_clock and self.calls == 2):
                 decision = {'kind': 'tool', 'tool_id': 'native.owner_clock', 'arguments': {}, 'text': None}
@@ -211,6 +214,61 @@ def test_reminder_missing_clock_recovers_before_creating_exactly_one_effect(tmp_
         reminders = OwnerDesktopReminders(str(path)).list_open(owner.user_id)
         assert len(reminders) == 1 and reminders[0]['message'] == 'call the plumber'
         assert daemon.take_owner_desktop_draft(message_id)['message'].startswith('Reminder saved:')
+    finally:
+        daemon.stop()
+
+
+def test_dojo_reminder_studies_a_rejected_action_and_saves_a_corrected_one(tmp_path, monkeypatch):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
+    from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
+
+    due = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(microsecond=0)
+    goal = f'Please recuérdame revisar la despensa a las {due.isoformat()}'
+    arguments = {'message': 'Revisar la despensa', 'due_at': due.isoformat(), 'request_quote': goal}
+    missing_offset = {**arguments, 'due_at': due.replace(tzinfo=None).isoformat()}
+    checks = ['Verify the pantry reminder has the requested UTC offset.',
+              'Read back exactly one saved reminder for the requested time.']
+    prompts = []
+    attempted = []
+    commit = OwnerAtomicCheckpoint.commit_owner_reminder
+
+    def observe_commit(self, **kwargs):
+        attempted.append(kwargs['decision']['arguments'])
+        return commit(self, **kwargs)
+
+    def choose(request, call):
+        prompts.append(request.prompt)
+        if call == 1:
+            return {'kind': 'tool', 'tool_id': 'native.owner_clock', 'arguments': {}, 'text': None}
+        if call == 4:
+            return {'kind': 'tool', 'tool_id': 'native.owner_revise_progress_checks',
+                    'arguments': {'checks': checks}, 'text': None}
+        return {'kind': 'tool', 'tool_id': 'native.owner_reminder_create',
+                'arguments': missing_offset if call in (2, 3) else arguments, 'text': None}
+
+    monkeypatch.setattr(OwnerAtomicCheckpoint, 'commit_owner_reminder', observe_commit)
+    daemon, owner, request_id, status, path, _ = worker(
+        tmp_path, monkeypatch, goal=goal, decision_override=choose)
+    try:
+        assert status == 'ready'
+        assert len(prompts) == 5 and attempted == [missing_offset, arguments]
+        for prompt in prompts[2:]:
+            assert 'invalid for the owner clock and timezone' in prompt
+            assert 'what evidence would establish the remaining outcomes' in prompt
+            assert 'Identical refused proposals will not be dispatched again' in prompt
+        assert 'native.owner_revise_progress_checks' in prompts[3]
+        assert all(check in prompts[4] for check in checks)
+        [reminder] = OwnerDesktopReminders(str(path)).list_open(owner.user_id)
+        assert reminder['due_at'] == due.isoformat() and reminder['message'] == arguments['message']
+        with sqlite3.connect(path.as_uri() + '?mode=ro', uri=True) as conn:
+            encoded = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?',
+                                   (request_id,)).fetchone()[0]
+        snapshot = json.loads(encoded)['metadata']['single_loop_checkpoint']['state']
+        state = CandidateState.restore(snapshot)
+        assert state.snapshot() == snapshot
+        assert list(state.action_rejections.values()) == [
+            {'tool': 'native.owner_reminder_create', 'reason': 'owner_reminder_time_invalid'}]
+        assert state.working_checks == checks
     finally:
         daemon.stop()
 
