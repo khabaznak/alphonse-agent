@@ -93,11 +93,12 @@ export const workKindLabel: Record<DashboardKind, string> = {
   dated: "One-time task", adhoc: "One-time task", event: "Event-triggered", ongoing: "Ongoing",
 };
 
-function statusName(status: string): string {
+export function statusName(status: string): string {
   return ({
     queued: "Queued", pending: "Pending", running: "In progress", waiting_user: "Waiting for your reply",
     done: "Done", succeeded: "Done", completed: "Done", active: "Scheduled", paused: "Paused",
     armed: "Armed", enabled: "Armed", monitoring: "Monitoring", failed: "Failed", cancelled: "Cancelled",
+    delivered: "Sent", unconfirmed: "Delivery unconfirmed", delivery_failed: "Delivery failed",
   } as Record<string, string>)[status] ?? status;
 }
 
@@ -172,9 +173,9 @@ function projectedStatus(kind: string, status: string | null, scheduleStatus: st
 }
 
 function slotTone(status: string): DashboardOccurrence["statusTone"] {
-  if (status === "Run recorded") return "done";
+  if (["Run recorded", "Sent"].includes(status)) return "done";
   if (status === "On the calendar") return "appointment";
-  if (["No run recorded", "Pickup unconfirmed", "Failed", "Waiting for your reply"].includes(status)) return "waiting";
+  if (["No run recorded", "Pickup unconfirmed", "Delivery unconfirmed", "Delivery failed", "Failed", "Waiting for your reply"].includes(status)) return "waiting";
   return undefined;
 }
 
@@ -243,7 +244,8 @@ export function buildDashboard(
         const relation = occurrence.kind === "execution" ? "Actual execution"
           : schedule?.timing === "due" ? "Due"
           : task.kind === "success" ? "Next check"
-          : schedule?.schedule.kind === "rrule" || task.kind === "recurring" ? "Recurring" : "Starts";
+          : schedule?.schedule.kind === "rrule" || task.kind === "recurring" ? "Recurring"
+          : task.message ? "Reminder" : "Starts";
         addSlot(occurrence.id, day, task, occurrence.at, relation,
           projectedStatus(occurrence.kind, occurrence.execution_status, occurrence.schedule_status, Date.parse(occurrence.at)));
       }
