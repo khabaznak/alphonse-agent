@@ -417,9 +417,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                    'needed to resume. Change a refused action before proposing it again. '
                                    'If a question was held for a missing prerequisite, check the prerequisite '
                                    'before proposing the question again.')
-            study_available = (not repairing_parse and bool(state.evidence_sources or state.action_rejections)
-                               and host.prepare_study_choice is not None)
-            if study_available:
+            study_available = not repairing_parse and host.prepare_study_choice is not None
+            if study_available and (state.evidence_sources or state.action_rejections):
                 decision_input += ('\nStudy the observations against the requested outcomes and working checks. '
                                    'Continue when an authorized step could resolve a material gap. Revise the plan '
                                    'or working checks when the evidence changes what would count as progress. '

@@ -1506,17 +1506,19 @@ class OwnerAtomicCheckpoint:
         return result
 
     def commit_owner_reminder(self, *, context, decision, projection_fingerprint, now_ms,
-                              reviewed_proposal=None, continue_on_rejection=False):
-        """Atomically create one local reminder and select its truthful confirmation.
+                              reviewed_proposal=None, check_context=None, continue_on_rejection=False):
+        """Atomically commit a receipt and close only a verified complete request.
 
         The caller must serialize this entire operation with owner cancellation.
         The database transaction fences the live claim, selected decision,
         reminder insertion, budget settlement and terminal checkpoint together.
         """
         from datetime import datetime, timezone
-        from zoneinfo import ZoneInfo
         from .owner_clock import OWNER_CLOCK_TOOL_ID, valid_clock_observation
-        from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, validate_reminder_request
+        from .owner_reminder_create import (
+            OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, local_reminder_receipts,
+            valid_reminder_locked, validate_reminder_request,
+        )
         from .prerequisite import ActionRejected, MissingPrerequisite, REJECTION_FEEDBACK
         from alphonse.agent_v2.owner_desktop_reminders import OwnerDesktopReminders
 
@@ -1537,8 +1539,13 @@ class OwnerAtomicCheckpoint:
                     or not _matches_decision(marker, self.receipt, decision, projection_fingerprint)
                     or not isinstance(observations, dict) or set(observations) != set(state.evidence_sources)):
                 raise CheckpointConflict('owner_reminder_unavailable')
-            if any(item.get('tool_id') == OWNER_REMINDER_CREATE_TOOL_ID for item in observations.values()):
-                raise CheckpointConflict('owner_reminder_request_already_handled')
+            receipts = []
+            for item in observations.values():
+                receipt = item.get('reminder_observation')
+                if receipt is not None:
+                    if not valid_reminder_locked(conn, self.task.user, item['arguments'], receipt, task=self.task):
+                        raise CheckpointConflict('owner_reminder_unavailable')
+                    receipts.append(receipt)
             clock_bindings = [item for item in observations.values() if item.get('tool_id') == OWNER_CLOCK_TOOL_ID]
             execution = context.tool_execution_context(self.task)
             if not clock_bindings:
@@ -1562,7 +1569,9 @@ class OwnerAtomicCheckpoint:
                 load_bound_owner_exchange(conn, self.task)
             try:
                 canonical = validate_reminder_request(self.task, args, zone, observed_at=clock['observed_at_utc'])
-                if reviewed_proposal != (clock, canonical):
+                if (not isinstance(reviewed_proposal, tuple) or len(reviewed_proposal) != 3
+                        or reviewed_proposal[:2] != (clock, canonical) or type(reviewed_proposal[2]) is not bool
+                        or not callable(check_context) or check_context(conn) is not True):
                     raise ValueError('owner_reminder_scope_unconfirmed')
             except ValueError as exc:
                 if len(exc.args) != 1 or not isinstance(exc.args[0], str) or exc.args[0] not in REJECTION_FEEDBACK:
@@ -1593,12 +1602,13 @@ class OwnerAtomicCheckpoint:
                 budget.reserve(reservation, kind='tool', amounts={'actions': 1, 'model_calls': 0,
                     'input_tokens': 0, 'output_tokens': 0}, now_ms=now_ms)
                 OwnerDesktopReminders.ensure_table(conn)
-                existing = conn.execute('SELECT 1 FROM owner_desktop_reminders WHERE owner_id=? AND request_id=?',
-                                        (self.task.user, self.task.message_id)).fetchone()
+                existing = conn.execute('SELECT 1 FROM owner_desktop_reminders WHERE owner_id=? AND request_id=? '
+                                        'AND message=? AND due_at=?', (self.task.user, self.task.message_id,
+                                        canonical['message'], canonical['due_at'])).fetchone()
                 if existing is not None:
-                    raise CheckpointConflict('owner_reminder_request_already_exists')
+                    raise ActionRejected('owner_reminder_already_saved')
                 effect = OwnerDesktopReminders.create_locked(conn, self.task.user, canonical['message'],
-                    canonical['due_at'], self.task.message_id, now=now)
+                    canonical['due_at'], self.task.message_id, now=now, multiple=True)
                 if effect['state'] != 'pending' or context.is_cancelled() is not False:
                     raise CheckpointConflict('owner_reminder_unavailable')
                 observation = {'id': effect['id'], 'message': canonical['message'],
@@ -1608,25 +1618,27 @@ class OwnerAtomicCheckpoint:
                     'arguments': deepcopy(args), 'observation_sha256': observation_digest(observation),
                     'reminder_observation': deepcopy(observation)}
                 state.evidence_sources.append(ref)
-                local_due = due.astimezone(ZoneInfo(zone)).isoformat()
-                state.status = 'completed'
-                state.response = (f"Reminder saved: {canonical['message']} — {local_due} ({zone}). "
-                                  'Reminders appear when Desktop is open.')
                 budget.settle(reservation, outcome='success')
                 del raw['metadata']['owner_read_pending_decision']
-                raw['metadata']['owner_read_selected_draft'] = {
-                    'schema_version': 1, 'kind': 'answer', 'decision_sha256': marker['decision_sha256'],
-                    'answer_sha256': hashlib.sha256(state.response.encode('utf-8')).hexdigest(),
-                    'projection_sha256': marker['projection_sha256'], 'model_reservation_id': marker['reservation_id'],
-                    'claim_digest': marker['claim_digest'], 'evidence_refs': list(state.evidence_sources),
-                    'evidence_bindings_sha256': _decision_digest(observations),
-                }
-                # The effect and its recoverable confirmation become durable together.
-                # This transaction runs under the cancellation handoff lock.
-                raw['metadata']['owner_read_ready_handoff'] = {
-                    'schema_version': 1, 'claim_digest': _claim_digest(self.receipt),
-                    'selected_sha256': _decision_digest(raw['metadata']['owner_read_selected_draft']),
-                }
+                if reviewed_proposal[2]:
+                    receipts.append(observation)
+                    lines = [f"{item['message']} — {item['local_due_at']} ({zone})"
+                             for item in local_reminder_receipts(receipts, zone)]
+                    summary = ('Reminder saved: ' + lines[0] + '.' if len(lines) == 1 else
+                               'Reminders saved:\n' + '\n'.join('- ' + line for line in lines))
+                    state.status = 'completed'
+                    state.response = summary + '\n\nReminders appear when Desktop is open.'
+                    raw['metadata']['owner_read_selected_draft'] = {
+                        'schema_version': 1, 'kind': 'answer', 'decision_sha256': marker['decision_sha256'],
+                        'answer_sha256': hashlib.sha256(state.response.encode('utf-8')).hexdigest(),
+                        'projection_sha256': marker['projection_sha256'], 'model_reservation_id': marker['reservation_id'],
+                        'claim_digest': marker['claim_digest'], 'evidence_refs': list(state.evidence_sources),
+                        'evidence_bindings_sha256': _decision_digest(observations),
+                    }
+                    raw['metadata']['owner_read_ready_handoff'] = {
+                        'schema_version': 1, 'claim_digest': _claim_digest(self.receipt),
+                        'selected_sha256': _decision_digest(raw['metadata']['owner_read_selected_draft']),
+                    }
                 result = self.store._write(conn, row, raw, state, budget)
         self.version = result.version
         return state

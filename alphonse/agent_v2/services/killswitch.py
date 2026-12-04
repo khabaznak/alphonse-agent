@@ -54,7 +54,7 @@ class KillSwitchCoordinator:
         with self._lock:
             return str(message_id or "") in self._cancelled_message_ids
 
-    def commit_if_active(self, message_id: str, commit: Any) -> Any:
+    def commit_if_active(self, message_id: str, commit: Any, *, terminal: bool = True) -> Any:
         """Serialize a short local commit with cancellation of the active task."""
         with self._lock:
             if (self._active is None or self._active.message_id != message_id
@@ -62,7 +62,8 @@ class KillSwitchCoordinator:
                     or message_id in self._cancelled_message_ids):
                 raise RuntimeError('owner_effect_cancelled')
             result = commit()
-            self._committed_effect_message_id = message_id
+            if terminal:
+                self._committed_effect_message_id = message_id
             return result
 
     def clear(self, message_id: str = "") -> None:

@@ -65,6 +65,39 @@ def test_reminder_owner_and_cancellation_are_enforced(tmp_path):
     assert reminders.list_open(owner) == []
 
 
+def test_legacy_reminder_migration_preserves_offers_and_allows_distinct_receipts(tmp_path):
+    import hashlib
+    import sqlite3
+    from alphonse.agent_v2.owner_desktop_reminders import _CREATE_REMINDERS
+
+    path = tmp_path / 'legacy.sqlite'
+    owner = V2UserStore(path).onboard(display_name='Synthetic owner', users_root=tmp_path / 'users').user_id
+    now = datetime.now(timezone.utc)
+    request = 'a' * 32
+    token = 'b' * 64
+    with sqlite3.connect(path) as conn:
+        conn.execute(_CREATE_REMINDERS.replace('UNIQUE(owner_id, request_id, message, due_at)',
+                                               'UNIQUE(owner_id, request_id)'))
+        conn.execute('''INSERT INTO owner_desktop_reminders
+            (id,owner_id,request_id,message,due_at,state,token_hash,created_at,offered_at)
+            VALUES (?,?,?,?,?,'offered',?,?,?)''', ('existing', owner, request, 'Earlier reminder',
+            now.isoformat(), hashlib.sha256(token.encode()).hexdigest(), now.isoformat(), now.isoformat()))
+
+    store = OwnerDesktopReminders(path)
+    assert store.acknowledge(owner, 'existing', token) == {'status': 'client_acknowledged'}
+    due = (now + timedelta(hours=1)).isoformat()
+    with sqlite3.connect(path) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        first = store.create_locked(conn, owner, 'Second reminder', due, request, now=now, multiple=True)
+        repeat = store.create_locked(conn, owner, 'Second reminder', due, request, now=now, multiple=True)
+        third = store.create_locked(conn, owner, 'Separate reminder at the same time', due, request,
+                                    now=now, multiple=True)
+    assert repeat == first and first['id'] != third['id']
+    assert {row['id'] for row in store.list_open(owner)} == {first['id'], third['id']}
+    with pytest.raises(ValueError, match='multiple_effects'):
+        store.lookup(owner, request)
+
+
 def test_socket_authenticates_owner_and_rejects_forged_actor(tmp_path, monkeypatch):
     import json
     from types import SimpleNamespace

@@ -1,4 +1,4 @@
-"""Narrow local reminder action: authority is the direct owner's current request."""
+"""One local reminder effect within the direct owner's current request."""
 from __future__ import annotations
 
 import re
@@ -54,14 +54,22 @@ def validate_reminder_request(task, arguments, timezone_name, *, observed_at):
     return {'message': text.strip(), 'due_at': instant.isoformat()}
 
 
+def local_reminder_receipts(receipts, timezone_name):
+    """Project local wall times from durable UTC receipts."""
+    zone = ZoneInfo(timezone_name)
+    return [{**receipt, 'local_due_at': datetime.fromisoformat(receipt['due_at']).astimezone(zone).isoformat()}
+            for receipt in receipts]
+
+
 def build_owner_reminder_create_tool_definition():
     def unavailable(*_args, **_kwargs):
         raise PermissionError('owner_reminder_atomic_host_required')
     descriptor = ToolDescriptor(OWNER_REMINDER_CREATE_TOOL_ID, 'owner_reminder_create', ToolKind.NATIVE,
-        'Create exactly one one-time reminder for the direct owner on this Desktop only. '
+        'Create one one-time reminder per call for the direct owner on this Desktop only. '
         'First call owner_clock; use the observed owner timezone and current time. '
         "Interpret the owner’s words in their language and resolve the requested time to an ISO timestamp. "
-        "Use only for a single, unconditional reminder the owner asks to create now. Quote the whole request verbatim. "
+        "The current request may authorize several distinct reminders. Propose the next outstanding reminder "
+        "and quote the whole current request verbatim, even when it refers to earlier turns. "
         'Ask a question if time, timezone, or reminder content is unclear. '
         'The reminder appears only while Desktop is open; no external delivery or recurrence.',
         _SCHEMA, ('reminders',), ('native',), read_only=False)

@@ -40,7 +40,8 @@ def test_blocked_reminder_leaves_independent_handoff_available(f, tmp_path):
 
         def generate_json(self, request):
             if request.metadata.get('owner_reasoning_review') == 'reminder':
-                return InferenceResult(json_value={'supported': False}, raw_response='{"supported":false}',
+                value = {'supported': False, 'completes_request': False}
+                return InferenceResult(json_value=value, raw_response=json.dumps(value),
                                        usage={'input_tokens': 100, 'output_tokens': 45})
             tool, value = decisions[len(requests)]
             requests.append(request.prompt)

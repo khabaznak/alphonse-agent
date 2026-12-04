@@ -5,6 +5,7 @@ import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -24,7 +25,7 @@ from alphonse.agent_v2.users import V2UserStore
 
 def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, interrupt=False, on_commit=None,
            decision_override=None, question_judgment=None, recover_clock=False, reminder_judgment=lambda **_: True,
-           freeform_judgment=None, seed_history=None, wait_seconds=5):
+           freeform_judgment=None, seed_history=None, wait_seconds=5, timezone_name='UTC'):
     due = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(microsecond=0).isoformat()
     goal = goal or f'Please remind me to call the plumber at {due}'
     args = args or {'message': 'call the plumber', 'due_at': due, 'request_quote': goal}
@@ -40,7 +41,10 @@ def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, inter
                          'reminder': reminder_judgment}[review]
                 if not callable(judge):
                     raise RuntimeError('reasoning review unavailable')
-                value = {'supported': judge(**evidence)}
+                verdict = judge(**evidence)
+                value = verdict if isinstance(verdict, dict) else {'supported': verdict}
+                if review == 'reminder' and 'completes_request' not in value:
+                    value['completes_request'] = verdict is True
                 return InferenceResult(json_value=value, raw_response=json.dumps(value),
                                        usage={'input_tokens': 100, 'output_tokens': 20})
             self.calls += 1
@@ -60,7 +64,7 @@ def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, inter
     users = V2UserStore(path)
     owner = users.onboard(display_name='Synthetic owner', users_root=tmp_path / 'users')
     owner = users.update_user(owner.user_id, role='owner')
-    users.set_timezone('UTC', owner.user_id)
+    users.set_timezone(timezone_name, owner.user_id)
     queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
     conversations = SQLiteConversationStore(path)
     if seed_history is not None:
@@ -81,8 +85,8 @@ def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, inter
     holder.update(daemon=daemon, owner=owner)
     if on_commit is not None:
         original_commit = daemon.kill_switch.commit_if_active
-        def commit_then_notify(message_id, callback):
-            result = original_commit(message_id, callback)
+        def commit_then_notify(message_id, callback, **options):
+            result = original_commit(message_id, callback, **options)
             on_commit(daemon, owner)
             return result
         monkeypatch.setattr(daemon.kill_switch, 'commit_if_active', commit_then_notify)
@@ -128,6 +132,182 @@ def test_owner_conversation_creates_tomorrow_reminder(tmp_path, monkeypatch):
         reminders = OwnerDesktopReminders(str(path)).list_open(owner.user_id)
         assert len(reminders) == 1 and reminders[0]['due_at'] == due
         assert daemon.take_owner_desktop_draft(message_id)['message'].startswith('Reminder saved: call the plumber')
+    finally:
+        daemon.stop()
+
+
+@pytest.mark.parametrize('amount', [2, 4])
+def test_dojo_contextual_reminders_continue_and_preserve_each_receipt(tmp_path, monkeypatch, amount):
+    start = (datetime.now(timezone.utc) + timedelta(days=1)).replace(hour=18, minute=0, second=0, microsecond=0)
+    due_dates = [(start + timedelta(days=index)).isoformat() for index in range(amount)]
+    goal = 'Ok, please intenta hacer esos recordatorios de nuevo y avísame cuando queden listos.'
+    message = 'Revisar el inventario de la despensa'
+    dates = [datetime.fromisoformat(due).date().isoformat() for due in due_dates]
+    previous = ('Recuérdame revisar el inventario de la despensa a las seis de la tarde los días '
+                + ', '.join(dates[:-1]) + ' y ' + dates[-1] + '.')
+    checks = [f'Verificar el recordatorio de la despensa previsto para {due}.' for due in due_dates]
+    reviewed = []
+
+    def seed(conversation, owner):
+        conversation.record(owner_user_id=owner, role='user', source='desktop', content=previous,
+                            source_message_id='dojo:pantry')
+        conversation.record(owner_user_id=owner, role='assistant', source='desktop',
+                            content='La solicitud anterior quedó pendiente.', source_message_id='dojo:response')
+
+    def tool(tool_id, arguments):
+        return {'kind': 'tool', 'tool_id': tool_id, 'arguments': arguments, 'text': None}
+
+    def choose(request, call):
+        if call == 1:
+            assert previous in request.prompt
+            return tool('native.owner_revise_progress_checks', {'checks': checks})
+        if call == 2:
+            return tool('native.owner_clock', {})
+        assert all(check in request.prompt for check in checks)
+        with sqlite3.connect(tmp_path / 'fixture.sqlite') as conn:
+            ids = conn.execute('SELECT id FROM owner_desktop_reminders WHERE request_id=?',
+                               (request.task_id,)).fetchall() if call >= 4 else []
+        assert len(ids) == len(reviewed) and all(reminder_id in request.prompt for reminder_id, in ids)
+        if call >= 4:
+            assert 'Study the observations' in request.prompt
+        if call >= 5:
+            assert 'An exact saved receipt already covers this reminder' in request.prompt
+        if call >= 6:
+            assert 'invalid for the owner clock and timezone' in request.prompt
+        index = 0 if call in (3, 4) else max(1, call - 5)
+        due = due_dates[index]
+        if call == 5:
+            due = datetime.fromisoformat(due).replace(tzinfo=None).isoformat()
+        return tool('native.owner_reminder_create', {'message': message, 'due_at': due, 'request_quote': goal})
+
+    def review(**evidence):
+        assert evidence['owner_request'] == goal
+        assert evidence['proposed_message'] == message
+        assert any(turn['content'] == previous and turn['role'] == 'user' for turn in evidence['recent_conversation'])
+        prior = evidence['saved_reminders']
+        assert [receipt['due_at'] for receipt in prior] == reviewed
+        reviewed.append(evidence['proposed_local_due_time'])
+        return {'supported': True, 'completes_request': len(reviewed) == amount}
+
+    daemon, owner, request_id, status, path, _ = worker(tmp_path, monkeypatch, decision_override=choose,
+        seed_history=seed, goal=goal, reminder_judgment=review, wait_seconds=15)
+    try:
+        assert status == 'ready', daemon.owner_message_status_payload(request_id)
+        store = OwnerDesktopReminders(path)
+        reminders = store.list_open(owner.user_id)
+        assert [item['due_at'] for item in reminders] == due_dates == reviewed
+        assert len({item['id'] for item in reminders}) == amount
+        assert all(item['message'] == message for item in reminders)
+        draft = daemon.take_owner_desktop_draft(request_id)
+        assert draft['kind'] == 'answer' and draft['message'].count(message) == amount
+        assert all(due in draft['message'] for due in due_dates)
+    finally:
+        daemon.stop()
+
+
+def test_cancel_between_reminder_effects_preserves_the_first_receipt(tmp_path, monkeypatch):
+    due = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(microsecond=0).isoformat()
+    goal = 'Recuérdame revisar la despensa esta tarde y mañana.'
+    actions = []
+
+    def choose(request, call):
+        actions.append(call)
+        if call == 1:
+            return {'kind': 'tool', 'tool_id': 'native.owner_clock', 'arguments': {}, 'text': None}
+        return {'kind': 'tool', 'tool_id': 'native.owner_reminder_create', 'text': None,
+                'arguments': {'message': 'Revisar la despensa', 'due_at': due, 'request_quote': goal}}
+
+    def cancel(daemon, owner):
+        assert daemon.trigger_killswitch(actor_user_id=owner.user_id)['status'] == 'cancel_requested'
+
+    daemon, owner, request_id, status, path, _ = worker(tmp_path, monkeypatch, goal=goal, decision_override=choose,
+        reminder_judgment=lambda **_: {'supported': True, 'completes_request': False}, on_commit=cancel)
+    try:
+        assert status == 'failed' and actions == [1, 2]
+        assert daemon.owner_message_status_payload(request_id)['failure_code'] == 'cancel_requested'
+        [receipt] = OwnerDesktopReminders(path).list_open(owner.user_id)
+        assert receipt['due_at'] == due
+    finally:
+        daemon.stop()
+
+
+def test_question_after_partial_save_checks_the_receipt_in_owner_local_time(tmp_path, monkeypatch):
+    zone = ZoneInfo('America/Mexico_City')
+    due = (datetime.now(zone) + timedelta(days=1)).replace(hour=18, minute=0, second=0, microsecond=0)
+    goal = 'Recuérdame revisar la despensa mañana a las seis de la tarde, y otra vez el fin de semana.'
+    question = 'Guardé el de mañana a las seis de la tarde. ¿Qué día y a qué hora quieres el del fin de semana?'
+
+    def choose(request, call):
+        if call == 1:
+            return {'kind': 'tool', 'tool_id': 'native.owner_clock', 'arguments': {}, 'text': None}
+        if call == 2:
+            return {'kind': 'tool', 'tool_id': 'native.owner_reminder_create', 'text': None,
+                    'arguments': {'message': 'Revisar la despensa', 'due_at': due.isoformat(), 'request_quote': goal}}
+        assert 'recorded_outcome' in request.prompt
+        return {'kind': 'question', 'tool_id': None, 'arguments': None, 'text': question}
+
+    def review(**evidence):
+        [receipt] = evidence['saved_reminders']
+        assert evidence['owner_timezone'] == zone.key
+        assert receipt['local_due_at'] == due.isoformat()
+        assert receipt['due_at'] == due.astimezone(timezone.utc).isoformat()
+        return True
+
+    daemon, owner, request_id, status, path, _ = worker(
+        tmp_path, monkeypatch, goal=goal, decision_override=choose, timezone_name=zone.key,
+        reminder_judgment=lambda **_: {'supported': True, 'completes_request': False}, question_judgment=review)
+    try:
+        assert status == 'ready'
+        draft = daemon.take_owner_desktop_draft(request_id)
+        assert draft['kind'] == 'question' and draft['message'].startswith(question)
+        assert len(OwnerDesktopReminders(path).list_open(owner.user_id)) == 1
+    finally:
+        daemon.stop()
+
+
+def test_dojo_mixed_goal_finishes_the_read_after_saving_the_reminder(tmp_path, monkeypatch):
+    due = (datetime.now(timezone.utc) + timedelta(days=1)).replace(hour=18, minute=0, second=0, microsecond=0)
+    goal = 'Recuérdame revisar la despensa mañana a las seis y dime qué sopa elegimos.'
+    note = 'Menú ficticio: elegimos crema de zanahoria.'
+    reply = 'Guardé el recordatorio de la despensa para mañana a las seis. Elegimos crema de zanahoria.'
+    checks = ['Guardar y verificar el recordatorio.', 'Encontrar la sopa elegida en la conversación.']
+
+    def seed(conversation, owner):
+        conversation.record(owner_user_id=owner, role='user', source='desktop', content=note,
+                            source_message_id='dojo:soup')
+
+    def choose(request, call):
+        if call == 1:
+            return {'kind': 'tool', 'tool_id': 'native.owner_revise_progress_checks',
+                    'arguments': {'checks': checks}, 'text': None}
+        if call == 2:
+            return {'kind': 'tool', 'tool_id': 'native.owner_clock', 'arguments': {}, 'text': None}
+        if call == 3:
+            return {'kind': 'tool', 'tool_id': 'native.owner_reminder_create', 'text': None,
+                    'arguments': {'message': 'Revisar la despensa', 'due_at': due.isoformat(), 'request_quote': goal}}
+        assert all(check in request.prompt for check in checks)
+        assert 'recorded_outcome' in request.prompt
+        if call == 4:
+            return {'kind': 'tool', 'tool_id': 'native.search_memory', 'text': None,
+                    'arguments': {'query': 'crema de zanahoria', 'source_types': ['conversation']}}
+        assert 'crema de zanahoria' in request.prompt
+        return {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': reply}
+
+    daemon, owner, request_id, status, path, _ = worker(
+        tmp_path, monkeypatch, goal=goal, seed_history=seed, decision_override=choose,
+        reminder_judgment=lambda **_: {'supported': True, 'completes_request': False},
+        freeform_judgment=lambda **evidence: len(evidence['saved_reminders']) == 1
+        and evidence['proposed_reply'] == reply)
+    try:
+        assert status == 'ready'
+        assert len(OwnerDesktopReminders(path).list_open(owner.user_id)) == 1
+        draft = daemon.take_owner_desktop_draft(request_id)
+        assert draft['kind'] == 'answer' and draft['message'].startswith(reply)
+        daemon.acknowledge_owner_desktop_draft(request_id, draft['acknowledgement_token'])
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_work_log import owner_work_log
+        events = owner_work_log(daemon.runtime.queue, request_id)['events']
+        assert [event['label'] for event in events] == [
+            'Checked the clock', 'Saved a Desktop reminder', 'Searched conversation history']
     finally:
         daemon.stop()
 
@@ -220,6 +400,34 @@ def test_owner_correction_during_reasoning_review_prevents_reminder_write(tmp_pa
         assert status == 'ready'
         assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []
         assert daemon.take_owner_desktop_draft(message_id)['message'].startswith('No guardé el recordatorio.')
+    finally:
+        daemon.stop()
+
+
+def test_changed_reference_history_cannot_authorize_a_reminder(tmp_path, monkeypatch):
+    goal = 'Sí, haz ese recordatorio, por favor.'
+    start = datetime.now(timezone.utc)
+    due = (start + timedelta(hours=1)).replace(microsecond=0).isoformat()
+    previous = f'Recuérdame revisar la despensa a las {due}.'
+    path = tmp_path / 'fixture.sqlite'
+
+    def seed(conversation, owner):
+        conversation.record(owner_user_id=owner, role='user', source='desktop', content=previous,
+                            source_message_id='dojo:expired-reference')
+
+    def change_history(**evidence):
+        assert any(turn['content'] == previous for turn in evidence['recent_conversation'])
+        with sqlite3.connect(path) as conn:
+            conn.execute("DELETE FROM v2_conversation_events WHERE source_message_id='dojo:expired-reference'")
+        return True
+
+    args = {'message': 'Revisar la despensa', 'due_at': due, 'request_quote': goal}
+    daemon, owner, request_id, status, _, _ = worker(tmp_path, monkeypatch, goal=goal, args=args,
+        seed_history=seed, reminder_judgment=change_history)
+    try:
+        assert status == 'failed'
+        assert daemon.owner_message_status_payload(request_id)['failure_code'] == 'source_changed'
+        assert OwnerDesktopReminders(path).list_open(owner.user_id) == []
     finally:
         daemon.stop()
 

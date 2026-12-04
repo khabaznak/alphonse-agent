@@ -3,27 +3,23 @@
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 
 REVISE_CHECKS_TOOL_ID = 'native.owner_revise_progress_checks'
-MAX_CHECKS = 8
-MAX_CHECK_LENGTH = 240
 
 REVISE_CHECKS_DESCRIPTOR = ToolDescriptor(
     REVISE_CHECKS_TOOL_ID, 'owner_revise_progress_checks', ToolKind.NATIVE,
-    description='Record revised working checks for progress on the current task when evidence '
-                'makes the old checks incomplete or misleading. Use concrete outcomes or evidence '
-                'that would show progress. The original user goal, permissions and budget still apply. '
+    description='Record or revise working checks for progress on the current task. For a goal with '
+                'several parts, identify the outstanding outcomes and the evidence that would satisfy '
+                'them. The original user goal, permissions and budget still apply. '
                 'This records a checklist only. Each item still needs evidence.',
     argument_schema={'type': 'object', 'additionalProperties': False, 'required': ['checks'],
-                     'properties': {'checks': {'type': 'array', 'maxItems': MAX_CHECKS,
-                                               'items': {'type': 'string', 'minLength': 1,
-                                                         'maxLength': MAX_CHECK_LENGTH}}}},
+                     'properties': {'checks': {'type': 'array',
+                                               'items': {'type': 'string', 'minLength': 1}}}},
     read_only=True,
 )
 
 
 def valid_working_checks(checks) -> bool:
-    return (isinstance(checks, list) and len(checks) <= MAX_CHECKS
-            and all(isinstance(check, str) and check == check.strip() and 0 < len(check) <= MAX_CHECK_LENGTH
-                    for check in checks)
+    return (isinstance(checks, list)
+            and all(isinstance(check, str) and check and check == check.strip() for check in checks)
             and len(checks) == len(set(checks)))
 
 
