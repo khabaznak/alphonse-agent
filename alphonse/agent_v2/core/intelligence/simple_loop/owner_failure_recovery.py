@@ -14,6 +14,7 @@ from alphonse.agent_v2.core.messages.sqlite_queue import finalized_owner_history
 from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID
 from .owner_clock import OWNER_CLOCK_TOOL_ID
 from .owner_web import WEB_TOOL_IDS, is_web_failure_observation
+from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION
 from .single_loop_candidate import CandidateState
 from .single_loop_checkpoint import STATE_KEY, CheckpointConflict
 from .task_budget import TaskBudget
@@ -127,7 +128,9 @@ def _steps(raw, state, budget):
         tool = observation.get('tool_id')
         if at_limit:
             observed_failures += is_web_failure_observation(tool, observation.get('web_observation'))
-            if tool in WEB_TOOL_IDS or tool in _TOOLS or tool in {'native.bash', OWNER_CLOCK_TOOL_ID}:
+            observed_failures += (tool == OWNER_REMINDER_CREATE_TOOL_ID
+                                  and observation.get('reminder_rejection') == REMINDER_REJECTION)
+            if tool in WEB_TOOL_IDS or tool in _TOOLS or tool in {'native.bash', OWNER_CLOCK_TOOL_ID, OWNER_REMINDER_CREATE_TOOL_ID}:
                 steps.append(ref)
         elif tool in _TOOLS:
             steps.append(_TOOLS[tool])

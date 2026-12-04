@@ -62,6 +62,45 @@ and the simulated due-time poll offered the reminder once. The run took
 17.530 seconds and reported 49,992 input and 169 output tokens across three
 model calls. Installed Desktop rendering and human receipt were not tested.
 
+### Several reminders from one conversational request
+
+The planner can record separate outcomes and work through them using one
+reminder action at a time. The current owner request supplies authorization.
+The same-channel conversation supplies referenced details, and the host
+rechecks that history in the save transaction. The reasoning review indicates
+whether the proposed effect and existing receipts cover the request. A partial
+save leaves the task open with a durable receipt. Cancellation can still stop
+remaining work. Each distinct effect retains its own time and receipt, and an
+identical proposal in the same request reuses that evidence.
+
+The scripted Dojo retries a prior Spanish request for two or four fictional
+pantry reminders using a mixed-language follow-up. It exercises an exact
+duplicate proposal, an invalid timestamp and a corrected action. Independent
+SQLite readback checks the exact count and times. A cancellation control
+verifies that stopping after the first save preserves that receipt. A mixed
+goal continues to read conversation evidence after saving a reminder. These
+exercises use disposable data and the owner worker.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_owner_conversational_reminder.py -k 'contextual_reminders or cancel_between_reminder or changed_reference_history or mixed_goal or partial_save'
+```
+
+The [first live run](evidence/dojo-contextual-reminders-20261203-01.jsonl)
+saved all four reminders at the expected Mexico City times and offered each
+at its simulated deadline. Reply review withheld the Spanish confirmation.
+That review received UTC receipt times while the reply used local times.
+The run took 74.730 seconds and reported 219,632 input and 929 output tokens
+over 13 calls.
+
+The [rerun with local-time receipts](evidence/dojo-contextual-reminders-20261203-02.jsonl)
+saved the same four reminders and delivered a Spanish confirmation through
+owner IPC. Independent readback checked one receipt per requested time,
+all bound to the same owner and request. A simulated due-time poll offered
+each receipt once, and the synthetic client acknowledged the reply.
+`gpt-6.1-terra` made 11 calls in 61.507 seconds, using 186,415 input and
+683 output tokens. Jev was disabled in both runs. Installed Desktop
+rendering and human receipt were outside the exercise.
+
 ## B: delayed work
 
 Request: “In 5 minutes, check the pantry note and tell me how many cans of

@@ -8,12 +8,11 @@ progress. An identical refused proposal cannot be dispatched again. Unknown
 effects still require reconciliation. The first adapters are Desktop
 reminders and scheduled-work validation.
 
-After an observation or a known refusal, the planner can revise the working
-checks in the task's checkpoint. These checks clarify what evidence would
-establish progress against the original request. Changing them grants no
-additional access or work budget. The checklist is bounded to eight short
-checks to keep repeated context proportionate to the existing ten-action work
-allowance. The planner can update or clear it as evidence changes.
+The planner can record working checks when a goal has several outcomes and
+revise them as evidence arrives. The checks describe what would establish
+progress against the original request. Changing them grants no additional
+access or work budget. They share the planner's existing context and output
+budget.
 
 ## Correct an invalid proposal
 

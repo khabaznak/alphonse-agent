@@ -47,6 +47,8 @@ REJECTION_FEEDBACK = {
                                    'Recompute it or ask about an unresolved time.',
     'owner_reminder_scope_unconfirmed': 'The proposed reminder could not be verified against the owner request. '
                                          'Recheck whether the content, due time, and one-time scope are clear.',
+    'owner_reminder_already_saved': 'An exact saved receipt already covers this reminder. Use that receipt '
+                                    'to check the outcome, then continue with the remaining work.',
     'owner_reminder_time_expired': 'The reminder became due before it could be saved. '
                                    'Check what time the owner wanted and ask if a different time is needed.',
     'owner_schedule_request_invalid': 'The scheduled action did not match the current request. '

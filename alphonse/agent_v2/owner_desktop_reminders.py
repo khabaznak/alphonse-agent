@@ -10,6 +10,16 @@ from uuid import uuid4
 
 from alphonse.agent_v2.database import connect_database
 
+_CREATE_REMINDERS = '''CREATE TABLE IF NOT EXISTS owner_desktop_reminders (
+    id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, request_id TEXT NOT NULL,
+    message TEXT NOT NULL, due_at TEXT NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('pending','offered','acknowledged','cancelled')),
+    token_hash TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
+    offered_at TEXT NOT NULL DEFAULT '', acknowledged_at TEXT NOT NULL DEFAULT '',
+    UNIQUE(owner_id, request_id, message, due_at)) STRICT'''
+_REMINDER_COLUMNS = 'id, owner_id, request_id, message, due_at, state, token_hash, created_at, offered_at, acknowledged_at'
+_TABLE_QUERY = "SELECT sql FROM sqlite_master WHERE type='table' AND name='owner_desktop_reminders'"
+
 
 class OwnerDesktopReminders:
     """A local poll claims each reminder at most once, even across restart.
@@ -27,13 +37,28 @@ class OwnerDesktopReminders:
 
     @staticmethod
     def ensure_table(conn):
-        conn.execute('''CREATE TABLE IF NOT EXISTS owner_desktop_reminders (
-                id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, request_id TEXT NOT NULL,
-                message TEXT NOT NULL, due_at TEXT NOT NULL,
-                state TEXT NOT NULL CHECK(state IN ('pending','offered','acknowledged','cancelled')),
-                token_hash TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
-                offered_at TEXT NOT NULL DEFAULT '', acknowledged_at TEXT NOT NULL DEFAULT '',
-                UNIQUE(owner_id, request_id)) STRICT''')
+        table = conn.execute(_TABLE_QUERY).fetchone()
+        if table is None:
+            conn.execute(_CREATE_REMINDERS)
+        elif 'UNIQUE(owner_id, request_id)' in table[0]:
+            if not conn.in_transaction:
+                conn.execute('BEGIN IMMEDIATE')
+                if 'UNIQUE(owner_id, request_id)' not in conn.execute(_TABLE_QUERY).fetchone()[0]:
+                    return  # Another opener already migrated the table.
+            # Replace the original request-level key without changing existing
+            # receipt IDs, delivery tokens, or acknowledgement state.
+            conn.execute('SAVEPOINT owner_reminder_key_migration')
+            try:
+                conn.execute('ALTER TABLE owner_desktop_reminders RENAME TO owner_desktop_reminders_legacy')
+                conn.execute(_CREATE_REMINDERS)
+                conn.execute(f'INSERT INTO owner_desktop_reminders ({_REMINDER_COLUMNS}) '
+                             f'SELECT {_REMINDER_COLUMNS} FROM owner_desktop_reminders_legacy')
+                conn.execute('DROP TABLE owner_desktop_reminders_legacy')
+            except BaseException:
+                conn.execute('ROLLBACK TO owner_reminder_key_migration')
+                raise
+            finally:
+                conn.execute('RELEASE owner_reminder_key_migration')
 
     @staticmethod
     def _owner(conn, owner):
@@ -47,7 +72,7 @@ class OwnerDesktopReminders:
             return self.create_locked(conn, owner, message, due_at, request_id, now=now)
 
     @staticmethod
-    def create_locked(conn, owner, message, due_at, request_id, *, now=None):
+    def create_locked(conn, owner, message, due_at, request_id, *, now=None, multiple=False):
         """Create in the caller's transaction; caller owns commit and rollback."""
         if (not isinstance(message, str) or not message.strip() or len(message) > 500
                 or not isinstance(request_id, str) or len(request_id) != 32
@@ -68,12 +93,13 @@ class OwnerDesktopReminders:
         if not OwnerDesktopReminders._owner(conn, owner):
             raise PermissionError('owner_reminder_unavailable')
         OwnerDesktopReminders.ensure_table(conn)
-        row = conn.execute('SELECT id,message,due_at,state FROM owner_desktop_reminders WHERE owner_id=? AND request_id=?',
-                               (owner, request_id)).fetchone()
-        if row is not None:
-            if row[1] != text or row[2] != due_text:
-                raise ValueError('owner_reminder_request_conflict')
-            return {'id': row[0], 'due_at': due_text, 'state': row[3]}
+        rows = conn.execute('SELECT id,message,due_at,state FROM owner_desktop_reminders WHERE owner_id=? AND request_id=?',
+                            (owner, request_id)).fetchall()
+        existing = next((row for row in rows if row[1] == text and row[2] == due_text), None)
+        if existing is not None:
+            return {'id': existing[0], 'due_at': due_text, 'state': existing[3]}
+        if rows and not multiple:
+            raise ValueError('owner_reminder_request_conflict')
         if not current < due <= current + timedelta(days=366):
             raise ValueError('owner_reminder_time_invalid')
         reminder_id = uuid4().hex
@@ -137,8 +163,12 @@ class OwnerDesktopReminders:
             conn.execute('BEGIN')
             if not self._owner(conn, owner):
                 raise PermissionError('owner_reminder_unavailable')
-            row = conn.execute('SELECT id,message,due_at,state FROM owner_desktop_reminders WHERE owner_id=? AND request_id=?', (owner, request_id)).fetchone()
-            return {'reminder': None if row is None else {'id': row[0], 'message': row[1], 'due_at': row[2], 'state': row[3]}}
+            rows = conn.execute('SELECT id,message,due_at,state FROM owner_desktop_reminders WHERE owner_id=? AND request_id=? LIMIT 2',
+                                (owner, request_id)).fetchall()
+            if len(rows) > 1:
+                raise ValueError('owner_reminder_request_has_multiple_effects')
+            return {'reminder': None if not rows else
+                    dict(zip(('id', 'message', 'due_at', 'state'), rows[0]))}
 
     def cancel(self, owner, reminder_id):
         if not isinstance(reminder_id, str):

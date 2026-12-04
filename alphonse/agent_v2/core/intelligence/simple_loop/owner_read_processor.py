@@ -45,6 +45,7 @@ from .owner_gmail_search import (
 from .owner_schedules import OWNER_SCHEDULES_TOOL_ID, valid_schedules_observation
 from .owner_reminder_create import (
     OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, is_direct_reminder_request, validate_reminder_request,
+    local_reminder_receipts, valid_reminder_observation,
 )
 from .owner_disposable_handoff import DisposableHandoffService, OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from . import owner_mcp
@@ -60,9 +61,9 @@ from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observatio
 from .study import REVISE_CHECKS_DESCRIPTOR
 from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, pause_owner_work, restorable_deferred_observation
 from .owner_reasoning_review import (
-    REMINDER_INSTRUCTIONS, REPLY_INSTRUCTIONS, review_owner_proposal,
+    REMINDER_INSTRUCTIONS, REMINDER_REPLY_INSTRUCTIONS, REPLY_INSTRUCTIONS, review_owner_proposal,
 )
-from .prerequisite import QUESTION_AUTHORITY_CHANGED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP
+from .prerequisite import ActionRejected, QUESTION_AUTHORITY_CHANGED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP
 from datetime import datetime, timezone
 
 
@@ -690,6 +691,10 @@ class OwnerReadConversationProcessor:
                     if tool == OWNER_DISPOSABLE_HANDOFF_TOOL_ID
                     or (tool == OWNER_REMINDER_CREATE_TOOL_ID and payload == REMINDER_REJECTION)}
 
+        def reminder_receipts():
+            return [payload for tool, _, payload in observations.values()
+                    if tool == OWNER_REMINDER_CREATE_TOOL_ID and 'id' in payload]
+
         knowledge_bindings = {ref: item['knowledge_snapshot_digest'] for ref, item in restored_observations.items()
                               if item['tool_id'] == OWNER_KNOWLEDGE_TOOL_ID}
         execution_context = context.tool_execution_context(task)
@@ -879,8 +884,10 @@ class OwnerReadConversationProcessor:
         def valid(actor_id: str, tool_id: str, args: dict[str, Any], payload: dict[str, Any],
                   *, historical=False) -> bool:
             if tool_id == OWNER_REMINDER_CREATE_TOOL_ID:
-                return (bool(handoff_scope) and actor_id == actor and args == {} and payload == REMINDER_REJECTION
-                        and self._authorized(task, context))
+                if payload == REMINDER_REJECTION:
+                    return bool(handoff_scope) and actor_id == actor and args == {} and self._authorized(task, context)
+                return (self._authorized(task, context)
+                        and valid_reminder_observation(actor_id, args, payload, context=execution_context))
             if tool_id == OWNER_DISPOSABLE_HANDOFF_TOOL_ID:
                 return (bool(handoff_scope) and actor_id == actor and self._authorized(task, context)
                         and all(payload.get(key) == args.get(key) for key in ('worker', 'target', 'operation'))
@@ -974,8 +981,8 @@ class OwnerReadConversationProcessor:
                 return current.status == 'available' and current.digest == knowledge_bindings.get(ref)
             return True
 
-        def recent_history(actor_id: str) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-            if not access(actor_id, 'goal'):
+        def recent_history(actor_id: str, *, connection=None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+            if connection is None and not access(actor_id, 'goal'):
                 raise ValueError('owner_read_evidence_unavailable')
             history = []
             # This describes only the bounded same-channel recent window, not
@@ -983,8 +990,9 @@ class OwnerReadConversationProcessor:
             coverage = {'earlier_turns_omitted': None, 'message_content_clipped': False}
             list_before = getattr(context.conversation_store, 'list_before_source', None)
             if callable(list_before):
-                events = list_before(owner_user_id=actor, project_id=str(task.project_id or ''),
-                                     source_message_id='inbound:' + str(task.message_id), limit=17)
+                events = list_before(owner_user_id=actor_id, project_id=str(task.project_id or ''),
+                                     source_message_id='inbound:' + str(task.message_id), limit=17,
+                                     **({'connection': connection} if connection is not None else {}))
                 # One extra authorized turn establishes that the visible
                 # window has omitted earlier material without exposing it.
                 if len(events) > 16:
@@ -1011,7 +1019,7 @@ class OwnerReadConversationProcessor:
                         coverage['message_content_clipped'] = True
                     remaining -= size
                 history.reverse()
-            if not access(actor_id, 'goal'):
+            if connection is None and not access(actor_id, 'goal'):
                 raise ValueError('owner_read_evidence_unavailable')
             return history, coverage
 
@@ -1252,11 +1260,13 @@ class OwnerReadConversationProcessor:
             from .owner_authority_bridge import context_authority_active
             actor_id, text, refs = state.actor, decision['text'], state.evidence_sources
             after_withheld_question = state.has_withheld_question()
+            saved_reminders = reminder_receipts()
             if not context_authority_active(context):
                 return False
             # A reminder success is selected only by the atomic mutation path;
             # free-form model answers cannot establish that an effect occurred.
-            if (not after_withheld_question and not scheduled_origin and is_direct_reminder_request(task.goal)
+            if (not after_withheld_question and not saved_reminders and not scheduled_origin
+                    and is_direct_reminder_request(task.goal)
                     and OWNER_REMINDER_CREATE_TOOL_ID not in fixture_outcomes()
                     and not any(tool == SCHEDULED_TASK_TOOL_ID and args.get('operation') == 'cancel'
                                 and valid(actor_id, tool, args, payload)
@@ -1304,6 +1314,8 @@ class OwnerReadConversationProcessor:
                         return False
             if overflow_pending:
                 return False
+            if saved_reminders:
+                return review_reminder_reply(decision, fingerprint, 'answer', saved_reminders)
             if (skill_status == 'unavailable' or after_withheld_question or followup is not None or clarification is not None
                     or (atomic is not None and atomic.steering_context())):
                 review_context = str(task.goal or '') if after_withheld_question else load(actor_id, 'goal')
@@ -1318,14 +1330,27 @@ class OwnerReadConversationProcessor:
                 purpose=purpose, instructions=instructions, evidence=evidence,
                 cancelled=context.is_cancelled, now_ms=self.now_ms)
 
+        def review_reminder_reply(decision, fingerprint, kind, receipts):
+            clock = latest_owner_clock()
+            zone = clock['timezone']
+            return reason_about(decision, fingerprint, kind, REMINDER_REPLY_INSTRUCTIONS,
+                {'owner_request': task.goal, 'recent_conversation': recent_history(actor)[0],
+                 'owner_corrections': atomic.steering_context(), 'owner_timezone': zone,
+                 'observed_local_time': clock['local_time'], 'saved_reminders': local_reminder_receipts(receipts, zone),
+                 'proposed_reply': decision['text']})
+
+        def latest_owner_clock():
+            return next((payload for tool, _, payload in reversed(observations.values())
+                         if tool == OWNER_CLOCK_TOOL_ID), None)
+
         def commit_reminder(state, decision, fingerprint):
             if (scheduled_origin or telegram_origin or private_provider_observed()
                     or not self._authorized(task, context) or atomic is None
                     or not callable(context.owner_effect_commit)):
                 raise ValueError('owner_reminder_unavailable')
             reviewed_proposal = None
-            clock = next((payload for tool, _, payload in reversed(observations.values())
-                          if tool == OWNER_CLOCK_TOOL_ID), None)
+            reviewed_history = None
+            clock = latest_owner_clock()
             if clock is not None and valid_clock_observation(actor, {}, clock, context=execution_context):
                 arguments = decision['arguments']
                 try:
@@ -1334,18 +1359,36 @@ class OwnerReadConversationProcessor:
                 except ValueError:
                     pass  # The commit checks the arguments and records the rejection.
                 else:
-                    evidence = {'owner_request': task.goal, 'proposed_message': proposal['message'],
+                    receipts = reminder_receipts()
+                    if any((item['message'], item['due_at']) == (proposal['message'], proposal['due_at'])
+                           for item in receipts):
+                        raise ActionRejected('owner_reminder_already_saved')
+                    reviewed_history = recent_history(actor)
+                    evidence = {'owner_request': task.goal, 'recent_conversation': reviewed_history[0],
+                                'history_coverage': reviewed_history[1],
+                                'saved_reminders': local_reminder_receipts(receipts, clock['timezone']),
+                                'owner_corrections': atomic.steering_context(),
+                                'proposed_message': proposal['message'],
                                 'observed_local_time': clock['local_time'], 'owner_timezone': clock['timezone'],
                                 'proposed_local_due_time': arguments['due_at']}
-                    if reason_about(decision, fingerprint, 'reminder', REMINDER_INSTRUCTIONS, evidence):
-                        reviewed_proposal = (deepcopy(clock), proposal)
-            saved = context.owner_effect_commit(lambda: atomic.commit_owner_reminder(
-                context=context, decision=decision, projection_fingerprint=fingerprint, now_ms=self.now_ms(),
-                reviewed_proposal=reviewed_proposal,
-                continue_on_rejection=bool(current_handoff_scope())))
+                    review = reason_about(decision, fingerprint, 'reminder', REMINDER_INSTRUCTIONS, evidence)
+                    if review['supported']:
+                        reviewed_proposal = (deepcopy(clock), proposal, review['completes_request'])
+
+            def commit():
+                return atomic.commit_owner_reminder(
+                    context=context, decision=decision, projection_fingerprint=fingerprint, now_ms=self.now_ms(),
+                    reviewed_proposal=reviewed_proposal,
+                    check_context=lambda conn: recent_history(actor, connection=conn) == reviewed_history,
+                    continue_on_rejection=bool(current_handoff_scope()))
+
+            terminal = bool(reviewed_proposal and reviewed_proposal[2])
+            saved = context.owner_effect_commit(commit) if terminal else context.owner_effect_commit(commit, terminal=False)
             if saved.status == 'running':
                 ref = saved.evidence_sources[-1]
-                observations[ref] = (OWNER_REMINDER_CREATE_TOOL_ID, {}, deepcopy(REMINDER_REJECTION))
+                binding = atomic.load(expected_version=atomic.version)[1][ref]
+                receipt = binding.get('reminder_observation', REMINDER_REJECTION)
+                observations[ref] = (OWNER_REMINDER_CREATE_TOOL_ID, binding['arguments'], receipt)
             return saved
 
         def commit_disposable_handoff(state, decision, fingerprint):
@@ -1442,6 +1485,9 @@ class OwnerReadConversationProcessor:
             skill_status = requested_skill_status(actor, name) if name else None
             if name and skill_status not in {'activated', 'unavailable'}:
                 return QUESTION_SKILL_LOOKUP
+            receipts = reminder_receipts()
+            if receipts:
+                return review_reminder_reply(decision, fingerprint, 'question', receipts)
             evidence = {'owner_request': task.goal, 'proposed_reply': decision['text']}
             if name:
                 evidence['requested_skill_status'] = skill_status

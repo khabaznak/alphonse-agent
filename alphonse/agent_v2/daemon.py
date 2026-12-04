@@ -769,7 +769,9 @@ class V2Daemon:
                     artifact_resources=self.runtime.core.artifact_resources,
                     skill_bindings=self.runtime.core.skill_bindings,
                     user_timezone_provider=self.runtime.user_store.timezone,
-                    owner_effect_commit=lambda commit: self.kill_switch.commit_if_active(message_id, commit),
+                    owner_effect_commit=lambda commit, *, terminal=True: (
+                        self.kill_switch.commit_if_active(message_id, commit) if terminal
+                        else self.kill_switch.commit_if_active(message_id, commit, terminal=False)),
                     cancellation_checker=is_cancelled)
                 # The owner progress reviewer may use the configured Jev
                 # destination while it is still enabled. The processor scopes

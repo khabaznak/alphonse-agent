@@ -181,7 +181,8 @@ class SQLiteConversationStore:
         return [_event(row) for row in reversed(rows)]
 
     def list_before_source(self, *, owner_user_id: str, project_id: str,
-                           source_message_id: str, limit: int = 8) -> list[ConversationEvent]:
+                           source_message_id: str, limit: int = 8,
+                           connection: sqlite3.Connection | None = None) -> list[ConversationEvent]:
         """Return bounded prior turns for the anchor's channel, never later events.
 
         Source is an interim channel boundary until conversations have a
@@ -192,7 +193,7 @@ class SQLiteConversationStore:
         source = str(source_message_id or '').strip()
         if not owner or not source or type(limit) is not int or not 1 <= limit <= 30:
             raise ValueError('conversation_context_invalid')
-        with self._connect() as conn:
+        with (self._connect() if connection is None else nullcontext(connection)) as conn:
             anchor = conn.execute('''SELECT sequence,source FROM v2_conversation_events
                 WHERE owner_user_id=? AND project_id=? AND source_message_id=? AND role='user' ''',
                 (owner, project, source)).fetchone()

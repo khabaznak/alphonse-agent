@@ -290,6 +290,11 @@ def _events(actor: str, refs: list, observations: dict, pending: object) -> list
             continue
         elif tool == OWNER_REMINDER_CREATE_TOOL_ID and _reminder_rejected(item):
             outcome = 'Request blocked; no reminder created'
+        elif tool == OWNER_REMINDER_CREATE_TOOL_ID:
+            receipt = item.get('reminder_observation')
+            if isinstance(receipt, dict) and item.get('observation_sha256') == observation_digest(receipt):
+                events.append({'label': 'Saved a Desktop reminder', 'outcome': 'Save receipt recorded'})
+                continue
         elif tool == OWNER_DISPOSABLE_HANDOFF_TOOL_ID:
             outcome = _HANDOFF_OUTCOMES[_handoff_status(item)]
         event = {'label': _LABELS[tool], 'outcome': outcome}
