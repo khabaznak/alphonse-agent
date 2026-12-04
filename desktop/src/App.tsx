@@ -11,7 +11,7 @@ import { appendWidgetDraft, CoordinationList, type CoordinationData } from "./Co
 import { authorizedWidgets, type WidgetContext } from "./widgetContext";
 import { WorkDashboard, type DashboardDestination, type DashboardQuestion } from "./WorkDashboard";
 import { WorkDashboardIcon } from "./WorkDashboardIcon";
-import { ownerInitials } from "./workDashboardData";
+import { ownerInitials, statusName } from "./workDashboardData";
 import { CalendarApprovalCard, CalendarEditReviews, useCalendarApprovalHistory, type CalendarApproval } from "./CalendarEditReviews";
 import { confirmedScheduleMutation } from "./scheduleMutation";
 import { SkillMascot, SkillAppearanceSettings, SkillAppearancePreview, MascotImage } from "./SkillMascot";
@@ -1561,6 +1561,7 @@ type ScheduledTask = {
   scheduled_task_id: string; job_kind?: string; owner_user_id: string; name: string; description: string; prompt: string;
   schedule: Record<string, unknown>; timezone: string; status: string; next_run_at: string | null; last_run_at: string | null;
   latest_execution?: { status: string; started_at: string; finished_at: string | null; error: string; last_error?: string } | null;
+  reminder_delivery_status?: string | null;
 };
 type ScheduledExecution = { run_id: string; status: string; started_at: string; finished_at: string | null; error: string; last_error?: string; attempt_count: number };
 
@@ -1687,7 +1688,7 @@ function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", on
       const noNextRun = task.status === "cancelled" || task.status === "completed" || task.status === "failed" || task.status === "paused";
       return <button className={`scheduled-task-row${task.scheduled_task_id === selected?.scheduled_task_id ? " selected" : ""}`} key={task.scheduled_task_id} disabled={mutating} onClick={() => void select(task)}>
         <span className="scheduled-task-row-calendar" aria-label={calendar.pending ? (noNextRun ? "No next run" : "Schedule pending") : `Next run on ${calendar.month} ${calendar.day}`}><span>{calendar.month}</span><strong>{calendar.day}</strong></span>
-        <span className="scheduled-task-row-summary"><span className="scheduled-task-row-title"><strong>{task.name}</strong><small className="scheduled-task-row-status">{task.status}</small></span><small>{calendar.pending ? (noNextRun ? "No next run" : "Schedule pending") : `Next: ${dateLabel(task.next_run_at, task.timezone)}`}</small><small>{scheduleLabel(task.schedule)} · {task.timezone}</small><small>Owner: {users.find((item) => item.user_id === task.owner_user_id)?.display_name || task.owner_user_id} · Latest: {task.latest_execution?.status || "not run"}</small></span>
+        <span className="scheduled-task-row-summary"><span className="scheduled-task-row-title"><strong>{task.name}</strong><small className="scheduled-task-row-status">{task.status}</small></span><small>{calendar.pending ? (noNextRun ? "No next run" : "Schedule pending") : `Next: ${dateLabel(task.next_run_at, task.timezone)}`}</small><small>{scheduleLabel(task.schedule)} · {task.timezone}</small><small>Owner: {users.find((item) => item.user_id === task.owner_user_id)?.display_name || task.owner_user_id} · Latest: {task.reminder_delivery_status ? statusName(task.reminder_delivery_status) : task.latest_execution?.status || "not run"}</small></span>
       </button>;
     }) : <p>No scheduled tasks match this filter.</p>}</div>
     {tasks.length >= 1000 && <p role="status">Showing up to 1,000 schedules. Filter by status to narrow the list.</p>}
@@ -1700,7 +1701,11 @@ function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", on
       {editable && <button disabled={mutating} onClick={() => void mutate("update_scheduled_task", { name, prompt })}>Save name and prompt</button>}
       <div className="dialog-actions">{selected.status === "active" && <button disabled={mutating} onClick={() => void mutate("pause_schedule")}>Suspend</button>}{selected.status === "paused" && <button disabled={mutating} onClick={() => void mutate("resume_schedule")}>Resume</button>}<button disabled={mutating} onClick={() => setRemoveOpen((value) => !value)}>Remove…</button></div>
       {removeOpen && <div className="form-field destructive-action"><p>Cancel keeps this task and its execution history. Permanent deletion removes both.</p><div className="dialog-actions">{["active", "paused"].includes(selected.status) && <button disabled={mutating} onClick={() => void mutate("cancel_schedule")}>Cancel task</button>}<button disabled={mutating} onClick={() => void mutate("delete_scheduled_task")}>Delete permanently</button></div></div>}
-      <h3>Recent executions</h3><div className="execution-list">{historyLoading ? <p role="status">Loading execution history…</p> : executions.length ? executions.map((execution) => <p key={execution.run_id}><strong>{execution.status}</strong> · {dateLabel(execution.started_at)}{execution.error || execution.last_error ? ` · ${execution.error || execution.last_error}` : ""}</p>) : <p>No executions yet.</p>}</div>
+      <h3>{selected.reminder_delivery_status ? "Reminder delivery" : "Recent executions"}</h3>
+      <div className="execution-list">{selected.reminder_delivery_status ? <p><strong>{statusName(selected.reminder_delivery_status)}</strong></p>
+        : historyLoading ? <p role="status">Loading execution history…</p>
+        : executions.length ? executions.map((execution) => <p key={execution.run_id}><strong>{execution.status}</strong> · {dateLabel(execution.started_at)}{execution.error || execution.last_error ? ` · ${execution.error || execution.last_error}` : ""}</p>)
+        : <p>No executions yet.</p>}</div>
     </section>}
     {mutating && <p role="status">Updating schedule…</p>}
     {notice && <p role="status">{notice}</p>}<p>Create schedules by asking Alphonse in Conversation. For a different time or recurrence, cancel the existing schedule and ask Alphonse for a replacement.</p>

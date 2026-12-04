@@ -572,6 +572,30 @@ class ScheduledTaskStore:
             ).fetchall()
         return [_execution_from_row(row) for row in rows]
 
+    def telegram_reminder_execution_status(self, task: ScheduledTaskRecord) -> ExecutionStatus | None:
+        """Read delivery evidence for a one-time reminder handled outside the scheduler."""
+        if (task.job_kind != OWNER_TELEGRAM_REMINDER or task.job_version != 1
+                or task.delivery_mode != "direct" or task.schedule.get("kind") != "once"):
+            return None
+        with self._connect() as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_telegram_replies'").fetchone():
+                return None
+            reply = conn.execute(
+                """SELECT status FROM v2_owner_telegram_replies
+                   WHERE message_id=? AND owner_id=?
+                     AND (status!='provider_accepted' OR trim(reply_provider_message_id)!='')""",
+                (task.scheduled_task_id, task.owner_user_id),
+            ).fetchone()
+        if reply is None:
+            return None
+        if reply["status"] == "provider_accepted":
+            return "delivered"
+        if reply["status"] == "started_unconfirmed":
+            return "unconfirmed"
+        if reply["status"] == "pending" and task.status == "active":
+            return "pending"
+        return None
+
     def matches_queued_occurrence(self, *, occurrence_key: str, scheduled_task_id: str, message_id: str, owner_user_id: str, allow_terminal: bool = False) -> bool:
         """Authenticate an automation envelope against its durable occurrence."""
         if not all((occurrence_key, scheduled_task_id, message_id, owner_user_id)):

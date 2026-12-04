@@ -132,6 +132,7 @@ def agenda(runtime, *, actor, start_day, end_day, include_owner_calendar=False, 
                 if start_at <= next_at < end_at:
                     times.add(next_at)
         candidates = iter(())
+        reminder_at, reminder_status = None, None
         if not expensive:
             if definition.get("kind") == "rrule":
                 anchor = _parse_datetime(str(definition["dtstart"]), timezone_name=task.timezone)
@@ -139,7 +140,11 @@ def agenda(runtime, *, actor, start_day, end_day, include_owner_calendar=False, 
                 candidates = rule.xafter(cursor.astimezone(ZoneInfo(task.timezone)), inc=False)
             else:
                 raw = compute_next_run_at(schedule=definition, timezone_name=task.timezone, after=cursor)
-                candidates = iter([datetime.fromisoformat(raw)] if raw else [])
+                if raw:
+                    reminder_at = datetime.fromisoformat(raw).astimezone(timezone.utc)
+                    candidates = iter([reminder_at])
+                    if start_at <= reminder_at < end_at:
+                        reminder_status = runtime.schedule_store.telegram_reminder_execution_status(task)
         for index, candidate in enumerate(islice(candidates, 501)):
             when = candidate.astimezone(timezone.utc)
             if when >= end_at:
@@ -151,11 +156,12 @@ def agenda(runtime, *, actor, start_day, end_day, include_owner_calendar=False, 
                 times.add(when)
         for when in sorted(times):
             execution = observed.get(when)
+            execution_status = execution.status if execution else reminder_status if when == reminder_at else None
             items.append({"id": f"{task.scheduled_task_id}:{when.isoformat()}", "scheduled_task_id": task.scheduled_task_id,
                           "project_id": task.project_id, "name": task.name, "at": when.isoformat(),
                           "day": when.astimezone(zone).date().isoformat(), "schedule_status": task.status,
                           "timezone": task.timezone, "recurrence": task.schedule,
-                          "execution_status": execution.status if execution else None,
+                          "execution_status": execution_status,
                           "run_id": execution.run_id if execution else None,
                           "kind": "execution" if when in legacy else "occurrence"})
             if len(items) >= 500:

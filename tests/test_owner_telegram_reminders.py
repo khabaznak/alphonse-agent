@@ -1,5 +1,6 @@
 """Exercise one-time reminders through the owner daemon with disposable data."""
 
+from concurrent.futures import Future
 from datetime import datetime, timedelta, timezone
 import json
 import threading
@@ -13,7 +14,9 @@ from alphonse.agent_v2.core.inference.models import InferenceResult, ModelProfil
 from alphonse.agent_v2.core.inference.router import InferenceRouter
 from alphonse.agent_v2.core.io.outbox import SQLiteOutboundStore
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
+from alphonse.agent_v2.core.projects import ProjectStore
 from alphonse.agent_v2.core.questions import SQLiteQuestionStore
+from alphonse.agent_v2.core.scheduled_tasks import ScheduledTaskStore
 from alphonse.agent_v2.core.tools.registry import InMemoryToolRegistry
 from alphonse.agent_v2.core.tools.registry.native.memory import (
     build_read_memory_source_tool_definition, build_search_memory_tool_definition,
@@ -32,6 +35,24 @@ def wait_for(check, timeout=5):
             return value
         time.sleep(.02)
     pytest.fail('Timed out waiting for the expected owner daemon state')
+
+
+def agenda_item(daemon, owner_id, schedule_id, due):
+    day = due.astimezone(ZoneInfo('America/Mexico_City')).date()
+    result = daemon.ipc._dispatch({
+        'method': 'agenda',
+        'params': {'actor_user_id': owner_id, 'start_day': day.isoformat(),
+                   'end_day': (day + timedelta(days=1)).isoformat()},
+    }, agenda_peer_verified=True)
+    assert result['owner_scope'] == [owner_id]
+    item, = (row for row in result['items'] if row['scheduled_task_id'] == schedule_id)
+    assert (item['id'], item['at'], item['day'], item['kind']) == (
+        f'{schedule_id}:{due.isoformat()}', due.isoformat(), day.isoformat(), 'occurrence',
+    )
+    assert item['run_id'] is None
+    assert not {'integration_id', 'provider_user_id', 'chat_id', 'provider_message_id',
+                'reply_provider_message_id', 'text'}.intersection(item)
+    return item
 
 
 @pytest.mark.parametrize('outcome', ['research_fails', 'unconfirmed', 'revoked', 'cancelled'])
@@ -113,15 +134,30 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
             self.updates.append({'update_id': update_id, 'message': {'date': 1001, 'message_id': update_id,
                 'text': text, 'from': {'id': 123}, 'chat': {'id': 123, 'type': 'private'}}})
 
-    from alphonse.agent_v2.core.intelligence.simple_loop import owner_telegram_listener
+    from alphonse.agent_v2.core.intelligence.simple_loop import owner_telegram_listener, owner_telegram_reminders
     listener, client, provider = owner_telegram_listener.TelegramOwnerListener, Client(), Provider()
     monkeypatch.setattr(owner_telegram_listener, 'TelegramOwnerListener', lambda q, s, i: listener(
         q, s, i, client_factory=lambda **_: client, clock=lambda: datetime.fromtimestamp(1000, timezone.utc), poll_interval=.1))
     runtime = build_runtime_host(user_store=users, messages=queue, integration_store=store,
-        question_store=SQLiteQuestionStore(path), conversation_store=conversation, outbox=SQLiteOutboundStore(path),
+        question_store=SQLiteQuestionStore(path), project_store=ProjectStore(path), schedule_store=ScheduledTaskStore(path),
+        conversation_store=conversation, outbox=SQLiteOutboundStore(path),
         tools=tools, inference=InferenceRouter(provider=provider, default_profile=ModelProfile('test', 'fixture', 'offline')),
         coding_skill_service=object(), experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
     schedules = runtime.owner_schedule_store
+    staged_agenda = Future()
+    dispatch_once = owner_telegram_reminders.dispatch_once
+
+    def inspect_before_dispatch(database, schedule_id, **kwargs):
+        # Observe the real committed pending ledger entry before any provider call.
+        if not staged_agenda.done():
+            try:
+                staged_agenda.set_result(agenda_item(daemon, owner.user_id, schedule_id, due))
+            except Exception as error:
+                staged_agenda.set_exception(error)
+        return dispatch_once(database, schedule_id, **kwargs)
+
+    monkeypatch.setattr(owner_telegram_reminders, 'dispatch_once', inspect_before_dispatch)
+
     def start_daemon():
         daemon = V2Daemon(runtime, daemon_id='telegram-reminder-fixture',
                           experimental_owner_only=True, owner_telegram_enabled=True)
@@ -147,6 +183,9 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
         schedule_id = provider.schedule_id = saved.scheduled_task_id
         assert saved.next_run_at == due.isoformat()
         assert saved.payload == {'message': reminder}
+        before_due = agenda_item(daemon, owner.user_id, schedule_id, due)
+        assert before_due['schedule_status'] == 'active'
+        assert before_due['execution_status'] is None
         local_due = due.astimezone(ZoneInfo(zone))
         assert client.sent == [('123', f'Te lo recordaré el {local_due:%Y-%m-%d} a las {local_due:%H:%M} ({zone}).'
                                 f'\n\n{reminder}', clock[0])]
@@ -167,6 +206,8 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
             time.sleep(.3)
             assert reply_status(schedule_id) is None
             assert all(text != reminder for _, text, _ in client.sent)
+            assert not staged_agenda.done()
+            assert agenda_item(daemon, owner.user_id, schedule_id, due)['execution_status'] is None
             return
         expected = 'started_unconfirmed' if outcome == 'unconfirmed' else 'provider_accepted'
         wait_for(lambda: reply_status(schedule_id) == expected)
@@ -191,6 +232,25 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
             assert provider.calls == 1
         time.sleep(.3)
         assert sum(text == reminder for _, text, _ in client.sent) == 1
+        assert staged_agenda.result(timeout=1)['execution_status'] == 'pending'
+        after_due = agenda_item(daemon, owner.user_id, schedule_id, due)
+        assert after_due['execution_status'] == ('unconfirmed' if outcome == 'unconfirmed' else 'delivered')
+        assert after_due['schedule_status'] == ('active' if outcome == 'unconfirmed' else 'completed')
+        with queue._connect() as conn:
+            assert conn.execute('SELECT 1 FROM v2_scheduled_task_executions WHERE scheduled_task_id=?',
+                                (schedule_id,)).fetchone() is None
+        if outcome != 'unconfirmed':
+            with queue._connect() as conn:
+                provider_receipt = conn.execute('SELECT reply_provider_message_id FROM v2_owner_telegram_replies WHERE message_id=?',
+                                                (schedule_id,)).fetchone()[0]
+                conn.execute("UPDATE v2_owner_telegram_replies SET reply_provider_message_id='' WHERE message_id=?", (schedule_id,))
+            assert agenda_item(daemon, owner.user_id, schedule_id, due)['execution_status'] is None
+            with queue._connect() as conn:
+                conn.execute('UPDATE v2_owner_telegram_replies SET reply_provider_message_id=? WHERE message_id=?',
+                             (provider_receipt, schedule_id))
+        with queue._connect() as conn:
+            conn.execute("UPDATE v2_owner_telegram_replies SET owner_id='other-owner' WHERE message_id=?", (schedule_id,))
+        assert agenda_item(daemon, owner.user_id, schedule_id, due)['execution_status'] is None
     finally:
         release.set()
         daemon.stop()

@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgendaItem } from "./agendaDates";
 import { drawerStorageKey } from "./atHandState";
 import type { OwnerRecoveryItem } from "./ownerRecovery";
 import type { WidgetContext } from "./widgetContext";
@@ -15,6 +16,7 @@ const service = vi.hoisted(() => ({
   recoveryItems: undefined as OwnerRecoveryItem[] | undefined,
   legacy: undefined as { owner_scoped: number; ambiguous: number; unassigned: number } | undefined,
   reminders: [] as Array<{ id: string; message: string; due_at: string; state: "pending" | "offered" }>,
+  agendaItems: [] as AgendaItem[],
   reminderLookup: null as { id: string; message: string; due_at: string; state: "offered" | "pending" } | null,
   daemonId: "fixture", bootstrapFailures: 0, widgetRead: null as (() => Promise<WidgetReply>) | null, embeddedWidgets: undefined as WidgetContext | undefined,
 }));
@@ -54,7 +56,7 @@ vi.mock("./api", () => ({
     if (method === "timezone_settings") return { timezone: "UTC" };
     if (method === "manageable_projects") return { projects: [] };
     if (method === "work_dashboard") return { members: [], projects: [], work_items: [], project_summaries: {}, schedules: [], events: [], truncated: false, unavailable: [] };
-    if (method === "agenda") return { items: [], timezone: "UTC", truncated: false, unavailable_sources: [] };
+    if (method === "agenda") return { items: service.agendaItems, timezone: "UTC", truncated: false, unavailable_sources: [] };
     if (method.startsWith("experimental_owner_")) return { items: [] };
     return {};
   },
@@ -103,7 +105,39 @@ describe("work dashboard attention and recovery integration", () => {
     HTMLElement.prototype.scrollTo = vi.fn(); service.request.mockReset(); service.recoveryFails = false; service.pollFails = false; service.actionable = false; service.recoveryWait = null;
     service.daemonId = "fixture"; service.bootstrapFailures = 0; service.widgetRead = null; service.embeddedWidgets = undefined;
     service.quiet = false; service.pendingQuestion = false;
-    service.questionExtras = []; service.ownerQuestions = []; service.recoveryItems = undefined; service.legacy = undefined; service.reminders = []; service.reminderLookup = null;
+    service.questionExtras = []; service.ownerQuestions = []; service.recoveryItems = undefined; service.legacy = undefined; service.reminders = []; service.reminderLookup = null; service.agendaItems = [];
+  });
+  it("refreshes the existing reminder occurrence and its open detail when a send is recorded", async () => {
+    service.quiet = true;
+    const day = new Date().toISOString().slice(0, 10);
+    service.agendaItems = [{ id: `reminder:${day}`, scheduled_task_id: "reminder", project_id: "",
+      name: "Meet the technician", at: `${day}T00:00:00Z`, day, schedule_status: "active", timezone: "UTC",
+      execution_status: null, run_id: null, kind: "occurrence" }];
+    const { el, root } = await mountApp();
+    try {
+      const click = async (button: HTMLButtonElement) => { await act(async () => { button.click(); await flush(); }); };
+      await click(el.querySelector<HTMLButtonElement>('button[title="Alphonse’s work"]')!);
+      const row = () => el.querySelector<HTMLButtonElement>('[data-agenda-placement="timeline"]')!;
+      expect(row().textContent).toContain("No run recorded");
+      await click(row());
+      const detail = () => el.querySelector("dialog[open]")!.textContent;
+      expect(detail()).toContain("No execution is recorded for this occurrence.");
+
+      service.agendaItems = [{ ...service.agendaItems[0], execution_status: "delivered", schedule_status: "completed" }];
+      await act(async () => { window.dispatchEvent(new Event("focus")); await flush(); });
+      expect(detail()).toContain("Sent");
+      expect(detail()).not.toContain("No execution is recorded");
+      expect(el.querySelectorAll('[data-agenda-placement="timeline"]')).toHaveLength(1);
+      expect(row().textContent).toContain("Sent");
+      expect(row().querySelector("[data-tone='done']")).toBeTruthy();
+      await click(el.querySelector<HTMLButtonElement>('dialog[open] button[aria-label="Close"]')!);
+      const week = [...el.querySelectorAll<HTMLButtonElement>(".work-agenda-switch button")].find(button => button.textContent === "Week")!;
+      await click(week);
+      expect(el.querySelector('[data-agenda-placement="week"]')?.getAttribute("aria-label")).toContain("Sent");
+    } finally {
+      await act(async () => { root.unmount(); });
+      el.remove();
+    }
   });
   it("shows both attention indicators only while there is a confirmed request", async () => {
     service.quiet = true;

@@ -1774,8 +1774,10 @@ class V2Daemon:
         limit: int = 100,
     ) -> list[dict[str, object]]:
         owner = self._scheduled_task_owner(actor_user_id=actor_user_id, requested_owner_user_id=owner_user_id)
-        tasks = self.runtime.schedule_store.list_tasks(owner_user_id=owner, status=status, limit=limit)
-        return [{**task.to_dict(), "latest_execution": self._latest_scheduled_execution(task.scheduled_task_id)} for task in tasks]
+        store = self.runtime.schedule_store
+        tasks = store.list_tasks(owner_user_id=owner, status=status, limit=limit)
+        return [{**task.to_dict(), "latest_execution": self._latest_scheduled_execution(task.scheduled_task_id),
+                 "reminder_delivery_status": store.telegram_reminder_execution_status(task)} for task in tasks]
 
     def cancel_owner_schedule(self, *, actor_user_id: str, scheduled_task_id: str) -> dict[str, object]:
         """Cancel one provenance-bound owner schedule without touching legacy jobs.
