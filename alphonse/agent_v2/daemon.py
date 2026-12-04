@@ -963,14 +963,14 @@ class V2Daemon:
         except Exception:
             return None
 
-    def owner_delivered_questions(self) -> list[dict[str, str]]:
+    def owner_delivered_questions(self) -> list[dict[str, str | bool]]:
         """List bounded, acknowledged owner questions for explicit reply selection.
 
         The socket handler authenticates the local peer; every candidate is
         revalidated again during enqueue and under the new task's live claim.
         """
         import os
-        from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import resolve_owner_question
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import owner_question_has_reply, resolve_owner_question
         if not self.experimental_owner_only:
             raise ValueError('owner_question_context_unavailable')
         try:
@@ -982,6 +982,8 @@ class V2Daemon:
                 if admin is None:
                     return []
                 actor = str(admin['user_id'])
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_trusted_owner_ingress'").fetchone() is None:
+                    return []
                 rows = conn.execute("""SELECT c.task_id FROM v2_task_checkpoints c
                     JOIN v2_trusted_owner_ingress o ON o.message_id=c.task_id
                     JOIN v2_conversation_events e ON e.source_message_id=('outbound:owner:' || c.task_id)
@@ -990,15 +992,16 @@ class V2Daemon:
                 result = []
                 for row in rows:
                     try:
-                        _, question, _ = resolve_owner_question(conn, actor, row['task_id'])
+                        _, question, digest = resolve_owner_question(conn, actor, row['task_id'])
                     except ValueError:
                         continue
-                    result.append({'message_id': row['task_id'], 'question': question[:240]})
+                    result.append({'message_id': row['task_id'], 'question': question[:240],
+                                   'waiting_for_reply': not owner_question_has_reply(conn, actor, row['task_id'], digest)})
                     if len(result) >= 10:
                         break
                 return result
-        except Exception:
-            return []
+        except sqlite3.Error as exc:
+            raise ValueError('owner_question_context_unavailable') from exc
 
     def _restore_owner_ready(self, message_id: str) -> bool:
         """Restore an unpicked terminal draft after exclusive daemon restart.

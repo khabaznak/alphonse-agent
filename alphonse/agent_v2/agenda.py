@@ -165,7 +165,7 @@ def agenda(runtime, *, actor, start_day, end_day, include_owner_calendar=False, 
             break
     result = {"items": sorted(items, key=lambda item: (item["at"], item["id"])), "timezone": str(zone),
               "start_day": start_day, "end_day": end_day, "truncated": truncated or len(tasks) == 1000,
-              "unavailable_sources": []}
+              "unavailable_sources": [], "owner_scope": [actor]}
     if include_owner_calendar:
         status = _calendar_source_status(runtime, actor)
         if status == 'connected' and include_calendar_events:

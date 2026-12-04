@@ -41,15 +41,18 @@ export function OwnerReminderRecovery({ reminders, onResolve, onCancel }: {
 }
 
 /** Explicit local-owner reminders. Due reminders are offered only once. */
-export function OwnerReminders({ request, active, ownerId, managementTarget, onAttentionChange }: { request: OwnerRequest; active: boolean; ownerId: string; managementTarget?: HTMLElement | null; onAttentionChange?: (needed: boolean) => void }) {
+export function OwnerReminders({ request, active, ownerId, managementTarget, onAttentionCountChange }: {
+  request: OwnerRequest; active: boolean; ownerId: string; managementTarget?: HTMLElement | null; onAttentionCountChange?: (count: number) => void;
+}) {
   const [notice, setNotice] = useState("");
   const [offered, setOffered] = useState<Offered | null>(null);
   const [reminders, setReminders] = useState<OpenReminder[]>([]);
+  const [remindersChecked, setRemindersChecked] = useState(false);
+  const [correlation, setCorrelation] = useState<{ key: string; reminderId: string | null }>();
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<PendingReminder | null>(null);
   const pendingKey = `alphonse.desktop.ownerReminder.pending.${ownerId}`;
-  const polling = useRef(false);
-  const shownRef = useRef(false);
+  const shownRef = useRef<Offered | null>(null);
 
   useEffect(() => {
     if (!active || !ownerId) return;
@@ -58,33 +61,71 @@ export function OwnerReminders({ request, active, ownerId, managementTarget, onA
   }, [active, ownerId, pendingKey]);
 
   useEffect(() => {
-    if (!active) return;
+    if (!active) {
+      setReminders([]);
+      setRemindersChecked(false);
+      return;
+    }
     let mounted = true;
+    let polling = false;
     const check = async () => {
-      if (polling.current || shownRef.current) return;
-      polling.current = true;
+      if (polling) return;
+      polling = true;
       try {
-        const result = await takeVisibleReminder(request, active);
-        if (mounted && result) {
-          shownRef.current = true;
+        const result = shownRef.current ?? await takeVisibleReminder(request, active);
+        if (!mounted) return;
+        if (result && !shownRef.current) {
+          shownRef.current = result;
           setOffered(result);
         }
         const open = await request<{ reminders: OpenReminder[] }>("owner_reminder_list", {});
-        if (mounted) setReminders(open.reminders.filter(item => item.id !== result?.id));
+        if (!mounted) return;
+        if (result && shownRef.current?.id === result.id && !open.reminders.some(item => item.id === result.id && item.state === "offered")) {
+          shownRef.current = null;
+          setOffered(null);
+        }
+        setReminders(open.reminders.filter(item => item.id !== result?.id));
+        setRemindersChecked(true);
+        setNotice(current => current === "Reminders are unavailable. Try again when Desktop is connected." ? "" : current);
       } catch {
-        if (mounted) setNotice("Reminders are unavailable. Try again when Desktop is connected.");
-      } finally { polling.current = false; }
+        if (mounted) {
+          setReminders([]);
+          setRemindersChecked(false);
+          setNotice("Reminders are unavailable. Try again when Desktop is connected.");
+        }
+      } finally { polling = false; }
     };
     void check();
     const timer = window.setInterval(() => void check(), 5000);
     return () => { mounted = false; window.clearInterval(timer); };
   }, [active, request]);
 
-  const needsAttention = Boolean(active && (pending || notice || reminders.some(item => item.state === "offered")));
+  const unconfirmed = new Map(reminders.filter(item => item.state === "offered").map(item => [item.id, item]));
+  if (offered) unconfirmed.set(offered.id, { ...offered, state: "offered" });
+  // Equal content and timing signal a possible overlap, but they never
+  // establish identity between an offered reminder and a saved request.
+  const possibleMatches = pending ? [...unconfirmed.values()].filter(item =>
+    item.message === pending.message.trim() && Date.parse(item.due_at) === Date.parse(pending.due_at)) : [];
+  const correlationKey = pending && possibleMatches.length ? `${pending.request_id}:${possibleMatches.map(item => item.id).sort().join(",")}` : "";
   useEffect(() => {
-    onAttentionChange?.(needsAttention);
-    return () => onAttentionChange?.(false);
-  }, [needsAttention, onAttentionChange]);
+    if (!active || !remindersChecked || !pending || !correlationKey) {
+      setCorrelation(undefined);
+      return;
+    }
+    let live = true;
+    void request<{ reminder: { id: string; message: string; due_at: string } | null }>("owner_reminder_lookup", { request_id: pending.request_id })
+      .then(result => {
+        const found = result?.reminder;
+        if (!live || (found !== null && (!found || typeof found.id !== "string" || !found.id
+          || found.message !== pending.message.trim() || Date.parse(found.due_at) !== Date.parse(pending.due_at)))) return;
+        setCorrelation({ key: correlationKey, reminderId: found?.id ?? null });
+      }).catch(() => {});
+    return () => { live = false; };
+  }, [active, remindersChecked, pending, correlationKey, request]);
+  const pendingIsDistinct = pending && (!correlationKey || (correlation?.key === correlationKey
+    && !possibleMatches.some(item => item.id === correlation.reminderId)));
+  const attentionCount = active && remindersChecked ? unconfirmed.size + Number(Boolean(pendingIsDistinct)) : 0;
+  useEffect(() => { onAttentionCountChange?.(attentionCount); }, [attentionCount, onAttentionCountChange]);
 
   const submit = async (item: PendingReminder) => {
     setBusy(true);
@@ -131,7 +172,7 @@ export function OwnerReminders({ request, active, ownerId, managementTarget, onA
     {managementTarget && createPortal(management, managementTarget)}
     {offered && typeof document !== "undefined" && createPortal(<div className="owner-reminder-alert">
       <OwnerReminderOffer message={offered.message} onDismiss={() => void dismissOfferedReminder(request, offered)
-        .then(() => { setOffered(null); shownRef.current = false; })
+        .then(() => { setOffered(null); shownRef.current = null; })
         .catch(() => setNotice("Reminder acknowledgement could not be confirmed; the reminder remains visible."))} />
       {notice && <p role="status">{notice}</p>}
     </div>, document.body)}

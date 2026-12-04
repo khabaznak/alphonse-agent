@@ -14,6 +14,7 @@ vi.mock("./api", () => ({
     if (method === "experimental_owner_ingress") return service.ingress(params);
     if (method === "experimental_owner_take_draft") return service.takeDraft(params.message_id);
     if (method === "experimental_owner_ack_draft") return { status: "client_acknowledged" };
+    if (method === "experimental_owner_questions") return { questions: [] };
     if (method === "experimental_owner_followup_list") return service.followupList();
     if (method === "experimental_owner_recovery_list") return service.recoveryList();
     if (method === "experimental_owner_composer_list") return service.drafts();
@@ -22,8 +23,12 @@ vi.mock("./api", () => ({
     if (method === "experimental_owner_steer_add") return service.steer(params);
     if (method === "desktop_conversation_history") return service.history();
     if (method === "owner_scheduled_results_list") return { results: [] };
+    if (method === "owner_reminder_list") return { reminders: [] };
+    if (method === "owner_reminder_take") return { reminder: null };
     if (method === "timezone_settings") return { timezone: "UTC" };
     if (method === "manageable_projects") return { projects: [] };
+    if (method === "work_dashboard") return { members: [], projects: [], work_items: [], project_summaries: {}, schedules: [], events: [], truncated: false, unavailable: [] };
+    if (method === "agenda") return { items: [], timezone: "UTC", truncated: false, unavailable_sources: [] };
     if (method.startsWith("experimental_owner_")) return { items: [] };
     return {};
   },
@@ -288,7 +293,8 @@ describe("confirmed conversation sends", () => {
     const button = [...element.querySelectorAll("button")].find((item) => item.textContent === "Review request status")!;
     expect(button).toBeTruthy();
     await act(async () => { button.click(); await flush(); });
-    const panel = element.querySelector('[aria-label="Needs your attention workspace"]')!;
+    const panel = element.querySelector('[aria-label="Alphonse’s work workspace"]:not([hidden]) dialog[open] [aria-label="Earlier work and recovery"]')!;
+    expect(panel).toBeTruthy();
     expect(panel.textContent).toContain("Checking request status");
     expect(panel.textContent).not.toContain("Waiting to be processed");
     await act(async () => { resolve({ items: [{ ...pending, status: "failed" }] }); await flush(); });

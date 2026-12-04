@@ -437,7 +437,7 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
                         bind_owner_followup(conn, 'other-owner', message_id)
             if is_question:
                 assert client.request('experimental_owner_questions')['questions'] == [
-                    {'message_id': message_id, 'question': 'Which apples?'}]
+                    {'message_id': message_id, 'question': 'Which apples?', 'waiting_for_reply': True}]
                 from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import bind_owner_question
                 with queue._connect() as conn, pytest.raises(ValueError, match='owner_question_context_unavailable'):
                     bind_owner_question(conn, 'different-owner', message_id)
@@ -474,6 +474,8 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
                         client.request('experimental_owner_ingress', prompt='fixture', reply_to_message_id=invalid)
                 reply_id = client.request('experimental_owner_ingress', prompt='The green ones.',
                                           reply_to_message_id=message_id)['message_id']
+                assert client.request('experimental_owner_questions')['questions'] == [
+                    {'message_id': message_id, 'question': 'Which apples?', 'waiting_for_reply': False}]
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
                     reply_status = client.request('experimental_owner_status', message_id=reply_id)['status']
@@ -590,6 +592,8 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
                 assert reply['kind'] == 'answer'
                 client.request('experimental_owner_ack_draft', message_id=reply_id,
                                acknowledgement_token=reply['acknowledgement_token'])
+                assert client.request('experimental_owner_questions')['questions'] == [
+                    {'message_id': message_id, 'question': 'Which apples?', 'waiting_for_reply': False}]
             if mode == 'steer':
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
