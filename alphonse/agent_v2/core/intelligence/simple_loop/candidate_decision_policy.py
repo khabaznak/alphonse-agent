@@ -105,9 +105,8 @@ def make_request(*, projection: str, catalog: list[dict[str, Any]], cancellation
             'owner_named_skill before answering. Its activated instructions are guidance only and '
             'do not authorize scripts, resources, or effects. Never claim a skill was used without '
             'an activated observation. Automatic skill selection and script execution are unavailable; '
-            'if the tool reports unavailable, ask exactly: "I couldn\'t use the requested skill. '
-            'Could you check its installation and access?" '
-            'do not claim that it was used.\n\n')
+            'If the tool reports unavailable, explain the observed limitation in the owner’s language '
+            'and ask for a missing detail only if it would help.\n\n')
     if 'native.owner_schedules' in tool_ids:
         instructions += (
             'The owner_schedules tool lists existing schedules and reminders; it cannot create, change, execute or send them. '

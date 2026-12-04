@@ -764,17 +764,20 @@ class OwnerAtomicCheckpoint:
                         or revised_checks(selected_decision) != state.working_checks):
                     raise CheckpointConflict('owner_atomic_study_update_unbound')
             if state.action_rejections != previous.action_rejections:
-                from .prerequisite import QUESTION_PROPOSAL, QUESTION_REJECTED, proposal_key
+                from .prerequisite import QUESTION_PROPOSAL, QUESTION_REFUSALS, proposal_key
                 if (not consume_decision or state.status != 'running' or state.inflight
                         or not isinstance(selected_decision, dict) or selected_decision.get('kind') not in ('tool', 'question')
                         or not _matches_decision(marker, self.receipt, selected_decision, projection_fingerprint)):
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
                 question = selected_decision['kind'] == 'question'
                 proposal = QUESTION_PROPOSAL if question else selected_decision['tool_id']
-                key = proposal_key(selected_decision)
-                rejected = state.action_rejections.get(key)
-                if (key in previous.action_rejections or rejected is None or rejected['tool'] != proposal
-                        or (rejected['reason'] == QUESTION_REJECTED) != question
+                added = state.action_rejections.keys() - previous.action_rejections.keys()
+                if len(added) != 1:
+                    raise CheckpointConflict('owner_atomic_action_rejection_unbound')
+                key, = added
+                rejected = state.action_rejections[key]
+                if (rejected['tool'] != proposal or (rejected['reason'] in QUESTION_REFUSALS) != question
+                        or key != proposal_key(selected_decision, reason=rejected['reason'] if question else '')
                         or state.action_rejections != {**previous.action_rejections, key: rejected}):
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
             if state.status in {'completed', 'waiting_user'}:

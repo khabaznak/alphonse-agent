@@ -134,7 +134,7 @@ def test_invalid_or_oversized_package_is_generically_unavailable(setup, monkeypa
         '---\nname: meal-planning\ndescription: Example guidance\n---\n' + 'x' * (MAX_SKILL_INSTRUCTIONS_LENGTH + 1))
     assert execute_owner_named_skill(args, context=context) == {'schema_version': 1, 'status': 'unavailable'}
 
-@pytest.mark.parametrize('change', ['none', 'revoke', 'revision', 'skip', 'reversal', 'conditional', 'skip_later', 'forget_later', 'same_sentence_reversal', 'name_only', 'unavailable', 'false_question'])
+@pytest.mark.parametrize('change', ['none', 'revoke', 'revision', 'skip', 'reversal', 'conditional', 'skip_later', 'forget_later', 'same_sentence_reversal', 'name_only', 'unavailable', 'unavailable_answer', 'false_question', 'question_before_lookup'])
 @pytest.mark.parametrize('restore', [False, True])
 def test_owner_worker_uses_named_skill_and_checks_at_delivery(tmp_path, monkeypatch, change, restore):
     """The actual worker exposes instructions, then rechecks authorization and revision."""
@@ -165,7 +165,7 @@ def test_owner_worker_uses_named_skill_and_checks_at_delivery(tmp_path, monkeypa
     skill_file.write_text('---\nname: meal-planning\ndescription: Meal planning\n---\nSuggest seasonal vegetables.\n')
     store = SkillStore(root)
     monkeypatch.setattr(store, '_bundled_skills_dir', lambda: tmp_path / 'no-bundled-skills')
-    access = {'allowed': change not in {'unavailable', 'false_question'}}
+    access = {'allowed': change not in {'unavailable', 'unavailable_answer', 'false_question'}}
     monkeypatch.setattr(store, 'can_use', lambda skill_id, actor: access['allowed'])
 
     class Provider:
@@ -173,13 +173,29 @@ def test_owner_worker_uses_named_skill_and_checks_at_delivery(tmp_path, monkeypa
         def __init__(self):
             self.requests = []
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review'):
+                evidence = json.loads(request.prompt.split('\n\n', 1)[1])
+                if change in {'unavailable', 'unavailable_answer', 'false_question'}:
+                    assert evidence['requested_skill_status'] == 'unavailable'
+                decision = {'supported': change != 'false_question'}
+                return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
             self.requests.append(request)
-            action = ({'kind': 'tool', 'tool_id': OWNER_NAMED_SKILL_TOOL_ID,
-                       'arguments': {'skill_id': 'meal-planning' if change == 'name_only' else 'skill:meal-planning'}, 'text': None}
-                      if len(self.requests) == 1 and change != 'skip' else
-                      {'kind': 'question', 'tool_id': None, 'arguments': None, 'text': "I couldn't use the requested skill. Could you check its installation and access?" if change == 'unavailable' else 'I used your skill. Is that okay?'}
-                      if change in {'unavailable', 'false_question'} else
-                      {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Try seasonal vegetables.'})
+            if change == 'question_before_lookup' and len(self.requests) == 2:
+                assert 'requested skill has no verified lookup result yet' in request.prompt
+            questions = {'unavailable': 'La habilidad no está disponible. ¿Puedes revisar si está instalada?',
+                         'false_question': 'I used your skill. Is that okay?',
+                         'question_before_lookup': 'Which vegetables would you like?'}
+            lookup_call = 2 if change == 'question_before_lookup' else 1
+            if len(self.requests) == lookup_call and change != 'skip':
+                skill_id = 'meal-planning' if change == 'name_only' else 'skill:meal-planning'
+                action = {'kind': 'tool', 'tool_id': OWNER_NAMED_SKILL_TOOL_ID,
+                          'arguments': {'skill_id': skill_id}, 'text': None}
+            elif change in questions:
+                action = {'kind': 'question', 'tool_id': None, 'arguments': None, 'text': questions[change]}
+            else:
+                text = 'La habilidad no está disponible.' if change == 'unavailable_answer' else 'Try seasonal vegetables.'
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': text}
             return InferenceResult(json_value=action, raw_response=json.dumps(action),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
 
@@ -218,11 +234,14 @@ def test_owner_worker_uses_named_skill_and_checks_at_delivery(tmp_path, monkeypa
         if change in {'skip', 'reversal', 'conditional', 'skip_later', 'forget_later', 'same_sentence_reversal', 'false_question'}:
             assert status != 'ready'
             return
-        if change == 'unavailable':
-            assert '"status": "unavailable"' in provider.requests[1].prompt
+        if change in {'unavailable', 'unavailable_answer', 'question_before_lookup'}:
             assert status == 'ready', status
             draft = daemon.take_owner_desktop_draft(message_id)
-            assert "couldn't use" in draft['message']
+            if change == 'question_before_lookup':
+                assert draft['message'] == 'Which vegetables would you like?'
+                return
+            assert '"status": "unavailable"' in provider.requests[1].prompt
+            assert 'La habilidad no está disponible.' in draft['message']
             return
         assert status == 'ready', status
         assert 'Suggest seasonal vegetables.' in provider.requests[1].prompt

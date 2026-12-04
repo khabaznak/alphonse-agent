@@ -132,6 +132,7 @@ def public_failure_code(error: object, *, cancelled: bool = False) -> str:
         'candidate_observation_incomplete': 'source_incomplete',
         'candidate_requires_read_only_native_tool': 'unsupported_operation',
         'candidate_answer_unsupported': 'answer_unverified',
+        'question_authority_changed': 'source_changed',
         'candidate_question_not_verified': 'clarification_unverified',
         'candidate_question_review_unavailable': 'clarification_review_unavailable',
     }.get(error, 'needs_attention') if isinstance(error, str) else 'needs_attention'

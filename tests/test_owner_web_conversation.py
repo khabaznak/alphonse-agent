@@ -93,8 +93,6 @@ def test_owner_can_choose_another_web_route_after_search_failure(tmp_path, monke
     fetched = {'url': 'https://example.test/report', 'final_url': 'https://example.test/report',
                'status_code': 200, 'content_type': 'text/plain', 'title': 'Synthetic',
                'text': 'Synthetic public report.', 'truncated': False}
-    use_last_research_decision = http_status == 200 and repeat_failed_read
-
     class Provider:
         supports_image_input = False
         def generate_json(self, request):
@@ -116,8 +114,7 @@ def test_owner_can_choose_another_web_route_after_search_failure(tmp_path, monke
                 assert 'immediate repeat was not dispatched' in request.prompt
                 decision = {'kind': 'tool', 'tool_id': 'native.web_fetch',
                             'arguments': {'url': 'https://example.test/report', 'max_chars': 100}, 'text': None}
-            elif (self.calls == (4 if repeat_failed_read else 3)
-                  or (use_last_research_decision and self.calls < 11)):
+            elif self.calls == (4 if repeat_failed_read else 3):
                 assert 'Synthetic public report.' in request.prompt
                 assert 'The research budget allows no further lookup' not in request.prompt
                 decision = {'kind': 'tool', 'tool_id': 'native.web_fetch',
@@ -125,10 +122,7 @@ def test_owner_can_choose_another_web_route_after_search_failure(tmp_path, monke
             else:
                 assert 'Synthetic public report.' in request.prompt
                 assert 'A requested page is already recorded at' in request.prompt
-                if use_last_research_decision:
-                    assert self.calls == 11
-                    assert 'host tools available: []' in request.prompt
-                    assert 'The research budget allows no further lookup' in request.prompt
+                assert 'Study the observations' in request.prompt
                 decision = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Synthetic answer.'}
             return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
                                    usage={'input_tokens': 100, 'output_tokens': 20})

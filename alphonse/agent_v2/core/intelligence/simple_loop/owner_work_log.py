@@ -21,6 +21,7 @@ from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION
 from .owner_web import is_web_failure_observation
 from .candidate_decision_policy import ACTIVITY_INTENTS
+from .prerequisite import QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL, QUESTION_REFUSALS
 
 _LABELS = {
     'native.search_memory': 'Searched conversation history',
@@ -348,8 +349,15 @@ def owner_work_log(queue, message_id: str) -> dict:
                                    if isinstance(row, dict) and row.get('kind') == 'model'
                                    and row.get('status') == 'settled' and row.get('outcome') == 'failure'
                                    and type(stage := row.get('parse_stage')) is str and stage in RESPONSE_PARSE_STAGES})
+            rejections = state.get('action_rejections', {})
+            question_reasons = {reason for item in rejections.values()
+                if isinstance(item, dict) and item.get('tool') == QUESTION_PROPOSAL
+                and isinstance(reason := item.get('reason'), str) and reason in QUESTION_REFUSALS}
+            if state.get('blocker') == QUESTION_AUTHORITY_CHANGED:
+                question_reasons.add(QUESTION_AUTHORITY_CHANGED)
             return {'status': status, 'failure_code': failure, 'events': events, 'activity': activity,
                     **({'model_parse_stages': parse_stages} if parse_stages else {}),
+                    **({'question_withheld_reasons': sorted(question_reasons)} if question_reasons else {}),
                     'notice': 'This log shows recorded tool observations; it may not include every activity.'}
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ValueError('owner_work_log_unavailable') from None

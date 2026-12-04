@@ -1104,15 +1104,15 @@ def review_gmail_batch(chooser, atomic, *, arguments, messages, guard, deadline,
     """Make one accounted private inference call during the active Gmail read."""
     guard()
     budget = atomic.load(expected_version=atomic.version)[0].budget
-    charged = budget.usage()['charged']
     # Keep room for the normal answer and the runtime's separate final reserve.
     amounts = {'actions': 0, 'model_calls': 1, 'input_tokens': 65536, 'output_tokens': 2048}
     final_input = 65536
     final_output = 16384
-    remaining = {key: budget.limits.total[key] - budget.limits.final_reserve[key] - charged[key] for key in amounts}
+    remaining = budget.remaining_work()
     if datetime.now(timezone.utc) >= deadline:
         return None, 'gmail_summary_deadline'
-    if (remaining['model_calls'] <= 1 or remaining['input_tokens'] < amounts['input_tokens'] + final_input
+    if ((remaining['model_calls'] is not None and remaining['model_calls'] <= 1)
+            or remaining['input_tokens'] < amounts['input_tokens'] + final_input
             or remaining['output_tokens'] < amounts['output_tokens'] + final_output):
         return None, 'gmail_summary_budget'
     corrections = atomic.steering_context()
