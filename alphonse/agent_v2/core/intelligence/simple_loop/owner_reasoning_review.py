@@ -20,6 +20,7 @@ REPLY_INSTRUCTIONS = (
     'Check whether this proposed reply can be sent without asserting that Alphonse already '
     'performed a persistent or external action. A question can include such a claim. '
     'A request for information, a draft, or a statement that work remains undone is allowed. '
+    'If the recorded requested skill status is unavailable, a claim that the requested skill was used is unsupported. '
     'The reply itself is never evidence an action was performed. Judge its meaning in its '
     'original language. This review does not decide whether the user needs a follow-up.'
 )

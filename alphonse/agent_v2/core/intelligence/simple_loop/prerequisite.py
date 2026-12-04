@@ -26,6 +26,10 @@ FEEDBACK = {
 
 QUESTION_REJECTED = 'candidate_question_not_verified'
 QUESTION_PROPOSAL = 'follow-up question'
+QUESTION_PRIVATE_REPLY = 'question_requires_private_reply'
+QUESTION_SKILL_LOOKUP = 'question_requires_named_skill_lookup'
+QUESTION_AUTHORITY_CHANGED = 'question_authority_changed'
+QUESTION_REFUSALS = frozenset({QUESTION_REJECTED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP})
 
 REJECTION_FEEDBACK = {
     QUESTION_REJECTED: 'The proposed question was withheld because the host could not '
@@ -33,6 +37,10 @@ REJECTION_FEEDBACK = {
                                        'with the evidence already gathered. Continue the work if possible. '
                                        'Ask only for an essential missing detail, or explain the specific '
                                        'blocker and what remains undone in the owner’s language.',
+    QUESTION_PRIVATE_REPLY: 'This result is restricted to the private answer path. Use the authorized '
+                            'observations to give the owner a useful answer in that format.',
+    QUESTION_SKILL_LOOKUP: 'The requested skill has no verified lookup result yet. Use owner_named_skill '
+                           'to check it, then proceed based on the observed result.',
     'owner_reminder_request_invalid': 'The reminder proposal could not be matched to the exact current request. '
                                       'Check the quoted request and the proposed reminder text.',
     'owner_reminder_time_invalid': 'The proposed reminder time is invalid for the owner clock and timezone. '
@@ -56,9 +64,11 @@ class ActionRejected(Exception):
         super().__init__(code)
 
 
-def proposal_key(decision: dict) -> str:
+def proposal_key(decision: dict, *, reason: str = '') -> str:
     """Identify a proposal independently of model usage and activity labels."""
     if decision.get('kind') == 'question':
         decision = {'tool_id': QUESTION_PROPOSAL, 'arguments': {'text': decision['text'].strip()}}
+        if reason and reason != QUESTION_REJECTED:
+            decision['arguments']['reason'] = reason
     encoded = json.dumps([decision['tool_id'], decision['arguments']], sort_keys=True, allow_nan=False)
     return hashlib.sha256(encoded.encode()).hexdigest()

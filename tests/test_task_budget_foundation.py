@@ -51,6 +51,24 @@ def test_failure_timeout_and_retries_are_individual_attempts():
         state.reserve('extra', kind='tool', amounts=vector(actions=1), now_ms=1006)
 
 
+def test_uncapped_call_count_preserves_usage_token_limit_and_final_reserve():
+    state = TaskBudget(BudgetLimits(vector(3, None, 1000, 300),
+                       vector(0, 1, 150, 50), 10000, 1000), started_at_ms=1000)
+    for n in range(17):
+        state.reserve(str(n), kind='model', amounts=model(50, 10), now_ms=1001 + n)
+        state.settle(str(n), outcome='success', input_tokens=50, output_tokens=10)
+    state = roundtrip(state)
+    assert state.usage()['charged']['model_calls'] == 17
+    assert state.remaining_work()['model_calls'] is None and state.within_work_limits()
+    with pytest.raises(BudgetExhausted, match='input_tokens'):
+        state.reserve('beyond-work', kind='model', amounts=model(1, 1), now_ms=1100)
+    state.reserve('final', kind='model', amounts=model(150, 50), now_ms=1101, lane='final')
+    state.settle('final', outcome='success', input_tokens=150, output_tokens=50)
+    assert roundtrip(state).within_total_limits()
+    with pytest.raises(BudgetExhausted, match='final_attempt'):
+        state.reserve('second-final', kind='model', amounts=model(1, 1), now_ms=1102, lane='final')
+
+
 def test_unknown_usage_charges_reservation_and_blocks_all_models_including_final():
     state = budget()
     state.reserve('failed', kind='model', amounts=model(), now_ms=1001)

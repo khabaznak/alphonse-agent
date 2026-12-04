@@ -67,7 +67,7 @@ class ScriptedSummary:
                       'arguments': self.arguments, 'text': None}
         elif self.request_tool_after_mail:
             action = {'kind': 'tool', 'tool_id': 'native.owner_gmail_unread', 'arguments': {}, 'text': None}
-        elif self.question_after_mail:
+        elif self.question_after_mail and len(self.prompts) == 2:
             action = {'kind': 'question', 'tool_id': None, 'arguments': None, 'text': 'Can you grant access?'}
         else:
             text = self.summary
@@ -321,11 +321,12 @@ def test_blocked_inbox_review_leads_with_guidance_and_followup_uses_verified_his
         assert '22' not in history[0] and guidance['answer'] not in history[0]
 
 
-@pytest.mark.parametrize('case', ['authorized', 'count_only', 'revoked', 'tool_after_mail', 'bare_citation'])
+@pytest.mark.parametrize('case', ['authorized', 'count_only', 'revoked', 'tool_after_mail', 'question_after_mail', 'bare_citation'])
 def test_search_evidence_and_summary_stay_in_private_desktop_path(f, tmp_path, case):
     seed_mail(f, content_grant=case != 'count_only')
     wire = inbox_fixture()
-    provider = ScriptedSummary(request_tool_after_mail=case == 'tool_after_mail', question_after_mail=case == 'count_only',
+    provider = ScriptedSummary(request_tool_after_mail=case == 'tool_after_mail',
+                               question_after_mail=case in {'count_only', 'question_after_mail'},
                                summary=f'{SUMMARY} [1] [2]' if case == 'bare_citation' else SUMMARY)
     with calendar_worker(f, tmp_path, wire, provider) as (daemon, queue, conversation, _):
         daemon.runtime.owner_gmail_search_service = OwnerGmailSearchService(f.accounts, lambda _: f.service, transport=wire)
@@ -344,6 +345,10 @@ def test_search_evidence_and_summary_stay_in_private_desktop_path(f, tmp_path, c
         assert len(wire.calls) == 2 and wire.calls[0][1]['params']['labelIds'] == 'INBOX'
         assert BODY in provider.prompts[1]
         assert 'native.owner_gmail_unread' not in provider.prompts[1]
+        if case == 'question_after_mail':
+            assert len(provider.prompts) == 3
+            assert 'restricted to the private answer path' in provider.prompts[-1]
+            assert 'Can you grant access?' not in provider.prompts[-1]
         if case == 'revoked':
             f.accounts.revoke_grant(f.owner, grant_id='content', expected_revision=1)
         if case in {'revoked', 'tool_after_mail'}:

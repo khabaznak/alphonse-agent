@@ -45,12 +45,14 @@ def provider_event_counts(raw):
 
 def experiment_limits(original_total, final_reserve, elapsed_ms, final_reserve_ms, *, actions, model_calls):
     old = {'actions': 5, 'model_calls': 8, 'input_tokens': 524288, 'output_tokens': 131072}
-    current = {'actions': 10, 'model_calls': 12, 'input_tokens': 786432, 'output_tokens': 196608}
+    current = {'actions': 10, 'model_calls': None, 'input_tokens': 786432, 'output_tokens': 196608}
+    previous = {**current, 'model_calls': 12}
     baseline = dict(original_total)
-    if baseline not in (old, current) or type(actions) is not int or type(model_calls) is not int:
+    if baseline not in (old, previous, current) or type(actions) is not int or type(model_calls) is not int:
         raise ValueError('dojo_budget_baseline_changed')
     max_actions, max_models = (12, 12) if baseline == old else (16, 18)
-    if not baseline['actions'] <= actions <= max_actions or not baseline['model_calls'] <= model_calls <= max_models:
+    min_models = baseline['model_calls'] if baseline['model_calls'] is not None else final_reserve['model_calls'] + 1
+    if not baseline['actions'] <= actions <= max_actions or not min_models <= model_calls <= max_models:
         raise ValueError('dojo_budget_experiment_out_of_bounds')
     total = {**baseline, 'actions': actions, 'model_calls': model_calls}
     return BudgetLimits(total, final_reserve, elapsed_ms, final_reserve_ms)
@@ -68,7 +70,7 @@ def main():
                         help='try CLI shell-tool feature flags; does not disable Alphonse Bash')
     args = parser.parse_args()
     # Validate before reserving a journal or contacting the model.
-    trial = experiment_limits({'actions': 10, 'model_calls': 12, 'input_tokens': 786432, 'output_tokens': 196608},
+    trial = experiment_limits({'actions': 10, 'model_calls': None, 'input_tokens': 786432, 'output_tokens': 196608},
                               {'actions': 0, 'model_calls': 1, 'input_tokens': 65536, 'output_tokens': 16384},
                               165000, 5000, actions=args.actions, model_calls=args.model_calls)
     root = Path(__file__).resolve().parents[1]

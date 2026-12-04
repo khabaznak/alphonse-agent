@@ -8,7 +8,7 @@ progress. An identical refused proposal cannot be dispatched again. Unknown
 effects still require reconciliation. The first adapters are Desktop
 reminders and scheduled-work validation.
 
-After a progress review or a known refusal, the planner can revise the working
+After an observation or a known refusal, the planner can revise the working
 checks in the task's checkpoint. These checks clarify what evidence would
 establish progress against the original request. Changing them grants no
 additional access or work budget. The checklist is bounded to eight short
@@ -55,6 +55,38 @@ with scripted reasoning decisions. The reply review uses the configured
 reasoning model and consumes a model call from the existing budget. It
 observes draft pickup and stored effects. It does not assess live model
 behavior or Desktop rendering.
+
+Companion cases send a clarification longer than 1,200 characters intact,
+recover a named-skill lookup before asking the same question, and redirect a
+private Gmail result to its authorized answer path. A refused proposal records
+its fixed reason in the work log without exposing its text. These fixtures
+exercise the existing work budget and disclosure checks.
+
+## Continue while the evidence advances
+
+New owner requests meter model calls without a default call-count ceiling.
+The number of calls alone does not measure progress or provider cost. The
+host still reserves each call, settles provider-reported usage, and enforces
+the authorized time, token and tool-action allowances. The remaining
+allowance is visible to the reasoning model during Study. Explicit count
+limits in existing checkpoints and owner-configured check-in intervals
+retain their meaning.
+
+The Study step is available as soon as there is a recorded observation or a
+withheld proposal. The reasoning model can change its working checks, pursue
+a useful action, answer, or defer work under its existing authority. A
+progress assessment informs that decision and cannot establish an effect.
+
+The scripted pantry exercise searches for eight fictional notes, reads the
+original records, adjusts its checks as the evidence changes, and reports
+the independently calculated total on its twelfth model call. The checkpoint
+retains all twelve calls and nine tool actions. A budget control verifies
+that token exhaustion still stops work while preserving the final reporting
+reserve. These exercises do not use live models or household data.
+
+```sh
+.venv/bin/python -m pytest -q tests/test_owner_conversational_reminder.py tests/test_task_budget_foundation.py -k 'beyond_eleven or uncapped'
+```
 
 ## Wait for a confirmation email
 

@@ -62,6 +62,7 @@ from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, pause_owner_wo
 from .owner_reasoning_review import (
     REMINDER_INSTRUCTIONS, REPLY_INSTRUCTIONS, review_owner_proposal,
 )
+from .prerequisite import QUESTION_AUTHORITY_CHANGED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP
 from datetime import datetime, timezone
 
 
@@ -487,6 +488,15 @@ class OwnerReadConversationProcessor:
                     tools=(refinement_descriptor,), max_input_tokens=65536, cancellation_checker=context.is_cancelled)
 
             def prepare_choice(projection: str, max_output_tokens: int, *, include_study=False):
+                if include_study:
+                    work = atomic.load(expected_version=atomic.version)[0].budget
+                    deadline = (work.started_at_ms + work.to_dict().get('excluded_pause_ms', 0)
+                                + work.limits.elapsed_ms - work.limits.final_reserve_ms)
+                    remaining = {key: max(value, 0) for key, value in work.remaining_work().items() if value is not None}
+                    remaining['elapsed_ms'] = max(deadline - self.now_ms(), 0)
+                    projection += ('\nRemaining allowance for work before the final reporting reserve. '
+                                   'Use it to weigh the next step against what that step could establish.\n'
+                                   + json.dumps(remaining, ensure_ascii=False))
                 mcp_draft = mcp_observation(owner_mcp.SETUP_TOOL)
                 mcp_read = mcp_observation(owner_mcp.READ_TOOL)
                 mcp_write = mcp_observation(owner_mcp.WRITE_TOOL)
@@ -622,10 +632,9 @@ class OwnerReadConversationProcessor:
                         args['skill_id'] = 'skill:' + name
                 return decision
             vector = lambda a, m, i, o: {'actions': a, 'model_calls': m, 'input_tokens': i, 'output_tokens': o}
-            # Ten tools plus an answer need eleven work decisions; retain one
-            # further model call for finalization. Stay below the owner's
-            # 180-second fenced claim lease; external I/O can still overrun.
-            budget = TaskBudget(BudgetLimits(vector(10, 12, 786432, 196608),
+            # Track model calls and reserve time and tokens for final reporting.
+            # The work deadline stays below the owner's 180-second claim lease.
+            budget = TaskBudget(BudgetLimits(vector(10, None, 786432, 196608),
                 vector(0, 1, 65536, 16384), 165000, 5000), started_at_ms=self.now_ms())
             atomic = None
             candidate_state = CandidateState(task.task_id, actor, 'goal')
@@ -1233,6 +1242,11 @@ class OwnerReadConversationProcessor:
             knowledge_bindings[ref] = digest
             return ref
 
+        def requested_skill_status(actor_id, name):
+            return next((payload['status'] for tool, args, payload in reversed(observations.values())
+                         if tool == OWNER_NAMED_SKILL_TOOL_ID and args == {'skill_id': 'skill:' + name}
+                         and valid(actor_id, tool, args, payload)), None)
+
         def provenance(state, decision, fingerprint) -> bool:
             """Check source access and review protected replies before draft selection."""
             from .owner_authority_bridge import context_authority_active
@@ -1270,10 +1284,8 @@ class OwnerReadConversationProcessor:
                 return (len(text.encode('utf-8')) <= 4096 if mcp_read['status'] == 'complete'
                         else text == owner_mcp.read_unavailable_response(mcp_read))
             name = explicit_requested_name(task.goal)
-            if name and not any(tool == OWNER_NAMED_SKILL_TOOL_ID and args == {'skill_id': 'skill:' + name}
-                                and payload.get('status') == 'activated'
-                                and valid(actor_id, tool, args, payload)
-                                for tool, args, payload in observations.values()):
+            skill_status = requested_skill_status(actor_id, name) if name else None
+            if name and skill_status not in {'activated', 'unavailable'}:
                 return False
             sequences = conversation_read_sequences(actor, observations)
             search_groups = conversation_search_sequences(actor, observations)
@@ -1292,11 +1304,13 @@ class OwnerReadConversationProcessor:
                         return False
             if overflow_pending:
                 return False
-            if (after_withheld_question or followup is not None or clarification is not None
+            if (skill_status == 'unavailable' or after_withheld_question or followup is not None or clarification is not None
                     or (atomic is not None and atomic.steering_context())):
                 review_context = str(task.goal or '') if after_withheld_question else load(actor_id, 'goal')
-                return reason_about(decision, fingerprint, 'answer', REPLY_INSTRUCTIONS,
-                    {'owner_request': review_context, 'proposed_reply': text})
+                evidence = {'owner_request': review_context, 'proposed_reply': text}
+                if name:
+                    evidence['requested_skill_status'] = skill_status
+                return reason_about(decision, fingerprint, 'answer', REPLY_INSTRUCTIONS, evidence)
             return True
 
         def reason_about(decision, fingerprint, purpose, instructions, evidence):
@@ -1420,21 +1434,18 @@ class OwnerReadConversationProcessor:
 
         def allow_question(decision, fingerprint):
             from .owner_authority_bridge import context_authority_active
-            if private_provider_observed() or not context_authority_active(context):
-                return False
-            text = decision['text']
+            if not context_authority_active(context):
+                return QUESTION_AUTHORITY_CHANGED
+            if private_provider_observed() or any(tool == OWNER_GMAIL_TOOL_ID for tool, _, _ in observations.values()):
+                return QUESTION_PRIVATE_REPLY
             name = explicit_requested_name(task.goal)
+            skill_status = requested_skill_status(actor, name) if name else None
+            if name and skill_status not in {'activated', 'unavailable'}:
+                return QUESTION_SKILL_LOOKUP
+            evidence = {'owner_request': task.goal, 'proposed_reply': decision['text']}
             if name:
-                matching = [(tool, args, payload) for tool, args, payload in observations.values()
-                            if tool == OWNER_NAMED_SKILL_TOOL_ID and args == {'skill_id': 'skill:' + name}
-                            and valid(actor, tool, args, payload)]
-                if not any(payload.get('status') == 'activated' for _, _, payload in matching):
-                    # This existing fixed failure message is backed by the
-                    # unavailable observation, not a new reminder template.
-                    return (text.strip() == "I couldn't use the requested skill. Could you check its installation and access?"
-                            and any(payload.get('status') == 'unavailable' for _, _, payload in matching))
-            return len(text) <= 1200 and reason_about(decision, fingerprint, 'question', REPLY_INSTRUCTIONS,
-                {'owner_request': task.goal, 'proposed_reply': text})
+                evidence['requested_skill_status'] = skill_status
+            return reason_about(decision, fingerprint, 'question', REPLY_INSTRUCTIONS, evidence)
 
         def defer_identical_failed_read(actor_id, tool_id, args, refs):
             if actor_id != actor or tool_id not in WEB_TOOL_IDS or not refs:
@@ -1461,10 +1472,9 @@ class OwnerReadConversationProcessor:
                 return False
             current = (atomic.load(expected_version=atomic.version)[0].budget if atomic is not None
                        else self.budgets.load(task.task_id))
-            charged = current.usage()['charged']
-            remaining = {key: current.limits.total[key] - current.limits.final_reserve[key] - charged[key]
-                         for key in ('actions', 'model_calls')}
-            return remaining['actions'] <= 0 or remaining['model_calls'] <= 1
+            remaining = current.remaining_work()
+            count = remaining['model_calls']
+            return remaining['actions'] <= 0 or (count is not None and count <= 1)
 
         from .evidence_projection import observation_excerpt
 

@@ -20,7 +20,8 @@ from alphonse.agent_v2.core.intelligence.context_projection import ContextBudget
 from .evidence_projection import EvidenceAccessError, EvidenceSource, project_evidence
 from .task_budget import BudgetExhausted, SQLiteTaskBudgetStore, SyntheticEvaluationBudgetStore
 from .prerequisite import (
-    ActionRejected, FEEDBACK, MissingPrerequisite, QUESTION_PROPOSAL, QUESTION_REJECTED, REJECTION_FEEDBACK, proposal_key,
+    ActionRejected, FEEDBACK, MissingPrerequisite, QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL,
+    QUESTION_REFUSALS, QUESTION_REJECTED, REJECTION_FEEDBACK, proposal_key,
 )
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reasoning_review import DecisionSuperseded, ReasoningReviewUnavailable
@@ -215,7 +216,7 @@ class CandidateHost:
     commit_owner_schedule: Callable[[Any, dict, str], Any] | None = None
     commit_disposable_handoff: Callable[[Any, dict, str], Any] | None = None
     execute_mcp_write: Callable[[str, dict[str, Any], str], dict[str, Any]] | None = None
-    allow_question: Callable[[dict, str], bool] | None = None
+    allow_question: Callable[[dict, str], bool | str] | None = None
     verify_selected_answer: Callable[[CandidateState, dict, str], bool] | None = None
     # Trusted owner host only. Neither callback is supplied by the model.
     read_private_knowledge: Callable[[], Any] | None = None
@@ -413,9 +414,17 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                    'what evidence would establish the remaining outcomes. Update your approach '
                                    'and progress checks if the evidence calls for it. Try a corrected action or '
                                    'another authorized route. When you cannot proceed now, explain the condition '
-                                   'needed to resume. Identical refused proposals will not be dispatched again.')
-            study_available = (not repairing_parse and (reviewed_current_evidence or bool(state.action_rejections))
+                                   'needed to resume. Change a refused action before proposing it again. '
+                                   'If a question was held for a missing prerequisite, check the prerequisite '
+                                   'before proposing the question again.')
+            study_available = (not repairing_parse and bool(state.evidence_sources or state.action_rejections)
                                and host.prepare_study_choice is not None)
+            if study_available:
+                decision_input += ('\nStudy the observations against the requested outcomes and working checks. '
+                                   'Continue when an authorized step could resolve a material gap. Revise the plan '
+                                   'or working checks when the evidence changes what would count as progress. '
+                                   'If further work depends on a future condition, defer when authorized, '
+                                   'or explain what is complete and what prevents progress.')
             prepare = host.prepare_study_choice if study_available else host.prepare_choice
             if state.recovery_pending:
                 decision_input += ('\nA previous answer was not verified; the reason may be unknown. '
@@ -612,8 +621,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             if kind == 'question':
                 if host.allow_question is not None:
                     # Identify repeated proposals without storing their unchecked wording.
-                    question_key = proposal_key(decision)
-                    if question_key in state.action_rejections:
+                    if proposal_key(decision) in state.action_rejections:
                         return _terminal(host, state, 'blocked', QUESTION_REJECTED)
                     try:
                         allowed_question = host.allow_question(decision, fingerprint)
@@ -627,14 +635,19 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                         return _terminal(host, state, 'blocked', 'candidate_question_review_unavailable')
                     if _cancelled(host):
                         return _terminal(host, state, 'cancelled', 'cancelled')
+                    if allowed_question == QUESTION_AUTHORITY_CHANGED:
+                        return _terminal(host, state, 'blocked', QUESTION_AUTHORITY_CHANGED)
                     if not _is_fresh(host, state, fingerprint, compact_limit):
                         return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
                     if allowed_question is not True:
-                        if repairing_parse:
-                            return _terminal(host, state, 'blocked', QUESTION_REJECTED)
-                        state.action_rejections[question_key] = {'tool': QUESTION_PROPOSAL, 'reason': QUESTION_REJECTED}
+                        reason = (allowed_question if isinstance(allowed_question, str)
+                                  and allowed_question in QUESTION_REFUSALS else QUESTION_REJECTED)
+                        question_key = proposal_key(decision, reason=reason)
+                        state.action_rejections[question_key] = {'tool': QUESTION_PROPOSAL, 'reason': reason}
                         _save(host, state, consume_decision=True, selected_decision=decision,
                               projection_fingerprint=fingerprint)
+                        if repairing_parse and reason == QUESTION_REJECTED:
+                            return _terminal(host, state, 'blocked', reason)
                         continue
                 if _deadline_elapsed(host):
                     return _terminal(host, state, 'blocked', 'candidate_deadline_exceeded')

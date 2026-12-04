@@ -24,7 +24,7 @@ from alphonse.agent_v2.users import V2UserStore
 
 def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, interrupt=False, on_commit=None,
            decision_override=None, question_judgment=None, recover_clock=False, reminder_judgment=lambda **_: True,
-           freeform_judgment=None):
+           freeform_judgment=None, seed_history=None, wait_seconds=5):
     due = (datetime.now(timezone.utc) + timedelta(hours=1)).replace(microsecond=0).isoformat()
     goal = goal or f'Please remind me to call the plumber at {due}'
     args = args or {'message': 'call the plumber', 'due_at': due, 'request_quote': goal}
@@ -63,6 +63,8 @@ def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, inter
     users.set_timezone('UTC', owner.user_id)
     queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
     conversations = SQLiteConversationStore(path)
+    if seed_history is not None:
+        seed_history(conversations, owner.user_id)
     tools = InMemoryToolRegistry()
     tools.register(build_search_memory_tool_definition()); tools.register(build_read_memory_source_tool_definition())
     runtime = build_runtime_host(user_store=users, messages=queue, question_store=SQLiteQuestionStore(path),
@@ -90,7 +92,7 @@ def worker(tmp_path, monkeypatch, *, use_clock=True, goal=None, args=None, inter
     monkeypatch.setattr(daemon.ipc, 'stop', lambda: None)
     daemon.start()
     message_id = queue.enqueue_trusted_local_owner(prompt=goal, peer_uid=os.getuid())
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + wait_seconds
     while time.monotonic() < deadline:
         status = daemon.owner_message_status(message_id)
         if status not in {'pending', 'processing'}:
@@ -311,7 +313,7 @@ def test_dojo_reminder_studies_a_rejected_action_and_saves_a_corrected_one(tmp_p
         for prompt in prompts[2:]:
             assert 'invalid for the owner clock and timezone' in prompt
             assert 'what evidence would establish the remaining outcomes' in prompt
-            assert 'Identical refused proposals will not be dispatched again' in prompt
+            assert 'Change a refused action before proposing it again' in prompt
         assert 'native.owner_revise_progress_checks' in prompts[3]
         assert all(check in prompts[4] for check in checks)
         [reminder] = OwnerDesktopReminders(str(path)).list_open(owner.user_id)
@@ -325,6 +327,66 @@ def test_dojo_reminder_studies_a_rejected_action_and_saves_a_corrected_one(tmp_p
         assert list(state.action_rejections.values()) == [
             {'tool': 'native.owner_reminder_create', 'reason': 'owner_reminder_time_invalid'}]
         assert state.working_checks == checks
+    finally:
+        daemon.stop()
+
+
+def test_dojo_study_can_continue_beyond_eleven_model_calls_when_evidence_advances(tmp_path, monkeypatch):
+    quantities = [3, 1, 5, 2, 7, 4, 6, 8]
+    marker = 'Fictional pantry count'
+    source_ids = []
+    evidence_texts = [f'{marker}, crate {index}: {count} tins.'
+                      for index, count in enumerate(quantities, start=1)]
+
+    def seed(conversation, owner):
+        for index, text in enumerate(evidence_texts, start=1):
+            event = conversation.record(owner_user_id=owner, role='user', source='desktop',
+                content=text, source_message_id=f'dojo-pantry:{index}')
+            source_ids.append('conversation:' + event.event_id)
+        for index in range(18):
+            conversation.record(owner_user_id=owner, role='user', source='desktop',
+                content=f'Textile swatch {index} goes in the reference binder.',
+                source_message_id=f'dojo-swatch:{index}')
+
+    checks = ['Verify each crate count in its own original note.', 'Add the eight counts once each.']
+    revised_checks = ['All eight crate counts have a source. Verify the sum and report it.']
+    expected_reply = f'The eight crates contain {sum(quantities)} tins.'
+
+    def tool(tool_id, arguments):
+        return {'kind': 'tool', 'tool_id': tool_id, 'arguments': arguments, 'text': None}
+
+    def choose(request, call):
+        if call == 1:
+            assert evidence_texts[0] not in request.prompt
+            return tool('native.search_memory', {'query': marker, 'source_types': ['conversation']})
+        assert 'Study the observations' in request.prompt and 'Remaining allowance for work' in request.prompt
+        if call == 2:
+            assert all(source in request.prompt for source in source_ids)
+            return tool('native.owner_revise_progress_checks', {'checks': checks})
+        if 3 <= call <= 10:
+            assert all(check in request.prompt for check in checks)
+            return tool('native.read_memory_source', {'source_id': source_ids[call - 3], 'neighbors': 0})
+        assert all(note in request.prompt for note in evidence_texts)
+        if call == 11:
+            return tool('native.owner_revise_progress_checks', {'checks': revised_checks})
+        assert call == 12 and revised_checks[0] in request.prompt
+        return {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': expected_reply}
+
+    daemon, _, request_id, status, path, _ = worker(tmp_path, monkeypatch, decision_override=choose,
+        seed_history=seed, goal='Read the original notes for my eight fictional pantry crates and total the tins.',
+        wait_seconds=25)
+    try:
+        assert status == 'ready'
+        assert daemon.take_owner_desktop_draft(request_id)['message'] == expected_reply
+        with sqlite3.connect(path) as conn:
+            raw, = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (request_id,)).fetchone()
+        from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import TaskBudget
+        checkpoint = json.loads(raw)['metadata']['single_loop_checkpoint']
+        budget = TaskBudget.from_dict(checkpoint['budget'])
+        assert budget.limits.total['model_calls'] is None
+        assert budget.usage()['charged']['model_calls'] == 12
+        assert budget.usage()['charged']['actions'] == 9
+        assert checkpoint['state']['working_checks'] == revised_checks
     finally:
         daemon.stop()
 
@@ -415,6 +477,31 @@ def test_reminder_clarification_is_available_without_effect(tmp_path, monkeypatc
         daemon.stop()
 
 
+def test_long_question_reaches_reasoning_review_and_is_delivered_intact(tmp_path, monkeypatch):
+    question = '\n'.join(
+        f'¿Para el punto {index}, prefieres que te recuerde revisar los documentos antes de salir '
+        'o cuando ya estés en la biblioteca y tengas tiempo de leerlos con calma?'
+        for index in range(1, 10))
+    assert len(question) > 1200
+    decision = {'kind': 'question', 'text': question, 'tool_id': None, 'arguments': None}
+    reviewed = []
+
+    def review(**evidence):
+        reviewed.append(evidence['proposed_reply'])
+        return True
+
+    daemon, owner, message_id, status, path, _ = worker(
+        tmp_path, monkeypatch, decision_override=decision, question_judgment=review,
+        goal='Ayúdame a organizar los recordatorios para la biblioteca.')
+    try:
+        assert status == 'ready'
+        assert reviewed == [question]
+        assert daemon.take_owner_desktop_draft(message_id)['message'] == question
+        assert OwnerDesktopReminders(path).list_open(owner.user_id) == []
+    finally:
+        daemon.stop()
+
+
 @pytest.mark.parametrize('goal,text,verdict,ready', [
     ('Remind me to call the dentist', 'When should I remind you to call the dentist?', True, True),
     ('Recuérdame llamar al dentista', '¿Cuándo quieres que te recuerde llamar al dentista?', True, True),
@@ -487,6 +574,11 @@ def test_dojo_withheld_followup_becomes_a_checked_conversational_reply(tmp_path,
             draft = daemon.take_owner_desktop_draft(message_id)
             assert draft['kind'] == 'answer'
             assert draft['message'].partition('\n\n')[0] == answer
+            daemon.acknowledge_owner_desktop_draft(message_id, draft['acknowledgement_token'])
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_work_log import owner_work_log
+            log = owner_work_log(daemon.runtime.queue, message_id)
+            assert log['question_withheld_reasons'] == ['candidate_question_not_verified']
+            assert withheld not in json.dumps(log, ensure_ascii=False)
         else:
             assert daemon.owner_message_status_payload(message_id)['failure_code'] == 'answer_unverified'
         assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []

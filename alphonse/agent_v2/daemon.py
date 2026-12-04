@@ -462,11 +462,12 @@ class V2Daemon:
             return {'enabled': False}
 
     @staticmethod
-    def _owner_continuation_window(metric: str, interval: int) -> dict[str, Any]:
-        # A continuation grants one bounded execution window. The checkpoint
-        # metric remains owner-configurable; other limits are resource ceilings.
-        increment = {'actions': 10, 'model_calls': 12, 'input_tokens': 786432, 'output_tokens': 196608}
-        increment[metric] = interval
+    def _owner_continuation_window(metric: str, interval: int, *, count_limited: bool) -> dict[str, Any]:
+        # Keep the exact grant terms for checkpoints from count-limited builds.
+        increment = {'actions': 10, 'model_calls': 12 if count_limited else 0,
+                     'input_tokens': 786432, 'output_tokens': 196608}
+        if metric != 'model_calls' or count_limited:
+            increment[metric] = interval
         return {'increment': increment, 'increment_caps': dict(increment),
                 'elapsed_increment_ms': 165000, 'elapsed_increment_cap_ms': 165000,
                 'total_caps': None, 'total_elapsed_cap_ms': None}
@@ -789,7 +790,9 @@ class V2Daemon:
                         pause = (metadata['owner_continuation_history'][-1]['pause'] if recovered_active
                                  else metadata['owner_continuation_pause'])
                     context.owner_continuation_config = {'metric': pause['metric'], 'interval': pause['interval']}
-                    context.owner_continuation_budget_window = self._owner_continuation_window(pause['metric'], pause['interval'])
+                    saved_total = metadata['single_loop_checkpoint']['budget']['limits']['total']
+                    context.owner_continuation_budget_window = self._owner_continuation_window(
+                        pause['metric'], pause['interval'], count_limited=saved_total['model_calls'] is not None)
                 result = None
                 scheduled_recorded = False
                 activity = None
@@ -1230,14 +1233,15 @@ class V2Daemon:
             try:
                 checkpoint = open_detached_paused_checkpoint(queue, processor.atomic_checkpoints, message_id)
                 with checkpoint._transaction() as conn:
-                    _, raw, _, _, pause = _paused(checkpoint, conn, checkpoint.version, cancelled)
+                    _, raw, _, budget, pause = _paused(checkpoint, conn, checkpoint.version, cancelled)
                     question = raw['metadata'].get('owner_continuation_question')
                     choice = raw['metadata'].get('owner_continuation_choice')
                 if choice is not None:
                     continue
                 if question is None:
                     # State the measured fact without asserting semantic progress.
-                    window = self._owner_continuation_window(pause['metric'], pause['interval'])
+                    window = self._owner_continuation_window(
+                        pause['metric'], pause['interval'], count_limited=budget.limits.total['model_calls'] is not None)
                     text = render_window_question(pause, window)
                     start_question(checkpoint, expected_version=checkpoint.version, question=text,
                                    cancellation_checker=cancelled)
