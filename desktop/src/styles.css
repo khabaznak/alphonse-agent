@@ -553,14 +553,7 @@ a { color: var(--accent); }
 .a2ui-table [data-align="right"] { text-align: right; }
 .a2ui-table [data-align="center"] { text-align: center; }
 .question-card form { align-items: center; }
-.question-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .question-card input { flex: 1; min-width: 180px; border: 1px solid var(--warning); padding: 8px; border-radius: 5px; }
-.question-card button.question-cancel {
-  border: 1px solid var(--warning);
-  background: transparent;
-  color: var(--warning);
-}
-.question-card button.question-cancel:hover { background: var(--warning-soft); }
 .a2ui-status { color: var(--warning); }
 
 /* Evidence review shares the mock's canvas and card palette. */
@@ -1565,6 +1558,53 @@ button.agenda-today-event:hover { background: var(--surface-subtle); }
 .desktop-shell .shell-navigation button { min-height: 40px; margin: 2px 0; padding: 10px 12px; gap: 11px; border-radius: 8px; font-size: 13px; font-weight: 500; color: var(--muted); }
 .desktop-shell .shell-navigation button[aria-current="page"] { color: var(--text); background: var(--nav-hover); font-weight: 650; box-shadow: none; }
 .shell-navigation button small { border-radius: 5px; background: var(--surface); padding: 0 6px; font-size: 10px; }
+.desktop-shell .shell-navigation .work-navigation-link { position: relative; }
+.desktop-shell .shell-navigation button .work-navigation-count {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 10px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.desktop-shell .shell-navigation .work-navigation-link > span { min-width: 0; overflow-wrap: anywhere; }
+.desktop-shell.work-dashboard-active .shell-navigation .work-navigation-link:has(.work-navigation-count) { gap: 6px; padding-inline-end: 5px; }
+.desktop-shell.sidebar-collapsed .shell-navigation button .work-navigation-count {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 3px;
+  min-width: 14px;
+  height: 14px;
+  font-size: 9px;
+}
+@media (max-width: 1060px) {
+  .desktop-shell.work-dashboard-active .shell-navigation .work-navigation-link:has(.work-navigation-count) { padding-inline-end: 0; }
+  .desktop-shell.work-dashboard-active .shell-navigation button .work-navigation-count {
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-end: 3px;
+    min-width: 14px;
+    height: 14px;
+    font-size: 9px;
+  }
+}
+@media (max-width: 960px) {
+  .desktop-shell .shell-navigation button .work-navigation-count {
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-end: 3px;
+    min-width: 14px;
+    height: 14px;
+    font-size: 9px;
+  }
+}
 .in-progress-projects { margin-top: 22px; gap: 0; }
 .desktop-shell .in-progress-projects button { padding: 8px 12px; font-size: 12px; }
 .project-status-dot { display: inline-block; flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }

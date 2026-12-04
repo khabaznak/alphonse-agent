@@ -3,11 +3,19 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { drawerStorageKey } from "./atHandState";
+import type { OwnerRecoveryItem } from "./ownerRecovery";
 import type { WidgetContext } from "./widgetContext";
 
 type WidgetReply = { daemon_id: string; widget_context: WidgetContext | null };
 const service = vi.hoisted(() => ({
   request: vi.fn(), recoveryFails: false, pollFails: false, actionable: false, recoveryWait: null as Promise<void> | null,
+  quiet: false, pendingQuestion: false,
+  questionExtras: [] as Array<Record<string, unknown>>,
+  ownerQuestions: [] as Array<{ message_id: string; question: string; waiting_for_reply: boolean }>,
+  recoveryItems: undefined as OwnerRecoveryItem[] | undefined,
+  legacy: undefined as { owner_scoped: number; ambiguous: number; unassigned: number } | undefined,
+  reminders: [] as Array<{ id: string; message: string; due_at: string; state: "pending" | "offered" }>,
+  reminderLookup: null as { id: string; message: string; due_at: string; state: "offered" | "pending" } | null,
   daemonId: "fixture", bootstrapFailures: 0, widgetRead: null as (() => Promise<WidgetReply>) | null, embeddedWidgets: undefined as WidgetContext | undefined,
 }));
 vi.mock("./api", () => ({
@@ -20,19 +28,33 @@ vi.mock("./api", () => ({
     }
     if (method === "current_user") return { onboarded: true, workspace_configured: true, user: { user_id: "fixture", display_name: "Fixture", role: "admin", is_active: true } };
     if (method === "desktop_poll" && service.pollFails) throw new Error("disconnected");
-    if (method === "desktop_poll") return { next_sequence: 0, next_ui_sequence: 0, daemon_id: service.daemonId, questions: [], events: [], deliveries: [], ui_events: [], legacy_notification_review: { owner_scoped: 1, ambiguous: 1, unassigned: 1 }, status: { queue: { ready: 0, processing: 0 }, activity: { state: "idle" }, active_work: {} }, ...(service.widgetRead ? { widget_context_deferred: true } : { widget_context: service.embeddedWidgets }) };
+    if (method === "desktop_poll") return { next_sequence: 0, next_ui_sequence: 0, daemon_id: service.daemonId,
+      questions: [...(service.pendingQuestion ? [{ question_id: "a-fixture-question", task_id: "a".repeat(32), project_id: "",
+        respondent_user_id: "fixture", message: "Which delivery window works for you?", kind: "open_text", choices: [] }] : []), ...service.questionExtras],
+      events: [], deliveries: [], ui_events: [], legacy_notification_review: service.legacy ?? (service.quiet ? null : { owner_scoped: 1, ambiguous: 1, unassigned: 1 }),
+      status: { queue: { ready: 0, processing: 0 }, activity: { state: "idle" }, active_work: {} }, ...(service.widgetRead ? { widget_context_deferred: true } : { widget_context: service.embeddedWidgets }) };
     if (method === "desktop_widget_context" && service.widgetRead) return service.widgetRead();
-    if (method === "experimental_owner_status") return { processing_ready: true, owner_only: true, paused_legacy_requests: 4 };
+    if (method === "experimental_owner_status") return { processing_ready: true, owner_only: true, paused_legacy_requests: service.quiet ? null : 4 };
     if (method === "experimental_owner_recovery_list") {
       if (service.recoveryWait) await service.recoveryWait;
       if (service.recoveryFails) throw new Error("unavailable");
-      return { items: [{ message_id: "a".repeat(32), prompt: "Check the fixture device", status: service.actionable ? "unavailable" : "action_unconfirmed", can_abandon: service.actionable }] };
+      return { items: service.recoveryItems ?? (service.quiet ? [] : [{ message_id: "a".repeat(32), prompt: "Check the fixture device", status: service.actionable ? "unavailable" : "action_unconfirmed", can_abandon: service.actionable }]) };
     }
     if (method === "legacy_notification_list") return { items: [] };
     if (method === "desktop_conversation_history") return { messages: [] };
+    if (method === "experimental_owner_questions") return { questions: service.ownerQuestions };
+    if (method === "owner_reminder_list") return { reminders: service.reminders };
+    if (method === "owner_reminder_take") return { reminder: null };
+    if (method === "owner_reminder_lookup") return { reminder: service.reminderLookup };
+    if (method === "owner_reminder_resolve") {
+      service.reminders = service.reminders.filter(item => item.id !== params.id);
+      return { status: "owner_resolved" };
+    }
     if (method === "owner_scheduled_results_list") return { results: [] };
     if (method === "timezone_settings") return { timezone: "UTC" };
     if (method === "manageable_projects") return { projects: [] };
+    if (method === "work_dashboard") return { members: [], projects: [], work_items: [], project_summaries: {}, schedules: [], events: [], truncated: false, unavailable: [] };
+    if (method === "agenda") return { items: [], timezone: "UTC", truncated: false, unavailable_sources: [] };
     if (method.startsWith("experimental_owner_")) return { items: [] };
     return {};
   },
@@ -52,27 +74,152 @@ function pinFixtureWidget() {
   }));
 }
 
-async function mountAttention() {
+async function mountApp() {
   const el = document.createElement("div"); document.body.appendChild(el); const root = createRoot(el);
   await act(async () => { root.render(<App />); await flush(); });
   await act(async () => { await flush(); });
-  const button = [...el.querySelectorAll<HTMLButtonElement>("button")].find(b => b.title === "Needs your attention")!;
-  await act(async () => { button.click(); await flush(); });
   return { el, root };
 }
 
-describe("attention workspace integration", () => {
+async function mountWorkRecovery() {
+  const { el, root } = await mountApp();
+  const nav = el.querySelector<HTMLButtonElement>('button[title="Alphonse’s work"]')!;
+  await act(async () => { nav.click(); await flush(); });
+  const workspace = el.querySelector('[aria-label="Alphonse’s work workspace"]:not([hidden])')!;
+  const review = [...workspace.querySelectorAll("button")].find(button => button.textContent === "Review requests")!;
+  await act(async () => { review.click(); await flush(); });
+  const earlierWork = [...workspace.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(button => button.textContent === "Review earlier work")!;
+  await act(async () => { earlierWork.click(); await flush(); });
+  const page = workspace.querySelector<HTMLElement>('dialog[open] [aria-label="Earlier work and recovery"]')!;
+  expect(page).toBeTruthy();
+  return { el, root, page };
+}
+
+describe("work dashboard attention and recovery integration", () => {
   beforeEach(() => {
     const data = new Map<string, string>();
     Object.defineProperty(window, "localStorage", { configurable: true, value: { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => data.set(key, String(value)), removeItem: (key: string) => data.delete(key) } });
     window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
     HTMLElement.prototype.scrollTo = vi.fn(); service.request.mockReset(); service.recoveryFails = false; service.pollFails = false; service.actionable = false; service.recoveryWait = null;
     service.daemonId = "fixture"; service.bootstrapFailures = 0; service.widgetRead = null; service.embeddedWidgets = undefined;
+    service.quiet = false; service.pendingQuestion = false;
+    service.questionExtras = []; service.ownerQuestions = []; service.recoveryItems = undefined; service.legacy = undefined; service.reminders = []; service.reminderLookup = null;
+  });
+  it("shows both attention indicators only while there is a confirmed request", async () => {
+    service.quiet = true;
+    service.recoveryFails = true;
+    const { el, root } = await mountApp();
+    try {
+      const nav = el.querySelector<HTMLButtonElement>('button[title="Alphonse’s work"]')!;
+      await act(async () => { nav.click(); await flush(); });
+      const workspace = el.querySelector('[aria-label="Alphonse’s work workspace"]')!;
+      const ribbon = () => workspace.querySelector('[aria-label="Needs your attention"]');
+      const headerButton = () => workspace.querySelector(".wd-topbar .wd-notice");
+      const badge = () => nav.querySelector(".work-navigation-count");
+      expect(ribbon()).toBeNull();
+      expect(headerButton()).toBeNull();
+      expect(badge()).toBeNull();
+      expect(nav.getAttribute("aria-label")).toBe("Alphonse’s work");
+
+      service.pendingQuestion = true;
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 950)); });
+      expect(ribbon()?.textContent).toContain("1 item needs your input");
+      expect(headerButton()?.getAttribute("aria-label")).toBe("1 needs you");
+      expect(badge()?.textContent).toBe("1");
+      expect(badge()?.getAttribute("aria-hidden")).toBe("true");
+      expect(nav.getAttribute("aria-label")).toBe("Alphonse’s work, 1 item needs your input");
+
+      service.pendingQuestion = false;
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 950)); });
+      expect(ribbon()).toBeNull();
+      expect(headerButton()).toBeNull();
+      expect(badge()).toBeNull();
+      expect(workspace.querySelector('[aria-label="Whose work to show"], .wd-scope select')).not.toBeNull();
+    } finally {
+      await act(async () => root.unmount()); el.remove();
+    }
+  });
+  it("shares one confirmed count across the sidebar and dashboard while deduplicating requests", async () => {
+    service.pendingQuestion = true;
+    service.questionExtras = [
+      { question_id: "a-fixture-question", task_id: "a".repeat(32), respondent_user_id: "fixture", message: "Which delivery window works for you?", choices: [] },
+      { question_id: "expired", respondent_user_id: "fixture", message: "Expired question", expires_at: "2020-01-01T00:00:00Z", choices: [] },
+      { question_id: "other-member", respondent_user_id: "other", message: "Someone else’s question", choices: [] },
+    ];
+    service.ownerQuestions = [
+      { message_id: "b".repeat(32), question: "Which room?", waiting_for_reply: true },
+      { message_id: "c".repeat(32), question: "Already answered", waiting_for_reply: false },
+    ];
+    const recovery = (id: string, status: string, can_abandon = false) => ({ message_id: id.repeat(32), prompt: "Fixture", status, can_abandon });
+    service.recoveryItems = [
+      recovery("a", "ready"), recovery("b", "ready"),
+      recovery("d", "action_unconfirmed"), recovery("d", "action_unconfirmed"),
+      recovery("e", "unavailable", true), recovery("f", "pending", true),
+      recovery("0", "unavailable"), recovery("1", "continuation_declined"),
+    ];
+    service.legacy = { owner_scoped: 12, ambiguous: 20, unassigned: 30 };
+    service.reminders = [
+      { id: "pending", message: "Scheduled reminder", due_at: "2099-01-01T00:00:00Z", state: "pending" },
+      { id: "offered", message: "Unconfirmed reminder", due_at: "2020-01-01T00:00:00Z", state: "offered" },
+    ];
+    const { el, root } = await mountApp();
+    try {
+      const nav = el.querySelector<HTMLButtonElement>(".work-navigation-link")!;
+      expect(nav.querySelector(".work-navigation-count")?.textContent).toBe("17");
+      expect(nav.getAttribute("aria-label")).toBe("Alphonse’s work, 17 items need your input");
+      await act(async () => { nav.click(); await flush(); });
+      const headerCount = () => el.querySelector(".wd-notice")?.getAttribute("aria-label");
+      expect(nav.getAttribute("aria-current")).toBe("page");
+      expect(headerCount()).toBe("17 need you");
+      service.pollFails = true;
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 950)); });
+      expect(nav.querySelector(".work-navigation-count")).toBeNull();
+      expect(headerCount()).toBeUndefined();
+    } finally {
+      await act(async () => root.unmount()); el.remove();
+    }
+  });
+  it("keeps recommendations to check opaque earlier work accessible without counting those records", async () => {
+    service.recoveryItems = [{ message_id: "b".repeat(32), prompt: "Earlier fixture", status: "unavailable", can_abandon: false }];
+    service.legacy = { owner_scoped: 0, ambiguous: 3, unassigned: 2 };
+    const { el, root } = await mountApp();
+    try {
+      const nav = el.querySelector<HTMLButtonElement>(".work-navigation-link")!;
+      expect(nav.querySelector(".work-navigation-count")).toBeNull();
+      await act(async () => { nav.click(); await flush(); });
+      expect(el.querySelector(".wd-notice")).toBeNull();
+      await act(async () => { el.querySelector<HTMLButtonElement>(".wd-summary-link")!.click(); await flush(); });
+      const recovery = [...el.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(button => button.textContent === "Review earlier work")!;
+      await act(async () => { recovery.click(); await flush(); });
+      expect(el.querySelector('[aria-label="Earlier work and recovery"]')?.textContent).toContain("4 earlier requests are paused");
+    } finally {
+      await act(async () => root.unmount()); el.remove();
+    }
+  });
+  it.each([
+    { recordId: "shared", expected: "1" },
+    { recordId: "independent", expected: "2" },
+  ])("checks saved request identity before counting identical reminders ($recordId)", async ({ recordId, expected }) => {
+    service.quiet = true;
+    const details = { message: "Review the fixture", due_at: "2020-01-01T00:00:00Z" };
+    const requestId = "a".repeat(32);
+    window.localStorage.setItem("alphonse.desktop.ownerReminder.pending.fixture", JSON.stringify({ ...details, request_id: requestId }));
+    service.reminders = [{ ...details, id: "shared", state: "offered" }];
+    service.reminderLookup = { ...details, id: recordId, state: recordId === "shared" ? "offered" : "pending" };
+    const { el, root } = await mountApp();
+    try {
+      expect(el.querySelector(".work-navigation-count")?.textContent).toBe(expected);
+      expect(service.request).toHaveBeenCalledWith("owner_reminder_lookup", { request_id: requestId });
+      expect(service.request.mock.calls.some(([method]) => ["owner_reminder_resolve", "owner_reminder_create", "owner_reminder_ack"].includes(method))).toBe(false);
+    } finally {
+      await act(async () => root.unmount()); el.remove();
+    }
   });
   it("separates questions, notification review, paused work, and uncertain requests without running recovery actions", async () => {
-    const { el, root } = await mountAttention();
-    const page = el.querySelector<HTMLElement>('[aria-label="Needs your attention workspace"]')!;
-    expect(page.textContent).not.toContain("No pending questions");
+    const { el, root, page } = await mountWorkRecovery();
+    const attention = el.querySelector('[aria-label="Needs your attention"]');
+    expect(attention?.textContent).toContain("Earlier work needs your input");
+    expect(attention?.textContent).not.toContain("No replies needed");
     expect(page.textContent).toContain("Notifications to review");
     expect(page.textContent).toContain("3 earlier notifications need review");
     expect(page.textContent).toContain("4 earlier requests are paused");
@@ -83,8 +230,7 @@ describe("attention workspace integration", () => {
   });
   it("does not present a failed recovery check as an empty request list", async () => {
     service.recoveryFails = true;
-    const { el, root } = await mountAttention();
-    const page = el.querySelector<HTMLElement>('[aria-label="Needs your attention workspace"]')!;
+    const { el, root, page } = await mountWorkRecovery();
     expect(page.textContent).toContain("Earlier requests could not be checked");
     expect(page.textContent).not.toContain("No unfinished requests were found");
     const refresh = [...page.querySelectorAll("button")].find(button => button.textContent === "Check requests again")!;
@@ -96,8 +242,7 @@ describe("attention workspace integration", () => {
   });
   it("withholds stale actions after reconnect until a fresh recovery check succeeds", async () => {
     service.actionable = true;
-    const { el, root } = await mountAttention();
-    const page = el.querySelector<HTMLElement>('[aria-label="Needs your attention workspace"]')!;
+    const { el, root, page } = await mountWorkRecovery();
     const stop = () => page.querySelector<HTMLButtonElement>('.owner-request-card-actions button');
     expect(stop()?.textContent).toBe("Stop request");
     service.pollFails = true;
@@ -122,7 +267,7 @@ describe("attention workspace integration", () => {
     let finish!: (reply: WidgetReply) => void;
     service.widgetRead = () => new Promise(resolve => { finish = resolve; });
     const calls = (name: string) => service.request.mock.calls.filter(([method]) => method === name);
-    const { el, root } = await mountAttention();
+    const { el, root } = await mountApp();
     try {
       expect(calls("desktop_poll")[0][1].client_capabilities.deferredWidgetContext).toBe(true);
       expect(calls("desktop_widget_context")).toEqual([["desktop_widget_context", {user: "fixture", widget_ids: [fixtureWidgetId]}]]);
@@ -148,7 +293,7 @@ describe("attention workspace integration", () => {
   it("accepts the older daemon's embedded widgets without requesting the new method", async () => {
     pinFixtureWidget();
     service.embeddedWidgets = widgetSnapshot("fixture", "Embedded widget").widget_context ?? undefined;
-    const { el, root } = await mountAttention();
+    const { el, root } = await mountApp();
     try {
       expect(el.querySelector('[aria-label="Embedded widget"]')).not.toBeNull();
       expect(service.request.mock.calls.some(([method]) => method === "desktop_widget_context")).toBe(false);

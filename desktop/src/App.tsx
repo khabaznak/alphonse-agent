@@ -9,7 +9,9 @@ import { IntegrationsHeading, McpIntegrations, McpStatus, type McpServer, type M
 import { OptionalAccounts, ProjectCheckPanel, CheckAgenda } from "./OptionalIntegrations";
 import { appendWidgetDraft, CoordinationList, type CoordinationData } from "./CoordinationWidgets";
 import { authorizedWidgets, type WidgetContext } from "./widgetContext";
-import { Agenda } from "./Agenda";
+import { WorkDashboard, type DashboardDestination, type DashboardQuestion } from "./WorkDashboard";
+import { WorkDashboardIcon } from "./WorkDashboardIcon";
+import { ownerInitials } from "./workDashboardData";
 import { CalendarApprovalCard, CalendarEditReviews, useCalendarApprovalHistory, type CalendarApproval } from "./CalendarEditReviews";
 import { confirmedScheduleMutation } from "./scheduleMutation";
 import { SkillMascot, SkillAppearanceSettings, SkillAppearancePreview, MascotImage } from "./SkillMascot";
@@ -24,7 +26,7 @@ import { TaskProgressBubble } from "./TaskProgressBubble";
 import { AtHandDrawer, useAtHand } from "./AtHandDrawer";
 import { WIDGET_CATALOG, type DrawerState, type DrawerAction } from "./atHandState";
 import { FormEvent, KeyboardEvent, memo, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Plus, Search, X, CalendarClock, Bell, ChevronLeft, ChevronRight, FolderKanban, FolderOpen, Settings, UsersRound, Sparkles, MessageCircle, CircleHelp, PanelRightClose, PanelRightOpen, Palette, Wrench, Plug, Brain, Gauge, FileText } from "lucide-react";
+import { ArrowUp, Plus, Search, X, CalendarClock, Bell, ChevronLeft, ChevronRight, FolderKanban, FolderOpen, Settings, UsersRound, Sparkles, MessageCircle, House, BriefcaseBusiness, PanelRightClose, PanelRightOpen, Palette, Wrench, Plug, Brain, Gauge, FileText } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { onAction } from "@tauri-apps/plugin-notification";
@@ -98,6 +100,8 @@ const messageLocalDay = (value: string | undefined, timezone: string) => {
   return `${values.year}-${values.month}-${values.day}`;
 };
 const shiftDay = (value: string, amount: number) => { const date = new Date(`${value}T12:00:00Z`); date.setUTCDate(date.getUTCDate() + amount); return date.toISOString().slice(0, 10); };
+const inactiveRecoveryStatuses = new Set(["pending", "deferred", "continuation_declined", "continuation_accepted", "continuation_expired"]);
+const manualRecoveryStatuses = new Set(["action_unconfirmed", "started_unconfirmed", "telegram_delivery_unconfirmed", "telegram_reply_unavailable"]);
 
 export default function App({ diagnosticMode = "normal", diagnosticProjectId = "" }: { diagnosticMode?: DesktopDiagnosticMode; diagnosticProjectId?: string }) {
   const diagnosticBehavior = useMemo(() => desktopDiagnosticBehavior(diagnosticMode), [diagnosticMode]);
@@ -145,7 +149,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   // Mount once per visit history so navigation preserves local forms and scroll.
   const [visited, setVisited] = useState<Set<Workspace>>(() => new Set(["conversation"]));
   const [returnWorkspace, setReturnWorkspace] = useState<Workspace>("conversation");
-  const [projectForView, setProjectForView] = useState({ id: "", request: 0 });
+  const [workDestination, setWorkDestination] = useState<{ actor: string; view: DashboardDestination; revision: number }>();
   const [memberName, setMemberName] = useState("");
   const [isAdmin, setIsAdmin] = useState(false);
   const workspaceHostRef = useRef<HTMLDivElement>(null);
@@ -158,6 +162,10 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     if (next === "settings" && workspace !== "settings") setReturnWorkspace(workspace);
     setVisited((current) => new Set([...current, next]));
     setWorkspace(next);
+  };
+  const openWork = (view?: DashboardDestination) => {
+    if (view) setWorkDestination(previous => ({ actor: user, view, revision: (previous?.revision || 0) + 1 }));
+    navigate("work");
   };
   useEffect(() => {
     const panel = workspaceHostRef.current?.querySelector<HTMLElement>(".workspace-panel:not([hidden])");
@@ -172,9 +180,6 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           : null;
     (target ?? panel)?.focus({ preventScroll: true });
   }, [workspace, settingsTab]);
-  const [scheduledTaskForView, setScheduledTaskForView] = useState("");
-  const [scheduleViewRequest, setScheduleViewRequest] = useState(0);
-  const [workTaskForView, setWorkTaskForView] = useState("");
   const [modal, setModal] = useState<Modal>(null);
   const [user, setUser] = useState("");
   const [ownerWorkerReady, setOwnerWorkerReady] = useState(false);
@@ -187,7 +192,11 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const ownerRecoveryItems = ownerRecoverySnapshot.user === user ? ownerRecoverySnapshot.items : [];
   const [ownerRecoveryCheck, setOwnerRecoveryCheck] = useState<{user: string; state: "loading" | "ready" | "failed"}>({user: "", state: "loading"});
   const [reminderRecoveryTarget, setReminderRecoveryTarget] = useState<HTMLDivElement | null>(null);
-  const [reminderNeedsAttention, setReminderNeedsAttention] = useState(false);
+  const [reminderAttention, setReminderAttention] = useState<{ owner: string; daemon: string; count: number }>();
+  const reminderDaemon = daemonId.current;
+  const reportReminderAttention = useCallback((count: number) => {
+    setReminderAttention({ owner: user, daemon: reminderDaemon, count });
+  }, [user, reminderDaemon]);
   const [ownerRecoveryNotice, setOwnerRecoveryNotice] = useState("");
   const [ownerDraftSnapshot, setOwnerDraftSnapshot] = useState<{ conversation: OwnerConversation | null; items: {id: string; active_message_id: string; prompt: string; resolution: "unresolved" | "not_submitted" | "submitted"}[] }>({ conversation: null, items: [] });
   const [ownerSteering, setOwnerSteering] = useState<{user: string; items: OwnerSteer[]}>({user: "", items: []});
@@ -202,7 +211,8 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     writeConversationSendMode(window.localStorage, user, mode);
   };
   const [ownerAcknowledgementRetrying, setOwnerAcknowledgementRetrying] = useState(false);
-  const [legacyNotificationNotice, setLegacyNotificationNotice] = useState("");
+  const [legacyNotificationReview, setLegacyNotificationReview] = useState<PollResponse["legacy_notification_review"]>();
+  const legacyNotificationNotice = legacyNotificationReviewMessage(legacyNotificationReview);
   const [ownerClarificationNotice, setOwnerClarificationNotice] = useState("");
   const [ownerQuestions, setOwnerQuestions] = useState<OwnerQuestion[]>([]);
   const [ownerQuestionScope, setOwnerQuestionScope] = useState("");
@@ -298,7 +308,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       const items = await listOwnerQuestions(daemonRequest);
       if (generation === ownerQuestionGeneration.current) { setOwnerQuestions(items); setOwnerQuestionScope(user); }
     } catch {
-      if (generation === ownerQuestionGeneration.current) setOwnerQuestions([]);
+      if (generation === ownerQuestionGeneration.current) { setOwnerQuestions([]); setOwnerQuestionScope(""); }
     }
   }, [user]);
   useEffect(() => {
@@ -481,11 +491,19 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         setSurfaces(retainedSurfaces);
       }
       const mustRefreshRecovery = !connectedRef.current || daemonChanged;
-      if (mustRefreshRecovery) { ++ownerRecoveryGeneration.current; setOwnerRecoveryCheck({user, state: "loading"}); }
+      if (mustRefreshRecovery) {
+        ++ownerRecoveryGeneration.current;
+        ++ownerQuestionGeneration.current;
+        setOwnerRecoveryCheck({user, state: "loading"});
+        setOwnerQuestionScope("");
+      }
       connectedRef.current = true;
       setConnected(true);
-      if (mustRefreshRecovery && isAdmin) void refreshOwnerRecovery();
-      setLegacyNotificationNotice(legacyNotificationReviewMessage(response.legacy_notification_review));
+      if (mustRefreshRecovery && isAdmin) {
+        void refreshOwnerRecovery();
+        void refreshOwnerQuestions();
+      }
+      setLegacyNotificationReview(response.legacy_notification_review);
       setError(ownerConversationNotice.current);
       setQuestionsMember(user);
       setMascotContext(response.mascot || BASE_CONTEXT);
@@ -653,7 +671,9 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       ++widgetSession.current;
       setWidgetContext(undefined);
       ++ownerRecoveryGeneration.current;
+      ++ownerQuestionGeneration.current;
       setOwnerRecoveryCheck({user, state: "loading"});
+      setOwnerQuestionScope("");
       setConnected(false);
       setMascotContext(BASE_CONTEXT);
       setError(cause instanceof Error ? cause.message : "Daemon connection lost");
@@ -950,7 +970,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         appendMessage({ id: queued.message_id, role: "user", content: messagePrompt,
           created_at: acceptedAt, project_id: "" });
         setActivity("doing");
-        await poll();
+        await Promise.all([poll(), ownerReplyTarget ? refreshOwnerQuestions() : undefined]);
         return;
       }
       throw new Error("Conversation is available to the local owner only.");
@@ -972,11 +992,11 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   };
 
   const runCommand = async (command: string) => {
-    if (command === "/project") return navigate("projects");
+    if (command === "/project") return openWork({ kind: "manage-project", id: "" });
     if (command === "/integrations") { setSettingsTab("integrations"); return navigate("settings"); }
     if (command === "/model" || command === "/model-provider") { setSettingsTab("model"); return navigate("settings"); }
     if (command === "/agent-config") { setSettingsTab("agent-config"); return navigate("settings"); }
-    if (command === "/scheduled-tasks") return navigate("agenda");
+    if (command === "/scheduled-tasks") return openWork({ kind: "manage-schedules", id: "" });
     if (command === "/settings") { setSettingsTab("general"); return navigate("settings"); }
     if (command === "/users") return navigate("household");
     if (command === "/stop") {
@@ -990,7 +1010,68 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const selectedWidgetItem = selectedWidgetData?.items.find((item) => item.id === widgetItem?.itemId);
 
   const suggestions = useMemo(() => matchingCommands(prompt), [prompt]);
-  const ownerWorkNeedsAttention = isAdmin && Boolean(ownerRecoveryItems.length || legacyNotificationNotice || ownerRecoveryNotice || reminderNeedsAttention || (ownerOnly && (pausedLegacyRequests === null || pausedLegacyRequests > 0)));
+  const availableQuestions: DashboardQuestion[] = connected ? [
+    ...(questionsMember === user ? questions
+      .filter(question => question.question_id && (!question.respondent_user_id || question.respondent_user_id === user))
+      .filter(question => !question.expires_at || Date.parse(question.expires_at) > Date.now())
+      .map(question => ({
+        id: question.question_id, kind: "task" as const, message: question.message, taskId: question.task_id,
+        projectId: question.project_id, context: question.context?.text, choices: question.choices.map(choice => choice.label),
+      })) : []),
+    ...(isAdmin && ownerQuestionScope === user ? ownerQuestions.filter(question => question.waiting_for_reply === true).map(question => ({
+      id: question.message_id, kind: "owner" as const, message: question.question,
+    })) : []),
+  ] : [];
+  const dashboardQuestions = [...new Map(availableQuestions.map(question => [question.id, question])).values()];
+  const questionWorkIds = new Set(dashboardQuestions.flatMap(question => [question.id, question.taskId]));
+  const earlierWorkIds = isAdmin && connected && ownerRecoveryCheck.user === user && ownerRecoveryCheck.state === "ready"
+    ? new Set(ownerRecoveryItems
+      .filter(item => !questionWorkIds.has(item.message_id) && !inactiveRecoveryStatuses.has(item.status)
+        && (item.status === "ready" || item.can_abandon || manualRecoveryStatuses.has(item.status)))
+      .map(item => item.message_id)) : new Set<string>();
+  const legacyCount = isAdmin && connected && questionsMember === user ? legacyNotificationReview?.owner_scoped : undefined;
+  const verifiedLegacyCount = typeof legacyCount === "number" && Number.isSafeInteger(legacyCount) && legacyCount > 0 ? legacyCount : 0;
+  const reminderCount = isAdmin && connected && ownerOnly && reminderAttention?.owner === user && reminderAttention.daemon === reminderDaemon
+    ? reminderAttention.count : 0;
+  const recoveryAttentionCount = earlierWorkIds.size + verifiedLegacyCount + reminderCount;
+  const workAttentionCount = dashboardQuestions.length + recoveryAttentionCount;
+  const openWorkConversation = (day?: string) => {
+    setConversationDay(day || localDay(timezone));
+    navigate("conversation", workspace === "conversation" ? undefined : "composer");
+  };
+  const openWorkQuestion = (request: DashboardQuestion) => {
+    if (request.kind === "owner") {
+      if (!isAdmin || ownerQuestionScope !== user || !ownerQuestions.some(question => question.message_id === request.id)) return;
+      setOwnerReplyTarget(request.id);
+      setFailedReference(null);
+      openWorkConversation();
+      return;
+    }
+    const question = questionsMember === user ? questions.find(item => item.question_id === request.id) : undefined;
+    if (!question) return;
+    setOwnerReplyTarget("");
+    setFailedReference(null);
+    questionFocusRef.current = question.question_id;
+    setConversationDay(messageLocalDay(question.created_at, timezone) || localDay(timezone));
+    navigate("conversation");
+  };
+  const renderWorkRecovery = () => isAdmin && <section className="attention-recovery" aria-label="Earlier work and recovery">
+    <OwnerRecovery workLogRequest={connected ? daemonRequest : undefined}
+      onReturnToConversation={() => { navigate("conversation"); window.requestAnimationFrame(() => focusConversationRequest(recoveryReturnMessageId.current)); }}
+      items={ownerRecoveryItems} stopping={ownerRecoveryStopping}
+      actionsEnabled={connected && ownerRecoveryCheck.user === user && ownerRecoveryCheck.state === "ready"}
+      onStop={(id) => void stopOwnerRequest(id)} onShow={(id) => { navigate("conversation"); void showOwnerAnswer(id); }} />
+    {(!connected || ownerRecoveryCheck.user !== user || ownerRecoveryCheck.state !== "ready") && <p role="status">{!connected ? "Disconnected. Reconnect to check earlier requests." : ownerRecoveryCheck.state === "failed" ? "Earlier requests could not be checked; any list shown is an older snapshot." : "Checking earlier requests; any list shown is an older snapshot."}</p>}
+    {connected && ownerRecoveryCheck.user === user && ownerRecoveryCheck.state === "failed" && <button type="button" onClick={() => void refreshOwnerRecovery()}>Check requests again</button>}
+    {ownerRecoveryNotice && <p role="status">{ownerRecoveryNotice}</p>}
+    {legacyNotificationNotice && <section aria-label="Earlier notifications"><h3>Notifications to review</h3><p role="status">{legacyNotificationNotice}</p><LegacyNotificationReview key={user} request={daemonRequest} onChanged={() => void poll()} /></section>}
+    {ownerOnly && <details><summary>Earlier work records and technical details</summary>
+      {pausedLegacyRequests === null ? <p>Earlier queued requests could not be checked.</p> : pausedLegacyRequests > 0 && <p>{pausedLegacyRequests} earlier {pausedLegacyRequests === 1 ? "request is" : "requests are"} paused. These counts may overlap with other records.</p>}
+      <p>These checks inspect stored records; they do not retry work or confirm an action or delivery.</p>
+      <LegacyStateInventory key={user} request={daemonRequest} actor={user} />
+    </details>}
+    <div ref={setReminderRecoveryTarget} />
+  </section>;
   const activeSurface = Object.values(surfaces).find((surface) => !surface.surfaceId.startsWith("question:") && !surface.surfaceId.startsWith("task-progress:") && !progressTaskIds.includes(questionTaskId(surface)));
   const timelineRenderVersion = diagnosticBehavior.memoizesTimeline ? 0 : diagnosticRenderTick;
   const questionTaskIds = new Set(questions.map((question) => question.task_id));
@@ -1023,7 +1104,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       calendarHistory.receipts,
     ).map((item) => {
       if (item.kind === "message") {
-        return <ConversationTimelineEntry key={item.key} message={item.message} questions={questions} user={user} timezone={timezone} onDone={poll} projectName={contextProjects.find((projectItem) => projectItem.project_id === item.message.project_id)?.name || ""} memoize={diagnosticBehavior.memoizesMessages} renderMarkdown={!diagnosticBehavior.plainTextMessages} failures={ownerFailures} showFailureRecovery={isAdmin} workLogRequest={isAdmin && connected ? daemonRequest : undefined} onActiveLogUpdate={followActiveLog} active={ownerConversationWorking && item.message.id === activeConversationMessageId} onDraftQuestion={isAdmin ? (id, content, createdAt) => { setOwnerReplyTarget(""); setFailedReferenceError(""); setFailedReference({ owner: user, id, quote: quotedRequestText(content), createdAt }); setPrompt((current) => draftQuestionAboutRequest(current, content)); window.requestAnimationFrame(() => textareaRef.current?.focus()); } : undefined} onReviewRecovery={isAdmin && ownerRecoveryItems.some((entry) => entry.message_id === item.message.id) ? (id) => { recoveryReturnMessageId.current = id; setOwnerRecoverySnapshot({user, items: []}); setOwnerRecoveryCheck({user, state: "loading"}); setOwnerRecoveryNotice("Checking request status…"); setOwnerRecoveryFocus(id); navigate("attention"); void refreshOwnerRecovery(); } : undefined} onOpenModelSettings={isAdmin ? () => { setSettingsTab("model"); navigate("settings"); } : undefined} onOpenOutlookSettings={isAdmin ? () => { setOutlookSettingsRequested(true); setSettingsTab("integrations"); navigate("settings", "outlook-settings"); } : undefined} mcpConnectionStatus={mcpConnectionSnapshot.owner === user ? mcpConnectionSnapshot.servers.find((server) => server.endpoint === item.message.private_mcp_setup_draft?.endpoint)?.status : undefined} onManageMcp={isAdmin ? () => { setMcpSetupRequest(undefined); setOutlookSettingsRequested(false); setIntegrationsOverviewRevision((revision) => revision + 1); setSettingsTab("integrations"); navigate("settings"); } : undefined} onOpenMcpSetup={isAdmin ? (draft) => { mcpReturnMessageId.current = item.message.id; setMcpSetupRequest({ endpoint: draft.endpoint, displayName: draft.display_name, requestId: crypto.randomUUID(), owner: user }); setSettingsTab("integrations"); navigate("settings"); } : undefined} onFailureDismissedChange={(messageId, dismissed) => updateOwnerFailures((current) => current.map((entry) => entry.messageId === messageId ? { ...entry, dismissed } : entry))} />;
+        return <ConversationTimelineEntry key={item.key} message={item.message} questions={questions} user={user} timezone={timezone} onDone={poll} projectName={contextProjects.find((projectItem) => projectItem.project_id === item.message.project_id)?.name || ""} memoize={diagnosticBehavior.memoizesMessages} renderMarkdown={!diagnosticBehavior.plainTextMessages} failures={ownerFailures} showFailureRecovery={isAdmin} workLogRequest={isAdmin && connected ? daemonRequest : undefined} onActiveLogUpdate={followActiveLog} active={ownerConversationWorking && item.message.id === activeConversationMessageId} onDraftQuestion={isAdmin ? (id, content, createdAt) => { setOwnerReplyTarget(""); setFailedReferenceError(""); setFailedReference({ owner: user, id, quote: quotedRequestText(content), createdAt }); setPrompt((current) => draftQuestionAboutRequest(current, content)); window.requestAnimationFrame(() => textareaRef.current?.focus()); } : undefined} onReviewRecovery={isAdmin && ownerRecoveryItems.some((entry) => entry.message_id === item.message.id) ? (id) => { recoveryReturnMessageId.current = id; setOwnerRecoverySnapshot({user, items: []}); setOwnerRecoveryCheck({user, state: "loading"}); setOwnerRecoveryNotice("Checking request status…"); setOwnerRecoveryFocus(id); openWork({ kind: "recovery" }); void refreshOwnerRecovery(); } : undefined} onOpenModelSettings={isAdmin ? () => { setSettingsTab("model"); navigate("settings"); } : undefined} onOpenOutlookSettings={isAdmin ? () => { setOutlookSettingsRequested(true); setSettingsTab("integrations"); navigate("settings", "outlook-settings"); } : undefined} mcpConnectionStatus={mcpConnectionSnapshot.owner === user ? mcpConnectionSnapshot.servers.find((server) => server.endpoint === item.message.private_mcp_setup_draft?.endpoint)?.status : undefined} onManageMcp={isAdmin ? () => { setMcpSetupRequest(undefined); setOutlookSettingsRequested(false); setIntegrationsOverviewRevision((revision) => revision + 1); setSettingsTab("integrations"); navigate("settings"); } : undefined} onOpenMcpSetup={isAdmin ? (draft) => { mcpReturnMessageId.current = item.message.id; setMcpSetupRequest({ endpoint: draft.endpoint, displayName: draft.display_name, requestId: crypto.randomUUID(), owner: user }); setSettingsTab("integrations"); navigate("settings"); } : undefined} onFailureDismissedChange={(messageId, dismissed) => updateOwnerFailures((current) => current.map((entry) => entry.messageId === messageId ? { ...entry, dismissed } : entry))} />;
       }
       if (item.kind === "calendar-receipt") {
         return <CalendarApprovalCard key={item.key} receipt={item.receipt} timezone={timezone} latest={calendarHistory.latest} onFocused={calendarApprovalFocused} />;
@@ -1034,7 +1115,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     }), [archivedProgress, calendarApprovalFocused, calendarHistory.receipts, calendarHistory.latest, clientId, connected, contextProjects, conversationDay, diagnosticBehavior.memoizesMessages, diagnosticBehavior.plainTextMessages, mcpConnectionSnapshot, messages, ownerConversation, ownerFailures, ownerRecoveryItems, ownerConversationWorking, activeConversationMessageId, isAdmin, poll, refreshOwnerRecovery, followActiveLog, progressTaskIds, questionTaskIds, questions, surfaces, timelineRenderVersion, timezone, user]);
 
   useEffect(() => {
-    if (workspace !== "attention" || !ownerRecoveryFocus) return;
+    if (workspace !== "work" || !ownerRecoveryFocus) return;
     const frame = window.requestAnimationFrame(() => {
       if (focusOwnerRecovery(ownerRecoveryFocus)) setOwnerRecoveryFocus("");
     });
@@ -1049,13 +1130,13 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       if (!target) return; // A different day may still be loading.
       questionFocusRef.current = "";
       target.scrollIntoView({ block: "center" });
-      target.querySelector<HTMLElement>("input, textarea, button")?.focus({ preventScroll: true });
+      target.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
   }, [timelineNodes, workspace]);
 
   return (
-    <main data-settings-section={workspace === "settings" ? settingsTab : undefined} className={`app-shell desktop-shell ${sidebarCollapsed && workspace !== "settings" ? "sidebar-collapsed" : ""} ${atHandOpen ? "at-hand-open" : ""} ${workspace === "settings" ? "settings-active" : ""} ${mascotMotion ? "" : "mascot-motion-off"}`}>
+    <main data-settings-section={workspace === "settings" ? settingsTab : undefined} className={`app-shell desktop-shell ${sidebarCollapsed && workspace !== "settings" ? "sidebar-collapsed" : ""} ${atHandOpen && workspace !== "work" ? "at-hand-open" : ""} ${workspace === "settings" ? "settings-active" : ""} ${workspace === "work" ? "work-dashboard-active" : ""} ${mascotMotion ? "" : "mascot-motion-off"}`}>
       <aside className="sidebar" aria-label="Alphonse navigation">
         <div className="brand">
           <div className="brand-avatar" title={`Alphonse: ${currentAvatarStateLabel}`}>
@@ -1073,20 +1154,27 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             {SETTINGS_SECTIONS.filter(([id]) => (!workspaceRequired || id === "general") && canOpenSettingsSection(id, isAdmin)).map(([id, label]) => { const Icon = SETTINGS_ICONS[id]; return <button key={id} title={label} className={["tools", "automations", "model", "system-one"].includes(id) ? "settings-advanced-link" : undefined} aria-current={workspace === "settings" && settingsTab === id ? "page" : undefined} onClick={() => { setSettingsTab(id); navigate("settings"); }}><Icon /><span>{label}</span></button>; })}
           </> : <>
             <p className="sidebar-section-label">Your household</p>
-            {([["conversation", "Conversation", MessageCircle], ["household", "Household", UsersRound], ["projects", "Projects & Tasks", FolderKanban], ["agenda", "Agenda", CalendarClock], ["attention", "Needs your attention", CircleHelp]] as const).filter(([, label]) => label.toLowerCase().includes(navigationQuery.trim().toLowerCase())).map(([id, label, Icon]) => <button key={id} title={label} aria-current={workspace === id ? "page" : undefined} onClick={() => navigate(id)}><Icon /><span>{label}</span>{id === "attention" && (questions.length > 0 || ownerWorkNeedsAttention) && <small aria-label={ownerWorkNeedsAttention ? "Questions or earlier work need attention" : "Pending questions"}>{questions.length || "!"}</small>}</button>)}
-            <div className="in-progress-projects"><small>In progress</small>{contextProjects.filter((item) => item.status === "active" && !item.is_system_home && item.name.toLowerCase().includes(navigationQuery.trim().toLowerCase())).map((item) => <button key={item.project_id} title={item.name} onClick={() => { setProjectForView((current) => ({ id: item.project_id, request: current.request + 1 })); navigate("projects"); }}><i className="project-status-dot" aria-hidden="true" /><span>{item.name}</span></button>)}</div>
+            {([["conversation", "Conversation", MessageCircle, "chat"], ["household", "Household", House, "home"], ["work", "Alphonse’s work", BriefcaseBusiness, "work"]] as const)
+              .filter(([, label]) => workspace === "work" || label.toLowerCase().includes(navigationQuery.trim().toLowerCase()))
+              .map(([id, label, Icon, approvedIcon]) => <button key={id} title={label} className={id === "work" ? "work-navigation-link" : undefined}
+                aria-label={id === "work" && workAttentionCount > 0 ? `${label}, ${workAttentionCount} ${workAttentionCount === 1 ? "item needs" : "items need"} your input` : label}
+                aria-current={workspace === id ? "page" : undefined} onClick={() => navigate(id)}>
+                {workspace === "work" ? <WorkDashboardIcon name={approvedIcon} /> : <Icon />}<span>{label}</span>
+                {id === "work" && workAttentionCount > 0 && <small className="work-navigation-count" aria-hidden="true">{workAttentionCount}</small>}
+              </button>)}
+            {workspace !== "work" && <div className="in-progress-projects"><small>In progress</small>{contextProjects.filter((item) => item.status === "active" && !item.is_system_home && item.name.toLowerCase().includes(navigationQuery.trim().toLowerCase())).map((item) => <button key={item.project_id} title={item.name} onClick={() => openWork({ kind: "project", id: item.project_id })}><i className="project-status-dot" aria-hidden="true" /><span>{item.name}</span></button>)}</div>}
           </>}
         </nav>
         <div className="sidebar-bottom">
           <button className="sidebar-settings" title="Settings" aria-current={workspace === "settings" ? "page" : undefined} onClick={() => navigate("settings")}><Settings /><span>Settings</span></button>
           <div className="agent-status" role="status"><i className={connected ? "connected" : "disconnected"} aria-hidden="true" /><span>{connected ? `Connected locally · ${currentAvatarStateLabel}` : "Disconnected"}</span></div>
-          <div className="sidebar-profile" aria-label="Current member"><span className="member-initials" aria-hidden="true">{(memberName || user || "?").slice(0, 1).toLocaleUpperCase()}</span><div><strong>{memberName || user || "Local household"}</strong><small>Personal view</small>{isAdmin && <small>Administrator</small>}</div></div>
+          <div className="sidebar-profile" aria-label="Current member"><span className="member-initials" aria-hidden="true">{workspace === "work" ? ownerInitials(memberName || user || "?") : (memberName || user || "?").slice(0, 1).toLocaleUpperCase()}</span><div><strong>{memberName || user || "Local household"}</strong><small>Personal view</small>{isAdmin && <small>Administrator</small>}</div></div>
         </div>
       </aside>
       <div className="workspace-host" ref={workspaceHostRef}>
-        <div className="shell-toolbar"><div className="workspace-breadcrumb"><span>Personal view</span><ChevronRight aria-hidden="true" /><strong>{workspace === "settings" ? "Settings" : workspace === "projects" ? "Projects & Tasks" : workspace === "household" ? "Household" : workspace === "agenda" ? "Agenda" : workspace === "attention" ? "Needs your attention" : "Conversation"}</strong></div><button ref={drawerToggleRef} aria-label="Toggle At hand" aria-controls="at-hand" aria-expanded={atHandOpen} disabled={!user} onClick={() => changeDrawer({ type: "visibility", open: !atHandOpen })}>{atHandOpen ? <PanelRightClose /> : <PanelRightOpen />} At hand</button></div>
-        {widgetItem?.member === user && (workspace === "agenda" && ["appointments", "reminders"].includes(widgetItem.family) || workspace === "projects" && ["todos", "shopping"].includes(widgetItem.family)) && <section className="card widget-item-detail" aria-label="Widget item details"><button onClick={() => setWidgetItem(undefined)}>Close item</button><h2>Selected item</h2>{selectedWidgetData && selectedWidgetItem ? <CoordinationList data={{ ...selectedWidgetData, items: [selectedWidgetItem] }} timezone={timezone} onAgenda={() => navigate("agenda")} onWork={() => navigate("projects")} onRequest={(draft) => { setPrompt((current) => appendWidgetDraft(current, draft)); navigate("conversation"); }} /> : <p role="status">Item unavailable. Refresh the source or check access.</p>}</section>}
-        <OwnerReminders key={user} request={daemonRequest} active={isAdmin && connected} ownerId={user} managementTarget={reminderRecoveryTarget} onAttentionChange={setReminderNeedsAttention} />
+        {workspace !== "work" && <div className="shell-toolbar"><div className="workspace-breadcrumb"><span>Personal view</span><ChevronRight aria-hidden="true" /><strong>{workspace === "settings" ? "Settings" : workspace === "household" ? "Household" : "Conversation"}</strong></div><button ref={drawerToggleRef} aria-label="Toggle At hand" aria-controls="at-hand" aria-expanded={atHandOpen} disabled={!user} onClick={() => changeDrawer({ type: "visibility", open: !atHandOpen })}>{atHandOpen ? <PanelRightClose /> : <PanelRightOpen />} At hand</button></div>}
+        <OwnerReminders key={`${user}:${reminderDaemon}`} request={daemonRequest} active={isAdmin && connected && ownerOnly}
+          ownerId={user} managementTarget={reminderRecoveryTarget} onAttentionCountChange={reportReminderAttention} />
         <OwnerScheduledResults key={`scheduled:${user}`} request={daemonRequest} active={isAdmin && connected} onPresented={appendMessage} />
         <section className="workspace-panel" tabIndex={-1} aria-label="Conversation workspace" hidden={workspace !== "conversation"}>
         <section className="conversation">
@@ -1114,7 +1202,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             && <OwnerGmailApprovals key={`gmail-approval:${user}:${activeConversationMessageId}`} request={daemonRequest} />}
           <div className="composer-support" tabIndex={0} aria-label="Request context">
           {activeSurface && (
-            <A2uiSurfaceView surface={activeSurface} clientId={clientId} user={user} onDone={poll} onDismiss={dismissScheduledSurface} onAction={(result) => { if (result.action === "view_scheduled_task" && typeof result.scheduled_task_id === "string") { dismissScheduledSurface(activeSurface.surfaceId); setScheduledTaskForView(result.scheduled_task_id); navigate("agenda"); } }} />
+            <A2uiSurfaceView surface={activeSurface} clientId={clientId} user={user} onDone={poll} onDismiss={dismissScheduledSurface} onAction={(result) => { if (result.action === "view_scheduled_task" && typeof result.scheduled_task_id === "string") { dismissScheduledSurface(activeSurface.surfaceId); openWork({ kind: "schedule", id: result.scheduled_task_id }); } }} />
           )}
           {activeConversationMessageId && !connected && <p className="conversation-active-task" role="status">Connection lost. The status of this request is unknown until Alphonse reconnects.</p>}
           <OwnerSavedDrafts items={ownerDrafts} prompt={prompt} onCheck={(draft) => { void daemonRequest("experimental_owner_composer_reconcile", {id: draft.id}).then(() => { if (uncertainFollowup.current?.id === draft.id) uncertainFollowup.current = null; return poll(); }).catch(() => setError("Submission could not be checked.")); }} onRestore={(draft) => { setPrompt(draft.prompt); }} onDelete={(draft) => { void daemonRequest("experimental_owner_composer_delete", {id: draft.id}).then(() => poll()).catch(() => setError("The saved draft could not be deleted.")); }} />
@@ -1131,28 +1219,40 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           </div>
         </section>
         </section></section>
-        {visited.has("projects") && <section className="workspace-panel" tabIndex={-1} aria-label="Projects and tasks workspace" hidden={workspace !== "projects"}><ProjectsWorkspace active={workspace === "projects"} user={user} initialTaskId={workTaskForView} initialProjectId={projectForView.id} selectionRequest={projectForView.request} onAgenda={(id) => { setScheduledTaskForView(id); navigate("agenda"); }} onConversation={(day) => { if (day) setConversationDay(day); navigate("conversation"); }} onDelegate={(project) => { setComposerProject({ id: project.project_id, name: project.name }); setConversationDay(localDay(timezone)); navigate("conversation"); window.setTimeout(() => textareaRef.current?.focus(), 0); }} onQuestions={() => navigate("attention")} onClose={() => navigate("conversation")} /></section>}
-        {visited.has("household") && <section className="workspace-panel" tabIndex={-1} aria-label="Household workspace" hidden={workspace !== "household"}><HouseholdWorkspace key={user} user={user} active={workspace === "household"} connected={connected} isAdmin={isAdmin} onProject={(id) => { setProjectForView((current) => ({ id, request: current.request + 1 })); navigate("projects"); }} onAgenda={(id) => { setScheduledTaskForView(id); navigate("agenda"); }} onConversation={(day) => { setConversationDay(day); navigate("conversation"); }} onQuestions={() => navigate("attention")} onMembers={() => { setSettingsTab("members"); navigate("settings"); }} /></section>}
-        {visited.has("agenda") && <section className="workspace-panel" tabIndex={-1} aria-label="Agenda workspace" hidden={workspace !== "agenda"}><AgendaWorkspace key={user} selectionRequest={scheduleViewRequest} member={user} timezone={timezone} active={workspace === "agenda"} initialTaskId={scheduledTaskForView} onProjects={() => navigate("projects")} onConversation={() => navigate("conversation")} /></section>}
-        {visited.has("attention") && <section className="workspace-panel attention-workspace" tabIndex={-1} aria-label="Needs your attention workspace" hidden={workspace !== "attention"}><h1>Needs your attention</h1>{!connected || questionsMember !== user ? <p role="status">Questions could not be checked yet.</p> : questions.length ? questions.map((question) => <article className="card" key={question.question_id}><p>{question.message}</p><button onClick={() => { questionFocusRef.current = question.question_id; const day = messageLocalDay(question.created_at, timezone); if (day) setConversationDay(day); navigate("conversation"); }}>View in conversation</button></article>) : !ownerWorkNeedsAttention && <p>No pending questions.</p>}
-          {isAdmin && <section className="card attention-recovery" aria-label="Earlier work and recovery">
-            <OwnerRecovery workLogRequest={connected ? daemonRequest : undefined} onReturnToConversation={() => { navigate("conversation"); window.requestAnimationFrame(() => focusConversationRequest(recoveryReturnMessageId.current)); }} items={ownerRecoveryItems} stopping={ownerRecoveryStopping} actionsEnabled={connected && ownerRecoveryCheck.user === user && ownerRecoveryCheck.state === "ready"} onStop={(id) => void stopOwnerRequest(id)} onShow={(id) => { navigate("conversation"); void showOwnerAnswer(id); }} />
-            {(!connected || ownerRecoveryCheck.user !== user || ownerRecoveryCheck.state !== "ready") && <p role="status">{!connected ? "Disconnected. Reconnect to check earlier requests." : ownerRecoveryCheck.state === "failed" ? "Earlier requests could not be checked; any list shown is an older snapshot." : "Checking earlier requests; any list shown is an older snapshot."}</p>}
-            {connected && ownerRecoveryCheck.user === user && ownerRecoveryCheck.state === "failed" && <button type="button" onClick={() => void refreshOwnerRecovery()}>Check requests again</button>}
-            {ownerRecoveryNotice && <p role="status">{ownerRecoveryNotice}</p>}
-            {legacyNotificationNotice && <section aria-label="Earlier notifications"><h3>Notifications to review</h3><p role="status">{legacyNotificationNotice}</p><LegacyNotificationReview key={user} request={daemonRequest} onChanged={() => void poll()} /></section>}
-            {ownerOnly && <details><summary>Earlier work records and technical details</summary>
-              {pausedLegacyRequests === null ? <p role="status">Earlier queued requests could not be checked.</p> : pausedLegacyRequests > 0 && <p role="status">{pausedLegacyRequests} earlier {pausedLegacyRequests === 1 ? "request is" : "requests are"} paused. These counts may overlap with other records.</p>}
-              <p>These checks inspect stored records; they do not retry work or confirm an action or delivery.</p>
-              <LegacyStateInventory key={user} request={daemonRequest} actor={user} />
-            </details>}
-            <div ref={setReminderRecoveryTarget} />
-          </section>}
+        {visited.has("household") && <section className="workspace-panel" tabIndex={-1} aria-label="Household workspace" hidden={workspace !== "household"}>
+          <HouseholdWorkspace key={user} user={user} active={workspace === "household"} connected={connected} isAdmin={isAdmin}
+            onProject={(id) => openWork({ kind: "project", id })} onAgenda={(id) => openWork(id ? { kind: "schedule", id } : undefined)}
+            onConversation={openWorkConversation} onQuestions={() => openWork({ kind: "attention" })}
+            onMembers={() => { setSettingsTab("members"); navigate("settings"); }} />
+        </section>}
+        {visited.has("work") && <section className="workspace-panel work-dashboard-workspace" tabIndex={-1} aria-label="Alphonse’s work workspace" hidden={workspace !== "work"}>
+          <WorkDashboard key={user} active={workspace === "work"} connected={connected} actor={user} memberName={memberName} timezone={timezone}
+            ownerRemindersEnabled={isAdmin && ownerOnly} questions={dashboardQuestions}
+            questionsReady={connected && questionsMember === user && (!ownerOnly || ownerQuestionScope === user)}
+            attentionCount={workAttentionCount} recoveryNeeded={recoveryAttentionCount > 0}
+            recoveryAvailable={isAdmin && Boolean(recoveryAttentionCount || ownerRecoveryItems.length || ownerRecoveryNotice
+              || legacyNotificationNotice || (ownerOnly && pausedLegacyRequests !== 0))}
+            destination={workDestination?.actor === user ? workDestination : undefined}
+            onAsk={() => { setOwnerReplyTarget(""); setFailedReference(null); setComposerProject(null); openWorkConversation(); }} onConversation={openWorkConversation}
+            onQuestion={openWorkQuestion} onRefreshQuestions={() => { void poll(); if (isAdmin) void refreshOwnerQuestions(); }}
+            renderRecovery={renderWorkRecovery}
+            renderScheduleManager={(id, close, changed) => <ScheduleManager key={id} actorUserId={user} initialTaskId={id} embedded onClose={close} onChanged={changed} />}
+            renderProjectManager={(id, close, changed) => <ProjectsWorkspace key={id} active user={user} initialProjectId={id} onClose={() => { close(); changed(); }}
+              onAgenda={(id) => { if (id) openWork({ kind: "schedule", id }); else close(); }} onConversation={openWorkConversation}
+              onDelegate={(project) => { setComposerProject({ id: project.project_id, name: project.name }); openWorkConversation(); }}
+              onQuestions={() => openWork({ kind: "attention" })} />}
+            widgetDetail={widgetItem?.member === user && <section className="card widget-item-detail" aria-label="Widget item details"><button type="button" onClick={() => setWidgetItem(undefined)}>Close item</button><h2>Selected item</h2>{selectedWidgetData && selectedWidgetItem ? <CoordinationList data={{ ...selectedWidgetData, items: [selectedWidgetItem] }} timezone={timezone} onAgenda={() => setWidgetItem(undefined)} onWork={() => { setWidgetItem(undefined); openWork({ kind: "tasks" }); }} onRequest={(draft) => { setPrompt((current) => appendWidgetDraft(current, draft)); openWorkConversation(); }} /> : <p role="status">Item unavailable. Refresh the source or check access.</p>}</section>} />
         </section>}
       {visited.has("settings") && <section className="workspace-panel" tabIndex={-1} aria-label="Settings workspace" hidden={workspace !== "settings"}><SettingsWorkspace active={workspace === "settings"} isAdmin={isAdmin} user={user} initialTab={settingsTab} workspaceRequired={workspaceRequired} enterToSend={enterToSend} conversationSendMode={conversationSendMode} onConversationSendModeChange={changeConversationSendMode} desktopStyle={desktopStyle} desktopNotifications={desktopNotifications} onDesktopStyleChange={changeDesktopStyle} onDesktopNotificationsChange={setDesktopNotifications} onEnterToSendChange={setEnterToSend} onTimezoneChange={setTimezone} onWorkspaceConfigured={() => setWorkspaceRequired(false)} onTestDesktopNotification={() => void desktopNotifierRef.current.notify({ id: `test:${Date.now()}`, title: "Alphonse test alert", body: "Desktop notifications are ready." }, { ...desktopNotifications, onlyWhenUnfocused: false })} mascotMotion={mascotMotion} onMascotMotionChange={setMascotMotion} onNavigate={setSettingsTab} onWidgets={() => setWidgetCatalogOpen(true)} outlookRequested={outlookSettingsRequested} onOutlookOpened={onOutlookOpened} integrationsOverviewRevision={integrationsOverviewRevision} mcpSetupRequest={isAdmin && mcpSetupRequest?.owner === user ? mcpSetupRequest : undefined} onCancelMcpSetup={() => { setMcpSetupRequest(undefined); navigate("conversation", "mcp-setup-review"); }} onConversation={() => navigate("conversation", "composer")} onClose={() => { navigate(returnWorkspace); }} /></section>}
       </div>
       {widgetCatalogOpen && <WidgetCatalogDialog state={drawer} act={changeDrawer} member={user} onClose={() => setWidgetCatalogOpen(false)} />}
-      <AtHandDrawer activityMember={activityMember} queueSamples={queueHistory} state={{ ...drawer, open: atHandOpen }} act={changeDrawer} member={user} connected={connected} questionCount={questions.length} questionsMember={questionsMember} onAttention={() => navigate("attention")} onAgenda={(id) => { setScheduleViewRequest((value) => value + 1); setScheduledTaskForView(id || ""); navigate("agenda"); }} toggleRef={drawerToggleRef} saveFailed={drawerSaveFailed} widgetContext={widgetContext} timezone={timezone} onItem={(artifactId, itemId, family) => { setWidgetItem({ member: user, artifactId, itemId, family }); navigate(["appointments", "reminders"].includes(family) ? "agenda" : "projects"); }} onWork={(id, taskId) => { setWorkTaskForView(taskId || ""); setProjectForView((current) => ({ id: taskId ? "" : id, request: current.request + 1 })); navigate("projects"); }} onRequest={(draft) => { setPrompt((current) => appendWidgetDraft(current, draft)); setConversationDay(localDay(timezone)); navigate("conversation"); window.requestAnimationFrame(() => textareaRef.current?.focus()); }} />
+      <AtHandDrawer activityMember={activityMember} queueSamples={queueHistory} state={{ ...drawer, open: atHandOpen && workspace !== "work" }} act={changeDrawer}
+        member={user} connected={connected} questionCount={dashboardQuestions.length} questionsMember={questionsMember}
+        onAttention={() => openWork({ kind: "attention" })} onAgenda={(id) => openWork(id ? { kind: "schedule", id } : undefined)}
+        toggleRef={drawerToggleRef} saveFailed={drawerSaveFailed} widgetContext={widgetContext} timezone={timezone}
+        onItem={(artifactId, itemId, family) => { setWidgetItem({ member: user, artifactId, itemId, family }); openWork(); }}
+        onWork={(id, taskId) => openWork(taskId ? { kind: "task", id: taskId } : id ? { kind: "project", id } : { kind: "tasks" })}
+        onRequest={(draft) => { setPrompt((current) => appendWidgetDraft(current, draft)); openWorkConversation(); }} />
       {modal === "onboarding" && <OnboardingModal onComplete={(next) => { setUser(next); setIsAdmin(true); setWorkspaceRequired(false); setModal(null); void poll(); }} />}
     </main>
   );
@@ -1510,16 +1610,6 @@ function taskProgressIds(events: Array<{ event: { type: string; name?: string; v
 function questionTaskId(surface: A2uiSurface): string {
   const question = surface.dataModel.question;
   return typeof question === "object" && question !== null && "task_id" in question ? String((question as { task_id?: unknown }).task_id || "") : "";
-}
-
-function AgendaWorkspace({ member, timezone, active, initialTaskId, selectionRequest = 0, onProjects, onConversation }: { member: string; timezone: string; active: boolean; initialTaskId: string; selectionRequest?: number; onProjects: () => void; onConversation: () => void }) {
-  const [selected, setSelected] = useState(initialTaskId);
-  const [revision, setRevision] = useState(0);
-  const [managing, setManaging] = useState(Boolean(initialTaskId));
-  useEffect(() => { if (initialTaskId) { setSelected(initialTaskId); setManaging(true); } }, [initialTaskId, active, selectionRequest]);
-  return <><Agenda revision={revision} member={member} timezone={timezone} active={active} onSchedule={(id) => { setSelected(id); setManaging(true); }} onProjects={onProjects} />
-    <div className="agenda-toolbar"><button aria-expanded={managing} onClick={() => setManaging(!managing)}>{managing ? "Hide schedule management" : "Manage schedules & execution history"}</button><button onClick={onConversation}>Create a schedule in Conversation</button></div>
-    {managing && active && <ScheduleManager onChanged={() => setRevision(value => value + 1)} embedded actorUserId={member} initialTaskId={selected} onClose={() => setManaging(false)} />}</>;
 }
 
 function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", onClose, onChanged }: { onChanged: () => void; embedded?: boolean; actorUserId: string; initialTaskId?: string; onClose: () => void }) {

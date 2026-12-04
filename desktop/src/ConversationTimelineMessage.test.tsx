@@ -13,7 +13,8 @@ describe("pending questions in the conversation", () => {
     const html = renderToStaticMarkup(<>{ordered.map((message) => <ConversationTimelineMessage key={message.id} message={message} questions={[question]} user="owner" timezone="UTC" onDone={async () => {}} projectName="" memoize={false} renderMarkdown />)}</>);
     expect(html.match(/Which one\?/g)).toHaveLength(1);
     expect(html.indexOf("Which one?")).toBeLessThan(html.indexOf("Later turn"));
-    expect(html).toContain(">Yes</button>");
+    expect(html).toMatch(/type="radio"[^>]*value="yes"/);
+    expect(html).toContain(">Send answer</button>");
     expect(html).toContain('dateTime="2026-11-06T01:47:00Z"');
   });
 });

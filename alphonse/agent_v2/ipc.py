@@ -504,6 +504,9 @@ class V2DaemonServer:
                 elif isinstance(request, dict) and request.get('method') == 'agenda':
                     self._local_peer_uid(connection)
                     result = self._dispatch(request, agenda_peer_verified=True)
+                elif isinstance(request, dict) and request.get('method') == 'work_dashboard':
+                    self._local_peer_uid(connection)
+                    result = self._dispatch(request, work_dashboard_peer_verified=True)
                 elif (self.experimental_owner_ingress and getattr(self.daemon, 'experimental_owner_only', False) is True
                       and isinstance(request, dict) and request.get('method') == 'desktop_conversation_history'
                       and isinstance(request.get('params'), dict)
@@ -1232,7 +1235,7 @@ class V2DaemonServer:
         return result
 
     def _dispatch(self, request: Any, *, agenda_peer_verified: bool = False,
-                  desktop_private_verified: bool = False) -> dict[str, Any]:
+                  desktop_private_verified: bool = False, work_dashboard_peer_verified: bool = False) -> dict[str, Any]:
         if not isinstance(request, dict):
             raise ValueError("daemon_request_object_required")
         version = request.get("version")
@@ -1558,6 +1561,15 @@ class V2DaemonServer:
                 actor_user_id=str(params.get("actor_user_id") or ""),
                 include_personal=params.get("include_personal") is True,
             )
+        if method == "work_dashboard":
+            from alphonse.agent_v2.work_dashboard import work_dashboard
+
+            actor = params.get("actor_user_id")
+            owner = self.daemon.runtime.user_store.admin_user()
+            if (work_dashboard_peer_verified is not True or set(params) != {"actor_user_id"}
+                    or not isinstance(actor, str) or owner is None or actor != owner.user_id):
+                raise PermissionError("work_dashboard_actor_required")
+            return work_dashboard(self.daemon.runtime, self.daemon.event_store, actor=actor)
         if method == "work_items":
             return self.daemon.work_items(
                 actor_user_id=str(params.get("actor_user_id") or ""),

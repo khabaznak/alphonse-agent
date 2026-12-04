@@ -1,0 +1,171 @@
+.question-card.question-input-card {
+  min-width: 0;
+  padding: 16px;
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--text);
+  container-type: inline-size;
+}
+
+.question-card.question-input-card:focus-visible {
+  outline-offset: -3px;
+}
+
+.question-input-card .question-input-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-bottom: 9px;
+}
+
+.question-input-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--warning);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.question-input-card .question-input-meta .message-timestamp {
+  margin: 0 0 0 auto;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.question-input-card .question-input-prompt {
+  margin: 0;
+  font: 780 17px/1.35 var(--font-display);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.question-input-card .question-context {
+  margin: 6px 0 0;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.question-card.question-input-card form {
+  display: grid;
+  align-items: start;
+  gap: 0;
+  margin-top: 14px;
+}
+
+.question-input-card .question-input-instruction {
+  padding: 0;
+  margin-bottom: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.question-input-card .question-input-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 8px;
+  max-width: 620px;
+}
+
+.question-input-card .question-input-options label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 11px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-control);
+  background: var(--surface-raised);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.question-input-card .question-input-options label:has(:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.question-input-card .question-input-options label:has(:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.question-input-card .question-input-options :is(input[type="radio"], input[type="checkbox"]) {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.question-input-card .question-input-field {
+  width: min(100%, 620px);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.question-input-card .question-input-field :is(input, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 9px 10px;
+  border-color: var(--input-border);
+  color: var(--text);
+  background: var(--surface-raised);
+  font-weight: 450;
+}
+
+.question-input-card .question-input-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 12px;
+}
+
+.question-input-card button { min-height: 44px; }
+.question-input-card button:disabled { opacity: .6; cursor: default; }
+.question-input-card button.question-input-keep {
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  background: var(--surface-raised);
+}
+.question-input-card button.question-input-quiet {
+  padding-inline: 6px;
+  background: transparent;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.question-input-card button.question-input-quiet:hover:not(:disabled) { color: var(--text); }
+
+.question-input-card .question-cancel-confirmation {
+  padding: 12px;
+  margin-top: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+}
+
+.question-input-card .question-cancel-confirmation p { margin: 4px 0 0; color: var(--muted); }
+.question-input-card .question-cancel-confirmation .question-input-footer { justify-content: flex-start; margin-top: 8px; }
+.question-input-card .question-input-status,
+.question-input-card .question-input-error { margin: 10px 0 0; }
+.question-input-card .question-input-error { color: var(--danger); }
+
+@container (max-width: 469px) {
+  .question-input-card .question-input-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

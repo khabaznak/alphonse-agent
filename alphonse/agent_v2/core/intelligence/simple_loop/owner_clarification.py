@@ -195,6 +195,38 @@ def bind_owner_question(conn: Any, owner: str, message_id: str) -> dict[str, str
     return {'message_id': message_id, 'sha256': digest}
 
 
+def owner_question_has_reply(conn: Any, owner: str, message_id: str, digest: str) -> bool:
+    """Prove receipt of an explicitly bound reply while retaining the original turn."""
+    from alphonse.agent_v2.core.messages.sqlite_queue import finalized_owner_history_matches
+
+    binding = {'message_id': message_id, 'sha256': digest}
+    replies = conn.execute('''SELECT o.message_id, q.prompt, q.metadata_json, c.task_state_json
+        FROM v2_trusted_owner_ingress o
+        LEFT JOIN v2_inbound_messages q ON q.message_id=o.message_id
+        LEFT JOIN v2_task_checkpoints c ON c.task_id=o.message_id
+        WHERE o.owner_id=? AND o.peer_uid=? AND o.created_at>(
+            SELECT created_at FROM v2_trusted_owner_ingress WHERE message_id=?)
+          AND ((q.user_id=? AND q.status IN ('pending','retry_wait','processing')
+                AND json_extract(q.metadata_json, '$.owner_clarification.message_id')=?)
+            OR (q.message_id IS NULL AND c.owner_id=? AND c.status IN ('done','waiting_user')
+                AND json_extract(c.task_state_json, '$.metadata.owner_clarification.message_id')=?))''',
+        (owner, os.getuid(), message_id, owner, message_id, owner, message_id))
+    for row in replies:
+        try:
+            if row['metadata_json'] is not None:
+                metadata = json.loads(row['metadata_json'])
+                raw = {'user': owner, 'goal': row['prompt'], 'project_id': '', 'tag': '',
+                       'correlation_id': '', 'memory_session_id': '', 'metadata': metadata}
+            else:
+                raw = json.loads(row['task_state_json'])
+                metadata = raw['metadata']
+            if metadata.get('owner_clarification') == binding and finalized_owner_history_matches(conn, row['message_id'], owner, raw):
+                return True
+        except (ValueError, TypeError, KeyError, AttributeError):
+            continue
+    return False
+
+
 def bind_owner_followup(conn: Any, owner: str, message_id: str) -> dict[str, str]:
     """Bind an acknowledged prior exchange, including an answer or question."""
     _, _, digest = resolve_owner_question(conn, owner, message_id, allow_answer=True)
