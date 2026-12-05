@@ -970,7 +970,9 @@ class V2Daemon:
         revalidated again during enqueue and under the new task's live claim.
         """
         import os
-        from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import owner_question_has_reply, resolve_owner_question
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import (
+            owner_question_has_reply, owner_question_is_dismissed, resolve_owner_question,
+        )
         if not self.experimental_owner_only:
             raise ValueError('owner_question_context_unavailable')
         try:
@@ -995,13 +997,29 @@ class V2Daemon:
                         _, question, digest = resolve_owner_question(conn, actor, row['task_id'])
                     except ValueError:
                         continue
-                    result.append({'message_id': row['task_id'], 'question': question[:240],
+                    if owner_question_is_dismissed(conn, actor, row['task_id'], digest):
+                        continue
+                    result.append({'message_id': row['task_id'], 'question': question,
                                    'waiting_for_reply': not owner_question_has_reply(conn, actor, row['task_id'], digest)})
                     if len(result) >= 10:
                         break
                 return result
         except sqlite3.Error as exc:
             raise ValueError('owner_question_context_unavailable') from exc
+
+    def dismiss_owner_delivered_question(self, message_id: str) -> dict[str, str]:
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import dismiss_owner_question
+
+        if not self.experimental_owner_only:
+            raise ValueError('owner_question_context_unavailable')
+        with self.runtime.queue._connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            admin = conn.execute('''SELECT u.user_id FROM v2_users u JOIN v2_user_settings s
+                ON s.key='admin_user_id' AND s.value=u.user_id
+                WHERE u.role IN ('admin','owner') AND u.is_active=1''').fetchone()
+            if admin is None:
+                raise PermissionError('owner_question_context_unavailable')
+            return dismiss_owner_question(conn, admin['user_id'], message_id)
 
     def _restore_owner_ready(self, message_id: str) -> bool:
         """Restore an unpicked terminal draft after exclusive daemon restart.

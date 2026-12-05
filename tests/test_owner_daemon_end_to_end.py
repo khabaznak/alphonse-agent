@@ -654,6 +654,152 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
             daemon.stop()
 
 
+def test_owner_dismissal_removes_only_the_verified_question_and_survives_restart(tmp_path, monkeypatch):
+    long_question = (
+        'Para preparar el resumen del taller, ¿quieres que compare únicamente los presupuestos que ya incluyen '
+        'transporte y materiales, o también los que aún esperan una cotización? Puedo ordenar las opciones por '
+        'plazo, dejar la documentación pendiente en una sección separada y señalar claramente qué gastos todavía '
+        'necesitan confirmación antes de compartir el resumen con el grupo.'
+    )
+    other_question = '¿A quién va dirigido el resumen?'
+    unacknowledged_question = '¿El taller es por la mañana o por la tarde?'
+    decisions = iter([
+        ('question', long_question), ('question', other_question), ('answer', 'Entendido.'),
+        ('question', unacknowledged_question), ('answer', 'Gracias por aclararlo.'),
+    ])
+
+    class Provider:
+        supports_image_input = False
+        calls = 0
+
+        def generate_json(self, request):
+            self.calls += 1
+            if request.metadata.get('owner_reasoning_review'):
+                value = {'supported': True}
+            else:
+                kind, text = next(decisions)
+                value = {'kind': kind, 'tool_id': None, 'arguments': None, 'text': text}
+            return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    path = tmp_path / 'owner.sqlite'
+    users = V2UserStore(path)
+    users.set_workspace_root(tmp_path / 'workspace')
+    owner = users.onboard(display_name='Synthetic owner', users_root=tmp_path / 'users')
+    conversation = SQLiteConversationStore(path)
+    provider = Provider()
+
+    def start(socket_path):
+        queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
+        tools = InMemoryToolRegistry()
+        tools.register(build_search_memory_tool_definition())
+        tools.register(build_read_memory_source_tool_definition())
+        runtime = build_runtime_host(user_store=users, messages=queue, question_store=SQLiteQuestionStore(path),
+            conversation_store=conversation, outbox=SQLiteOutboundStore(path), tools=tools, coding_skill_service=object(),
+            inference=InferenceRouter(provider=provider, default_profile=ModelProfile('test', 'fixture', 'offline')),
+            experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
+        daemon = V2Daemon(runtime, daemon_id='dismissal-fixture', experimental_owner_only=True)
+        daemon.ipc = V2DaemonServer(daemon, socket_path)
+        daemon.start()
+        return daemon, queue, V2DaemonClient(socket_path)
+
+    def take(prompt, **params):
+        message_id = client.request('experimental_owner_ingress', prompt=prompt, **params)['message_id']
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            status = client.request('experimental_owner_status', message_id=message_id)['status']
+            if status != 'pending':
+                break
+            time.sleep(.02)
+        assert status == 'ready'
+        return message_id, client.request('experimental_owner_take_draft', message_id=message_id)
+
+    def acknowledge(message_id, draft):
+        assert client.request('experimental_owner_ack_draft', message_id=message_id,
+                              acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+
+    def confirmed_turn(prompt, **params):
+        message_id, draft = take(prompt, **params)
+        acknowledge(message_id, draft)
+        return message_id, draft
+
+    def listed():
+        return {row['message_id']: row for row in client.request('experimental_owner_questions')['questions']}
+
+    def effect_snapshot():
+        with queue._connect() as conn:
+            tables = ('v2_trusted_owner_ingress', 'v2_inbound_messages', 'v2_outbox')
+            counts = [conn.execute(f'SELECT count(*) FROM {table}').fetchone()[0] for table in tables]
+        return provider.calls, counts, conversation.list(owner_user_id=owner.user_id)
+
+    unavailable = 'owner_question_context_unavailable'
+    with tempfile.TemporaryDirectory(prefix='owner-dismiss-e2e-', dir='/private/tmp') as socket_dir:
+        socket_path = os.path.join(socket_dir, 'p.sock')
+        monkeypatch.setenv('ALPHONSE_V2_SOCKET_PATH', socket_path)
+        daemon, queue, client = start(socket_path)
+        try:
+            first, first_draft = confirmed_turn('Ayúdame a preparar el resumen del taller.')
+            other, _ = confirmed_turn('Redacta un resumen del proyecto.')
+            answer, answer_draft = confirmed_turn('Revisa esta nota breve.')
+            unacknowledged, unacknowledged_draft = take('Prepara una nota sobre el horario del taller.')
+            assert first_draft['kind'] == 'question' and first_draft['message'] == long_question
+            assert answer_draft['kind'] == 'answer'
+            assert listed() == {
+                first: {'message_id': first, 'question': long_question, 'waiting_for_reply': True},
+                other: {'message_id': other, 'question': other_question, 'waiting_for_reply': True},
+            }
+            before = effect_snapshot()
+            for invalid in (None, 'malformed', '0' * 32, answer, unacknowledged):
+                with pytest.raises(RuntimeError, match=unavailable):
+                    client.request('experimental_owner_dismiss_question', message_id=invalid)
+            with pytest.raises(RuntimeError, match=unavailable):
+                client.request('experimental_owner_dismiss_question', message_id=first, actor_user_id=owner.user_id)
+
+            receipt = {'message_id': first, 'status': 'dismissed'}
+            assert client.request('experimental_owner_dismiss_question', message_id=first) == receipt
+            assert client.request('experimental_owner_dismiss_question', message_id=first) == receipt
+            assert list(listed()) == [other]
+            with pytest.raises(RuntimeError, match=unavailable):
+                client.request('experimental_owner_ingress', prompt='Try a stale reply', reply_to_message_id=first)
+            assert effect_snapshot() == before
+
+            acknowledge(unacknowledged, unacknowledged_draft)
+            reply_id, reply_draft = take('Para el grupo del taller.', reply_to_message_id=other)
+            assert reply_draft['kind'] == 'answer' and reply_draft['message'] == 'Gracias por aclararlo.'
+            assert listed()[other]['waiting_for_reply'] is False
+            with pytest.raises(RuntimeError, match=unavailable):
+                client.request('experimental_owner_dismiss_question', message_id=other)
+            acknowledge(reply_id, reply_draft)
+            assert listed()[other]['waiting_for_reply'] is False
+            before = effect_snapshot()
+            with pytest.raises(RuntimeError, match=unavailable):
+                client.request('experimental_owner_dismiss_question', message_id=other)
+            assert effect_snapshot() == before
+        finally:
+            daemon.stop()
+
+        daemon, queue, client = start(socket_path)
+        try:
+            assert set(listed()) == {other, unacknowledged}
+            assert listed()[other]['waiting_for_reply'] is False
+            assert client.request('experimental_owner_dismiss_question', message_id=first) == receipt
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import bind_owner_followup, load_bound_owner_followup
+            with queue._connect() as conn:
+                dispositions = conn.execute('SELECT message_id,owner_id FROM v2_owner_question_dismissals').fetchall()
+                assert [tuple(row) for row in dispositions] == [(first, owner.user_id)]
+                binding = bind_owner_followup(conn, owner.user_id, first)
+                assert load_bound_owner_followup(conn, owner.user_id, binding) == (
+                    'Ayúdame a preparar el resumen del taller.', long_question,
+                )
+            assert effect_snapshot() == before
+            users.update_user(owner.user_id, is_active=False)
+            assert listed() == {}
+            with pytest.raises(RuntimeError, match=unavailable):
+                client.request('experimental_owner_dismiss_question', message_id=unacknowledged)
+        finally:
+            daemon.stop()
+
+
 def test_owner_stop_retains_lock_until_inflight_worker_exits(monkeypatch):
     daemon = V2Daemon.__new__(V2Daemon)
     daemon.experimental_owner_only = True
