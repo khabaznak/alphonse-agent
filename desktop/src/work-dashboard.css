@@ -473,6 +473,31 @@
 .work-dashboard .wd-facts dd { margin: 2px 0 0; color: var(--work-ink); font-size: 13px; font-weight: 700; }
 .work-dashboard .wd-conversation-card { padding: 12px; border-radius: 8px; background: var(--work-sage); min-width: 0; }
 .work-dashboard .wd-conversation-card > p { margin-top: 4px; color: var(--work-ink); }
+.work-dashboard .wd-question-message { white-space: pre-wrap; overflow-wrap: anywhere; }
+.work-dashboard .wd-question-message:first-child { margin-top: 0; }
+.work-dashboard .wd-question-choices { margin: 0; padding-inline-start: 22px; overflow-wrap: anywhere; }
+.work-dashboard .wd-question-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.work-dashboard .wd-question-actions .wd-button { padding-block: 6px; }
+.work-dashboard .wd-question-confirmation {
+  display: grid;
+  gap: 9px;
+  padding: 12px;
+  border: 1px solid var(--work-amber-line);
+  border-radius: 8px;
+  background: var(--work-amber-surface);
+}
+.work-dashboard button.wd-dismiss-confirm {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.work-dashboard button.wd-dismiss-confirm:hover:not(:disabled) {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: var(--work-surface);
+}
+.work-dashboard .wd-dialog-body .wd-question-error { color: var(--danger); }
+.work-dashboard .wd-dialog-body .wd-question-success { color: var(--work-green); }
 .work-dashboard button.wd-text-button {
   display: inline-flex;
   align-items: center;

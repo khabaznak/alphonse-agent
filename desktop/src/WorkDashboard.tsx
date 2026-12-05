@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { agendaRange, CALENDAR_CONFIGURATION_CHANGED, dayInZone, type AgendaResult } from "./agendaDates";
 import { daemonRequest } from "./api";
+import { questionPreview } from "./ownerQuestions";
 import { WorkDashboardAgenda, type DashboardOccurrence } from "./WorkDashboardAgenda";
 import { WorkDashboardIcon, workDashboardKindIcons } from "./WorkDashboardIcon";
 import { buildDashboard, dashboardTimezone, formatDashboardDay, ownerInitials, workKindLabel, type DashboardKind, type DashboardProject, type DashboardReminder, type DashboardResponse, type DashboardSlot, type DashboardTask } from "./workDashboardData";
@@ -15,6 +16,7 @@ export type DashboardQuestion = {
   projectId?: string;
   context?: string;
   choices?: string[];
+  canDismiss?: boolean;
 };
 
 export type DashboardDestination =
@@ -29,6 +31,7 @@ type DialogView =
 type Range = { start: string; end: string };
 type Read<T> = { key: string; result?: T; failed?: boolean };
 type DialogOpener = { element: HTMLElement; occurrence?: string; placement?: string };
+const genericQuestionTitle = "Question from Alphonse";
 
 function findOpener(root: HTMLElement | null, source: DialogOpener | null) {
   if (source?.element.isConnected && source.element.getClientRects().length) return source.element;
@@ -113,8 +116,9 @@ function Facts({ pairs }: { pairs: Array<[string, string | undefined]> }) {
   return <dl className="wd-facts">{pairs.filter(([, value]) => Boolean(value)).map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>;
 }
 
-function WorkDialog({ eyebrow, title, kind, onClose, children, wide }: {
+function WorkDialog({ eyebrow, title, kind, onClose, children, wide, entryFocus }: {
   eyebrow: string; title: string; kind: keyof typeof workDashboardKindIcons; onClose: () => void; children?: ReactNode; wide?: boolean;
+  entryFocus?: RefObject<HTMLElement | null>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const close = useRef<HTMLButtonElement>(null);
@@ -125,14 +129,79 @@ function WorkDialog({ eyebrow, title, kind, onClose, children, wide }: {
       else frame.setAttribute("open", "");
     }
     frame.scrollTop = 0;
-    close.current?.focus({ preventScroll: true });
-  }, [eyebrow, title]);
+    (entryFocus?.current || close.current)?.focus({ preventScroll: true });
+  }, [eyebrow, title, entryFocus]);
   return <dialog ref={dialog} aria-labelledby="work-dialog-title" className={`wd-dialog${wide ? " wd-dialog-wide" : ""}`} onCancel={event => { event.preventDefault(); onClose(); }}>
     <header className="wd-dialog-head">
       <span>{eyebrow}</span><button ref={close} type="button" className="wd-button wd-icon-button" aria-label="Close" onClick={onClose}><WorkDashboardIcon name="close" /></button>
     </header>
     <div className="wd-dialog-body"><div className="wd-dialog-title"><WorkIcon kind={kind}/><h2 id="work-dialog-title">{title}</h2></div>{children}</div>
   </dialog>;
+}
+
+function QuestionContent({ question, showCaption }: { question: DashboardQuestion; showCaption: boolean }) {
+  return <>
+    <div className="wd-conversation-card">
+      {showCaption && <strong>Alphonse’s question</strong>}
+      <p className="wd-question-message">{question.message}</p>
+    </div>
+    {question.context && question.context.trim() !== question.message.trim() && <p>{question.context}</p>}
+    {Boolean(question.choices?.length) && <ul className="wd-question-choices">{question.choices?.map((choice, index) => <li key={index}>{choice}</li>)}</ul>}
+  </>;
+}
+
+function QuestionActions({ onReply, onDismiss }: { onReply: () => void; onDismiss?: () => Promise<void> }) {
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const inFlight = useRef(false);
+  const restoreOpen = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const keep = useRef<HTMLButtonElement>(null);
+  const errorRef = useRef<HTMLParagraphElement>(null);
+  const titleId = useId();
+  const descriptionId = useId();
+
+  useLayoutEffect(() => {
+    if (confirming) keep.current?.focus();
+    else if (restoreOpen.current) trigger.current?.focus();
+    restoreOpen.current = false;
+  }, [confirming]);
+  useLayoutEffect(() => { if (error) errorRef.current?.focus(); }, [error]);
+
+  const submitDismissal = async () => {
+    if (inFlight.current || !onDismiss) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      await onDismiss();
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message ? cause.message : "Could not confirm dismissal. The question is still pending.");
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  };
+
+  return confirming && onDismiss ? <div className="wd-question-confirmation" role="group" aria-labelledby={titleId} aria-describedby={descriptionId}>
+    <h3 id={titleId}>Dismiss this question?</h3>
+    <p id={descriptionId}>This removes the question from your pending requests without sending an answer.</p>
+    <div className="wd-question-actions">
+      <button ref={keep} type="button" className="wd-button" disabled={busy} onClick={() => {
+        restoreOpen.current = true;
+        setError("");
+        setConfirming(false);
+      }}>Keep pending</button>
+      <button type="button" className="wd-button wd-dismiss-confirm" disabled={busy} onClick={() => void submitDismissal()}>
+        {busy ? "Dismissing…" : "Dismiss question"}
+      </button>
+    </div>
+    {error && <p ref={errorRef} tabIndex={-1} className="wd-question-error" role="alert">{error}</p>}
+  </div> : <div className="wd-question-actions">
+    <button type="button" className="wd-button wd-primary" onClick={onReply}><WorkDashboardIcon name="chat" />Reply in Conversation</button>
+    {onDismiss && <button ref={trigger} type="button" className="wd-button" onClick={() => setConfirming(true)}>Dismiss question…</button>}
+  </div>;
 }
 
 function agendaSourceNotice(result: AgendaResult | undefined) {
@@ -153,7 +222,7 @@ function todayNote(count: number) {
   return count === 1 ? "1 item needs your input" : `${count} items need your input`;
 }
 
-export function WorkDashboard({ active, connected, actor, memberName, timezone, ownerRemindersEnabled, questions, questionsReady, attentionCount, recoveryNeeded, recoveryAvailable, destination, onAsk, onQuestion, onConversation, renderRecovery, renderScheduleManager, renderProjectManager, widgetDetail, onRefreshQuestions }: {
+export function WorkDashboard({ active, connected, actor, memberName, timezone, ownerRemindersEnabled, questions, questionsReady, attentionCount, recoveryNeeded, recoveryAvailable, destination, onAsk, onQuestion, onDismissQuestion, onConversation, renderRecovery, renderScheduleManager, renderProjectManager, widgetDetail, onRefreshQuestions }: {
   active: boolean;
   connected: boolean;
   actor: string;
@@ -168,6 +237,7 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
   destination?: { view: DashboardDestination; revision: number };
   onAsk: () => void;
   onQuestion: (question: DashboardQuestion) => void;
+  onDismissQuestion: (question: DashboardQuestion) => Promise<void>;
   onConversation: (day?: string) => void;
   renderRecovery: () => ReactNode;
   renderScheduleManager: (id: string, close: () => void, changed: () => void) => ReactNode;
@@ -183,6 +253,11 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
   const showingCurrentWeek = range.start === todayRange.start;
   const [scope, setScope] = useState("");
   const [view, setView] = useState<DialogView>();
+  const currentView = useRef<DialogView | undefined>(undefined);
+  currentView.current = view;
+  const dismissalRequests = useRef(new Map<string, Promise<void>>());
+  const [dismissalNotice, setDismissalNotice] = useState("");
+  const dismissalStatus = useRef<HTMLParagraphElement>(null);
   const [retry, setRetry] = useState(0);
   const seenDestination = useRef<number | undefined>(undefined);
   const dashboardRoot = useRef<HTMLDivElement>(null);
@@ -216,11 +291,13 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
     seenDestination.current = destination.revision;
     opener.current = null;
     setScope("");
+    setDismissalNotice("");
     setView(destination.view);
   }, [active, destination]);
   useEffect(() => {
     if (!active) {
       setView(undefined);
+      setDismissalNotice("");
       opener.current = null;
       restoreAfterRead.current = null;
     }
@@ -240,11 +317,13 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
       opener.current = { element: source, occurrence: source.dataset.workOccurrence, placement: source.dataset.agendaPlacement };
     }
     restoreAfterRead.current = null;
+    setDismissalNotice("");
     setView(next);
   };
   const close = () => {
     const source = opener.current;
     setView(undefined);
+    setDismissalNotice("");
     opener.current = null;
     window.requestAnimationFrame(() => {
       const target = findOpener(dashboardRoot.current, source);
@@ -267,21 +346,43 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
   };
   const questionFor = (task?: DashboardTask) => task?.questionTaskId ? pending.find(question => question.taskId === task.questionTaskId) : undefined;
   const taskFor = (question: DashboardQuestion) => model.tasks.find(task => task.questionTaskId && task.questionTaskId === question.taskId);
-  const questionTitle = (question: DashboardQuestion) => taskFor(question)?.name || question.title || question.message;
+  const questionLabel = (question: DashboardQuestion) => taskFor(question)?.name?.trim() || question.title?.trim() || "";
+  const questionTitle = (question: DashboardQuestion) => questionPreview(questionLabel(question) || question.message, 85);
+  const questionDetailTitle = (question: DashboardQuestion, taskName = questionLabel(question)) =>
+    taskName && taskName.trim() !== question.message.trim() ? questionPreview(taskName, 85) : genericQuestionTitle;
+  const questionActions = (question: DashboardQuestion) => <QuestionActions key={question.id} onReply={() => onQuestion(question)}
+    onDismiss={question.canDismiss === true ? async () => {
+      const source = view;
+      let request = dismissalRequests.current.get(question.id);
+      if (!request) {
+        request = onDismissQuestion(question);
+        dismissalRequests.current.set(question.id, request);
+      }
+      try {
+        await request;
+      } finally {
+        if (dismissalRequests.current.get(question.id) === request) dismissalRequests.current.delete(question.id);
+      }
+      if (currentView.current === source) {
+        setDismissalNotice("Question dismissed.");
+        setView({ kind: "attention" });
+      }
+    } : undefined} />;
   const showOutcome = (project: DashboardProject) => choose({ kind: "project", id: project.project_id });
   const taskRow = (task: DashboardTask) => <Row key={task.id} label={task.name} subtitle={`${workKindLabel[task.kind]} · ${task.status}`} kind={task.kind}
     owner={ownerName(task.ownerId)} initials={initialsFor(task.ownerId)} shared={task.ownerId !== actor} onOpen={() => choose({ kind: "task", id: task.id })} />;
 
   function taskDetail(task: DashboardTask, occurrence?: DashboardSlot) {
     const question = questionFor(task);
+    const title = question ? questionDetailTitle(question, task.name) : task.name;
     const status = occurrence?.status || task.status;
     const occurrenceLabel = occurrence?.relation.startsWith("To ") ? "Appointment" : occurrence?.relation;
     const occurrenceTime = occurrence ? `${formatDashboardDay(occurrence.day)} · ${occurrence.timing}` : undefined;
     const trigger = task.trigger && occurrence
       ? occurrenceLabel === "Actual execution" ? "Scheduled time unavailable for this run" : occurrenceTime
       : task.trigger;
-    return <WorkDialog eyebrow={workKindLabel[task.kind]} title={task.name} kind={task.kind} onClose={close}>
-      {task.description && <p>{task.description}</p>}
+    return <WorkDialog eyebrow={workKindLabel[task.kind]} title={title} kind={task.kind} onClose={close}>
+      {task.description && task.description.trim() !== question?.message.trim() && <p>{task.description}</p>}
       <Facts pairs={[
         ["For", ownerLabel(task.ownerId)], ["Status", status],
         [occurrenceLabel || "Timing", occurrenceTime || task.timing],
@@ -289,10 +390,10 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
         ["Source", task.source], ["Latest verified activity", task.latest],
       ]} />
       {task.message && <div className="wd-conversation-card"><strong>Reminder message</strong><p>“{task.message}”</p></div>}
-      {question && <div className="wd-conversation-card"><strong>Alphonse’s question</strong><p>{question.message}</p></div>}
+      {question && <QuestionContent question={question} showCaption={title !== genericQuestionTitle} />}
       {status === "Planned" && occurrence && <p>Expected timing. This occurrence hasn’t been recorded as run.</p>}
       {status === "No run recorded" && <p>No execution is recorded for this occurrence.</p>}
-      {question ? <button type="button" className="wd-button wd-primary" onClick={() => onQuestion(question)}><WorkDashboardIcon name="chat" />Reply in Conversation</button>
+      {question ? questionActions(question)
         : task.conversationDay && <button type="button" className="wd-button" onClick={() => onConversation(task.conversationDay || undefined)}><WorkDashboardIcon name="chat" />Open in Conversation</button>}
       {task.scheduleId && task.ownerId === actor && <button type="button" className="wd-text-button" onClick={() => choose({ kind: "manage-schedules", id: task.scheduleId! })}>Schedule details and history</button>}
     </WorkDialog>;
@@ -300,9 +401,15 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
 
   function renderDialog() {
     if (!view || !active) return null;
-    if (view.kind === "attention") return <WorkDialog eyebrow="Input requests" title="Needs your input" kind="attention" onClose={close}>
+    if (view.kind === "attention") return <WorkDialog eyebrow="Input requests" title="Needs your input" kind="attention" onClose={close} entryFocus={dismissalNotice ? dismissalStatus : undefined}>
+      {dismissalNotice && <p ref={dismissalStatus} tabIndex={-1} className="wd-question-success" role="status">{dismissalNotice}</p>}
       {!questionsReady && <p role="status">Some input requests could not be checked yet. <button type="button" className="wd-text-button" onClick={onRefreshQuestions}>Check again</button></p>}
-      {pending.length ? <><p>Choose a request to see what Alphonse needs to continue.</p><div className="wd-dialog-list">{pending.map(question => <Row key={question.id} kind="attention" label={questionTitle(question)} subtitle={questionTitle(question) === question.message ? undefined : question.message} onOpen={() => choose({ kind: "question", id: question.id })} />)}</div></>
+      {pending.length ? <><p>Choose a request to see what Alphonse needs to continue.</p><div className="wd-dialog-list">{pending.map(question => {
+        const label = questionLabel(question);
+        return <Row key={question.id} kind="attention" label={questionTitle(question)}
+          subtitle={label && label !== question.message.trim() ? questionPreview(question.message, 135) : undefined}
+          onOpen={() => choose({ kind: "question", id: question.id })} />;
+      })}</div></>
         : questionsReady && <p>No requests are waiting for your reply.</p>}
       {recoveryNeeded && <button type="button" className="wd-button" onClick={() => choose({ kind: "recovery" })}>Review earlier work</button>}
     </WorkDialog>;
@@ -317,12 +424,11 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
     if (view.kind === "question") {
       const question = pending.find(item => item.id === view.id);
       const linked = question && taskFor(question);
-      return question && linked ? taskDetail(linked) : <WorkDialog eyebrow="Input request" title={question ? questionTitle(question) : "Request updated"} kind="attention" onClose={close}>
+      const title = question ? questionDetailTitle(question) : "Request updated";
+      return question && linked ? taskDetail(linked) : <WorkDialog eyebrow="Input request" title={title} kind="attention" onClose={close}>
         {question ? <>
-          <div className="wd-conversation-card"><strong>Alphonse’s question</strong><p>{question.message}</p></div>
-          {question.context && <p>{question.context}</p>}
-          {Boolean(question.choices?.length) && <ul>{question.choices?.map(choice => <li key={choice}>{choice}</li>)}</ul>}
-          <button type="button" className="wd-button wd-primary" onClick={() => onQuestion(question)}><WorkDashboardIcon name="chat" />Reply in Conversation</button>
+          <QuestionContent question={question} showCaption={title !== genericQuestionTitle} />
+          {questionActions(question)}
         </> : <p>This request is no longer in your list.</p>}
       </WorkDialog>;
     }

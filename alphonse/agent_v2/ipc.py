@@ -490,7 +490,8 @@ class V2DaemonServer:
                     result = self._owner_continuation(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {'get_owner_continuation_settings', 'set_owner_continuation_settings'}:
                     result = self._owner_continuation_settings(connection, request)
-                elif isinstance(request, dict) and request.get('method') == 'experimental_owner_questions':
+                elif isinstance(request, dict) and request.get('method') in {
+                        'experimental_owner_questions', 'experimental_owner_dismiss_question'}:
                     result = self._owner_questions(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
                         'owner_reminder_create', 'owner_reminder_take', 'owner_reminder_ack',
@@ -968,10 +969,14 @@ class V2DaemonServer:
             raise PermissionError('owner_question_context_unavailable')
         if request.get('version') != PROTOCOL_VERSION:
             raise ValueError('daemon_protocol_version_unsupported')
-        if request.get('params') != {}:
-            raise ValueError('owner_question_context_unavailable')
+        params = request.get('params')
         self._local_peer_uid(connection)
-        return {'questions': self.daemon.owner_delivered_questions()}
+        if request.get('method') == 'experimental_owner_questions' and params == {}:
+            return {'questions': self.daemon.owner_delivered_questions()}
+        if (request.get('method') == 'experimental_owner_dismiss_question' and isinstance(params, dict)
+                and set(params) == {'message_id'} and isinstance(params['message_id'], str)):
+            return self.daemon.dismiss_owner_delivered_question(params['message_id'])
+        raise ValueError('owner_question_context_unavailable')
 
     def _owner_ack_draft(self, connection, request):
         if not self.experimental_owner_ingress:

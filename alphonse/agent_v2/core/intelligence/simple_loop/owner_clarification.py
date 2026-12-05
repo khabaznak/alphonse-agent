@@ -11,6 +11,7 @@ import json
 import os
 import re
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 
@@ -192,7 +193,30 @@ def resolve_owner_question(conn: Any, owner: str, message_id: str, *, allow_answ
 
 def bind_owner_question(conn: Any, owner: str, message_id: str) -> dict[str, str]:
     _, _, digest = resolve_owner_question(conn, owner, message_id)
+    if owner_question_is_dismissed(conn, owner, message_id, digest):
+        raise ValueError('owner_question_context_unavailable')
     return {'message_id': message_id, 'sha256': digest}
+
+
+def owner_question_is_dismissed(conn: Any, owner: str, message_id: str, digest: str) -> bool:
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_question_dismissals'").fetchone():
+        return False
+    return conn.execute('''SELECT 1 FROM v2_owner_question_dismissals
+        WHERE message_id=? AND owner_id=? AND question_sha256=?''', (message_id, owner, digest)).fetchone() is not None
+
+
+def dismiss_owner_question(conn: Any, owner: str, message_id: str) -> dict[str, str]:
+    """Record a disposition while the caller holds the owner ingress write lock."""
+    _, _, digest = resolve_owner_question(conn, owner, message_id)
+    if not owner_question_is_dismissed(conn, owner, message_id, digest):
+        if owner_question_has_reply(conn, owner, message_id, digest):
+            raise ValueError('owner_question_context_unavailable')
+        conn.execute('''CREATE TABLE IF NOT EXISTS v2_owner_question_dismissals (
+            message_id TEXT PRIMARY KEY REFERENCES v2_trusted_owner_ingress(message_id) ON DELETE CASCADE,
+            owner_id TEXT NOT NULL, question_sha256 TEXT NOT NULL, dismissed_at TEXT NOT NULL) STRICT''')
+        conn.execute('''INSERT INTO v2_owner_question_dismissals(message_id, owner_id, question_sha256, dismissed_at)
+            VALUES (?, ?, ?, ?)''', (message_id, owner, digest, datetime.now(timezone.utc).isoformat()))
+    return {'message_id': message_id, 'status': 'dismissed'}
 
 
 def owner_question_has_reply(conn: Any, owner: str, message_id: str, digest: str) -> bool:
@@ -208,7 +232,10 @@ def owner_question_has_reply(conn: Any, owner: str, message_id: str, digest: str
             SELECT created_at FROM v2_trusted_owner_ingress WHERE message_id=?)
           AND ((q.user_id=? AND q.status IN ('pending','retry_wait','processing')
                 AND json_extract(q.metadata_json, '$.owner_clarification.message_id')=?)
-            OR (q.message_id IS NULL AND c.owner_id=? AND c.status IN ('done','waiting_user')
+            OR (q.message_id IS NULL AND c.owner_id=?
+                AND (c.status IN ('done','waiting_user') OR (c.status='running'
+                    AND json_extract(c.task_state_json, '$.metadata.single_loop_checkpoint.state.status') IN ('completed','waiting_user')
+                    AND json_extract(c.task_state_json, '$.metadata.owner_read_desktop_pickup_started.status')='client_acknowledged'))
                 AND json_extract(c.task_state_json, '$.metadata.owner_clarification.message_id')=?))''',
         (owner, os.getuid(), message_id, owner, message_id, owner, message_id))
     for row in replies:

@@ -51,7 +51,7 @@ import { OwnerReminders } from "./OwnerReminders";
 import { OwnerScheduledResults } from "./OwnerScheduledResults";
 import { LegacyMigrationPreview } from "./LegacyMigrationPreview";
 import { OwnerQuestionSelector } from "./OwnerQuestionSelector";
-import { listOwnerQuestions, type OwnerQuestion } from "./ownerQuestions";
+import { dismissOwnerQuestion, listOwnerQuestions, type OwnerQuestion } from "./ownerQuestions";
 import { SKILL_NAME_MAX_LENGTH, SKILL_DESCRIPTION_MAX_LENGTH, skillTextLength, limitSkillText } from "./skillFormat";
 import { DESKTOP_COMMANDS, matchingCommands } from "./commands";
 import { desktopHistoryMessages, mergeFreshConversationHistory, type HistoryResponse } from "./conversationHistory";
@@ -1016,10 +1016,10 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       .filter(question => !question.expires_at || Date.parse(question.expires_at) > Date.now())
       .map(question => ({
         id: question.question_id, kind: "task" as const, message: question.message, taskId: question.task_id,
-        projectId: question.project_id, context: question.context?.text, choices: question.choices.map(choice => choice.label),
+        projectId: question.project_id, context: question.context?.text, choices: question.choices.map(choice => choice.label), canDismiss: !ownerOnly,
       })) : []),
     ...(isAdmin && ownerQuestionScope === user ? ownerQuestions.filter(question => question.waiting_for_reply === true).map(question => ({
-      id: question.message_id, kind: "owner" as const, message: question.question,
+      id: question.message_id, kind: "owner" as const, message: question.question, canDismiss: true,
     })) : []),
   ] : [];
   const dashboardQuestions = [...new Map(availableQuestions.map(question => [question.id, question])).values()];
@@ -1054,6 +1054,30 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     questionFocusRef.current = question.question_id;
     setConversationDay(messageLocalDay(question.created_at, timezone) || localDay(timezone));
     navigate("conversation");
+  };
+  const dismissWorkQuestion = async (request: DashboardQuestion) => {
+    const expectedDaemon = daemonId.current;
+    const isCurrent = () => pollScopeRef.current.user === user && daemonId.current === expectedDaemon;
+    if (!connectedRef.current || !dashboardQuestions.some(item => item.id === request.id && item.kind === request.kind && item.canDismiss)) {
+      throw new Error("This question could not be checked. Refresh your requests and try again.");
+    }
+    try {
+      if (request.kind === "owner") {
+        await dismissOwnerQuestion(daemonRequest, request.id);
+        if (!isCurrent()) throw new Error("The active daemon changed.");
+        ++ownerQuestionGeneration.current;
+        setOwnerQuestions(current => current.filter(question => question.message_id !== request.id));
+        setOwnerReplyTarget(current => current === request.id ? "" : current);
+      } else {
+        const result = await daemonRequest<{ cancelled: boolean }>("cancel_question", { user, question_id: request.id });
+        if (result.cancelled !== true) throw new Error("Cancellation was not confirmed.");
+        await poll();
+        if (!isCurrent()) throw new Error("The active daemon changed.");
+        setQuestions(current => current.filter(question => question.question_id !== request.id));
+      }
+    } catch {
+      throw new Error("Alphonse could not confirm dismissal. You can try again or keep the question pending.");
+    }
   };
   const renderWorkRecovery = () => isAdmin && <section className="attention-recovery" aria-label="Earlier work and recovery">
     <OwnerRecovery workLogRequest={connected ? daemonRequest : undefined}
@@ -1234,7 +1258,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
               || legacyNotificationNotice || (ownerOnly && pausedLegacyRequests !== 0))}
             destination={workDestination?.actor === user ? workDestination : undefined}
             onAsk={() => { setOwnerReplyTarget(""); setFailedReference(null); setComposerProject(null); openWorkConversation(); }} onConversation={openWorkConversation}
-            onQuestion={openWorkQuestion} onRefreshQuestions={() => { void poll(); if (isAdmin) void refreshOwnerQuestions(); }}
+            onQuestion={openWorkQuestion} onDismissQuestion={dismissWorkQuestion} onRefreshQuestions={() => { void poll(); if (isAdmin) void refreshOwnerQuestions(); }}
             renderRecovery={renderWorkRecovery}
             renderScheduleManager={(id, close, changed) => <ScheduleManager key={id} actorUserId={user} initialTaskId={id} embedded onClose={close} onChanged={changed} />}
             renderProjectManager={(id, close, changed) => <ProjectsWorkspace key={id} active user={user} initialProjectId={id} onClose={() => { close(); changed(); }}

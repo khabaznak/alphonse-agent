@@ -13,6 +13,7 @@ const service = vi.hoisted(() => ({
   quiet: false, pendingQuestion: false,
   questionExtras: [] as Array<Record<string, unknown>>,
   ownerQuestions: [] as Array<{ message_id: string; question: string; waiting_for_reply: boolean }>,
+  dismissQuestionFails: false,
   recoveryItems: undefined as OwnerRecoveryItem[] | undefined,
   legacy: undefined as { owner_scoped: number; ambiguous: number; unassigned: number } | undefined,
   reminders: [] as Array<{ id: string; message: string; due_at: string; state: "pending" | "offered" }>,
@@ -45,6 +46,11 @@ vi.mock("./api", () => ({
     if (method === "legacy_notification_list") return { items: [] };
     if (method === "desktop_conversation_history") return { messages: [] };
     if (method === "experimental_owner_questions") return { questions: service.ownerQuestions };
+    if (method === "experimental_owner_dismiss_question") {
+      if (service.dismissQuestionFails) throw new Error("fixture dismissal unavailable");
+      service.ownerQuestions = service.ownerQuestions.filter(question => question.message_id !== params.message_id);
+      return { message_id: params.message_id, status: "dismissed" };
+    }
     if (method === "owner_reminder_list") return { reminders: service.reminders };
     if (method === "owner_reminder_take") return { reminder: null };
     if (method === "owner_reminder_lookup") return { reminder: service.reminderLookup };
@@ -105,7 +111,55 @@ describe("work dashboard attention and recovery integration", () => {
     HTMLElement.prototype.scrollTo = vi.fn(); service.request.mockReset(); service.recoveryFails = false; service.pollFails = false; service.actionable = false; service.recoveryWait = null;
     service.daemonId = "fixture"; service.bootstrapFailures = 0; service.widgetRead = null; service.embeddedWidgets = undefined;
     service.quiet = false; service.pendingQuestion = false;
-    service.questionExtras = []; service.ownerQuestions = []; service.recoveryItems = undefined; service.legacy = undefined; service.reminders = []; service.reminderLookup = null; service.agendaItems = [];
+    service.questionExtras = []; service.ownerQuestions = []; service.dismissQuestionFails = false;
+    service.recoveryItems = undefined; service.legacy = undefined; service.reminders = []; service.reminderLookup = null; service.agendaItems = [];
+  });
+  it("shows the full owner question once and clears only a confirmed dismissal from the attention count", async () => {
+    service.quiet = true;
+    const messageId = "a".repeat(32);
+    const question = `${"¿Podrías indicar el horario exacto de cada recordatorio y cómo quieres recibirlo? ".repeat(4)}Usaré la hora local de Ciudad de México.`;
+    service.ownerQuestions = [
+      { message_id: messageId, question, waiting_for_reply: true },
+      { message_id: "b".repeat(32), question: "¿Cuál de las opciones prefieres?", waiting_for_reply: true },
+    ];
+    const { el, root } = await mountApp();
+    const button = (inside: ParentNode, label: string) => [...inside.querySelectorAll("button")].find(element => element.textContent?.trim() === label)!;
+    const click = async (element: HTMLElement) => { await act(async () => { element.click(); await flush(); }); };
+    const nav = el.querySelector<HTMLButtonElement>('button[title="Alphonse’s work"]')!;
+    const badge = () => nav.querySelector(".work-navigation-count")?.textContent;
+    const dialog = () => el.querySelector("dialog[open]")!;
+    const openQuestion = () => click([...dialog().querySelectorAll("button")].find(row => row.textContent?.includes("¿Podrías indicar"))!);
+    const dispatches = () => service.request.mock.calls.filter(([name]) => name === "experimental_owner_dismiss_question");
+    try {
+      await click(nav);
+      expect(badge()).toBe("2");
+      await click(button(el, "Review requests"));
+      await openQuestion();
+      expect(dialog().textContent?.split(question)).toHaveLength(2);
+      expect(dialog().querySelector("h2")?.textContent).not.toContain("¿Podrías indicar");
+      await click(button(dialog(), "Dismiss question…"));
+      expect(badge()).toBe("2");
+      expect(dispatches()).toHaveLength(0);
+      expect(document.activeElement).toBe(button(dialog(), "Keep pending"));
+      await click(button(dialog(), "Keep pending"));
+      expect(dispatches()).toHaveLength(0);
+
+      service.dismissQuestionFails = true;
+      await click(button(dialog(), "Dismiss question…"));
+      await click(button(dialog(), "Dismiss question"));
+      expect(dialog().querySelector('[role="alert"]')?.textContent).toContain("could not confirm dismissal");
+      expect(badge()).toBe("2");
+      service.dismissQuestionFails = false;
+      if (!button(dialog(), "Dismiss question")) await click(button(dialog(), "Dismiss question…"));
+      await click(button(dialog(), "Dismiss question"));
+      expect(dispatches()).toEqual(Array.from({ length: 2 }, () => ["experimental_owner_dismiss_question", { message_id: messageId }]));
+      expect(badge()).toBe("1");
+      expect(dialog().textContent).toContain("¿Cuál de las opciones prefieres?");
+      expect(dialog().textContent).not.toContain("¿Podrías indicar");
+    } finally {
+      await act(async () => root.unmount());
+      el.remove();
+    }
   });
   it("refreshes the existing reminder occurrence and its open detail when a send is recorded", async () => {
     service.quiet = true;
