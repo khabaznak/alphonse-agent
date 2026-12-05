@@ -16,7 +16,7 @@ from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import 
 from alphonse.agent_v2.integrations.gmail import GmailTransport
 from alphonse.agent_v2.integrations.google_mcp import GoogleMcpError
 from test_gmail_adapter import McpWire, Wire, message
-from test_oauth_lifecycle import connect
+from test_oauth_lifecycle import connect, expire
 from test_owner_calendar import calendar_worker, worker_status
 from test_owner_gmail import f
 from test_owner_gmail_search import grant_content
@@ -319,6 +319,49 @@ def test_blocked_inbox_review_leads_with_guidance_and_followup_uses_verified_his
         assert [tool for tool, _ in wire.calls] == ['search_threads']
         history = [row.content for row in conversation.list(owner_user_id='owner') if row.role == 'assistant']
         assert '22' not in history[0] and guidance['answer'] not in history[0]
+
+
+def test_failed_gmail_renewal_returns_reconnect_guidance_in_desktop(f, tmp_path):
+    seed_mail(f)
+    expire(f)
+    wire = Wire()
+    provider = ScriptedSummary(arguments={'query': '', 'label': 'Inbox'})
+    service = OwnerGmailSearchService(f.accounts, lambda _: f.service, transport=wire)
+    google = f.service.clients['google']
+
+    def reject_refresh():
+        raise ValueError('disposable OAuth renewal failure')
+
+    google.on_refresh = reject_refresh
+
+    def configure(runtime):
+        runtime.owner_gmail_search_service = service
+
+    with calendar_worker(f, tmp_path, wire, provider, socket=True, configure_runtime=configure) as (_, _, _, client):
+        assert service.planner_labels('owner')['labels'] == ['Inbox']
+
+        def status(message_id):
+            return client.request('experimental_owner_status', message_id=message_id)
+
+        # Both the failed renewal and a later request while reconnect is pending
+        # should explain the account state without attempting to read any mail.
+        for _ in range(2):
+            mid = client.request('experimental_owner_ingress',
+                                 prompt='What needs attention in my Gmail Inbox?')['message_id']
+            assert worker_status(lambda: status(mid)['status']) == 'ready', status(mid)
+            draft = client.request('experimental_owner_take_draft', message_id=mid)
+            assert draft['kind'] == 'answer'
+            assert 'reconnect your Gmail account' in draft['message']
+            assert SUMMARY not in draft['message'] and 'authorize Inbox' not in draft['message']
+            activity = client.request('experimental_owner_work_log', message_id=mid)['activity']
+            assert activity['recorded_action_count'] == 1
+            assert activity['latest']['outcome'] == 'source_failed' and not activity['pending_tool']
+            client.request('experimental_owner_ack_draft', message_id=mid,
+                           acknowledgement_token=draft['acknowledgement_token'])
+            provider.prompts.clear()
+        assert f.store.get('one').connection['status'] == 'reauth_required'
+        assert service.planner_labels('owner')['labels'] == []
+        assert google.refresh_count == 1 and not wire.calls
 
 
 @pytest.mark.parametrize('case', ['authorized', 'count_only', 'revoked', 'tool_after_mail', 'question_after_mail', 'bare_citation'])

@@ -98,6 +98,8 @@ _FAILURES = {
     'label_content_access_required': ('Gmail access to the requested label is required. In Settings → Integrations → '
                                       'Gmail, authorize search and summaries for that exact label.'),
     'account_ambiguous': 'More than one authorized Gmail label matches. Check the exact label and connected account.',
+    'reconnect_required': ('I couldn’t review Gmail. In Settings → Integrations → Gmail, reconnect your Gmail account, '
+                           'then try again.'),
     'renewal_required': ('Gmail access has expired. In Settings → Integrations → Gmail, refresh access or '
                          'reconnect the Gmail account, then try again.'),
     'read_unavailable': 'Gmail search could not be verified. Check the connected account and try again.',
@@ -163,7 +165,7 @@ def _normalized_label_name(name):
     return normalize('NFC', normalize('NFC', name).casefold())
 
 
-def _live_bindings(conn, actor):
+def _granted_bindings(conn, actor, *, connection_state=('connected', 'healthy')):
     now = datetime.now(timezone.utc)
     for row in conn.execute('''SELECT g.grant_id, g.connection_id, g.revision, g.definition,
             i.connection_json, i.credential_generation FROM v2_account_grants g
@@ -183,7 +185,7 @@ def _live_bindings(conn, actor):
                     or not account_grant_is_live(grant, now)
                     or grant['operations'] != [GMAIL_CONTENT_OPERATION]
                     or connection['owner_user_id'] != actor or connection['schema_version'] != 1
-                    or connection['status'] != 'connected' or connection['health_code'] != 'healthy'
+                    or (connection['status'], connection['health_code']) != connection_state
                     or 'mail_read' not in connection['capabilities'] or SCOPE not in connection['granted_scopes']):
                 continue
             resources = grant['resources']
@@ -217,8 +219,11 @@ def _matching_bindings(bindings, label):
 
 def _binding(conn, actor, label='INBOX'):
     """Select one active exact label grant, including during locked publication."""
-    matches = _matching_bindings(_live_bindings(conn, actor), label)
+    matches = _matching_bindings(_granted_bindings(conn, actor), label)
     if not matches:
+        reconnecting = _granted_bindings(conn, actor, connection_state=('reauth_required', 'consent_required'))
+        if _matching_bindings(reconnecting, label):
+            return None, 'reconnect_required'
         failure = 'inbox_content_access_required' if _normalized_label_name(label) == 'inbox' else 'label_content_access_required'
         return None, failure
     if len(matches) != 1:
@@ -329,7 +334,7 @@ class OwnerGmailSearchService:
     def planner_labels(self, actor):
         """Disclose only names that resolve to one live content binding."""
         with self.accounts.integrations._connect() as conn:
-            bindings = tuple(_live_bindings(conn, actor))
+            bindings = tuple(_granted_bindings(conn, actor))
         names = {}
         for resource, name, binding in bindings:
             matches = _matching_bindings(bindings, name)
@@ -423,7 +428,7 @@ class OwnerGmailSearchService:
             diagnostics.stopped_reason = 'oauth_preflight_failed'
             if exc.args in (('oauth_reauth_required',), ('oauth_refresh_not_persisted',)):
                 guard()  # Managed OAuth may mark this account as requiring reconnect.
-                return {'status': 'unavailable', 'reason': 'renewal_required'}
+                return {'status': 'unavailable', 'reason': 'reconnect_required'}
             check()
             return {'status': 'unavailable', 'reason': 'read_unavailable'}
         except (AttributeError, KeyError, OSError, TypeError, ValueError) as exc:
@@ -630,6 +635,11 @@ def _failure_message(payload):
             and isinstance(payload['reason'], str)):
         return _FAILURES.get(payload['reason'])
     return None
+
+
+def is_gmail_reconnect_result(payload):
+    """Recognize the exact reconnect diagnostic, which carries no mail or label data."""
+    return payload == {'status': 'unavailable', 'reason': 'reconnect_required'}
 
 
 def _utc_timestamp(value):
