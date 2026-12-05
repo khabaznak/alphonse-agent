@@ -883,7 +883,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         private_digest = None
         from .owner_calendar import OWNER_CALENDAR_TOOL_ID
         from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID
-        from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
+        from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, is_gmail_reconnect_result
         from .owner_outlook import OWNER_OUTLOOK_TOOL_ID
         if tool_id == OWNER_KNOWLEDGE_TOOL_ID:
             from .owner_private_knowledge_read import PrivateKnowledgeRead
@@ -949,13 +949,18 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         # validation. A failed command never grants another tool call.
         reconnect_receipt = (mcp_write and result.get('status') == 'success'
                              and is_reconnect_receipt(result.get('result')))
+        # Failed Gmail renewal removes the account's labels from the projection.
+        # Record only the content-free diagnostic under the current claim. The
+        # next decision builds and authorizes a fresh projection before delivery.
+        gmail_reconnect = (host.atomic_checkpoint is not None and tool_id == OWNER_GMAIL_SEARCH_TOOL_ID
+                           and result.get('status') == 'success' and is_gmail_reconnect_result(result.get('result')))
         try:
             permitted = reconnect_receipt or permitted_action()
         except Exception:
             permitted = False
         if not permitted:
             return _terminal(host, state, 'blocked', 'candidate_read_revoked')
-        if not _is_fresh(host, state, fingerprint, compact_limit):
+        if not gmail_reconnect and not _is_fresh(host, state, fingerprint, compact_limit):
             return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
         if result.get('status') != 'success':
             # Explicit, completed read-tool failures are useful observations.
@@ -990,7 +995,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             permitted = False
         if not permitted:
             return _terminal(host, state, 'blocked', 'candidate_read_revoked')
-        if not _is_fresh(host, state, fingerprint, compact_limit):
+        if not gmail_reconnect and not _is_fresh(host, state, fingerprint, compact_limit):
             return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
         try:
             ref = (host.record_private_knowledge(state.actor, tool_id, deepcopy(args), deepcopy(result), private_digest)
