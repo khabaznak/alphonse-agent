@@ -13,6 +13,7 @@ from .owner_gmail_search import (
 
 
 def render_private_card(message_id, response, observations, timezone_name):
+    observations = {ref: item for ref, item in observations.items() if 'tool_outcome' not in item}
     searches = [item['gmail_search_observation'] for item in observations.values()
                 if item.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID]
     mail = final_gmail_search_result(searches)
@@ -65,6 +66,7 @@ def private_cards_for_desktop_history(queue, *, owner, events, timezone_name):
                 state, observations = finalized
                 if state.status != 'completed':
                     continue
+                observations = {ref: item for ref, item in observations.items() if 'tool_outcome' not in item}
                 presented_at = datetime.fromisoformat(row['created_at'])
                 for binding in observations.values():
                     if binding.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID:

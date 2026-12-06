@@ -55,6 +55,15 @@ outcomes against observed evidence, and reports regressions, limitations, and
 a separate verdict. Run The Tester and The Critic in parallel when their work
 is independent.
 
+### The Sensei
+
+Use [The Sensei](.codex/agents/sensei.toml) as the independent reviewer of
+Alphonse's behavior in the Dojo. The Sensei scores ownership, insight,
+resilience, accountability, resourcefulness, proactiveness, and creativity
+against observed evidence. The review explains what Alphonse should have done
+given what it knew and identifies a reusable improvement to exercise in the
+Dojo. Keep The Sensei independent of the implementation under review.
+
 ### The Dojo
 
 Use the [Dojo guide](docs/agent-loop/dojo.md) to assess changes to the loop,
@@ -70,6 +79,14 @@ Keep representative life scenarios, their data, and their expected outcomes in
 the Dojo. Use gaps found in the exercises to improve reusable tools, reasoning,
 and runtime checks. Production behavior should compose those capabilities from
 the user's goal and authorized evidence.
+
+## Dojo behavior gate
+
+Require The Sensei's explicit PASS on the final candidate for each required
+Dojo scenario before accepting an agent behavior change. A HOLD or unverified
+required behavior blocks acceptance. Recheck affected scenarios when the
+candidate changes in a way that could alter a reviewed behavior. Record The
+Sensei's evidence and verdict alongside the exercise results.
 
 ## Desktop UI merge gate
 
@@ -117,6 +134,20 @@ makes it possible to trace what Alphonse did, what it learned, and why it stoppe
 Use Jev for bounded judgments. The LLM plans, chooses next steps, and writes
 replies. The harness enforces authorization and requires evidence before
 claiming an effect.
+
+Use [Decision 006](docs/decisions.md#decision-006--failure-categories-and-handling)
+to distinguish system failures, inference service failures, inference and loop
+failures, and tool call failures. Keep verified observations available for
+reporting. A failed check belongs in the result when the user asks Alphonse
+to diagnose a system. Continue independent authorized checks and report any
+remaining gaps and current blockers that need the user's help.
+
+Follow [Decision 007](docs/decisions.md#decision-007--tool-execution-and-study)
+when designing tool calls and the Study stage. Execution assembles, runs,
+and records permitted calls, including tool-reported failures. Study
+interprets those observations against the active plan and decides whether
+to revise it, retry, or continue. Keep the harness authorization and
+cancellation checks at dispatch and preserve uncertainty about effects.
 
 ## User-directed effort and accountable limits
 

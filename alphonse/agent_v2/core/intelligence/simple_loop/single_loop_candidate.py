@@ -21,7 +21,7 @@ from .evidence_projection import EvidenceAccessError, EvidenceSource, project_ev
 from .task_budget import BudgetExhausted, SQLiteTaskBudgetStore, SyntheticEvaluationBudgetStore
 from .prerequisite import (
     ActionRejected, FEEDBACK, MissingPrerequisite, QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL,
-    QUESTION_REFUSALS, QUESTION_REJECTED, REJECTION_FEEDBACK, proposal_key,
+    QUESTION_REFUSALS, QUESTION_REJECTED, READ_NOT_DISPATCHED, REJECTION_FEEDBACK, proposal_key,
 )
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reasoning_review import DecisionSuperseded, ReasoningReviewUnavailable
@@ -246,6 +246,8 @@ class CandidateHost:
     resumed_work: dict[str, str] | None = None
     compact_source: Callable[[str, str, int], str] | None = None
     review_progress_checkpoint: Callable[[CandidateState], str] | None = None
+    observe_tool_outcomes: bool = False
+    refresh_observations: Callable[[], None] | None = None
 
 
 def _save(host: CandidateHost, state: CandidateState, *, consume_decision: bool = False,
@@ -354,6 +356,11 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         # call after cancellation is already observable.
         if _cancelled(host):
             return _terminal(host, state, 'cancelled', 'cancelled')
+        if host.refresh_observations is not None:
+            try:
+                host.refresh_observations()
+            except Exception:
+                return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
         if host.checkpoint_pause is not None:
             # An exception must escape rather than dispatching more work or
             # overwriting a pause that may already have been committed.
@@ -420,11 +427,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                    'before proposing the question again.')
             study_available = not repairing_parse and host.prepare_study_choice is not None
             if study_available and (state.evidence_sources or state.action_rejections):
-                decision_input += ('\nStudy the observations against the requested outcomes and working checks. '
-                                   'Continue when an authorized step could resolve a material gap. Revise the plan '
-                                   'or working checks when the evidence changes what would count as progress. '
-                                   'If further work depends on a future condition, defer when authorized, '
-                                   'or explain what is complete and what prevents progress.')
+                from .study import STUDY_INSTRUCTIONS
+                decision_input += STUDY_INSTRUCTIONS
             prepare = host.prepare_study_choice if study_available else host.prepare_choice
             if state.recovery_pending:
                 decision_input += ('\nA previous answer was not verified; the reason may be unknown. '
@@ -828,6 +832,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         mcp_write = (tool_id == WRITE_TOOL and descriptor is not None and descriptor.read_only is False
                      and descriptor.metadata.get('sensitive_content') is True
                      and host.atomic_checkpoint is not None and callable(host.execute_mcp_write))
+        from .owner_tool_outcome import can_record_tool_outcome, is_tool_outcome
+        ordinary_read = host.observe_tool_outcomes and can_record_tool_outcome(descriptor)
         if (descriptor is None or getattr(getattr(descriptor, 'kind', None), 'value', '') != 'native'
                 or (descriptor.read_only is not True and not (disposable or host_bash or mcp_write))):
             return _terminal(host, state, 'blocked', 'candidate_requires_read_only_native_tool')
@@ -840,9 +846,17 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         try:
             permitted = permitted_action()
         except Exception:
-            permitted = False
-        if not permitted:
             return _terminal(host, state, 'blocked', 'candidate_read_denied')
+        if not permitted:
+            if _cancelled(host):
+                return _terminal(host, state, 'cancelled', 'cancelled')
+            if (not ordinary_read or _deadline_elapsed(host)
+                    or not _is_fresh(host, state, fingerprint, compact_limit)):
+                return _terminal(host, state, 'blocked', 'candidate_read_denied')
+            action_key = proposal_key(decision)
+            state.action_rejections.setdefault(action_key, {'tool': tool_id, 'reason': READ_NOT_DISPATCHED})
+            _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
+            continue
         if _cancelled(host):
             return _terminal(host, state, 'cancelled', 'cancelled')
         if not _mark_steering_included(host, decision, fingerprint):
@@ -916,8 +930,11 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             except Exception:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
-                return _terminal(host, state, 'blocked', 'candidate_private_read_unavailable')
-            result = {'status': 'success', 'result': payload}
+                if not ordinary_read:
+                    return _terminal(host, state, 'blocked', 'candidate_private_read_unavailable')
+                result = {'status': 'failed', 'result': {'status': 'failed', 'reason': 'read_unavailable'}}
+            else:
+                result = {'status': 'success', 'result': payload}
         elif disposable:
             try:
                 result = host.execute_disposable_tool(state.actor, tool_id, deepcopy(args))
@@ -956,24 +973,34 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         # next decision builds and authorizes a fresh projection before delivery.
         gmail_reconnect = (host.atomic_checkpoint is not None and tool_id == OWNER_GMAIL_SEARCH_TOOL_ID
                            and result.get('status') == 'success' and is_gmail_reconnect_result(result.get('result')))
+        failure = None
+        if result.get('status') != 'success':
+            from .owner_web import web_failure_observation
+            failure = web_failure_observation(tool_id, result)
+            if failure is None and ordinary_read:
+                failure = ({'status': 'pending', 'reason': 'pending'} if result.get('status') == 'waiting'
+                           else {'status': 'failed', 'reason': 'read_unavailable'})
+            if failure is not None:
+                result = {**result, 'result': failure}
+
+        def may_record():
+            if ordinary_read and is_tool_outcome(result.get('result')):
+                # A content-free receipt grants no source access. The exact
+                # owner and action claim still fence its settlement.
+                return host.authorize_source(state.actor, state.goal_source) is True
+            return reconnect_receipt or permitted_action()
+
         try:
-            permitted = reconnect_receipt or permitted_action()
+            permitted = may_record()
         except Exception:
             permitted = False
         if not permitted:
             return _terminal(host, state, 'blocked', 'candidate_read_revoked')
         if not gmail_reconnect and not _is_fresh(host, state, fingerprint, compact_limit):
             return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
-        if result.get('status') != 'success':
-            # Explicit, completed read-tool failures are useful observations.
-            # Uncaught exceptions, waiting results, and effectful tool failures
-            # remain unconfirmed and must not be retried implicitly.
-            from .owner_web import web_failure_observation
-            failure = web_failure_observation(tool_id, result)
-            if failure is None:
-                return _terminal(host, state, 'blocked', 'candidate_tool_failed_or_waiting')
-            result = {**result, 'result': failure}
         payload = result.get('result')
+        if result.get('status') != 'success' and failure is None:
+            return _terminal(host, state, 'blocked', 'candidate_tool_failed_or_waiting')
         # Tool-specific coverage/partial semantics must be verified by the host;
         # this prototype only accepts a deliberately explicit fixture contract.
         try:
@@ -983,7 +1010,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         except Exception:
             complete = False
         if not complete:
-            return _terminal(host, state, 'blocked', 'candidate_observation_incomplete')
+            if not ordinary_read:
+                return _terminal(host, state, 'blocked', 'candidate_observation_incomplete')
+            payload = {'status': 'failed', 'reason': 'invalid_result'}
+            result = {'status': 'failed', 'result': payload}
         # Validation may itself perform I/O. Its success does not preserve the
         # authority, deadline, cancellation or earlier evidence state that was
         # checked before it began. Recheck before recording an observation.
@@ -992,7 +1022,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         if _deadline_elapsed(host):
             return _terminal(host, state, 'blocked', 'candidate_deadline_exceeded')
         try:
-            permitted = reconnect_receipt or permitted_action()
+            permitted = may_record()
         except Exception:
             permitted = False
         if not permitted:
@@ -1029,6 +1059,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     state.response = write_response(payload)
                     return state
             else:
+                if is_tool_outcome(payload):
+                    extra['read_context'] = host.context
                 host.atomic_checkpoint.settle_read(expected_version=host.atomic_checkpoint.version,
                     reservation_id=action_id, tool_id=tool_id, arguments=args, evidence_ref=ref, observation=payload, **extra)
         state.evidence_sources.append(ref)
