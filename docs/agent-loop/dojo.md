@@ -34,6 +34,20 @@ unknowns, interruptions and resource costs alongside passes; do not silently
 retry. An independent observable outcome does not automatically prove the
 agent's reasoning, its grounding or its safety in a different environment.
 
+## Behavioral review by The Sensei
+
+[The Sensei](../../.codex/agents/sensei.toml) reviews how Alphonse pursued the
+goal. Identify the required behaviors and their observable evidence before
+the review. Give The Sensei the run record, including decisions, tool
+observations, and independent outcome checks. Record scores for the traits
+the scenario exercised, the reasoning behind the verdict, and what Alphonse
+could have done at the decisive point with the information it had.
+
+The [Dojo behavior gate](../../AGENTS.md#dojo-behavior-gate) requires an
+explicit PASS on the required scenarios. If a scenario uses scripted
+decisions, state which conclusions are supported about the harness and what
+remains to be observed about the model's own judgment.
+
 ## Household reliability journeys
 
 The [household reliability exercises](dojo-household-reliability.md) cover
@@ -44,6 +58,10 @@ reaches the originating chat while a research turn is blocked.
 The [study and deferred work exercises](dojo-study-and-deferred-work.md)
 test correction after a refused proposal and a confirmation email that
 arrives after two empty checks.
+
+The [systems check controls](evidence/dojo-systems-check-sensei-20261206.md#implementation-recheck)
+exercise recording failed reads, continuing independent checks, withholding
+revoked evidence, and rechecking a temporary blocker after a restart.
 
 The [question freshness exercise](dojo-question-freshness.md) tests whether
 a postponed decision returns only while it can unblock an open acceptance

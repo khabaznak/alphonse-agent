@@ -213,11 +213,15 @@ def test_calendar_revocation_withholds_observed_events(f, tmp_path, monkeypatch,
         f.accounts.revoke_grant(f.owner, grant_id='grant', expected_revision=1)
     if timing == 'during_read':
         wire.after = revoke
-    with calendar_worker(f, tmp_path, wire, ScriptedProvider()) as (daemon, queue, _, _):
+    provider = ScriptedProvider()
+    with calendar_worker(f, tmp_path, wire, provider) as (daemon, queue, _, _):
         message = queue.enqueue_trusted_local_owner(prompt=GOAL, peer_uid=os.getuid())
         status = worker_status(lambda: daemon.owner_message_status(message))
         if timing == 'during_read':
-            assert status == 'failed'
+            assert status == 'ready'
+            assert len(provider.requests) == 2 and TITLE not in provider.requests[-1].prompt
+            draft = daemon.take_owner_desktop_draft(message)
+            assert not draft.get('private_calendar') and TITLE not in json.dumps(draft)
         else:
             assert status == 'ready'
             if timing == 'before_pickup':

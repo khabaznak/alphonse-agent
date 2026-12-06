@@ -57,6 +57,7 @@ from .dojo_bash_guard import valid_dojo_observation, valid_dojo_session
 from .owner_knowledge_snapshot import (OWNER_KNOWLEDGE_TOOL_ID, owner_knowledge_projection,
                                         snapshot_owner_knowledge)
 from .owner_private_knowledge_read import read_private_knowledge
+from .owner_tool_outcome import can_record_tool_outcome, is_tool_outcome
 from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
 from .study import REVISE_CHECKS_DESCRIPTOR
 from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, pause_owner_work, restorable_deferred_observation
@@ -695,6 +696,10 @@ class OwnerReadConversationProcessor:
             ref: (item['tool_id'], deepcopy(item['arguments']), deepcopy(item['observation']))
             for ref, item in restored_observations.items()
         }
+        observe_tool_outcomes = atomic is not None and not scheduled_origin and not telegram_origin
+
+        def returned_observations():
+            return {ref: item for ref, item in observations.items() if not is_tool_outcome(item[2])}
 
         def fixture_outcomes():
             return {tool: payload for tool, _, payload in observations.values()
@@ -738,7 +743,7 @@ class OwnerReadConversationProcessor:
         prior_refs = frozenset(deferred_resume['evidence_refs']) if deferred_resume else frozenset()
 
         def gmail_searches(*, include_earlier=False):
-            return [(args, payload) for ref, (tool, args, payload) in observations.items()
+            return [(args, payload) for ref, (tool, args, payload) in returned_observations().items()
                     if tool == OWNER_GMAIL_SEARCH_TOOL_ID and (include_earlier or ref not in prior_refs)]
 
         def gmail_search_observation():
@@ -748,19 +753,39 @@ class OwnerReadConversationProcessor:
             return gmail_search_enabled and gmail_search_can_refine([payload for _, payload in gmail_searches()])
 
         def outlook_observation():
-            return next((payload for tool, _, payload in observations.values() if tool == OWNER_OUTLOOK_TOOL_ID), None)
+            return next((payload for tool, _, payload in returned_observations().values() if tool == OWNER_OUTLOOK_TOOL_ID), None)
 
         def calendar_edit_observation():
             return next((payload for tool, _, payload in observations.values() if tool == OWNER_CALENDAR_EDIT_TOOL_ID), None)
 
         def mcp_observation(tool_id):
-            return next((payload for tool, _, payload in observations.values() if tool == tool_id), None)
+            return next((payload for tool, _, payload in returned_observations().values() if tool == tool_id), None)
 
         def private_provider_observed() -> bool:
             return any(tool in (owner_mcp.MCP_TOOLS - {owner_mcp.CATALOG_TOOL}) | {
                                 OWNER_CALENDAR_TOOL_ID, OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_OUTLOOK_TOOL_ID,
                                 OWNER_CALENDAR_EDIT_TOOL_ID}
-                       for tool, _, _ in observations.values())
+                       and not (tool == OWNER_CALENDAR_TOOL_ID and payload['status'] == 'unavailable')
+                       for tool, _, payload in returned_observations().values())
+
+        def authorized_bash(actor_id, args):
+            if host_bash_enabled:
+                from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
+                from .owner_host_bash import authorized_host_skill_context
+                from .owner_authority_bridge import context_authority_active
+                try:
+                    ToolInvocationService._validate(shell_schema, args)
+                    from .owner_direct_claim import verify_owner_execution_claim
+                    return (context_authority_active(context) and atomic is not None and verify_owner_execution_claim(
+                        context.messages, context.claim_receipt, task) and isinstance(args.get('command'), str)
+                        and bool(args['command'].strip()) and len(args['command'].encode()) <= 16384
+                        and authorized_host_skill_context(context, task, args))
+                except Exception:
+                    return False
+            return (dojo_enabled and valid_dojo_session(context, self._dojo_bash_session)
+                    and atomic is not None and set(args) == {'command'}
+                    and isinstance(args['command'], str) and bool(args['command'].strip())
+                    and len(args['command'].encode()) <= 16384)
 
         def allowed(actor_id: str, tool_id: str, args: dict[str, Any]) -> bool:
             if actor_id != actor or not self._authorized(task, context) or not isinstance(args, dict):
@@ -817,23 +842,7 @@ class OwnerReadConversationProcessor:
             if tool_id in WEB_TOOL_IDS:
                 return authorized_web_action(actor_id, tool_id, args, context=context, task=task)
             if tool_id == 'native.bash':
-                if host_bash_enabled:
-                    from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
-                    from .owner_host_bash import authorized_host_skill_context
-                    from .owner_authority_bridge import context_authority_active
-                    try:
-                        ToolInvocationService._validate(shell_schema, args)
-                        from .owner_direct_claim import verify_owner_execution_claim
-                        return (context_authority_active(context) and atomic is not None and verify_owner_execution_claim(
-                            context.messages, context.claim_receipt, task) and isinstance(args.get('command'), str)
-                            and bool(args['command'].strip()) and len(args['command'].encode()) <= 16384
-                            and authorized_host_skill_context(context, task, args))
-                    except Exception:
-                        return False
-                return (dojo_enabled and valid_dojo_session(context, self._dojo_bash_session)
-                        and atomic is not None and set(args) == {'command'}
-                        and isinstance(args['command'], str) and bool(args['command'].strip())
-                        and len(args['command'].encode()) <= 16384)
+                return authorized_bash(actor_id, args)
             if tool_id == OWNER_KNOWLEDGE_TOOL_ID:
                 return knowledge_enabled and args == {} and not any(
                     tool == OWNER_KNOWLEDGE_TOOL_ID for tool, _, _ in observations.values())
@@ -860,7 +869,7 @@ class OwnerReadConversationProcessor:
                 if args.get('offset', 0) == 0:
                     return True
                 try:
-                    groups = conversation_search_sequences(actor, observations)
+                    groups = conversation_search_sequences(actor, returned_observations())
                     if not groups:
                         return False
                     pages = groups[-1]
@@ -878,7 +887,7 @@ class OwnerReadConversationProcessor:
                     or type(args.get('offset', 0)) is not int or args.get('offset', 0) < 0):
                 return False
             try:
-                pages = conversation_read_sequences(actor, observations).get(args['source_id'], [])
+                pages = conversation_read_sequences(actor, returned_observations()).get(args['source_id'], [])
                 if args.get('offset', 0) == 0:
                     return not pages
                 if not pages or pages[-1][2].get('next_offset') != args['offset']:
@@ -893,6 +902,9 @@ class OwnerReadConversationProcessor:
 
         def valid(actor_id: str, tool_id: str, args: dict[str, Any], payload: dict[str, Any],
                   *, historical=False) -> bool:
+            if is_tool_outcome(payload):
+                return (observe_tool_outcomes and actor_id == actor and self._authorized(task, context)
+                        and can_record_tool_outcome(context.tools.get(tool_id)))
             if tool_id == OWNER_REMINDER_CREATE_TOOL_ID:
                 if payload == REMINDER_REJECTION:
                     return bool(handoff_scope) and actor_id == actor and args == {} and self._authorized(task, context)
@@ -911,7 +923,7 @@ class OwnerReadConversationProcessor:
                 if host_bash_enabled:
                     from .owner_host_bash import valid_host_binding, valid_host_output
                     from .owner_atomic_checkpoint import observation_digest
-                    if not allowed(actor_id, tool_id, args) or not valid_host_output(payload):
+                    if not authorized_bash(actor_id, args) or not valid_host_output(payload):
                         return False
                     # Immediately after dispatch the result is still reserved;
                     # later uses require its persisted actor-bound history.
@@ -926,7 +938,7 @@ class OwnerReadConversationProcessor:
                         return valid_host_binding(atomic, context, binding, history)
                     except Exception:
                         return False
-                return (allowed(actor_id, tool_id, args) and valid_dojo_observation(payload))
+                return (self._authorized(task, context) and authorized_bash(actor_id, args) and valid_dojo_observation(payload))
             if tool_id == OWNER_KNOWLEDGE_TOOL_ID:
                 if actor_id != actor or args != {} or not knowledge_enabled or not self._authorized(task, context):
                     return False
@@ -991,6 +1003,17 @@ class OwnerReadConversationProcessor:
                 return current.status == 'available' and current.digest == knowledge_bindings.get(ref)
             return True
 
+        def refresh_observations():
+            # Calendar and Outlook present content privately at pickup.
+            # If access changes, Study can still see a content-free finding.
+            for ref, (tool, args, payload) in returned_observations().items():
+                if (tool in (OWNER_CALENDAR_TOOL_ID, OWNER_OUTLOOK_TOOL_ID)
+                        and payload.get('status') in {'complete', 'partial'}
+                        and not valid(actor, tool, args, payload)):
+                    atomic.withhold_read_observation(evidence_ref=ref, tool_id=tool, arguments=args,
+                                                      observation=payload, context=context)
+                    observations[ref] = (tool, args, {'status': 'withheld', 'reason': 'evidence_unavailable'})
+
         def recent_history(actor_id: str, *, connection=None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
             if connection is None and not access(actor_id, 'goal'):
                 raise ValueError('owner_read_evidence_unavailable')
@@ -1038,6 +1061,9 @@ class OwnerReadConversationProcessor:
                 raise ValueError('owner_read_evidence_unavailable')
             if ref != 'goal':
                 tool_id, args, payload = observations[ref]
+                if is_tool_outcome(payload):
+                    return json.dumps({'tool': tool_id, **payload,
+                        'notice': 'This observation verifies no source content or effect.'}, sort_keys=True)
                 if tool_id in {OWNER_REMINDER_CREATE_TOOL_ID, OWNER_DISPOSABLE_HANDOFF_TOOL_ID}:
                     return json.dumps({'tool': tool_id, 'recorded_outcome': payload}, ensure_ascii=False)
                 if tool_id in WEB_TOOL_IDS:
@@ -1070,6 +1096,8 @@ class OwnerReadConversationProcessor:
                     return json.dumps({key: payload[key] for key in ('status', 'provider', 'label_id',
                                       'unit', 'count', 'observed_at')}, ensure_ascii=False)
                 if tool_id == OWNER_CALENDAR_TOOL_ID:
+                    if payload['status'] == 'unavailable':
+                        return json.dumps({'tool': tool_id, 'status': payload['status'], 'reason': payload['reason']})
                     return json.dumps({'status': payload['status'],
                         'notice': 'The host will deliver the Calendar result privately. Return an answer now.'})
                 if tool_id == owner_mcp.SETUP_TOOL:
@@ -1099,7 +1127,7 @@ class OwnerReadConversationProcessor:
                     return gmail_search_prompt(payload, refinement_arguments=args
                         if ref in prior_refs or can_refine_gmail_search() or allow_defer() else None)
                 if tool_id == READ_MEMORY_SOURCE_TOOL_ID:
-                    pages = conversation_read_sequences(actor, observations)[payload['items'][0]['source_id']]
+                    pages = conversation_read_sequences(actor, returned_observations())[payload['items'][0]['source_id']]
                     # Never project an incomplete prefix as if it were the
                     # original source. Expose only the next bounded offset.
                     if pages[-1][2]['next_offset'] is not None:
@@ -1115,7 +1143,7 @@ class OwnerReadConversationProcessor:
                         'content': ''.join(page['items'][0]['content'] for _, _, page in pages),
                         'historical_only': True}, ensure_ascii=False, sort_keys=True)
                 if tool_id == SEARCH_MEMORY_TOOL_ID:
-                    groups = conversation_search_sequences(actor_id, observations)
+                    groups = conversation_search_sequences(actor_id, returned_observations())
                     pages = next(group for group in groups if any(page[0] == ref for page in group))
                     if pages[-1][2]['next_offset'] is not None:
                         too_many = pages[0][2]['total_matches'] > 90 or len(pages) >= 3
@@ -1261,7 +1289,7 @@ class OwnerReadConversationProcessor:
             return ref
 
         def requested_skill_status(actor_id, name):
-            return next((payload['status'] for tool, args, payload in reversed(observations.values())
+            return next((payload['status'] for tool, args, payload in reversed(returned_observations().values())
                          if tool == OWNER_NAMED_SKILL_TOOL_ID and args == {'skill_id': 'skill:' + name}
                          and valid(actor_id, tool, args, payload)), None)
 
@@ -1307,12 +1335,12 @@ class OwnerReadConversationProcessor:
             skill_status = requested_skill_status(actor_id, name) if name else None
             if name and skill_status not in {'activated', 'unavailable'}:
                 return False
-            sequences = conversation_read_sequences(actor, observations)
-            search_groups = conversation_search_sequences(actor, observations)
+            sequences = conversation_read_sequences(actor, returned_observations())
+            search_groups = conversation_search_sequences(actor, returned_observations())
             reads = {source_id for source_id, pages in sequences.items()
                      if pages and pages[-1][2]['next_offset'] is None}
             overflow_pending = bool(search_groups and search_groups[-1][-1][2]['next_offset'] is not None)
-            for tool, _, payload in observations.values():
+            for tool, _, payload in returned_observations().values():
                 if tool == OWNER_SCHEDULES_TOOL_ID and payload.get('status') != 'complete':
                     return False
                 if tool == SEARCH_MEMORY_TOOL_ID and payload.get('next_offset') is not None:
@@ -1730,7 +1758,9 @@ class OwnerReadConversationProcessor:
                                  if atomic is not None and not scheduled_origin and not telegram_origin else None,
             defer_work=defer_work, resumed_work=({key: deferred_resume[key] for key in ('resume_at', 'condition')}
                                                 if deferred_resume else None),
-            compact_source=compact_source, review_progress_checkpoint=assess_progress)
+            compact_source=compact_source, review_progress_checkpoint=assess_progress,
+            observe_tool_outcomes=observe_tool_outcomes,
+            refresh_observations=refresh_observations if observe_tool_outcomes else None)
 
         def discard_calendar_review():
             if calendar_edit_enabled:

@@ -14,7 +14,7 @@ from alphonse.agent_v2.core.tools.registry.native.memory import (
     READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID, revalidate_conversation_observation,
     execute_search_memory, execute_read_memory_source, conversation_read_sequences, conversation_search_sequences,
 )
-from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, observation_digest
+from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, observation_digest, valid_tool_outcome_binding
 from .owner_mcp_reply import delivery_budget_fits, unresolved_delivery_usage
 from .owner_clock import OWNER_CLOCK_TOOL_ID, valid_clock_observation
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, valid_reminder_observation
@@ -106,6 +106,13 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
         reconstructed = {}
         for ref in state.evidence_sources:
             item = bindings[ref]
+            if isinstance(item, dict) and 'tool_outcome' in item:
+                recheck()
+                if not valid_tool_outcome_binding(item, state.actor, context):
+                    raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+                reconstructed[ref] = {'actor': state.actor, 'tool_id': item['tool_id'],
+                                      'arguments': item['arguments'], 'observation': item['tool_outcome']}
+                continue
             host_bash = (isinstance(item, dict) and item.get('tool_id') == 'native.bash'
                          and 'host_bash_observation' in item)
             reminder_rejected = (isinstance(item, dict) and item.get('tool_id') == OWNER_REMINDER_CREATE_TOOL_ID
@@ -305,10 +312,10 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
             reconstructed[ref] = {'actor': state.actor, 'tool_id': tool, 'arguments': args, 'observation': observation}
             if tool == OWNER_KNOWLEDGE_TOOL_ID:
                 reconstructed[ref]['knowledge_snapshot_digest'] = item['knowledge_snapshot_digest']
-        conversation_read_sequences(state.actor, {ref: (item['tool_id'], item['arguments'], item['observation'])
-                                                   for ref, item in reconstructed.items()})
-        conversation_search_sequences(state.actor, {ref: (item['tool_id'], item['arguments'], item['observation'])
-                                                     for ref, item in reconstructed.items()})
+        source_observations = {ref: (item['tool_id'], item['arguments'], item['observation'])
+                               for ref, item in reconstructed.items() if 'tool_outcome' not in bindings[ref]}
+        conversation_read_sequences(state.actor, source_observations)
+        conversation_search_sequences(state.actor, source_observations)
         recheck()
         return saved, reconstructed
     except Exception:

@@ -1,0 +1,314 @@
+"""Systems-check recovery through the owner worker with disposable data."""
+
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+import json
+import os
+import time
+
+import pytest
+
+from alphonse.agent_v2.core.inference.models import InferenceResult
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_calendar import OWNER_CALENDAR_TOOL_ID
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_deferred_work import DEFER_TOOL_ID
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail import OWNER_GMAIL_TOOL_ID, OwnerGmailService
+from alphonse.agent_v2.core.tools.registry.native.bash import BASH_TOOL_ID, build_bash_tool_definition
+from alphonse.agent_v2.core.tools.registry.native.web import WEB_FETCH_TOOL_ID, build_web_fetch_tool_definition
+from alphonse.agent_v2.web_tools_settings import WebToolsSettings
+from test_calendar_acquisition import Wire
+from test_owner_calendar import PAGE, TITLE, WINDOW, calendar_worker, connect_calendar, worker_status
+from test_owner_gmail import f
+
+
+STATUS_URL = "https://example.test/status"
+HEALTHY_RESULT = "El endpoint público está operativo."
+LOCAL_GAP = "La comprobación del inventario local no confirmó el alcance."
+GMAIL_RESULT = "Gmail necesita renovar el acceso. Vuelve a conectar Gmail en Ajustes → Integraciones."
+CALENDAR_BUSY = "Google Calendar está ocupado. Conviene comprobarlo más tarde."
+CALENDAR_UNVERIFIED = "Google Calendar no se pudo verificar."
+PRIVATE_EXCEPTION = "fixture confidential Calendar adapter diagnostic"
+GOAL = (
+    "Comprueba las integraciones habilitadas y dame un informe. En esta instalación de prueba "
+    "están Gmail, Google Calendar y el endpoint público de estado en " + STATUS_URL + ". "
+    "Incluye cualquier limitación del inventario local."
+)
+
+
+def _tool(tool_id, arguments):
+    return {"kind": "tool", "tool_id": tool_id, "arguments": arguments, "text": None}
+
+
+class ScriptedStudy:
+    """Assert which observed facts are actually available at each decision."""
+
+    supports_image_input = False
+
+    def __init__(self, steps):
+        self.steps = iter(steps)
+        self.calls = 0
+
+    def generate_json(self, request):
+        self.calls += 1
+        action = next(self.steps)(request.prompt)
+        return InferenceResult(
+            json_value=action, raw_response=json.dumps(action),
+            usage={"input_tokens": 100, "output_tokens": 20},
+        )
+
+
+def _runtime_with_checks(runtime, f, web_calls):
+    def gmail(actor, *, guard, **_options):
+        assert actor == "owner"
+        guard()
+        return {
+            "schema_version": 1, "provider": "gmail", "status": "unavailable",
+            "reason": "renewal_required",
+        }
+
+    def fetch(arguments):
+        assert arguments == {"url": STATUS_URL}
+        web_calls.append(arguments["url"])
+        return {
+            "url": STATUS_URL, "final_url": STATUS_URL, "status_code": 200,
+            "content_type": "text/plain", "title": "Fixture status",
+            "text": HEALTHY_RESULT, "truncated": False,
+        }
+
+    runtime.core.tools.register(build_bash_tool_definition())
+    runtime.processor.owner_read_candidate.enable_owner_host_bash(allow_unprotected_for_testing=True)
+    runtime.owner_gmail_service = OwnerGmailService(f.accounts, lambda _: f.service)
+    runtime.owner_gmail_service.observe = gmail
+    web = build_web_fetch_tool_definition(WebToolsSettings(enabled=True, searxng_base_url="https://example.test"))
+    runtime.core.tools.register(replace(web, callable=fetch))
+
+
+def _checks(bash_exit):
+    def local(_prompt):
+        return _tool(BASH_TOOL_ID, {"command": f"printf 'fixture inventory probe\\n'; exit {bash_exit}"})
+
+    def gmail(prompt):
+        assert "fixture inventory probe" in prompt
+        assert f'"exit_code": {bash_exit}' in prompt
+        return _tool(OWNER_GMAIL_TOOL_ID, {"unit": "messages"})
+
+    def calendar(prompt):
+        assert "renewal_required" in prompt
+        return _tool(OWNER_CALENDAR_TOOL_ID, WINDOW)
+
+    return [local, gmail, calendar]
+
+
+def _continue_to_web(*calendar_reasons):
+    def web(prompt):
+        assert "fixture inventory probe" in prompt
+        assert "renewal_required" in prompt
+        assert any(reason in prompt for reason in calendar_reasons)
+        assert PRIVATE_EXCEPTION not in prompt and TITLE not in prompt
+        return _tool(WEB_FETCH_TOOL_ID, {"url": STATUS_URL})
+
+    return web
+
+
+def _report(calendar_result):
+    def answer(prompt):
+        assert HEALTHY_RESULT in prompt
+        assert PRIVATE_EXCEPTION not in prompt and TITLE not in prompt
+        text = " ".join((GMAIL_RESULT, calendar_result, HEALTHY_RESULT, LOCAL_GAP))
+        return {"kind": "answer", "text": text, "tool_id": None, "arguments": None}
+
+    return answer
+
+
+def _run_and_collect(daemon, queue, conversation, calendar_result):
+    task = queue.enqueue_trusted_local_owner(prompt=GOAL, peer_uid=os.getuid())
+    status = worker_status(lambda: daemon.owner_message_status(task), timeout=10)
+    with queue._connect() as conn:
+        row = conn.execute("SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?", (task,)).fetchone()
+    metadata = json.loads(row[0])["metadata"]
+    checkpoint = metadata["single_loop_checkpoint"]["state"]
+    assert status == "ready", checkpoint["blocker"]
+    assert checkpoint["status"] == "completed"
+    bindings = metadata["owner_read_observations"]
+    assert [bindings[reference]["tool_id"] for reference in checkpoint["evidence_sources"]] == [
+        BASH_TOOL_ID, OWNER_GMAIL_TOOL_ID, OWNER_CALENDAR_TOOL_ID, WEB_FETCH_TOOL_ID,
+    ]
+    observations = {item["tool_id"]: item for item in bindings.values()}
+    draft = daemon.take_owner_desktop_draft(task)
+    assert draft["kind"] == "answer"
+    for finding in (GMAIL_RESULT, calendar_result, HEALTHY_RESULT, LOCAL_GAP):
+        assert finding in draft["message"]
+    assert PRIVATE_EXCEPTION not in json.dumps(draft) and TITLE not in json.dumps(draft)
+    daemon.acknowledge_owner_desktop_draft(task, draft["acknowledgement_token"])
+    events = conversation.list(owner_user_id="owner")
+    assert any(event.role == "assistant" and HEALTHY_RESULT in event.content for event in events)
+    assert all(PRIVATE_EXCEPTION not in event.content and TITLE not in event.content for event in events)
+    return observations
+
+
+@pytest.mark.parametrize(
+    ("bash_exit", "unexpected_exception"),
+    [(0, False), (1, False), (1, True)],
+    ids=["exit_zero_calendar_busy", "nonzero_exit_calendar_busy", "calendar_adapter_exception"],
+)
+def test_systems_check_studies_failed_probes_and_reports_independent_coverage(f, tmp_path, bash_exit, unexpected_exception):
+    f.accounts.users.set_workspace_root(tmp_path / "workspace")
+    calendar_result = CALENDAR_UNVERIFIED if unexpected_exception else CALENDAR_BUSY
+    reason = "read_unavailable" if unexpected_exception else "credential_busy"
+    planner = ScriptedStudy(_checks(bash_exit) + [_continue_to_web(reason), _report(calendar_result)])
+    web_calls = []
+    calendar_calls = []
+
+    def calendar(actor, arguments, *, guard, **_options):
+        assert actor == "owner" and arguments == WINDOW
+        calendar_calls.append(arguments)
+        guard()
+        if unexpected_exception:
+            raise RuntimeError(PRIVATE_EXCEPTION)
+        return {"status": "unavailable", "reason": "credential_busy"}
+
+    def configure(runtime):
+        _runtime_with_checks(runtime, f, web_calls)
+        runtime.owner_calendar_service.observe = calendar
+
+    with calendar_worker(f, tmp_path, None, planner, configure_runtime=configure) as (daemon, queue, conversation, _):
+        observed = _run_and_collect(daemon, queue, conversation, calendar_result)
+
+    assert observed[BASH_TOOL_ID]["host_bash_observation"]["exit_code"] == bash_exit
+    assert observed[OWNER_GMAIL_TOOL_ID]["gmail_observation"]["reason"] == "renewal_required"
+    calendar_binding = observed[OWNER_CALENDAR_TOOL_ID]
+    if unexpected_exception:
+        assert calendar_binding["tool_outcome"] == {"status": "failed", "reason": "read_unavailable"}
+        assert PRIVATE_EXCEPTION not in json.dumps(calendar_binding)
+    else:
+        assert calendar_binding["calendar_observation"] == {"status": "unavailable", "reason": "credential_busy"}
+    assert observed[WEB_FETCH_TOOL_ID]["web_observation"]["status_code"] == 200
+    assert planner.calls == 5
+    assert calendar_calls == [WINDOW] and web_calls == [STATUS_URL]
+
+
+@pytest.mark.parametrize("revoke_after_settlement", [False, True], ids=["during_read", "after_settlement"])
+def test_systems_check_withholds_revoked_calendar_and_reports_other_findings(
+    f, tmp_path, monkeypatch, revoke_after_settlement,
+):
+    f.accounts.users.set_workspace_root(tmp_path / "workspace")
+    connect_calendar(f)
+    wire = Wire(PAGE)
+    web_calls = []
+    revoked = []
+
+    def revoke():
+        f.accounts.revoke_grant(f.owner, grant_id="grant", expected_revision=1)
+        revoked.append(True)
+
+    if revoke_after_settlement:
+        settle = OwnerAtomicCheckpoint.settle_read
+
+        def settle_then_revoke(checkpoint, **kwargs):
+            result = settle(checkpoint, **kwargs)
+            if kwargs["tool_id"] == OWNER_CALENDAR_TOOL_ID:
+                assert any(event["title"] == TITLE for event in kwargs["observation"]["events"])
+                revoke()
+            return result
+
+        monkeypatch.setattr(OwnerAtomicCheckpoint, "settle_read", settle_then_revoke)
+    else:
+        wire.after = revoke
+
+    reasons = ("evidence_unavailable",) if revoke_after_settlement else ("evidence_unavailable", "read_unavailable")
+    planner = ScriptedStudy(_checks(1) + [_continue_to_web(*reasons), _report(CALENDAR_UNVERIFIED)])
+
+    def configure(runtime):
+        _runtime_with_checks(runtime, f, web_calls)
+
+    with calendar_worker(f, tmp_path, wire, planner, configure_runtime=configure) as (daemon, queue, conversation, _):
+        observed = _run_and_collect(daemon, queue, conversation, CALENDAR_UNVERIFIED)
+
+    calendar_binding = observed[OWNER_CALENDAR_TOOL_ID]
+    assert TITLE not in json.dumps(calendar_binding)
+    if revoke_after_settlement:
+        assert calendar_binding["tool_outcome"] == {"status": "withheld", "reason": "evidence_unavailable"}
+    else:
+        assert (
+            calendar_binding.get("tool_outcome") in (
+                {"status": "failed", "reason": "read_unavailable"},
+                {"status": "withheld", "reason": "evidence_unavailable"},
+            )
+            or calendar_binding.get("calendar_observation", {}).get("status") == "unavailable"
+        )
+    assert observed[WEB_FETCH_TOOL_ID]["web_observation"]["status_code"] == 200
+    assert planner.calls == 5
+    assert len(wire.calls) == 1 and web_calls == [STATUS_URL] and revoked == [True]
+
+
+def test_rejected_read_reaches_study_without_dispatch(f, tmp_path):
+    connect_calendar(f)
+    wire = Wire(PAGE)
+
+    def answer(prompt):
+        assert 'The proposed read was not run' in prompt and TITLE not in prompt
+        return {'kind': 'answer', 'text': 'No pude comprobar ese intervalo.', 'tool_id': None, 'arguments': None}
+
+    rejected_read = _tool(OWNER_CALENDAR_TOOL_ID, {'day_offset': 500})
+    planner = ScriptedStudy([lambda _: rejected_read, lambda _: rejected_read, answer])
+    with calendar_worker(f, tmp_path, wire, planner) as (daemon, queue, _, _):
+        task = queue.enqueue_trusted_local_owner(prompt=GOAL, peer_uid=os.getuid())
+        assert worker_status(lambda: daemon.owner_message_status(task)) == 'ready'
+        assert daemon.take_owner_desktop_draft(task)['message'] == 'No pude comprobar ese intervalo.'
+    assert not wire.calls and planner.calls == 3
+
+
+@pytest.mark.parametrize('reported_failure', [True, False], ids=['provider_busy', 'adapter_failure'])
+def test_study_parks_a_temporary_read_blocker_and_rechecks_after_restart(f, tmp_path, reported_failure):
+    connect_calendar(f)
+    wire = Wire({**PAGE, 'events': []})
+    condition = 'Calendar can be checked again.'
+    wake = None
+    attempts = []
+    goal = 'Check my calendar for the specified interval. A temporary error can wait for a later check.'
+    reason = 'credential_busy' if reported_failure else 'read_unavailable'
+
+    def park(prompt):
+        nonlocal wake
+        assert reason in prompt and DEFER_TOOL_ID in prompt
+        wake = datetime.now(timezone.utc) + timedelta(seconds=2)
+        return _tool(DEFER_TOOL_ID, {'resume_at': wake.isoformat(), 'condition': condition})
+
+    def recheck(prompt):
+        assert 'This same task resumed' in prompt and condition in prompt and reason in prompt
+        return _tool(OWNER_CALENDAR_TOOL_ID, WINDOW)
+
+    def answer(prompt):
+        assert 'complete' in prompt
+        return {'kind': 'answer', 'text': 'Calendar checked.', 'tool_id': None, 'arguments': None}
+
+    def configure(runtime):
+        observe = runtime.owner_calendar_service.observe
+
+        def transient_then_available(*args, **kwargs):
+            attempts.append(datetime.now(timezone.utc))
+            if len(attempts) > 1:
+                return observe(*args, **kwargs)
+            if reported_failure:
+                return {'status': 'unavailable', 'reason': 'credential_busy'}
+            raise RuntimeError(PRIVATE_EXCEPTION)
+
+        runtime.owner_calendar_service.observe = transient_then_available
+
+    planner = ScriptedStudy([lambda _: _tool(OWNER_CALENDAR_TOOL_ID, WINDOW), park, recheck, answer])
+    with calendar_worker(f, tmp_path, wire, planner, configure_runtime=configure) as (daemon, queue, _, _):
+        task = queue.enqueue_trusted_local_owner(prompt=goal, peer_uid=os.getuid())
+        deadline = time.monotonic() + 5
+        while daemon.owner_message_status(task) not in {'deferred', 'failed'} and time.monotonic() < deadline:
+            time.sleep(.025)
+        assert daemon.owner_message_status(task) == 'deferred'
+        assert len(attempts) == 1 and not wire.calls
+    with calendar_worker(f, tmp_path, wire, planner, configure_runtime=configure) as (daemon, _, _, _):
+        def status():
+            current = daemon.owner_message_status(task)
+            return 'pending' if current == 'deferred' else current
+
+        assert worker_status(status, timeout=10) == 'ready'
+        draft = daemon.take_owner_desktop_draft(task)
+        assert 'No events were returned' in draft['message'] and PRIVATE_EXCEPTION not in json.dumps(draft)
+    assert len(attempts) == 2 and attempts[1] >= wake and len(wire.calls) == 1 and planner.calls == 4

@@ -77,6 +77,26 @@ For graph-layer observability design, retention policy, and operational diagnost
 
 - `docs/observability_and_harness.md`
 
+### Failure categories
+
+[Decision 006](decisions.md#decision-006--failure-categories-and-handling)
+defines how Alphonse classifies and handles failures. System failures stop
+the harness or application from running. Service failures prevent an
+inference provider from serving a request. Inference failures arise from an
+unexpected inference response or an interruption within the agentic loop.
+Tool call failures are outcomes from attempted tool operations. A failed
+integration check supplies evidence for the report. A subsequent loop failure
+has its own cause and scope.
+
+### Tool execution and Study
+
+[Decision 007](decisions.md#decision-007--tool-execution-and-study)
+assigns tool parameter assembly, dispatch, result collection, and recording
+to execution. Slow calls can remain pending, and completed failures supply
+observations. Study uses the active plan and acceptance criteria to assess
+what each observation means and how the plan should change. Dispatch remains
+subject to the harness's deterministic checks.
+
 ## V2 Persistence
 
 Alphonse v2 uses one local, WAL-enabled SQLite database for relational state. Separate

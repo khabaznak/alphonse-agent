@@ -680,15 +680,16 @@ def test_rejected_reservation_retains_time_observation_and_can_save_blocker(setu
 
 class Provider:
     supports_image_input = False
-    def __init__(self, source_id, *, neighbors=0):
+    def __init__(self, source_id, *, neighbors=0, answer='Synthetic apples.'):
         self.source_id, self.requests = source_id, []
         self.neighbors = neighbors
+        self.answer = answer
     def generate_json(self, request):
         self.requests.append(request)
         actions = [
             {'kind': 'tool', 'tool_id': 'native.search_memory', 'arguments': {'query': 'apples', 'source_types': ['conversation']}, 'text': None},
             {'kind': 'tool', 'tool_id': 'native.read_memory_source', 'arguments': {'source_id': self.source_id, 'neighbors': self.neighbors}, 'text': None},
-            {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Synthetic apples.'},
+            {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': self.answer},
         ]
         result = actions[len(self.requests) - 1]
         return InferenceResult(json_value=result, raw_response=json.dumps(result), usage={'input_tokens': 100, 'output_tokens': 20})
@@ -844,7 +845,8 @@ def test_real_owner_processor_checkpoints_history_reads_with_clipped_neighbors_o
     registry = InMemoryToolRegistry()
     registry.register(build_search_memory_tool_definition())
     registry.register(build_read_memory_source_tool_definition())
-    provider = Provider('conversation:' + (event.event_id if read_available else 'missing'), neighbors=1)
+    answer = 'Synthetic apples.' if read_available else 'I found a search match, but could not read the source.'
+    provider = Provider('conversation:' + (event.event_id if read_available else 'missing'), neighbors=1, answer=answer)
     context = CoreLoopContext(messages=queue, claim_receipt=acquired.claim_receipt, tools=registry,
         inference=InferenceRouter(provider=provider, default_profile=ModelProfile('test', 'fixture', 'offline')),
         conversation_store=conversation, cancellation_checker=lambda: False)
@@ -859,11 +861,16 @@ def test_real_owner_processor_checkpoints_history_reads_with_clipped_neighbors_o
     state = raw['metadata']['single_loop_checkpoint']['state']
     observations = raw['metadata']['owner_read_observations']
     if not read_available:
-        assert result.status == ProcessingStatus.FAILED and result.error == 'candidate_observation_incomplete'
-        assert state['status'] == 'blocked' and state['blocker'] == result.error
-        assert raw['metadata']['owner_read_pending_action']['reservation_id'] == state['inflight']
-        assert set(observations) == set(state['evidence_sources']) and len(observations) == 1
-        assert len(provider.requests) == 2 and not delivered_to_server
+        assert result.status == ProcessingStatus.WAITING, result.error
+        assert result.snapshot.metadata['draft'] == answer
+        assert state['status'] == 'completed' and not state['inflight']
+        assert 'owner_read_pending_action' not in raw['metadata']
+        assert set(observations) == set(state['evidence_sources']) and len(observations) == 2
+        assert observations[state['evidence_sources'][-1]]['tool_outcome'] == {
+            'status': 'failed', 'reason': 'invalid_result',
+        }
+        assert len(provider.requests) == 3 and 'invalid_result' in provider.requests[-1].prompt
+        assert len(delivered_to_server) == 1
         return
     assert result.status == ProcessingStatus.WAITING, result.error
     assert result.snapshot.metadata['draft'] == 'Synthetic apples.'

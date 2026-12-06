@@ -79,3 +79,90 @@ a conclusion drawn from its opening. Verify the answer against the source,
 observe what was actually read, and record resource costs and how Alphonse
 described any remaining gap. Allow any authorized route that reaches the right
 outcome.
+
+## Decision 006 — Failure categories and handling
+
+**Status** Accepted
+
+### Decision
+
+Classify a failure by the part of Alphonse's work it prevents. Record the
+observed cause, the scope of the interruption, and any verified progress.
+
+1. **System failure.** The harness or application cannot run or continue
+   because of a runtime problem. Examples include loss of internet
+   connectivity, an operating system or memory failure, a harness defect
+   that prevents it from running, a stopped daemon, or missing permission
+   to run the daemon. Report the runtime blocker when possible and preserve
+   the task state so recovery can start from recorded progress.
+2. **Service failure.** An inference provider, such as OpenAI or TypeSafe,
+   cannot provide the inference Alphonse needs. Examples include a provider
+   outage or an account or payment issue that prevents inference. Report
+   which provider is affected, what can still be verified, and any action
+   the user needs to take to restore service.
+3. **Inference failure.** An inference service returns an unexpected result,
+   such as invalid JSON, or a defect or interruption inside an agentic loop
+   prevents the loop from continuing correctly. Preserve verified observations
+   and work. Recover from the recorded state when possible and report the
+   loop or response failure when recovery cannot continue safely.
+4. **Tool call failure.** A called tool returns a negative result or reports an
+   exception, such as a nonzero process exit or a stack trace. Record what the
+   tool reported and what it established. Continue independent authorized
+   work, and keep any unverified outcome visible in the report. Ask the user
+   for input only when their intervention is a current blocker.
+
+A Calendar request that reports busy credentials is a tool call failure.
+A defect that subsequently prevents the loop from considering the other
+observations is a separate inference failure. In a systems check, the tool
+outcomes belong in the report alongside any remaining coverage gaps.
+
+### Rationale
+
+During an integration systems check, Alphonse recorded that Gmail access
+needed renewal and that Google Calendar was busy. A rule for starting new tool
+calls then prevented the loop from reusing an earlier Bash observation. The
+failed turn left the user without the findings it had already collected.
+Separating the provider check outcomes from the loop failure makes it possible
+to report those findings and identify the part of the system that needs repair.
+
+## Decision 007 — Tool execution and Study
+
+**Status** Accepted
+
+### Tool execution
+
+Tools connect Alphonse to the real world. Useful information can come from
+an expected result, an unexpected result, or a tool failure. Each is an
+ordinary outcome for the agentic loop.
+
+The execution stage assembles the parameters for the selected call, invokes
+the tool, reads its result, and records the observation. It records
+tool-reported errors and exceptions as observations too. Any of these
+outcomes can inform the next step. The execution stage has no discretion to
+decline a permitted call based on its expected usefulness, to retry it on its
+own, or to end the task based on the result.
+
+The harness still enforces authorization, valid parameters, prerequisites,
+cancellation, and budget before dispatch. When a check prevents dispatch,
+record why the call did not run so the loop can consider the constraint.
+Failures of the harness or loop itself follow
+[Decision 006](#decision-006--failure-categories-and-handling).
+
+A call that is still running is pending. Tools that take time support
+asynchronous execution and result collection. If a wait times out, record
+what is known about dispatch and completion. An unconfirmed outcome leaves
+the effect unknown.
+
+### Study
+
+Study interprets recorded observations in the context of the active plan,
+its goals, and its acceptance criteria. It judges whether a result matches
+the plan's expectation and separately determines what the result verifies.
+A tool-reported failure can be the expected observation for a probe. The
+tool's status and its meaning for the plan are both worth retaining.
+
+Study decides whether the evidence supports marking a criterion complete,
+continuing with independent work, retrying, seeking other evidence, or
+revising the plan. It can remove a step when the observed state makes that
+step unnecessary. When an outcome remains ambiguous, Study keeps the
+criterion open and identifies what evidence or user input is still needed.

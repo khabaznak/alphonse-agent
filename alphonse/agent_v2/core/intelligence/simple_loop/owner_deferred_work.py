@@ -9,8 +9,11 @@ from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from alphonse.agent_v2.core.messages.claim_fence import ClaimReceipt, new_claim_generation
 from alphonse.agent_v2.core.messages.sqlite_queue import _row_to_message
 from .owner_atomic_checkpoint import _claim_digest, _decision_digest, _matches_decision
+from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _failure_message as calendar_failure_message
 from .owner_continuation_detached import _identity
+from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, gmail_search_can_refine
+from .owner_tool_outcome import is_tool_outcome
 from .single_loop_candidate import CandidateState
 from .single_loop_checkpoint import CheckpointConflict, STATE_KEY
 from .task_budget import DIMENSIONS, TaskBudget
@@ -41,9 +44,21 @@ _FORBIDDEN_MARKERS = (
 
 
 def restorable_deferred_observation(tool, payload):
+    if is_tool_outcome(payload):
+        return payload['status'] in {'failed', 'withheld'}
     return (tool in DEFERRED_RESTORABLE_TOOLS
+            or tool == OWNER_CALENDAR_TOOL_ID and calendar_failure_message(payload) is not None
+            or tool == OWNER_GMAIL_TOOL_ID and owner_gmail_failure_message(payload) is not None
             or tool == OWNER_GMAIL_SEARCH_TOOL_ID and isinstance(payload, dict)
             and gmail_search_can_refine([payload]) and not payload.get('messages'))
+
+
+def _restorable_binding(binding):
+    if not isinstance(binding, dict):
+        return False
+    payload = next((binding[field] for field in ('tool_outcome', 'calendar_observation',
+                    'gmail_observation', 'gmail_search_observation') if field in binding), None)
+    return restorable_deferred_observation(binding.get('tool_id'), payload)
 
 
 def _quiescent(metadata, state, budget):
@@ -53,9 +68,7 @@ def _quiescent(metadata, state, budget):
             and not usage['unknown_usage'] and budget.within_work_limits()
             and not any(key in metadata for key in _FORBIDDEN_MARKERS)
             and isinstance(observations, dict) and set(observations) == set(state.evidence_sources)
-            and all(isinstance(item, dict) and restorable_deferred_observation(
-                        item.get('tool_id'), item.get('gmail_search_observation'))
-                    for item in observations.values()))
+            and all(_restorable_binding(item) for item in observations.values()))
 
 
 def _fingerprints(metadata, state, budget):

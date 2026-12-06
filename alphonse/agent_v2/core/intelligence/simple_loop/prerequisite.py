@@ -30,8 +30,12 @@ QUESTION_PRIVATE_REPLY = 'question_requires_private_reply'
 QUESTION_SKILL_LOOKUP = 'question_requires_named_skill_lookup'
 QUESTION_AUTHORITY_CHANGED = 'question_authority_changed'
 QUESTION_REFUSALS = frozenset({QUESTION_REJECTED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP})
+READ_NOT_DISPATCHED = 'read_not_dispatched'
 
 REJECTION_FEEDBACK = {
+    READ_NOT_DISPATCHED: 'The proposed read was not run. Its arguments or current access did not satisfy the '
+                         'host checks. Use the authorized evidence already available, correct the request if '
+                         'possible, or report what could not be checked.',
     QUESTION_REJECTED: 'The proposed question was withheld because the host could not '
                                        'verify it was free of unconfirmed effect claims. Reconsider the goal '
                                        'with the evidence already gathered. Continue the work if possible. '
