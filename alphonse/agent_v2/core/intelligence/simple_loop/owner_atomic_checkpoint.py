@@ -408,7 +408,11 @@ class OwnerAtomicCheckpoint:
             metadata = raw['metadata']
             if 'owner_clarification' in self.task.metadata:
                 from .owner_clarification import load_bound_owner_question
-                load_bound_owner_question(conn, self.task.user, self.task.metadata['owner_clarification'])
+                from .owner_monitor import committed_monitor_reply_locked
+
+                binding = self.task.metadata['owner_clarification']
+                if not committed_monitor_reply_locked(conn, self.task.message_id, self.task.user, binding, state.response):
+                    load_bound_owner_question(conn, self.task.user, binding)
             if 'owner_followup' in self.task.metadata:
                 from .owner_clarification import load_bound_owner_followup
                 load_bound_owner_followup(conn, self.task.user, self.task.metadata['owner_followup'])

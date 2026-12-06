@@ -53,6 +53,16 @@ REJECTION_FEEDBACK = {
                                    'Check what time the owner wanted and ask if a different time is needed.',
     'owner_schedule_request_invalid': 'The scheduled action did not match the current request. '
                                       'Check the requested action and quote the current request exactly.',
+    'owner_monitor_arguments_invalid': 'No monitor change was made. Check the literal query and requested action. '
+                                       'Ask for an essential missing detail.',
+    'owner_monitor_time_invalid': 'The question was not postponed. Use the owner clock to verify the requested return time.',
+    'owner_monitor_state_changed': 'The monitor or question changed before this action could be applied. '
+                                   'Do not claim it was applied. Direct the owner to the latest decision in Work.',
+    'owner_monitor_inbox_unavailable': 'Starting an Inbox monitor needs one accessible Gmail Inbox content grant. '
+                                       'Explain the access requirement without claiming a check occurred.',
+    'owner_monitor_not_authorized': 'No monitor change was made. The proposed action did not match the '
+                                   'current owner request and its authorized scope.',
+    'owner_monitor_unavailable': 'No monitor change was made. This operation needs a direct Desktop owner request.',
 }
 
 

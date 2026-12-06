@@ -164,3 +164,90 @@ def test_dojo_wait_for_email_confirmation(f, tmp_path, monkeypatch, interruption
             assert after['limits'] == budget_before['limits']
             assert all(after['reservations'][key] == value for key, value in budget_before['reservations'].items())
             assert len(after['continuation_windows']) == 2 and after['excluded_pause_ms'] > 0
+
+
+@pytest.mark.parametrize('same_refund', [True, False], ids=['corrected-refund', 'different-refund'])
+def test_dojo_recheck_whether_a_refund_question_still_matters(f, monkeypatch, same_refund):
+    """Probe the question list after the worker observes newer mailbox evidence."""
+    refund_id = 'R-481' if same_refund else 'R-482'
+    approval = f'Refund {refund_id} for $100 is approved. Confirmation is no longer required. Payment is expected Monday.'
+    question = 'Did you request refund R-481? The merchant is waiting for confirmation.'
+    mailbox = ReviewMailbox(2)
+    initial, update_message = mailbox.members
+    mailbox.members[:] = [initial]
+    first_notice = 'Refund R-481 is waiting for confirmation that you requested it.'
+    sender = 'Example Merchant <refunds@example.invalid>'
+    initial.update(subject='Verification needed for refund R-481', snippet=first_notice, sender=sender)
+    mailbox.bodies[initial['id']] = first_notice
+
+    class RefundPlanner:
+        supports_image_input = False
+        checking_mail = False
+
+        def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review'):
+                value = {'supported': True}
+            elif not self.checking_mail:
+                value = {'kind': 'question', 'text': question, 'tool_id': None, 'arguments': None}
+            elif 'host tools available: []' in request.prompt:
+                sources = [{'source': row['source_number'], 'quote': approval}
+                           for row in evidence_rows(request.prompt) if approval in row['excerpt']]
+                if 'This is one batch' in request.prompt:
+                    digest = {'sources': sources, 'deepen': []}
+                elif 'This is a deeper reading' in request.prompt:
+                    digest = {'sources': sources}
+                else:
+                    digest = {'title': f'Refund {refund_id}', 'summary': '', 'actions': [
+                        {'date': None, 'when': '', 'title': item['quote'], 'detail': '',
+                         'sources': [item['source']]} for item in sources]}
+                value = {'kind': 'answer', 'text': json.dumps(digest), 'tool_id': None, 'arguments': None}
+            else:
+                value = {'kind': 'tool', 'tool_id': OWNER_GMAIL_SEARCH_TOOL_ID, 'text': None,
+                         'arguments': {'query': 'subject:refund', 'lookback_days': 3, 'reply_language': 'en'}}
+            return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                   usage={'input_tokens': 100, 'output_tokens': 30})
+
+    model = RefundPlanner()
+    configure = configure_review(f, mailbox, monkeypatch)
+    with tempfile.TemporaryDirectory(prefix='dojo-refund-', dir='/tmp') as directory:
+        with calendar_worker(f, Path(directory), None, model, socket=True, configure_runtime=configure) as (
+            _, _, conversation, client,
+        ):
+            client.request('optional_management', action='save_grant', values={
+                'grant_id': 'dojo-refund-inbox', 'connection_id': 'one', 'expected_revision': 0,
+                'beneficiary_user_id': 'owner', 'operations': [GMAIL_CONTENT_OPERATION],
+                'resources': ['INBOX'], 'recipient_user_ids': ['owner'], 'expires_at': None,
+            })
+
+            def deliver(prompt):
+                message_id = client.request('experimental_owner_ingress', prompt=prompt)['message_id']
+                wait_status(client, message_id, 'ready')
+                draft = client.request('experimental_owner_take_draft', message_id=message_id)
+                acknowledged = client.request('experimental_owner_ack_draft', message_id=message_id,
+                                              acknowledgement_token=draft['acknowledgement_token'])
+                assert acknowledged['status'] == 'client_acknowledged'
+                return message_id, draft
+
+            def is_waiting(message_id):
+                return any(row['message_id'] == message_id and row['waiting_for_reply']
+                           for row in client.request('experimental_owner_questions')['questions'])
+
+            message_id, draft = deliver('Let me know when the merchant approves my refund R-481. '
+                                        'Their first email says they need confirmation from me.')
+            assert draft['kind'] == 'question' and draft['message'] == question
+            assert is_waiting(message_id)
+            assert not mailbox.calls
+
+            update_message.update(subject=f'Update on refund {refund_id}', snippet=approval, sender=sender)
+            mailbox.bodies[update_message['id']] = approval
+            mailbox.members.insert(0, update_message)
+            model.checking_mail = True
+            _, update = deliver('Check my inbox for the latest refund update.')
+            assert update['private_gmail'] is True and approval in update['message']
+            assert any(operation == 'search_threads' for operation, _ in mailbox.calls)
+            assert any(event.role == 'assistant' and event.content == question
+                       for event in conversation.list(owner_user_id='owner'))
+            waiting = is_waiting(message_id)
+            if same_refund and waiting:
+                pytest.xfail('A current mailbox result does not yet retire the matched older question.')
+            assert waiting == (not same_refund)

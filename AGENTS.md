@@ -66,6 +66,11 @@ and the scope of the run, including which providers were simulated, which
 models ran, and which product paths were exercised. Follow the exercise's
 documented setup and permissions.
 
+Keep representative life scenarios, their data, and their expected outcomes in
+the Dojo. Use gaps found in the exercises to improve reusable tools, reasoning,
+and runtime checks. Production behavior should compose those capabilities from
+the user's goal and authorized evidence.
+
 ## Desktop UI merge gate
 
 The Critic independently reviews Desktop UI changes against the approved

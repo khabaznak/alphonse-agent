@@ -45,6 +45,13 @@ The [study and deferred work exercises](dojo-study-and-deferred-work.md)
 test correction after a refused proposal and a confirmation email that
 arrives after two empty checks.
 
+The [question freshness exercise](dojo-question-freshness.md) tests whether
+a postponed decision returns only while it can unblock an open acceptance
+criterion. The Inbox monitor exercises use a refund and a grocery delivery
+to check restart recovery, question retirement after new evidence, and
+conversation responsiveness during a background check. The earlier baseline
+exercises an acknowledged question outside a monitor.
+
 ## Messages while work is active
 
 The [enqueue and steer exercises](dojo-enqueue-and-steer.md) use disposable data

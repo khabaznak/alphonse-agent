@@ -192,6 +192,11 @@ def resolve_owner_question(conn: Any, owner: str, message_id: str, *, allow_answ
 
 
 def bind_owner_question(conn: Any, owner: str, message_id: str) -> dict[str, str]:
+    from alphonse.agent_v2.monitor import active_monitor_question_locked
+
+    monitor_question = active_monitor_question_locked(conn, owner, message_id)
+    if monitor_question is not None:
+        return {'message_id': message_id, 'sha256': monitor_question[2]}
     _, _, digest = resolve_owner_question(conn, owner, message_id)
     if owner_question_is_dismissed(conn, owner, message_id, digest):
         raise ValueError('owner_question_context_unavailable')
@@ -276,7 +281,12 @@ def load_bound_owner_question(conn: Any, owner: str, binding: Any) -> tuple[str,
             or not isinstance(binding['sha256'], str)
             or re.fullmatch(r'[0-9a-f]{64}', binding['sha256']) is None):
         raise ValueError('owner_question_context_unavailable')
-    prompt, question, digest = resolve_owner_question(conn, owner, binding['message_id'])
+    from alphonse.agent_v2.monitor import active_monitor_question_locked
+
+    resolved = active_monitor_question_locked(conn, owner, binding['message_id'])
+    if resolved is None:
+        resolved = resolve_owner_question(conn, owner, binding['message_id'])
+    prompt, question, digest = resolved
     if not hmac.compare_digest(digest, binding['sha256']):
         raise ValueError('owner_question_context_unavailable')
     return prompt, question

@@ -236,6 +236,8 @@ class V2Daemon:
         self._processor_thread: threading.Thread | None = None
         self._owner_telegram_listener = None
         self._owner_telegram_reminder_thread: threading.Thread | None = None
+        self._owner_monitor_thread: threading.Thread | None = None
+        self.monitor = None
         # This only exposes the local opt-in controls. New tasks checkpoint only
         # when the owner explicitly saves a continuation setting.
         self._continuation_experimental_enabled = True
@@ -327,6 +329,10 @@ class V2Daemon:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_search import OwnerGmailSearchService
             self.runtime.owner_gmail_search_service = OwnerGmailSearchService(
                 self.runtime.integration_management.accounts, self.optional_accounts)
+        if self.experimental_owner_only and getattr(self.runtime.queue, 'db_path', None) not in (None, ':memory:'):
+            from alphonse.agent_v2.monitor import Monitor
+            self.monitor = Monitor(self.runtime.queue, self.runtime.owner_gmail_search_service,
+                lambda: self.runtime.core.inference, lambda: datetime.now(timezone.utc))
         self.runtime.integration_management.dispatcher = self.project_check_dispatcher
         self.runtime.integration_management.findings = self.findings
         self.project_check_worker = (
@@ -538,7 +544,14 @@ class V2Daemon:
                 self.ipc.start()
                 self._processor_thread = threading.Thread(target=self._owner_process_loop_with_release,
                     name='alphonse-owner-read', daemon=True)
+                monitor = getattr(self, 'monitor', None)
+                if monitor is not None:
+                    monitor.recover_interrupted()
                 self._processor_thread.start()
+                if monitor is not None:
+                    self._owner_monitor_thread = threading.Thread(
+                        target=self._owner_monitor_loop, name='alphonse-monitor', daemon=True)
+                    self._owner_monitor_thread.start()
             except Exception as exc:
                 # Block another start before releasing the lifecycle lock,
                 # but perform stop/join after releasing it: IPC and worker
@@ -566,6 +579,16 @@ class V2Daemon:
                 self._stop.wait(1)
             self._stop.wait(max(.1, self.poll_interval_sec))
 
+    def _owner_monitor_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.monitor.run_once(stopping=self._stop.is_set)
+            except Exception:
+                # Preserve other work and avoid logging private provider content.
+                logger.warning('Monitor check could not be recorded')
+                self._stop.wait(5)
+            self._stop.wait(max(.1, self.poll_interval_sec))
+
     def _release_after_owner_quiescence(self) -> None:
         """Retain process exclusion until worker and accepted requests exit."""
         worker = self._processor_thread
@@ -574,6 +597,9 @@ class V2Daemon:
         reminders = self._owner_telegram_reminder_thread
         if reminders is not None and reminders.is_alive():
             reminders.join()
+        monitor_worker = getattr(self, '_owner_monitor_thread', None)
+        if monitor_worker is not None and monitor_worker.is_alive():
+            monitor_worker.join()
         listener = getattr(self, '_owner_telegram_listener', None)
         if listener is not None:
             while not listener.stop(timeout=60):
@@ -760,6 +786,7 @@ class V2Daemon:
                     owner_calendar_service=self.runtime.owner_calendar_service,
                     owner_calendar_edit_service=self.runtime.integration_management.calendar_edits,
                     owner_gmail_search_service=self.runtime.owner_gmail_search_service,
+                    owner_monitor=getattr(self, 'monitor', None),
                     owner_gmail_approval_until=gmail_approval_until if not scheduled_occurrence else None,
                     owner_mcp_service=self.runtime.mcp_management,
                     schedule_store=self.runtime.schedule_store,
@@ -973,6 +1000,7 @@ class V2Daemon:
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import (
             owner_question_has_reply, owner_question_is_dismissed, resolve_owner_question,
         )
+        from alphonse.agent_v2.monitor import list_monitor_questions_locked
         if not self.experimental_owner_only:
             raise ValueError('owner_question_context_unavailable')
         try:
@@ -1003,12 +1031,13 @@ class V2Daemon:
                                    'waiting_for_reply': not owner_question_has_reply(conn, actor, row['task_id'], digest)})
                     if len(result) >= 10:
                         break
-                return result
+                return list_monitor_questions_locked(conn, actor) + result
         except sqlite3.Error as exc:
             raise ValueError('owner_question_context_unavailable') from exc
 
     def dismiss_owner_delivered_question(self, message_id: str) -> dict[str, str]:
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import dismiss_owner_question
+        from alphonse.agent_v2.monitor import active_monitor_question_locked, change_monitor_locked
 
         if not self.experimental_owner_only:
             raise ValueError('owner_question_context_unavailable')
@@ -1019,6 +1048,13 @@ class V2Daemon:
                 WHERE u.role IN ('admin','owner') AND u.is_active=1''').fetchone()
             if admin is None:
                 raise PermissionError('owner_question_context_unavailable')
+            if active_monitor_question_locked(conn, admin['user_id'], message_id) is not None:
+                try:
+                    change_monitor_locked(conn, owner=admin['user_id'], monitor_id=message_id, action='dismiss',
+                                          now=self.monitor.clock())
+                except (AttributeError, ValueError, PermissionError) as exc:
+                    raise ValueError('owner_question_context_unavailable') from exc
+                return {'message_id': message_id, 'status': 'dismissed'}
             return dismiss_owner_question(conn, admin['user_id'], message_id)
 
     def _restore_owner_ready(self, message_id: str) -> bool:
@@ -1468,9 +1504,14 @@ class V2Daemon:
             reminders = self._owner_telegram_reminder_thread
             if reminders is not None and reminders.is_alive():
                 reminders.join(timeout=5)
+            monitor_worker = getattr(self, '_owner_monitor_thread', None)
+            if monitor_worker is not None and monitor_worker.is_alive():
+                monitor_worker.join(timeout=5)
             wait = getattr(self.ipc, 'wait_quiescent', None)
             if (listener_stopped and (self._processor_thread is None or not self._processor_thread.is_alive())
-                    and (reminders is None or not reminders.is_alive()) and callable(wait) and wait(0)):
+                    and (reminders is None or not reminders.is_alive())
+                    and (monitor_worker is None or not monitor_worker.is_alive())
+                    and callable(wait) and wait(0)):
                 self._release_single_instance_lock()
             else:
                 # A provider or accepted IPC/OAuth callback can outlive the

@@ -30,6 +30,7 @@ class RouterCandidateChooser:
                  allow_owner_reminder: bool = False, allow_disposable_bash: bool = False,
                  allow_owner_schedule: bool = False, allow_owner_host_bash: bool = False,
                  allow_disposable_handoff: bool = False, allow_owner_mcp_write: bool = False,
+                 allow_owner_monitor: bool = False,
                  private_mail_summary: bool = False):
         if not isinstance(router, InferenceRouter) or type(max_input_tokens) is not int or max_input_tokens <= 0:
             raise ValueError('candidate_router_configuration_invalid')
@@ -43,7 +44,8 @@ class RouterCandidateChooser:
             raise ValueError('candidate_router_configuration_invalid')
         if (type(allow_owner_reminder) is not bool or type(allow_disposable_bash) is not bool
                 or type(allow_owner_schedule) is not bool or type(allow_owner_host_bash) is not bool
-                or type(allow_disposable_handoff) is not bool or type(allow_owner_mcp_write) is not bool):
+                or type(allow_disposable_handoff) is not bool or type(allow_owner_mcp_write) is not bool
+                or type(allow_owner_monitor) is not bool):
             raise ValueError('candidate_router_configuration_invalid')
         if not isinstance(tools, tuple):
             raise ValueError('candidate_router_tools_invalid')
@@ -57,6 +59,7 @@ class RouterCandidateChooser:
                     or (tool.read_only is not True and not (tool.read_only is False and
                         ((allow_owner_reminder and tool.tool_id == 'native.owner_reminder_create') or
                          (allow_owner_schedule and tool.tool_id == 'native.scheduled_task') or
+                         (allow_owner_monitor and tool.tool_id == 'native.owner_monitor') or
                          (allow_disposable_handoff and tool.tool_id == OWNER_DISPOSABLE_HANDOFF_TOOL_ID) or
                          (allow_owner_mcp_write and tool.tool_id == WRITE_TOOL) or
                          ((allow_disposable_bash or allow_owner_host_bash) and tool.tool_id == 'native.bash'))))

@@ -60,6 +60,9 @@ from .owner_private_knowledge_read import read_private_knowledge
 from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
 from .study import REVISE_CHECKS_DESCRIPTOR
 from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, pause_owner_work, restorable_deferred_observation
+from .owner_monitor import (
+    OWNER_MONITOR_TOOL_ID, MONITOR_REVIEW, commit_monitor_action, normalize_monitor_action, monitor_review_context,
+)
 from .owner_reasoning_review import (
     REMINDER_INSTRUCTIONS, REMINDER_REPLY_INSTRUCTIONS, REPLY_INSTRUCTIONS, review_owner_proposal,
 )
@@ -397,6 +400,12 @@ class OwnerReadConversationProcessor:
             if (not scheduled_origin and not telegram_origin and reminder_descriptor is not None and reminder_descriptor.read_only is False
                     and self.atomic_checkpoints is not None and callable(context.owner_effect_commit)):
                 descriptors += (reminder_descriptor,)
+            monitor_descriptor = context.tools.get(OWNER_MONITOR_TOOL_ID)
+            monitor_enabled = (not scheduled_origin and not telegram_origin and context.owner_monitor is not None
+                             and monitor_descriptor is not None and monitor_descriptor.read_only is False
+                             and self.atomic_checkpoints is not None and callable(context.owner_effect_commit))
+            if monitor_enabled:
+                descriptors += (monitor_descriptor,)
             create_schedule = context.tools.get(SCHEDULED_TASK_TOOL_ID)
             schedule_enabled = (not scheduled_origin and context.owner_schedule_creation_enabled is True
                 and create_schedule is not None and create_schedule.read_only is False
@@ -466,7 +475,8 @@ class OwnerReadConversationProcessor:
                     allow_owner_reminder=any(item.tool_id == OWNER_REMINDER_CREATE_TOOL_ID for item in tools),
                     allow_disposable_bash=dojo_enabled, allow_owner_schedule=schedule_enabled,
                     allow_owner_host_bash=host_bash_enabled, allow_disposable_handoff=bool(handoff_scope),
-                    allow_owner_mcp_write=mcp_write_descriptor is not None)
+                    allow_owner_mcp_write=mcp_write_descriptor is not None,
+                    allow_owner_monitor=any(item.tool_id == OWNER_MONITOR_TOOL_ID for item in tools))
 
             base_chooser = coordinator_chooser(descriptors)
             mail_summary_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
@@ -1440,6 +1450,31 @@ class OwnerReadConversationProcessor:
             return context.owner_effect_commit(lambda: atomic.commit_owner_schedule(
                 context=context, decision=decision, projection_fingerprint=fingerprint, now_ms=self.now_ms()))
 
+        def commit_monitor(state, decision, fingerprint):
+            from alphonse.agent_v2.monitor import active_monitor_question_locked
+
+            if (not monitor_enabled or atomic is None or private_provider_observed()
+                    or not self._authorized(task, context)):
+                raise ActionRejected('owner_monitor_unavailable')
+            bound = None
+            binding = None
+            if clarification is not None:
+                with atomic._transaction() as conn:
+                    candidate = active_monitor_question_locked(conn, actor, clarification['message_id'])
+                    if candidate is not None and candidate[2] == clarification['sha256']:
+                        binding = clarification
+                        bound = candidate[:2]
+            now = context.owner_monitor.clock()
+            arguments = normalize_monitor_action(decision['arguments'], goal=task.goal,
+                                               bound_id=binding and binding['message_id'], now=now)
+            evidence = monitor_review_context(task, arguments, bound, now, self.users.timezone(actor))
+            authorized = reason_about(decision, fingerprint, 'monitor', MONITOR_REVIEW, evidence)
+            if not authorized:
+                raise ActionRejected('owner_monitor_not_authorized')
+            return context.owner_effect_commit(lambda: commit_monitor_action(
+                atomic, context=context, decision=decision, fingerprint=fingerprint,
+                arguments=arguments, binding=binding, now_ms=self.now_ms()))
+
         def execute_dojo_bash(actor_id, tool_id, args):
             if not allowed(actor_id, tool_id, args):
                 raise ValueError('dojo_bash_authority_unavailable')
@@ -1676,6 +1711,7 @@ class OwnerReadConversationProcessor:
             retry_unverified_answer=True,
             commit_owner_reminder=commit_reminder,
             commit_owner_schedule=commit_schedule if schedule_enabled else None,
+            commit_owner_monitor=commit_monitor if monitor_enabled else None,
             commit_disposable_handoff=commit_disposable_handoff if handoff_scope else None,
             execute_mcp_write=execute_mcp_write if mcp_write_descriptor is not None else None,
             allow_question=allow_question,

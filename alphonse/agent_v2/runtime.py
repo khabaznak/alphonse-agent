@@ -244,6 +244,7 @@ def build_runtime_host(
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedules import OWNER_SCHEDULES_TOOL_ID, build_owner_schedules_tool_definition
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail import OWNER_GMAIL_TOOL_ID, build_owner_gmail_tool_definition
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, build_owner_reminder_create_tool_definition
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_monitor import OWNER_MONITOR_TOOL_ID, build_monitor_tool_definition
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_named_skill import OWNER_NAMED_SKILL_TOOL_ID, build_owner_named_skill_tool_definition
         if tools.get(OWNER_CLOCK_TOOL_ID) is not None:
             raise ValueError('owner_clock_tool_conflict')
@@ -254,6 +255,9 @@ def build_runtime_host(
         if tools.get(OWNER_REMINDER_CREATE_TOOL_ID) is not None:
             raise ValueError('owner_reminder_tool_conflict')
         tools.register(build_owner_reminder_create_tool_definition())
+        if tools.get(OWNER_MONITOR_TOOL_ID) is not None:
+            raise ValueError('owner_monitor_tool_conflict')
+        tools.register(build_monitor_tool_definition())
         if tools.get(OWNER_GMAIL_TOOL_ID) is not None:
             raise ValueError('owner_gmail_tool_conflict')
         tools.register(build_owner_gmail_tool_definition())
