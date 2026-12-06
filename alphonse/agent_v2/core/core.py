@@ -261,6 +261,7 @@ class CoreLoopContext:
     owner_calendar_service: Any | None = None
     owner_calendar_edit_service: Any | None = None
     owner_gmail_search_service: Any | None = None
+    owner_monitor: Any | None = None
     owner_gmail_approval_until: datetime | None = None
     owner_gmail_batch_review: Callable[..., Any] | None = None
     owner_mcp_service: Any | None = None
