@@ -142,7 +142,7 @@ def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', c
         try:
             result = original(request)
         except Exception as exc:
-            decisions.append({'error': type(exc).__name__})
+            decisions.append({'error': type(exc).__name__, 'parse_stage': getattr(exc, 'response_stage', None)})
             raise
         value = result.json_value if isinstance(result.json_value, dict) else {}
         decisions.append({'tool': value.get('tool_id'), 'kind': value.get('kind'),
@@ -244,6 +244,10 @@ def test_study_progress_through_owner_ipc(tmp_path, monkeypatch, invalid):
                     properties = request.output_schema['properties']
                     assert properties['tool_id']['enum'] == [REVISE_CHECKS_TOOL_ID]
                     assert properties['arguments']['required'] == ['assessment']
+                    fields = properties['arguments']['properties']['assessment']['properties']
+                    assert fields['evidence_refs']['items']['enum'] == refs
+                    assert fields['reason'] == {'type': 'string'}
+                    assert fields['criteria']['items']['properties']['evidence_refs']['items']['enum'] == refs
                 if self.call == 2:
                     assert len(refs) == 1 and LABEL in prompt
                 if self.call == 4:

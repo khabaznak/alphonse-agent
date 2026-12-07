@@ -257,7 +257,7 @@ class CandidateHost:
     # fence the pause before returning True; this callback grants no authority.
     checkpoint_pause: Callable[[CandidateState], bool] | None = None
     prepare_choice: Callable[[str, int], Callable[[], dict]] | None = None
-    prepare_progress_choice: Callable[[str, int, bool, bool], Callable[[], dict]] | None = None
+    prepare_progress_choice: Callable[[str, int, bool, bool, StudyInputs], Callable[[], dict]] | None = None
     pending_observation: Callable[[str], bool] | None = None
     study_observation_identity: Callable[[str], str | None] | None = None
     study_targets: Callable[[tuple[str, ...]], tuple[StudyTarget, ...]] | None = None
@@ -530,7 +530,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 try:
                     if study_inputs is not None:
                         prepared = host.prepare_progress_choice(
-                            prompt, host.output_reservation, offer_study, force_study)
+                            prompt, host.output_reservation, offer_study, force_study, study_inputs)
                     else:
                         prepared = (prepare(prompt, host.output_reservation)
                                     if prepare else lambda: host.choose(prompt, host.output_reservation))

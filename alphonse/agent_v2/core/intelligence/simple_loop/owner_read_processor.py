@@ -487,9 +487,6 @@ class OwnerReadConversationProcessor:
                     allow_owner_monitor=any(item.tool_id == OWNER_MONITOR_TOOL_ID for item in tools))
 
             base_chooser = coordinator_chooser(descriptors)
-            progress_chooser = RouterCandidateChooser(router=context.inference, task=task,
-                tools=(REVISE_CHECKS_DESCRIPTOR,), max_input_tokens=65536,
-                cancellation_checker=context.is_cancelled, output_schema=study_action_schema())
             mail_summary_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
                 max_input_tokens=65536, cancellation_checker=context.is_cancelled, private_mail_summary=True)
             web_summary_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
@@ -510,7 +507,7 @@ class OwnerReadConversationProcessor:
                     tools=(refinement_descriptor,), max_input_tokens=65536, cancellation_checker=context.is_cancelled)
 
             def prepare_choice(projection: str, max_output_tokens: int, *, include_study=False,
-                               offer_study=False, force_study=False):
+                               offer_study=False, force_study=False, study_inputs=None):
                 if include_study:
                     work = atomic.load(expected_version=atomic.version)[0].budget
                     deadline = (work.started_at_ms + work.to_dict().get('excluded_pause_ms', 0)
@@ -521,7 +518,12 @@ class OwnerReadConversationProcessor:
                                    'Use it to weigh the next step against what that step could establish.\n'
                                    + json.dumps(remaining, ensure_ascii=False))
                 if force_study:
-                    return progress_chooser.prepare(projection, max_output_tokens)
+                    schema = study_action_schema(study_inputs.source_digests,
+                                                 tuple(target.id for target in study_inputs.targets))
+                    study_chooser = RouterCandidateChooser(router=context.inference, task=task,
+                        tools=(REVISE_CHECKS_DESCRIPTOR,), max_input_tokens=65536,
+                        cancellation_checker=context.is_cancelled, output_schema=schema)
+                    return study_chooser.prepare(projection, max_output_tokens)
                 mcp_draft = mcp_observation(owner_mcp.SETUP_TOOL)
                 mcp_read = mcp_observation(owner_mcp.READ_TOOL)
                 mcp_write = mcp_observation(owner_mcp.WRITE_TOOL)
@@ -1785,8 +1787,9 @@ class OwnerReadConversationProcessor:
             defer_identical_failed_read=defer_identical_failed_read,
             covered_web_fetch=covered_web_fetch,
             checkpoint_pause=checkpoint_pause, prepare_choice=prepare_choice,
-            prepare_progress_choice=(lambda projection, limit, offer, force: prepare_choice(
-                projection, limit, include_study=True, offer_study=offer, force_study=force))
+            prepare_progress_choice=(lambda projection, limit, offer, force, inputs: prepare_choice(
+                projection, limit, include_study=True, offer_study=offer, force_study=force,
+                study_inputs=inputs))
                 if atomic is not None and not scheduled_origin and not telegram_origin else None,
             pending_observation=pending_observation, study_observation_identity=study_observation_identity,
             study_read_refusal=study_read_refusal,

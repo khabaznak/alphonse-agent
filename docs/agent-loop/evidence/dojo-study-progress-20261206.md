@@ -104,3 +104,14 @@ IPC reported cancellation and no further dispatch occurred. The fixture had
 expected the old claim's checkpoint to become terminal after the Stop fence
 retired the claim. The next control checks successful unrelated owner work
 and the absence of delivery on the stopped request.
+
+In the next progress attempt at `0c153ed2`, the worker dispatched the pending
+desk lookup and then advanced to the independent catalog. The constrained
+Study proposal cited a shortened receipt identifier, so the harness rejected
+the assessment. A later model response needed parse repair. Planner then
+delivered an acknowledged partial with the batch and the transport date
+distinguished from the unresolved collection date. The guide and partner
+source were not checked. The run used five model calls, 137,918 reported
+input tokens and 1,243 output tokens, and took 48.471 seconds. This exposed
+the need to supply exact currently projected identifiers to the structured
+output transport as well as validate them at the checkpoint.

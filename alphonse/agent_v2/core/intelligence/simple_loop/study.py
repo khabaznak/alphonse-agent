@@ -80,11 +80,19 @@ REVISE_CHECKS_DESCRIPTOR = ToolDescriptor(
 )
 
 
-def study_action_schema():
+def study_action_schema(evidence_refs=(), target_ids=()):
+    arguments = deepcopy(REVISE_CHECKS_DESCRIPTOR.argument_schema)
+    assessment = arguments['properties']['assessment']['properties']
+    criterion = assessment['criteria']['items']['properties']
+    if evidence_refs:
+        # Constrained transports preserve the complete opaque IDs. Local
+        # citation validation still checks scope before writing an assessment.
+        for fields in (assessment, criterion):
+            fields['evidence_refs'] = {'type': 'array', 'items': {'type': 'string', 'enum': list(evidence_refs)}}
+    criterion['target_id']['enum'] = [*target_ids, None]
     properties = {'kind': {'type': 'string', 'enum': ['tool']},
                   'tool_id': {'type': 'string', 'enum': [REVISE_CHECKS_TOOL_ID]},
-                  'arguments': REVISE_CHECKS_DESCRIPTOR.argument_schema,
-                  'text': {'type': 'null'}}
+                  'arguments': arguments, 'text': {'type': 'null'}}
     return {'type': 'object', 'properties': properties, 'required': list(properties),
             'additionalProperties': False}
 
