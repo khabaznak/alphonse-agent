@@ -4,6 +4,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import re
 import time
 
 import pytest
@@ -420,7 +421,10 @@ def test_inventory_change_before_pickup_withholds_the_older_scope(f, tmp_path):
 
 
 @pytest.mark.parametrize('replace_before_report', [False, True], ids=['outage-reload', 'replaced-grant'])
-def test_partial_report_survives_inference_outage_restart_and_revocation(f, tmp_path, replace_before_report):
+@pytest.mark.parametrize('structured_study', [False, True], ids=['legacy-checks', 'grounded-criteria'])
+def test_partial_report_survives_inference_outage_restart_and_revocation(
+    f, tmp_path, replace_before_report, structured_study,
+):
     from alphonse.agent_v2.integrations.oauth import OAuthError
     from test_gmail_unread import grant
 
@@ -458,9 +462,27 @@ def test_partial_report_survives_inference_outage_restart_and_revocation(f, tmp_
         runtime.owner_gmail_service.reader.count = gmail
         runtime.owner_calendar_service.adapter.list_summary = calendar
 
+    def assess_inventory(prompt):
+        if not structured_study:
+            return _tool(REVISE_CHECKS_TOOL_ID, {'checks': checks})
+        refs = re.findall(r'^\[(owner-read:[a-f0-9]+)\] Observation:', prompt, flags=re.MULTILINE)
+        assert len(refs) == 1
+        return _tool(REVISE_CHECKS_TOOL_ID, {'assessment': {
+            'status': 'advancing',
+            'basis': 'evidence',
+            'reason': 'El inventario identifica las integraciones habilitadas.',
+            'evidence_refs': refs,
+            'criteria': [
+                {'id': 'scope', 'description': 'Identificar las integraciones habilitadas.',
+                 'status': 'satisfied', 'evidence_refs': refs, 'resolves_when': ''},
+                {'id': 'health', 'description': 'Comprobar su estado operativo.',
+                 'status': 'open', 'evidence_refs': refs, 'resolves_when': 'Obtener resultados de las comprobaciones.'},
+            ],
+        }})
+
     planner = ScriptedStudy([
         lambda _: _tool(INVENTORY_TOOL_ID, {}),
-        lambda _: _tool(REVISE_CHECKS_TOOL_ID, {'checks': checks}),
+        assess_inventory,
         lambda _: _tool(OWNER_GMAIL_TOOL_ID, {'unit': 'messages'}),
         lambda _: _tool(OWNER_CALENDAR_TOOL_ID, WINDOW),
         outage,
@@ -480,7 +502,7 @@ def test_partial_report_survives_inference_outage_restart_and_revocation(f, tmp_
         report = status['failure_recovery']
         assert report == owner_history(client, task)['failure_recovery']
         assert 'failure_recovery' not in owner_history(client, task, verified=False)
-        assert report['open_checks'] == 2
+        assert report['open_checks'] == (1 if structured_study else 2)
         gmail_failure = {'source': 'gmail', 'status': 'failed', 'reason': 'renewal_required'}
         assert (gmail_failure in report['rows']) is not replace_before_report
         assert report['next_action'] == (None if replace_before_report else 'open_integrations')

@@ -835,12 +835,6 @@ class V2Daemon:
                         self.kill_switch.commit_if_active(message_id, commit) if terminal
                         else self.kill_switch.commit_if_active(message_id, commit, terminal=False)),
                     cancellation_checker=lambda: is_cancelled() or claim_lost.is_set())
-                # The owner progress reviewer may use the configured Jev
-                # destination while it is still enabled. The processor scopes
-                # which observations can be sent there.
-                context.owner_progress_provider_active = lambda provider: (
-                    provider is not None and provider is self.runtime.core.system_one
-                    and getattr(getattr(provider, 'settings', None), 'enabled', False) is True)
                 context.owner_deferred_work_enabled = processor.atomic_checkpoints is not None
                 context.owner_deferred_resume = deferred_resume
                 if continuation_config is not None:
