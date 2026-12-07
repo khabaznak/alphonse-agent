@@ -90,3 +90,28 @@ ingress. Desktop component rendering and the build are separate from
 real-window interaction and a configured-model Dojo run. The broad Python
 run reproduced the pre-existing Telegram Gmail revocation failure on both
 this candidate and the b988f7aa baseline.
+
+## Independent re-review on December 7
+
+The Sensei gave **PASS** after six tests on combined `d57cd2b1`. The
+scripted owner daemon fixture exercised actual typed Study criteria,
+lost inference, a failed Gmail and Calendar read, and the report on the
+original verified history. The unattempted variants made zero endpoint
+calls. The one-call control withheld that label. Replacement and
+revocation hid affected evidence and the action. Ownership, insight,
+resilience and accountability each scored 2/2 for the harness.
+
+The Critic gave **PASS** for the scoped rendered report. The production
+React App replayed real disposable IPC responses at desktop and compact
+widths in English and Spanish. The owner could distinguish the
+unattempted endpoint, enter Gmail Settings by keyboard, and return
+focus to the original report. Reload and revocation withheld affected
+details and actions. Scores were comprehension 9/10, honesty 9/10,
+recovery 8/10, continuity 8/10 and accessibility 8/10.
+
+The Tester retained **HOLD (9/10)** for native delivery. The final
+combined replay passed from the real daemon into the production
+Desktop history parser and headless React renderer. The native review
+build succeeded. The computer-use session expired during the
+disposable app inspection, leaving a single live rendered native
+WebView-to-daemon run unverified.

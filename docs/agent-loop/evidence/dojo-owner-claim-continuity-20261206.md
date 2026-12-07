@@ -164,3 +164,28 @@ These are implementation observations. Independent Critic, Tester, and Sensei
 reviews remain pending. Rendered Desktop, autonomous model judgment, Telegram
 and scheduled delivery continuity, and completing an unrelated turn while a
 provider call occupies the owner worker were outside these controls.
+
+## Independent re-review on December 7
+
+The Sensei gave **PASS** on `806718e4` after 13 scripted claim and
+recovery controls through authenticated owner IPC. A fresh generation
+read back the current state once after one simulated mutation, kept
+earlier evidence, and delivered on the original request without claiming
+the original operation caused the observed state. Stop, supersession,
+and changes in authority still fenced the effect and the reply. The
+revoked history showed only the fixed unconfirmed-action status on the
+verified original turn. Scoped ownership, insight, resilience and
+accountability were each 2/2. Other traits were unexercised.
+
+The Tester gave **PASS (9/10)** for the written issue controls at the
+same revision. The independent mismatch fixture reported the observed
+state without inferring causality. A separate request stayed queued with
+no inference during synchronous readback and completed after release.
+
+The Critic verified the restored English and Spanish notice and its
+Recovery route in the combined React App at `d57cd2b1`, using captured
+peer-verified disposable IPC history. Opening Recovery focused the right
+request and Back restored focus. Full **HOLD** remains for unrelated-turn
+completion during synchronous readback. That scheduling needs yielding
+or parking under #313 and #322. It does not require repeating the
+mutation. The installed native WebView was unverified.

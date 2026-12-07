@@ -180,3 +180,35 @@ the unchanged status after Study assessed the equivalent result. Desktop
 component tests verified both locales, the closed disclosure, stale-turn
 suppression, and removal on an inactive turn. Rendered Desktop review
 remains independent.
+
+## Independent re-review on December 7
+
+The Sensei gave **PASS** on the model-selected decision path at
+`5ec32cf8`, then retained PASS on `6bcf526d` after 34 scripted Study and
+work-log tests. The decision path was unchanged. The waiting fixture
+withheld a second fetch, then acknowledged a grounded partial reply.
+The progress fixture refined a stable criterion from the guide and
+verified the pickup date on the separate partner board. The live
+activities remained simulated and their independent dispatch counts are
+recorded above. Observed ownership, insight, resilience, accountability
+and resourcefulness scored 2/2 each, proactiveness 1/2, and creativity
+was unexercised.
+
+The Tester gave **PASS (10/10)** for the scoped controls at `6bcf526d`.
+The re-review matched waiting and unchanged status to valid settled
+receipts, distinct from a synchronous pending reservation. Stop
+withheld original delivery, and an unrelated turn finished while the
+asynchronously running simulated job stayed open.
+
+The Critic gave **PASS** for the revised Desktop status at `6bcf526d`.
+The production React App rendered the captured pending and unchanged
+states on the active turn in English and Spanish at desktop and compact
+widths. The notice stayed visible with Work Log closed and cleared on
+delivery or an unrelated turn. Scores were comprehension 9/10, honesty
+9/10, recovery 8/10, continuity 9/10 and accessibility 8/10. Native
+WebView and active screen-reader testing were unverified.
+
+The combined `d57cd2b1` reruns retained these scoped observations with
+scripted inference. The model-selected receipts are for `5ec32cf8`.
+Provider resumption and unrelated work during a synchronously blocked
+worker are separate checks.
