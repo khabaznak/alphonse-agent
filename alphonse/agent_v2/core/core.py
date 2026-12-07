@@ -218,6 +218,7 @@ class ToolExecutionContext:
     owner_gmail_approval_until: datetime | None = None
     owner_gmail_batch_review: Callable[..., Any] | None = None
     owner_mcp_service: Any | None = None
+    owner_integration_db_path: str | None = None
 
     def record_memory_event(self, task: TaskState, heading: str, content: Any) -> None:
         """Record an event through the task's configured memory adapter."""
@@ -265,6 +266,7 @@ class CoreLoopContext:
     owner_gmail_approval_until: datetime | None = None
     owner_gmail_batch_review: Callable[..., Any] | None = None
     owner_mcp_service: Any | None = None
+    owner_integration_db_path: str | None = None
     skill_store: Any | None = None
     artifact_resources: Any | None = None
     skill_bindings: Any | None = None
@@ -349,6 +351,7 @@ class CoreLoopContext:
             owner_gmail_approval_until=self.owner_gmail_approval_until,
             owner_gmail_batch_review=self.owner_gmail_batch_review,
             owner_mcp_service=self.owner_mcp_service,
+            owner_integration_db_path=self.owner_integration_db_path,
         )
 
     def is_cancelled(self) -> bool:

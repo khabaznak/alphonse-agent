@@ -112,3 +112,34 @@ The result establishes that the harness supports these decisions. How a live
 model chooses them, discovers integration scope, and grounds mixed reports
 remains unverified. The pending control observed a pending result. Resuming a
 genuinely asynchronous job was outside its scope.
+
+## Decision 008 controls
+
+The Sensei gave the ten scripted Desktop controls a **PASS** on the working
+tree based on `8162800c`. The independent Dojo and MCP regression run passed
+35 tests in 25.67 seconds. The scripted route scored 2/2 for ownership,
+insight, resilience, accountability, resourcefulness, and proactiveness.
+The route presented no test of creativity.
+
+Two additional controls used the real Desktop owner worker and disposable
+settings and checkpoints. The planner and provider replies were scripted.
+Gmail, MCP, and the public endpoint were simulated. The two controls used
+eight scripted model decisions and incurred no provider spend.
+
+- Planner read the enabled settings before choosing a probe. The inventory
+  included the configured Gmail, MCP, and status connections. It omitted
+  a second member's account, a disabled integration, and secret and endpoint
+  canaries.
+- Study recorded the coverage and evidence criteria in the checkpoint.
+  Planner received the criteria on the following decision. Gmail required
+  renewal, the MCP entity lookup returned unavailable coverage, and Planner
+  still completed the independent status check. Desktop acknowledged a
+  report with the healthy check and both remaining gaps. The lookup made
+  no device change.
+- A separate control disabled an integration after a draft had been selected.
+  The older scope could no longer be published or saved to Conversation.
+
+The inventory establishes configured scope for owned and household settings.
+Operational health and access through delegated accounts require separate
+evidence. The scripted controls exercise the separation within one model
+decision path. They leave live model judgment unassessed.

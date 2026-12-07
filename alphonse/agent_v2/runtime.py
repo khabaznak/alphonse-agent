@@ -240,6 +240,7 @@ def build_runtime_host(
     question_store = question_store or SQLiteQuestionStore()
     outbox = outbox or SQLiteOutboundStore()
     if experimental_owner_read:
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory import build_inventory_tool
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_clock import OWNER_CLOCK_TOOL_ID, build_owner_clock_tool_definition
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedules import OWNER_SCHEDULES_TOOL_ID, build_owner_schedules_tool_definition
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail import OWNER_GMAIL_TOOL_ID, build_owner_gmail_tool_definition
@@ -249,6 +250,7 @@ def build_runtime_host(
         if tools.get(OWNER_CLOCK_TOOL_ID) is not None:
             raise ValueError('owner_clock_tool_conflict')
         tools.register(build_owner_clock_tool_definition())
+        tools.register(build_inventory_tool())
         if tools.get(OWNER_SCHEDULES_TOOL_ID) is not None:
             raise ValueError('owner_schedules_tool_conflict')
         tools.register(build_owner_schedules_tool_definition())
@@ -581,12 +583,14 @@ def refresh_runtime_artifacts(runtime: V2RuntimeHost) -> None:
     registry = build_native_tool_registry(runtime.web_tools_settings_store.get(), runtime.asset_store, runtime.media_tools_settings_store.get(), runtime.artifact_store, lambda: refresh_runtime_artifacts(runtime), runtime.user_store, runtime.skill_store, management_runtime=runtime, coding_skill_service=runtime.coding_skill_service)
     # Preserve the opt-in owner's native capability across catalog refreshes.
     if isinstance(runtime.processor, EngineRoutingProcessor) and runtime.processor.owner_read_candidate is not None:
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory import build_inventory_tool
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_clock import build_owner_clock_tool_definition
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedules import build_owner_schedules_tool_definition
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail import build_owner_gmail_tool_definition
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_reminder_create import build_owner_reminder_create_tool_definition
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_named_skill import build_owner_named_skill_tool_definition
         registry.register(build_owner_clock_tool_definition())
+        registry.register(build_inventory_tool())
         registry.register(build_owner_schedules_tool_definition())
         registry.register(build_owner_reminder_create_tool_definition())
         registry.register(build_owner_gmail_tool_definition())

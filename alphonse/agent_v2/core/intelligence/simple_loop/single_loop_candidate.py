@@ -25,7 +25,7 @@ from .prerequisite import (
 )
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reasoning_review import DecisionSuperseded, ReasoningReviewUnavailable
-from .study import REVISE_CHECKS_TOOL_ID, revised_checks, valid_working_checks
+from .study import PLANNER_INSTRUCTIONS, REVISE_CHECKS_TOOL_ID, STUDY_INSTRUCTIONS, revised_checks, valid_working_checks
 from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
 
 
@@ -419,16 +419,17 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 decision_input += '\nThe host withheld these proposals. They did not make a change.\n'
                 decision_input += '\n'.join(f'- {tool}: {REJECTION_FEEDBACK[reason]}' for tool, reason in sorted(rejections))
                 decision_input += ('\nStudy which outcomes are already verified, what caused the refusal, and '
-                                   'what evidence would establish the remaining outcomes. Update your approach '
-                                   'and progress checks if the evidence calls for it. Try a corrected action or '
-                                   'another authorized route. When you cannot proceed now, explain the condition '
+                                   'what evidence would establish the remaining outcomes. Revise the working '
+                                   'checks if the evidence calls for it. Planner can try a corrected '
+                                   'action or another authorized route. When you cannot proceed now, explain the condition '
                                    'needed to resume. Change a refused action before proposing it again. '
                                    'If a question was held for a missing prerequisite, check the prerequisite '
                                    'before proposing the question again.')
             study_available = not repairing_parse and host.prepare_study_choice is not None
-            if study_available and (state.evidence_sources or state.action_rejections):
-                from .study import STUDY_INSTRUCTIONS
-                decision_input += STUDY_INSTRUCTIONS
+            if study_available:
+                if state.evidence_sources or state.action_rejections:
+                    decision_input += STUDY_INSTRUCTIONS
+                decision_input += PLANNER_INSTRUCTIONS
             prepare = host.prepare_study_choice if study_available else host.prepare_choice
             if state.recovery_pending:
                 decision_input += ('\nA previous answer was not verified; the reason may be unknown. '
@@ -898,6 +899,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             return _terminal(host, state, 'blocked', 'candidate_claim_unavailable')
         private_digest = None
         from .owner_calendar import OWNER_CALENDAR_TOOL_ID
+        from .owner_integration_inventory import INVENTORY_TOOL_ID
         from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID
         from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, is_gmail_reconnect_result
         from .owner_outlook import OWNER_OUTLOOK_TOOL_ID
@@ -920,7 +922,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
                 return _terminal(host, state, 'blocked', 'candidate_mcp_effect_unconfirmed')
-        elif tool_id in MCP_TOOLS | {OWNER_CALENDAR_TOOL_ID, OWNER_CALENDAR_EDIT_TOOL_ID,
+        elif tool_id in MCP_TOOLS | {INVENTORY_TOOL_ID, OWNER_CALENDAR_TOOL_ID, OWNER_CALENDAR_EDIT_TOOL_ID,
                                    OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_OUTLOOK_TOOL_ID}:
             # Keep provider details outside generic result events, memory and telemetry.
             if host.atomic_checkpoint is None or descriptor.metadata.get('sensitive_content') is not True:
@@ -1059,7 +1061,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     state.response = write_response(payload)
                     return state
             else:
-                if is_tool_outcome(payload):
+                if is_tool_outcome(payload) or tool_id == INVENTORY_TOOL_ID:
                     extra['read_context'] = host.context
                 host.atomic_checkpoint.settle_read(expected_version=host.atomic_checkpoint.version,
                     reservation_id=action_id, tool_id=tool_id, arguments=args, evidence_ref=ref, observation=payload, **extra)

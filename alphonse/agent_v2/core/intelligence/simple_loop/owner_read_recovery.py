@@ -17,6 +17,7 @@ from alphonse.agent_v2.core.tools.registry.native.memory import (
 from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, observation_digest, valid_tool_outcome_binding
 from .owner_mcp_reply import delivery_budget_fits, unresolved_delivery_usage
 from .owner_clock import OWNER_CLOCK_TOOL_ID, valid_clock_observation
+from .owner_integration_inventory import INVENTORY_TOOL_ID, valid_inventory
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, valid_reminder_observation
 from .owner_disposable_handoff import DisposableHandoffService, OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID, valid_schedule_observation
@@ -120,6 +121,8 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
             keys = {'actor', 'tool_id', 'arguments', 'observation_sha256'}
             if isinstance(item, dict) and item.get('tool_id') == OWNER_CLOCK_TOOL_ID:
                 keys.add('clock_observation')
+            if isinstance(item, dict) and item.get('tool_id') == INVENTORY_TOOL_ID:
+                keys.add('inventory_observation')
             if isinstance(item, dict) and item.get('tool_id') == OWNER_GMAIL_TOOL_ID:
                 keys.add('gmail_observation')
             if isinstance(item, dict) and item.get('tool_id') == OWNER_OUTLOOK_TOOL_ID:
@@ -193,6 +196,11 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                 observation = item['clock_observation']
                 if not valid_clock_observation(state.actor, args, observation, context=execution,
                                                allow_expired=historical_clock):
+                    raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+            elif tool == INVENTORY_TOOL_ID:
+                recheck()
+                observation = item['inventory_observation']
+                if not valid_inventory(state.actor, args, observation, context=execution):
                     raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
             elif tool == OWNER_REMINDER_CREATE_TOOL_ID:
                 recheck()
@@ -279,6 +287,8 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                             valid_clock_observation(state.actor, args, observation, context=execution,
                                                     allow_expired=historical_clock)
                             if tool == OWNER_CLOCK_TOOL_ID else
+                            valid_inventory(state.actor, args, observation, context=execution)
+                            if tool == INVENTORY_TOOL_ID else
                             (reminder_rejected or valid_reminder_observation(state.actor, args, observation, context=execution))
                             if tool == OWNER_REMINDER_CREATE_TOOL_ID else
                             valid_handoff(args, observation) if tool == OWNER_DISPOSABLE_HANDOFF_TOOL_ID else

@@ -29,6 +29,7 @@ from .single_loop_checkpoint import ExperimentalCheckpointStore
 from .owner_atomic_checkpoint import OwnerAtomicCheckpoint
 from .owner_read_recovery import restore_owner_read_observations
 from .owner_clock import OWNER_CLOCK_TOOL_ID, valid_clock_observation
+from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_available, valid_inventory
 from .owner_named_skill import OWNER_NAMED_SKILL_TOOL_ID, explicit_requested_name, validate_owner_named_skill
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, valid_owner_gmail, owner_gmail_unit
 from .owner_outlook import (
@@ -347,6 +348,11 @@ class OwnerReadConversationProcessor:
             clock_descriptor = context.tools.get(OWNER_CLOCK_TOOL_ID)
             if clock_descriptor is not None and clock_descriptor.read_only is True:
                 descriptors += (clock_descriptor,)
+            inventory_descriptor = context.tools.get(INVENTORY_TOOL_ID)
+            if (not scheduled_origin and not telegram_origin and self.atomic_checkpoints is not None
+                    and inventory_descriptor is not None and inventory_descriptor.read_only is True
+                    and inventory_available(context)):
+                descriptors += (inventory_descriptor,)
             schedule_descriptor = context.tools.get(OWNER_SCHEDULES_TOOL_ID)
             if schedule_descriptor is not None and schedule_descriptor.read_only is True and context.schedule_store is not None:
                 descriptors += (schedule_descriptor,)
@@ -512,7 +518,8 @@ class OwnerReadConversationProcessor:
                 mcp_draft = mcp_observation(owner_mcp.SETUP_TOOL)
                 mcp_read = mcp_observation(owner_mcp.READ_TOOL)
                 mcp_write = mcp_observation(owner_mcp.WRITE_TOOL)
-                if owner_mcp.is_lookup_result(mcp_read) or owner_mcp.is_lookup_result(mcp_write):
+                if any(owner_mcp.is_lookup_result(item) and not content_free_lookup(item)
+                       for item in (mcp_read, mcp_write)):
                     generate = web_summary_chooser.prepare(projection, min(4096, max_output_tokens))
 
                     def summarize_lookup():
@@ -523,7 +530,7 @@ class OwnerReadConversationProcessor:
                         return decision
 
                     return summarize_lookup
-                if mcp_draft is not None or mcp_read is not None:
+                if mcp_draft is not None or mcp_read is not None and not content_free_lookup(mcp_read):
                     generate = web_summary_chooser.prepare(projection, min(4096, max_output_tokens))
                     if mcp_draft is not None:
                         return lambda: {'kind': 'answer', 'text': owner_mcp.SETUP_MESSAGE,
@@ -758,14 +765,20 @@ class OwnerReadConversationProcessor:
         def calendar_edit_observation():
             return next((payload for tool, _, payload in observations.values() if tool == OWNER_CALENDAR_EDIT_TOOL_ID), None)
 
+        def content_free_lookup(payload):
+            return mcp_channel == 'desktop' and owner_mcp.unavailable_lookup(payload)
+
         def mcp_observation(tool_id):
-            return next((payload for tool, _, payload in returned_observations().values() if tool == tool_id), None)
+            matching = [payload for tool, _, payload in returned_observations().values() if tool == tool_id]
+            return next((payload for payload in matching if not content_free_lookup(payload)),
+                        matching[-1] if matching else None)
 
         def private_provider_observed() -> bool:
             return any(tool in (owner_mcp.MCP_TOOLS - {owner_mcp.CATALOG_TOOL}) | {
                                 OWNER_CALENDAR_TOOL_ID, OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_OUTLOOK_TOOL_ID,
                                 OWNER_CALENDAR_EDIT_TOOL_ID}
                        and not (tool == OWNER_CALENDAR_TOOL_ID and payload['status'] == 'unavailable')
+                       and not (tool in {owner_mcp.READ_TOOL, owner_mcp.WRITE_TOOL} and content_free_lookup(payload))
                        for tool, _, payload in returned_observations().values())
 
         def authorized_bash(actor_id, args):
@@ -848,6 +861,9 @@ class OwnerReadConversationProcessor:
                     tool == OWNER_KNOWLEDGE_TOOL_ID for tool, _, _ in observations.values())
             if tool_id == OWNER_CLOCK_TOOL_ID:
                 return args == {} and atomic is not None
+            if tool_id == INVENTORY_TOOL_ID:
+                return (args == {} and atomic is not None and not scheduled_origin and not telegram_origin
+                        and inventory_available(context))
             if tool_id == OWNER_SCHEDULES_TOOL_ID:
                 return args == {} and atomic is not None and context.schedule_store is not None
             if tool_id == SKILL_CATALOG_TOOL_ID:
@@ -949,6 +965,8 @@ class OwnerReadConversationProcessor:
                 return (actor_id == actor and self._authorized(task, context)
                         and valid_clock_observation(actor_id, args, payload, context=execution_context,
                             allow_expired=getattr(context, 'owner_deferred_resume', None) is not None))
+            if tool_id == INVENTORY_TOOL_ID:
+                return (actor_id == actor and valid_inventory(actor_id, args, payload, context=execution_context))
             if tool_id == OWNER_SCHEDULES_TOOL_ID:
                 return (actor_id == actor and self._authorized(task, context)
                         and valid_schedules_observation(actor_id, args, payload, context=execution_context))
@@ -1064,6 +1082,10 @@ class OwnerReadConversationProcessor:
                 if is_tool_outcome(payload):
                     return json.dumps({'tool': tool_id, **payload,
                         'notice': 'This observation verifies no source content or effect.'}, sort_keys=True)
+                if tool_id == INVENTORY_TOOL_ID:
+                    return json.dumps({'tool': tool_id, **payload,
+                        'notice': 'This establishes the enabled configuration scope only. '
+                                  'Operational health, access and recovery require separate observations.'}, sort_keys=True)
                 if tool_id in {OWNER_REMINDER_CREATE_TOOL_ID, OWNER_DISPOSABLE_HANDOFF_TOOL_ID}:
                     return json.dumps({'tool': tool_id, 'recorded_outcome': payload}, ensure_ascii=False)
                 if tool_id in WEB_TOOL_IDS:
@@ -1107,6 +1129,9 @@ class OwnerReadConversationProcessor:
                                                   'Use owner_mcp_read for read_only tools and owner_mcp_write otherwise.',
                                        **payload}, ensure_ascii=False, separators=(',', ':'))
                 if tool_id in (owner_mcp.READ_TOOL, owner_mcp.WRITE_TOOL) and owner_mcp.is_lookup_result(payload):
+                    if content_free_lookup(payload):
+                        return json.dumps({'tool': tool_id, **payload,
+                            'notice': 'The entity context could not be verified. Other evidence may still be available.'})
                     return owner_mcp.lookup_evidence_text(payload)
                 if tool_id == owner_mcp.WRITE_TOOL:
                     return owner_mcp.write_response(payload)
@@ -1324,6 +1349,10 @@ class OwnerReadConversationProcessor:
                 return text == owner_mcp.SETUP_MESSAGE
             mcp_write = mcp_observation(owner_mcp.WRITE_TOOL)
             mcp_read = mcp_observation(owner_mcp.READ_TOOL)
+            if content_free_lookup(mcp_write):
+                mcp_write = None
+            if content_free_lookup(mcp_read):
+                mcp_read = None
             if owner_mcp.is_lookup_result(mcp_write) or owner_mcp.is_lookup_result(mcp_read):
                 return len(text.encode('utf-8')) <= 4096
             if mcp_write is not None:

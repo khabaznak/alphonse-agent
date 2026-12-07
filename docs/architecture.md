@@ -88,14 +88,37 @@ Tool call failures are outcomes from attempted tool operations. A failed
 integration check supplies evidence for the report. A subsequent loop failure
 has its own cause and scope.
 
-### Tool execution and Study
+### Planner, Study, and Execution
 
+Planner establishes scope from authorized sources and selects the next action.
+Execution assembles the parameters, dispatches permitted calls, and records
+their results. Slow calls can remain pending, and completed failures supply
+observations. Dispatch remains subject to the harness's deterministic checks.
 [Decision 007](decisions.md#decision-007--tool-execution-and-study)
-assigns tool parameter assembly, dispatch, result collection, and recording
-to execution. Slow calls can remain pending, and completed failures supply
-observations. Study uses the active plan and acceptance criteria to assess
-what each observation means and how the plan should change. Dispatch remains
-subject to the harness's deterministic checks.
+
+Study evaluates the observations against the user's goal and acceptance
+criteria. It identifies which outcomes are verified, what remains open, and
+what would justify another attempt. It can refine working acceptance criteria
+within the original request. Planner uses that assessment to select the next
+action or prepare a response that accounts for the verified findings and gaps.
+[Decision 008](decisions.md#decision-008--planner-study-and-execution)
+
+These responsibilities share a model decision path in the current simpler
+owner-conversation loop. `run_candidate` supplies Study instructions when
+the path supports Study and there are observations or recorded refusals. It
+carries working checks forward in the checkpoint and dispatches selected tools
+through the harness. Study's working-check update writes task-local criteria.
+Subsequent model decisions use those criteria when choosing actions.
+[Owner loop](../alphonse/agent_v2/core/intelligence/simple_loop/single_loop_candidate.py)
+
+In direct Desktop owner conversations, Planner can request a read-only snapshot
+of enabled household settings, managed connections owned by the actor, and the
+actor's configured MCP servers. The snapshot groups entries by provider and
+configured capability. It excludes connection identifiers, credentials, other
+members' managed accounts, and connection details. This is evidence of
+configuration. Health and delegated account access require the relevant tools
+and their existing grants.
+[Owner inventory](../alphonse/agent_v2/core/intelligence/simple_loop/owner_integration_inventory.py)
 
 ## V2 Persistence
 

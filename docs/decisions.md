@@ -161,8 +161,50 @@ the plan's expectation and separately determines what the result verifies.
 A tool-reported failure can be the expected observation for a probe. The
 tool's status and its meaning for the plan are both worth retaining.
 
-Study decides whether the evidence supports marking a criterion complete,
-continuing with independent work, retrying, seeking other evidence, or
-revising the plan. It can remove a step when the observed state makes that
-step unnecessary. When an outcome remains ambiguous, Study keeps the
+Study determines which criteria the evidence satisfies, which planned steps
+have become unnecessary, and what would justify continuing, retrying, or
+seeking other evidence. When an outcome remains ambiguous, Study keeps the
 criterion open and identifies what evidence or user input is still needed.
+Planner uses that assessment to choose the next action under
+[Decision 008](#decision-008--planner-study-and-execution).
+
+## Decision 008 — Planner, Study, and Execution
+
+**Status** Accepted
+
+### Decision
+
+**Planner** turns the user's goal into a plan. It determines what must be
+covered, identifies authorized sources and capabilities, and chooses how to
+gather evidence and carry out the work. When a request covers an entire set
+of items, Planner establishes its scope from an authoritative source when
+one is available.
+
+**Study** evaluates recorded observations against the goal and its acceptance
+criteria. It determines what the evidence verifies, what remains open, and
+what change would make another attempt worthwhile. Study may add or refine
+working acceptance criteria to make an existing requirement testable. The
+user's goal, explicit requirements, and authorized scope continue to govern
+the work.
+
+**Planner** revises the plan when Study identifies a gap, a changed condition,
+or an assumption the evidence no longer supports. Study communicates what
+remains to be established and why it matters. Planner chooses the next
+action, including an alternative source, an independent check, or a later
+recheck.
+
+**Execution** assembles and runs permitted actions and records their outcomes.
+The harness enforces authorization, prerequisites, cancellation, and budget.
+Dispatch and result handling follow
+[Decision 007](#decision-007--tool-execution-and-study).
+
+When the available evidence cannot establish completion, Alphonse reports
+the verified findings and remaining gaps. He asks the user for input when
+their intervention can resolve a current blocker.
+
+### Rationale
+
+Assessing whether the evidence covers the request is a different decision
+from choosing how to obtain the missing evidence. Carry the gap and the
+condition for resolving it into the next planning decision. That lets
+Planner adapt the route while keeping completion tied to the user's goal.

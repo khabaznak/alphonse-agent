@@ -13,10 +13,17 @@ from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint imp
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_calendar import OWNER_CALENDAR_TOOL_ID
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_deferred_work import DEFER_TOOL_ID
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail import OWNER_GMAIL_TOOL_ID, OwnerGmailService
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory import INVENTORY_TOOL_ID
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable
+from alphonse.agent_v2.core.intelligence.simple_loop import owner_mcp
+from alphonse.agent_v2.core.intelligence.simple_loop.study import REVISE_CHECKS_TOOL_ID
 from alphonse.agent_v2.core.tools.registry.native.bash import BASH_TOOL_ID, build_bash_tool_definition
 from alphonse.agent_v2.core.tools.registry.native.web import WEB_FETCH_TOOL_ID, build_web_fetch_tool_definition
+from alphonse.agent_v2.integrations.mcp_management import McpManagement
 from alphonse.agent_v2.web_tools_settings import WebToolsSettings
 from test_calendar_acquisition import Wire
+from test_mcp_connections import CallbackFixture, HomeFixture
+from test_oauth_lifecycle import connect
 from test_owner_calendar import PAGE, TITLE, WINDOW, calendar_worker, connect_calendar, worker_status
 from test_owner_gmail import f
 
@@ -312,3 +319,101 @@ def test_study_parks_a_temporary_read_blocker_and_rechecks_after_restart(f, tmp_
         draft = daemon.take_owner_desktop_draft(task)
         assert 'No events were returned' in draft['message'] and PRIVATE_EXCEPTION not in json.dumps(draft)
     assert len(attempts) == 2 and attempts[1] >= wake and len(wire.calls) == 1 and planner.calls == 4
+
+
+def test_planner_uses_authorized_inventory_and_study_passes_back_coverage_checks(f, tmp_path):
+    connect(f, connection='fixture-gmail')
+    f.accounts.create_connection(f.other, connection_id='fixture-foreign', provider_key='foreign-provider',
+                                 provider_subject='foreign-canary', display_name='Foreign account canary')
+    f.store.upsert(integration_id='disabled', provider_key='disabled-provider', display_name='Disabled', enabled=False)
+    f.store.upsert(integration_id='fixture-status', provider_key='fixture-status', display_name='Status fixture',
+                   config={'private_url': 'https://hostname-canary.invalid'}, secrets={'private': 'secret-canary'},
+                   enabled=True)
+    home = HomeFixture()
+    home.legacy = True
+    home.context_tool_name = 'GetLiveContext'
+    home.changed = True
+    home.sensor = json.dumps({'success': False, 'result': 'Fixture context unavailable'})
+    web_calls = []
+    checks = ['Account for each enabled connection in the observed inventory.',
+              'Record separate evidence for operational health or the blocker.']
+    report = 'Gmail requiere renovar el acceso. MCP no pudo verificarse. ' + HEALTHY_RESULT
+    server = None
+
+    def discover(prompt):
+        assert 'Planner owns scope and the next action' in prompt and INVENTORY_TOOL_ID in prompt
+        return _tool(INVENTORY_TOOL_ID, {})
+
+    def study(prompt):
+        assert 'Study the observations' in prompt and 'Operational health, access and recovery require separate observations' in prompt
+        assert '"provider": "fixture-status"' in prompt and '"provider": "mcp"' in prompt
+        assert '"capabilities": ["mail_read"]' in prompt
+        for secret in ('foreign-canary', 'foreign-provider', 'disabled-provider', 'hostname-canary', 'secret-canary'):
+            assert secret not in prompt
+        return _tool(REVISE_CHECKS_TOOL_ID, {'checks': checks})
+
+    def gmail(prompt):
+        assert all(check in prompt for check in checks) and 'Planner owns scope and the next action' in prompt
+        return _tool(OWNER_GMAIL_TOOL_ID, {'unit': 'messages'})
+
+    def mcp(prompt):
+        assert 'renewal_required' in prompt
+        return _tool(owner_mcp.WRITE_TOOL, {'server_id': server['id'], 'revision': server['revision'],
+                     'tool_name': 'GetLiveContext', 'arguments': {}, 'query': 'fixture status'})
+
+    def independent(prompt):
+        assert 'The entity context could not be verified' in prompt
+        assert WEB_FETCH_TOOL_ID in prompt and 'host tools available: []' not in prompt
+        return _tool(WEB_FETCH_TOOL_ID, {'url': STATUS_URL})
+
+    def answer(prompt):
+        assert HEALTHY_RESULT in prompt and 'renewal_required' in prompt
+        assert all(check in prompt for check in checks)
+        return {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': report}
+
+    def configure(runtime):
+        nonlocal server
+        _runtime_with_checks(runtime, f, web_calls)
+        runtime.mcp_management = McpManagement(runtime.integration_store, runtime.user_store, http=home,
+                                               callback_factory=CallbackFixture)
+        draft = runtime.mcp_management.prepare('owner', endpoint='http://homeassistant.local:8123/api/mcp',
+                                               bearer_token=home.access_token)
+        server = runtime.mcp_management.commit('owner', draft_id=draft['id'], tool_names=['GetLiveContext'])
+
+    planner = ScriptedStudy([discover, study, gmail, mcp, independent, answer])
+    with calendar_worker(f, tmp_path, None, planner, configure_runtime=configure) as (daemon, queue, conversation, _):
+        task = queue.enqueue_trusted_local_owner(prompt='Revisa todas mis integraciones habilitadas e informa cuáles funcionan.',
+                                                 peer_uid=os.getuid())
+        assert worker_status(lambda: daemon.owner_message_status(task), timeout=10) == 'ready', daemon.owner_message_status_payload(task)
+        with queue._connect() as conn:
+            raw, = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (task,)).fetchone()
+        metadata = json.loads(raw)['metadata']
+        checkpoint = metadata['single_loop_checkpoint']
+        assert checkpoint['state']['working_checks'] == checks
+        observations = [metadata['owner_read_observations'][ref] for ref in checkpoint['state']['evidence_sources']]
+        assert [row['tool_id'] for row in observations] == [INVENTORY_TOOL_ID, OWNER_GMAIL_TOOL_ID, owner_mcp.WRITE_TOOL, WEB_FETCH_TOOL_ID]
+        assert [r['provider'] for r in observations[0]['inventory_observation']['integrations']] == ['fixture-status', 'google', 'mcp']
+        assert observations[2]['mcp_observation'] == {'status': 'entity_lookup', 'coverage': 'unavailable', 'entities': []}
+        draft = daemon.take_owner_desktop_draft(task)
+        assert draft['message'] == report and not draft.get('private_mcp_read')
+        daemon.acknowledge_owner_desktop_draft(task, draft['acknowledgement_token'])
+        assert any(event.role == 'assistant' and event.content == report for event in conversation.list(owner_user_id='owner'))
+    assert planner.calls == 6 and home.calls == [('GetLiveContext', {})] and web_calls == [STATUS_URL]
+
+
+def test_inventory_change_before_pickup_withholds_the_older_scope(f, tmp_path):
+    f.store.upsert(integration_id='fixture', provider_key='fixture-status', display_name='Status fixture', enabled=True)
+
+    def answer(prompt):
+        assert '"provider": "fixture-status"' in prompt
+        return {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'The status fixture is configured.'}
+
+    planner = ScriptedStudy([lambda _: _tool(INVENTORY_TOOL_ID, {}), answer])
+    with calendar_worker(f, tmp_path, None, planner) as (daemon, queue, conversation, _):
+        task = queue.enqueue_trusted_local_owner(prompt='List my enabled integrations.', peer_uid=os.getuid())
+        assert worker_status(lambda: daemon.owner_message_status(task)) == 'ready'
+        f.store.set_enabled('fixture', False)
+        with pytest.raises(OwnerRecoveryUnavailable):
+            daemon.take_owner_desktop_draft(task)
+        assert all(event.role != 'assistant' for event in conversation.list(owner_user_id='owner'))
+    assert planner.calls == 2
