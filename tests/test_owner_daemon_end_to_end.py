@@ -496,7 +496,9 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
                 # earlier history. It does not itself grant action authority.
                 from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import load_bound_owner_exchange
                 with queue._connect() as conn:
-                    conn.execute('BEGIN')
+                    # This fixture prepares and settles proposals below while
+                    # the worker may also persist a checkpoint for the reply.
+                    conn.execute('BEGIN IMMEDIATE')
                     queued = conn.execute('SELECT prompt,metadata_json FROM v2_inbound_messages WHERE message_id=?',
                                           (reply_id,)).fetchone()
                     task = SimpleNamespace(user=owner.user_id, message_id=reply_id, goal=queued['prompt'],
