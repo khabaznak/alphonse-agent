@@ -1,7 +1,6 @@
 """Park a quiescent owner claim and wake the same task within its work budget."""
 
 from datetime import datetime, timedelta, timezone
-from hashlib import sha256
 from math import ceil
 
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
@@ -208,64 +207,3 @@ def wake_deferred_work(queue, store, message_id, *, lease_owner, now, cancellati
                               + budget.limits.elapsed_ms - budget.limits.final_reserve_ms)
         return (_row_to_message(current, include_claim=True), saved.version,
                 {**metadata[RESUMED_KEY], 'work_deadline_ms': budget_deadline_ms})
-
-
-def renew_deferred_delivery(queue, store, message_id, *, lease_owner, now):
-    """Renew only an unpicked, terminal reply. The owner worker never claims it."""
-    from .owner_mcp_reply import unresolved_delivery_usage
-
-    with queue._connect() as conn:
-        conn.execute('BEGIN IMMEDIATE')
-        previous = conn.execute('SELECT * FROM v2_inbound_messages WHERE message_id=?', (message_id,)).fetchone()
-        if previous is None or previous['status'] != 'processing':
-            return False
-        expiry = datetime.fromisoformat(previous['lease_expires_at'])
-        if expiry > now:
-            return False
-        row = store._row(conn, message_id)
-        raw = store._validate_identity(row, message_id, previous['user_id'], row['version'])
-        metadata = raw['metadata']
-        resumed = metadata.get(RESUMED_KEY)
-        selected = metadata.get('owner_read_selected_draft')
-        ready = metadata.get('owner_read_ready_handoff')
-        if (not isinstance(resumed, dict) or not isinstance(selected, dict) or not isinstance(ready, dict)
-                or any(key in metadata for key in (DEFERRED_KEY, 'owner_read_pending_action',
-                           'owner_read_pending_decision', 'owner_read_desktop_pickup_started',
-                           'owner_bash_dispatch_started', 'owner_bash_return_unreconciled', 'owner_read_abandoned'))):
-            return False
-        previous_acquisition = _row_to_message(previous, include_claim=True)
-        task = TaskState.from_message(previous_acquisition.message, message_id=message_id)
-        task.task_id = message_id
-        _identity(conn, previous_acquisition.claim_receipt, task)
-        envelope = metadata[STATE_KEY]
-        state = CandidateState.restore(envelope['state'])
-        budget = TaskBudget.from_dict(envelope['budget'])
-        claim_digest = _claim_digest(previous_acquisition.claim_receipt)
-        observed = metadata.get('owner_read_observations')
-        if (state.status not in {'completed', 'waiting_user'} or state.inflight
-                or state.task_id != message_id or state.actor != task.user or raw['goal'] != task.goal
-                or not state.response.strip() or budget.usage()['in_flight'] or unresolved_delivery_usage(budget)
-                or ready != {'schema_version': 1, 'claim_digest': claim_digest,
-                             'selected_sha256': _decision_digest(selected)}
-                or selected.get('claim_digest') != claim_digest
-                or selected.get('answer_sha256') != sha256(state.response.encode()).hexdigest()
-                or selected.get('kind') != ('answer' if state.status == 'completed' else 'question')
-                or not isinstance(observed, dict) or selected.get('evidence_refs') != state.evidence_sources
-                or selected.get('evidence_bindings_sha256') != _decision_digest(observed)):
-            return False
-        if 'delivery_as_of' not in resumed:
-            receipt_time = conn.execute('SELECT updated_at FROM v2_task_checkpoints WHERE task_id=?',
-                                        (message_id,)).fetchone()['updated_at']
-            resumed['delivery_as_of'] = receipt_time
-        generation = new_claim_generation()
-        new_digest = _claim_digest(ClaimReceipt(message_id, task.user, lease_owner, generation))
-        selected['claim_digest'] = new_digest
-        ready.update(claim_digest=new_digest, selected_sha256=_decision_digest(selected))
-        store._write(conn, row, raw, state, budget)
-        changed = conn.execute('''UPDATE v2_inbound_messages SET lease_owner=?,claim_generation=?,lease_expires_at=?
-            WHERE message_id=? AND status='processing' AND claim_generation=? AND lease_owner=?''',
-            (lease_owner, generation, (now + timedelta(seconds=180)).isoformat(),
-             message_id, previous['claim_generation'], previous['lease_owner']))
-        if changed.rowcount != 1:
-            raise CheckpointConflict('owner_deferred_delivery_unavailable')
-        return True

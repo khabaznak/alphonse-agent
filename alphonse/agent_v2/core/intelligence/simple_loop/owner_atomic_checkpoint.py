@@ -362,6 +362,11 @@ class OwnerAtomicCheckpoint:
             raw = self.store._validate_identity(row, state.task_id, state.actor, version)
             raw['metadata']['owner_read_observations'] = {}
             result = self.store._write(conn, row, raw, state, budget)
+            if not self.scheduled_origin and not self.telegram_origin:
+                from alphonse.agent_v2.core.messages.claim_fence import _time
+                from .owner_claim_continuity import record_owner_worker_claim
+
+                record_owner_worker_claim(conn, self.receipt, _time(self.clock()))
         self.version = result.version
         return result
 
