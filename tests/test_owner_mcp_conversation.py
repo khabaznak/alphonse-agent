@@ -664,7 +664,8 @@ def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, m
 
 @pytest.mark.parametrize('condition', ['authorized', 'missing_dispatch', 'unapproved_readback',
                                        'revoked_before_readback', 'revoked_during_readback',
-                                       'stopped', 'superseded', 'revoked_before_pickup', 'revoked_before_ack'])
+                                       'stopped', 'stop_foreground', 'superseded',
+                                       'revoked_before_pickup', 'revoked_before_ack'])
 def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tmp_path, monkeypatch, condition):
     from datetime import timedelta
     from threading import Event, Thread
@@ -677,6 +678,7 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
 
     claim_time = datetime.now(timezone.utc)
     mutation, release, readback, release_readback = Event(), Event(), Event(), Event()
+    foreground, release_foreground = Event(), Event()
     canary = 'fixture-private-provider-diagnostic'
 
     class LeaseClock(datetime):
@@ -724,6 +726,8 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
         def generate_json(self, request):
             self.requests.append(request)
             assert 'Acknowledge a separate fixture request.' in request.prompt
+            foreground.set()
+            assert release_foreground.wait(timeout=10)
             value = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Separate request acknowledged.'}
             return InferenceResult(json_value=value, raw_response=json.dumps(value), usage={'input_tokens': 100, 'output_tokens': 20})
 
@@ -766,6 +770,19 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
                 return status
             time.sleep(.01)
         pytest.fail(f'Owner status did not become {expected}: {status}')
+
+    def acknowledge_separate(client, request_id, excluded_generations):
+        wait_for_status(client, request_id, 'ready')
+        with queue._connect() as conn:
+            claim = conn.execute('SELECT lease_owner,claim_generation,lease_expires_at FROM v2_inbound_messages WHERE message_id=?',
+                                 (request_id,)).fetchone()
+        assert claim['lease_owner'] == 'successor' and claim['claim_generation'] not in excluded_generations
+        assert datetime.fromisoformat(claim['lease_expires_at']) > claim_time
+        separate = client.request('experimental_owner_take_draft', message_id=request_id)
+        assert separate['message'] == 'Separate request acknowledged.'
+        assert client.request('experimental_owner_ack_draft', message_id=request_id,
+                              acknowledgement_token=separate['acknowledgement_token'])['status'] == 'client_acknowledged'
+        return separate['message']
 
     try:
         draft = old_client.request('mcp_management', action='prepare',
@@ -830,19 +847,53 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
             assert during['claim_generation'] != before['claim_generation']
             assert during['version'] == before['version'] and during['task_state_json'] == before['task_state_json']
             assert 'failure_code' not in history_entry(client)
-            if condition == 'authorized':
+            assert client.request('experimental_owner_status', message_id=message_id) == {
+                'status': 'pending', 'background_readback': True}
+            active = next(item for item in client.request('experimental_owner_recovery_list')['items']
+                          if item['message_id'] == message_id)
+            assert active['can_cancel_active'] is True and active['can_abandon'] is False
+            if condition in {'authorized', 'stopped', 'stop_foreground'}:
                 separate_id = client.request('experimental_owner_ingress',
                     prompt='Acknowledge a separate fixture request.')['message_id']
-                assert client.request('experimental_owner_status', message_id=separate_id)['status'] == 'pending'
-                assert not provider_after_restart.requests
+                assert foreground.wait(timeout=5)
+                assert client.request('experimental_owner_status', message_id=separate_id) == {'status': 'pending'}
+                with queue._connect() as conn:
+                    live = {row['message_id']: row for row in conn.execute(
+                        'SELECT * FROM v2_inbound_messages WHERE message_id IN (?,?)', (message_id, separate_id))}
+                assert set(live) == {message_id, separate_id}
+                assert all(row['lease_owner'] == 'successor' and datetime.fromisoformat(row['lease_expires_at']) > claim_time
+                           for row in live.values())
+                assert live[message_id]['claim_generation'] != live[separate_id]['claim_generation']
+                wrong_target = client.request('experimental_owner_stop_readback', message_id=separate_id)
+                assert wrong_target == {'status': 'no_active_task'}
+                with pytest.raises(RuntimeError, match='owner_readback_stop_unavailable'):
+                    client.request('experimental_owner_stop_readback', message_id=message_id, actor_user_id=owner.user_id)
+                if condition == 'stopped':
+                    stopped = client.request('experimental_owner_stop_readback', message_id=message_id)
+                    assert stopped['status'] == 'cancel_requested' and stopped['active_task']['message_id'] == message_id
+                    with queue._connect() as conn:
+                        marked = conn.execute('SELECT message_id FROM v2_owner_continuation_cancellations').fetchall()
+                    assert [row['message_id'] for row in marked] == [message_id]
+                elif condition == 'stop_foreground':
+                    stopped = client.trigger_killswitch(actor_user_id=owner.user_id)
+                    assert stopped['status'] == 'cancel_requested' and stopped['active_task']['message_id'] == separate_id
+                release_foreground.set()
+                if condition == 'stop_foreground':
+                    assert wait_for_status(client, separate_id, 'failed')['failure_code'] == 'cancel_requested'
+                else:
+                    expected_assistant.append(acknowledge_separate(
+                        client, separate_id, {before['claim_generation'], during['claim_generation']}))
+                assert not release_readback.is_set()
+                assert tuple(checkpoint()) == tuple(during)
+                assert client.request('experimental_owner_status', message_id=message_id)['status'] == 'pending'
+                assert home.calls == expected_calls
             if condition == 'revoked_during_readback':
                 pause(client)
-            if condition == 'stopped':
-                assert client.trigger_killswitch(actor_user_id=owner.user_id)['status'] == 'cancel_requested'
             if condition == 'superseded':
                 with queue._connect() as conn:
                     conn.execute('UPDATE v2_inbound_messages SET claim_generation=? WHERE message_id=?',
                                  ('b' * 32, message_id))
+                assert client.request('experimental_owner_stop_readback', message_id=message_id) == {'status': 'no_active_task'}
             release_readback.set()
 
         if condition == 'revoked_before_pickup':
@@ -850,7 +901,7 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
             pause(client)
             with pytest.raises(RuntimeError, match='owner_recovery_unavailable'):
                 client.request('experimental_owner_take_draft', message_id=message_id)
-        elif condition in {'authorized', 'revoked_before_ack'}:
+        elif condition in {'authorized', 'stop_foreground', 'revoked_before_ack'}:
             wait_for_status(client, message_id, 'ready')
             answer = client.request('experimental_owner_take_draft', message_id=message_id)
             assert answer['message_id'] == message_id and 'Home Assistant reported the device was on.' in answer['message']
@@ -875,8 +926,10 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
                 assert 'failure_code' not in history_entry(client)
         else:
             assert wait_for_status(client, message_id, 'failed')['failure_code'] == 'action_unconfirmed'
-            assert client.request('experimental_owner_recovery_list')['items'] == [{
-                'message_id': message_id, 'prompt': prompt, 'status': 'action_unconfirmed', 'can_abandon': False}]
+            item = next(item for item in client.request('experimental_owner_recovery_list')['items']
+                        if item['message_id'] == message_id)
+            assert item == {'message_id': message_id, 'prompt': prompt,
+                            'status': 'action_unconfirmed', 'can_abandon': False}
             with pytest.raises(RuntimeError, match='owner_abandon_unavailable|owner_abandon_live_claim'):
                 client.request('experimental_owner_abandon', message_id=message_id)
             remaining = checkpoint()
@@ -904,20 +957,15 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
 
         if separate_id is None:
             assert not provider_after_restart.requests
+            release_foreground.set()
             separate_id = client.request('experimental_owner_ingress',
                 prompt='Acknowledge a separate fixture request.')['message_id']
-        wait_for_status(client, separate_id, 'ready')
+            expected_assistant.append(acknowledge_separate(client, separate_id, {before['claim_generation']}))
         assert len(provider_after_restart.requests) == 1
-        with queue._connect() as conn:
-            claim = conn.execute('SELECT lease_owner,claim_generation FROM v2_inbound_messages WHERE message_id=?',
-                                 (separate_id,)).fetchone()
-        assert claim['lease_owner'] == 'successor' and claim['claim_generation'] != before['claim_generation']
-        separate = client.request('experimental_owner_take_draft', message_id=separate_id)
-        assert client.request('experimental_owner_ack_draft', message_id=separate_id,
-                              acknowledgement_token=separate['acknowledgement_token'])['status'] == 'client_acknowledged'
         assert [event.content for event in successor.runtime.conversation_store.list(owner_user_id=owner.user_id)
-                if event.role == 'assistant'] == expected_assistant + ['Separate request acknowledged.']
+                if event.role == 'assistant'] == expected_assistant
         assert home.calls == expected_calls
     finally:
         release.set()
         release_readback.set()
+        release_foreground.set()

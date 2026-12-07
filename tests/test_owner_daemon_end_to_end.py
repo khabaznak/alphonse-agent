@@ -800,7 +800,8 @@ def test_owner_dismissal_removes_only_the_verified_question_and_survives_restart
             daemon.stop()
 
 
-def test_owner_stop_retains_lock_until_inflight_worker_exits(monkeypatch):
+@pytest.mark.parametrize('worker_attribute', ['_processor_thread', '_owner_mcp_readback_thread'])
+def test_owner_stop_retains_lock_until_inflight_worker_exits(monkeypatch, worker_attribute):
     daemon = V2Daemon.__new__(V2Daemon)
     daemon.experimental_owner_only = True
     daemon._lifecycle_lock = threading.RLock()
@@ -810,10 +811,12 @@ def test_owner_stop_retains_lock_until_inflight_worker_exits(monkeypatch):
     allow_exit, lock_released = threading.Event(), threading.Event()
     monkeypatch.setattr(daemon, '_owner_process_loop', lambda: allow_exit.wait(3))
     monkeypatch.setattr(daemon, '_release_single_instance_lock', lock_released.set)
-    daemon._processor_thread = threading.Thread(target=daemon._owner_process_loop_with_release)
-    daemon._processor_thread.start()
-    real_join = daemon._processor_thread.join
-    monkeypatch.setattr(daemon._processor_thread, 'join', lambda timeout=None: None if timeout is not None else real_join())
+    daemon._processor_thread = None
+    worker = threading.Thread(target=daemon._owner_process_loop_with_release)
+    setattr(daemon, worker_attribute, worker)
+    worker.start()
+    real_join = worker.join
+    monkeypatch.setattr(worker, 'join', lambda timeout=None: None if timeout is not None else real_join())
     daemon.stop()
     assert not lock_released.is_set()
     allow_exit.set()

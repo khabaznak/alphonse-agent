@@ -36,7 +36,7 @@ import { daemonRequest, ensureDaemon, playAlertSound, showInFinder, stopDaemon }
 import { TrustedLocalBashSettings } from "./TrustedLocalBashSettings";
 import { ModelSettingsSection } from "./ModelSettingsSection";
 import { legacyNotificationReviewMessage, FailedReferenceUnavailableError, OwnerConversation, OwnerRequestFailed, ownerAcceptedAt, ownerBusyFor, ownerUnavailableMessage, type OwnerCapability } from "./ownerConversation";
-import { abandonOwnerRequest, listOwnerRecovery, type OwnerRecoveryItem } from "./ownerRecovery";
+import { abandonOwnerRequest, listOwnerRecovery, stopOwnerReadback, type OwnerRecoveryItem } from "./ownerRecovery";
 import { focusConversationRequest, focusOwnerRecovery, OwnerRecovery } from "./OwnerRecoveryPanel";
 import { OwnerContinuation } from "./OwnerContinuation";
 import { OwnerGmailApprovals } from "./OwnerGmailApprovals";
@@ -345,6 +345,12 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     if (ownerRecoveryStopping) return;
     setOwnerRecoveryStopping(messageId);
     try {
+      if (ownerRecoveryItems.some((item) => item.message_id === messageId && item.can_cancel_active)) {
+        await stopOwnerReadback(daemonRequest, messageId);
+        setOwnerRecoveryNotice("Stopping the check. The earlier action’s outcome remains unconfirmed.");
+        await refreshOwnerRecovery();
+        return;
+      }
       const delivery = await abandonOwnerRequest(daemonRequest, messageId);
       ownerConversation?.forgetAbandoned(messageId);
       setOwnerConversationBusy(ownerConversation?.hasPending() || false);
@@ -913,7 +919,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           appendMessage({
             id: `killswitch:${crypto.randomUUID()}`,
             role: "assistant",
-            content: result.status === "cancel_requested" ? "Kill switch engaged. The active task is being cancelled." : result.status === "cancel_unconfirmed" ? "Cancellation was requested, but recovery protection could not be confirmed." : "Kill switch checked: no active task is running.",
+            content: result.status === "cancel_requested" ? "Kill switch engaged. The active task is being cancelled." : result.status === "cancel_unconfirmed" ? "Cancellation was requested, but recovery protection could not be confirmed." : "Kill switch checked: no conversation task is running.",
             created_at: new Date().toISOString(),
             project_id: "",
           });

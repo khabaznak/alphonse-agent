@@ -257,6 +257,7 @@ class V2Daemon:
         self._owner_telegram_listener = None
         self._owner_telegram_reminder_thread: threading.Thread | None = None
         self._owner_monitor_thread: threading.Thread | None = None
+        self._owner_mcp_readback_thread: threading.Thread | None = None
         self.monitor = None
         # This only exposes the local opt-in controls. New tasks checkpoint only
         # when the owner explicitly saves a continuation setting.
@@ -276,6 +277,7 @@ class V2Daemon:
         self._active_work_lock = threading.RLock()
         self._active_work: dict[str, str] = {}
         self.kill_switch = KillSwitchCoordinator()
+        self._owner_readback_cancel = KillSwitchCoordinator()
         audit_path = str(getattr(self.runtime.outbox, "db_path", ":memory:"))
         self.kill_switch_audit = KillSwitchAuditStore(audit_path)
         self.runtime.core.cancellation_checker = self.kill_switch.is_cancelled
@@ -295,6 +297,7 @@ class V2Daemon:
         # Private process-local handoff; receipts are never accepted from IPC.
         self._owner_checkpoint_lock = threading.Lock()
         self._owner_checkpoints: dict[str, tuple[Any, Any]] = {}
+        self._active_owner_readback = None
         self._owner_claim_clock = lambda: datetime.now(timezone.utc)
         self._owner_status_lock = threading.Lock()
         self._owner_statuses: dict[str, str] = {}
@@ -569,6 +572,12 @@ class V2Daemon:
                 if monitor is not None:
                     monitor.recover_interrupted()
                 self._processor_thread.start()
+                from .integrations.mcp_management import McpManagement
+
+                if isinstance(getattr(self.runtime, 'mcp_management', None), McpManagement):
+                    self._owner_mcp_readback_thread = threading.Thread(target=self._owner_mcp_readback_loop,
+                        name='alphonse-owner-mcp-readback', daemon=True)
+                    self._owner_mcp_readback_thread.start()
                 if monitor is not None:
                     self._owner_monitor_thread = threading.Thread(
                         target=self._owner_monitor_loop, name='alphonse-monitor', daemon=True)
@@ -615,7 +624,10 @@ class V2Daemon:
         worker = self._processor_thread
         if worker is not None and worker.is_alive():
             worker.join()
-        reminders = self._owner_telegram_reminder_thread
+        readback = getattr(self, '_owner_mcp_readback_thread', None)
+        if readback is not None and readback.is_alive():
+            readback.join()
+        reminders = getattr(self, '_owner_telegram_reminder_thread', None)
         if reminders is not None and reminders.is_alive():
             reminders.join()
         monitor_worker = getattr(self, '_owner_monitor_thread', None)
@@ -644,17 +656,106 @@ class V2Daemon:
                 logger.info('owner worker claim could not renew (%s)', type(exc).__name__)
                 return
 
+    def _owner_task_context(self, receipt, *, cancellation_checker, effect_commit, gmail_approval_until=None):
+        from alphonse.agent_v2.core.core import CoreLoopContext
+
+        return CoreLoopContext(messages=self.runtime.queue, claim_receipt=receipt,
+            tools=self.runtime.core.tools, inference=self.runtime.core.inference,
+            system_one=self.runtime.core.system_one,
+            conversation_store=self.runtime.conversation_store,
+            identity_resolver=self.runtime.identity_resolver,
+            project_store=self.runtime.project_store,
+            owner_gmail_service=self.runtime.owner_gmail_service,
+            owner_outlook_service=self.runtime.owner_outlook_service,
+            owner_calendar_service=self.runtime.owner_calendar_service,
+            owner_calendar_edit_service=self.runtime.integration_management.calendar_edits,
+            owner_gmail_search_service=self.runtime.owner_gmail_search_service,
+            owner_monitor=getattr(self, 'monitor', None),
+            owner_gmail_approval_until=gmail_approval_until,
+            owner_mcp_service=self.runtime.mcp_management,
+            owner_integration_db_path=getattr(getattr(self.runtime, 'integration_store', None), 'db_path', None),
+            schedule_store=self.runtime.schedule_store,
+            owner_schedule_store=self.runtime.owner_schedule_store,
+            owner_schedule_creation_enabled=(self.runtime.owner_schedule_store is not None),
+            skill_store=self.runtime.core.skill_store,
+            artifact_resources=self.runtime.core.artifact_resources,
+            skill_bindings=self.runtime.core.skill_bindings,
+            user_timezone_provider=self.runtime.user_store.timezone,
+            owner_effect_commit=effect_commit, cancellation_checker=cancellation_checker)
+
+    def _owner_mcp_readback_loop(self) -> None:
+        """Run one bounded prior-daemon readback without occupying Conversation."""
+        from .core.intelligence.simple_loop.owner_mcp_reconciliation import recover_interrupted_mcp_claim
+
+        queue = self.runtime.queue
+        store = self.runtime.processor.owner_read_candidate.atomic_checkpoints
+        while not self._stop.is_set():
+            try:
+                recovered = recover_interrupted_mcp_claim(queue, store, service=self.runtime.mcp_management,
+                    lease_owner=self.daemon_id, clock=self._owner_claim_clock)
+                if recovered is not None:
+                    self._run_owner_mcp_readback(store, *recovered)
+            except Exception as exc:
+                logger.info('owner MCP readback could not be recovered (%s)', type(exc).__name__)
+            self._stop.wait(max(.1, self.poll_interval_sec))
+
+    def _run_owner_mcp_readback(self, store, acquired, version) -> None:
+        from .core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
+        from .core.intelligence.simple_loop.owner_mcp_reconciliation import finish_interrupted_mcp_reply
+        from .core.intelligence.task_state import TaskState
+
+        message_id = acquired.claim_receipt.message_id
+        coordinator = self._owner_readback_cancel
+        with self._owner_status_lock:
+            self._owner_statuses[message_id] = 'pending'
+            self._owner_failure_codes.pop(message_id, None)
+        ready = False
+        try:
+            task = TaskState.from_message(acquired.message, message_id=message_id)
+            task.task_id = message_id
+            checkpoint = OwnerAtomicCheckpoint(self.runtime.queue, store, task,
+                acquired.claim_receipt, clock=self._owner_claim_clock)
+            checkpoint.version = version
+            context = self._owner_task_context(acquired.claim_receipt,
+                cancellation_checker=lambda: self._stop.is_set() or coordinator.is_cancelled(message_id),
+                effect_commit=lambda commit, *, terminal=True: coordinator.commit_if_active(message_id, commit, terminal=terminal))
+            coordinator.activate(message_id=message_id, task_id=task.task_id, user_id=task.user,
+                                 project_id=task.project_id or '', metadata=task.metadata)
+            with self._owner_checkpoint_lock:
+                self._active_owner_readback = checkpoint
+            finish_interrupted_mcp_reply(checkpoint, context)
+            self.register_owner_checkpoint(checkpoint, context)
+            ready = True
+        except Exception as exc:
+            logger.info('owner MCP reconciliation did not produce a reply (%s)', type(exc).__name__)
+        finally:
+            coordinator.clear(message_id)
+            with self._owner_checkpoint_lock:
+                self._active_owner_readback = None
+            with self._owner_status_lock:
+                self._owner_statuses[message_id] = 'ready' if ready else 'failed'
+                if not ready:
+                    self._owner_failure_codes[message_id] = 'needs_attention'
+
+    def _live_owner_readback(self, message_id=None):
+        if getattr(self, '_owner_mcp_readback_thread', None) is None or self._stop.is_set():
+            return None
+        with self._owner_checkpoint_lock:
+            checkpoint = self._active_owner_readback
+        if (checkpoint is None or (message_id is not None and checkpoint.task.message_id != message_id)
+                or not checkpoint.queue.verify_trusted_local_owner_claim(
+                    checkpoint.receipt, checkpoint.task, clock=checkpoint.clock)):
+            return None
+        return checkpoint
+
     def _owner_process_loop(self) -> None:
-        from alphonse.agent_v2.core.core import CoreLoopContext, ProcessingResult, ProcessingStatus, StateSnapshot
+        from alphonse.agent_v2.core.core import ProcessingStatus
         from alphonse.agent_v2.core.intelligence.task_state import TaskState
         from alphonse.agent_v2.core.messages.queue import MessageSelector
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_deferred_work import due_deferred_work, wake_deferred_work
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_claim_continuity import (
             OWNER_WORKER_LEASE, recover_quiescent_owner_claim,
-        )
-        from .core.intelligence.simple_loop.owner_mcp_reconciliation import (
-            finish_interrupted_mcp_reply, recover_interrupted_mcp_claim,
         )
         queue = self.runtime.queue
         processor = self.runtime.processor.owner_read_candidate
@@ -668,7 +769,6 @@ class V2Daemon:
                                        if continuation_config['enabled'] and getattr(self, '_continuation_experimental_enabled', False) else None)
                 continuation_version = None
                 recovered_claim_version = None
-                mcp_readback_version = None
                 deferred_resume = None
                 recovered_active = False
                 held = None
@@ -740,12 +840,6 @@ class V2Daemon:
                             continue
                         message_id = deferred_id
                         break
-                if acquired is None and processor.atomic_checkpoints is not None:
-                    readback = recover_interrupted_mcp_claim(queue, processor.atomic_checkpoints,
-                        service=self.runtime.mcp_management, lease_owner=self.daemon_id, clock=self._owner_claim_clock)
-                    if readback is not None:
-                        acquired, mcp_readback_version = readback
-                        message_id = acquired.claim_receipt.message_id
                 if acquired is None and processor.atomic_checkpoints is not None:
                     recovered = recover_quiescent_owner_claim(
                         queue, processor.atomic_checkpoints, lease_owner=self.daemon_id, clock=self._owner_claim_clock)
@@ -839,32 +933,12 @@ class V2Daemon:
                     if self._stop.is_set() or self.kill_switch.is_cancelled(current_id):
                         cancellation.set()
                     return cancellation.is_set()
-                context = CoreLoopContext(messages=queue, claim_receipt=acquired.claim_receipt,
-                    tools=self.runtime.core.tools, inference=self.runtime.core.inference,
-                    system_one=self.runtime.core.system_one,
-                    conversation_store=self.runtime.conversation_store,
-                    identity_resolver=self.runtime.identity_resolver,
-                    project_store=self.runtime.project_store,
-                    owner_gmail_service=self.runtime.owner_gmail_service,
-                    owner_outlook_service=self.runtime.owner_outlook_service,
-                    owner_calendar_service=self.runtime.owner_calendar_service,
-                    owner_calendar_edit_service=self.runtime.integration_management.calendar_edits,
-                    owner_gmail_search_service=self.runtime.owner_gmail_search_service,
-                    owner_monitor=getattr(self, 'monitor', None),
-                    owner_gmail_approval_until=gmail_approval_until if not scheduled_occurrence else None,
-                    owner_mcp_service=self.runtime.mcp_management,
-                    owner_integration_db_path=getattr(getattr(self.runtime, 'integration_store', None), 'db_path', None),
-                    schedule_store=self.runtime.schedule_store,
-                    owner_schedule_store=self.runtime.owner_schedule_store,
-                    owner_schedule_creation_enabled=(self.runtime.owner_schedule_store is not None),
-                    skill_store=self.runtime.core.skill_store,
-                    artifact_resources=self.runtime.core.artifact_resources,
-                    skill_bindings=self.runtime.core.skill_bindings,
-                    user_timezone_provider=self.runtime.user_store.timezone,
-                    owner_effect_commit=lambda commit, *, terminal=True: (
-                        self.kill_switch.commit_if_active(message_id, commit) if terminal
-                        else self.kill_switch.commit_if_active(message_id, commit, terminal=False)),
-                    cancellation_checker=lambda: is_cancelled() or claim_lost.is_set())
+                context = self._owner_task_context(acquired.claim_receipt,
+                    gmail_approval_until=gmail_approval_until if not scheduled_occurrence else None,
+                    cancellation_checker=lambda check=is_cancelled, lost=claim_lost: check() or lost.is_set(),
+                    effect_commit=lambda commit, *, terminal=True, target=message_id: (
+                        self.kill_switch.commit_if_active(target, commit) if terminal
+                        else self.kill_switch.commit_if_active(target, commit, terminal=False)))
                 context.owner_deferred_work_enabled = processor.atomic_checkpoints is not None
                 context.owner_deferred_resume = deferred_resume
                 if continuation_config is not None:
@@ -900,20 +974,7 @@ class V2Daemon:
                         args=(worker_claim, heartbeat_finished, claim_lost, is_cancelled), name='owner-claim-heartbeat')
                     heartbeat.start()
                 try:
-                    if mcp_readback_version is not None:
-                        worker_claim.version = mcp_readback_version
-                        snapshot = StateSnapshot(task_owner=task.user)
-                        try:
-                            finish_interrupted_mcp_reply(worker_claim, context)
-                            self.register_owner_checkpoint(worker_claim, context)
-                        except Exception as exc:
-                            logger.info('owner MCP reconciliation did not produce a reply (%s)', type(exc).__name__)
-                            result = ProcessingResult(snapshot=snapshot, status=ProcessingStatus.FAILED,
-                                                      error='candidate_mcp_effect_unconfirmed')
-                        else:
-                            result = ProcessingResult(snapshot=snapshot, status=ProcessingStatus.WAITING)
-                    else:
-                        result = processor.process(task, context)
+                    result = processor.process(task, context)
                 finally:
                     if heartbeat is not None:
                         heartbeat_finished.set()
@@ -1324,6 +1385,8 @@ class V2Daemon:
             return {'status': 'unavailable'}
         status = self.owner_message_status(message_id)
         result = {'status': status}
+        if status == 'pending' and self._live_owner_readback(message_id) is not None:
+            result['background_readback'] = True
         if status == 'deferred':
             pause = self._owner_deferral(message_id)
             return {**result, **pause} if pause is not None else {'status': 'pending'}
@@ -1339,7 +1402,7 @@ class V2Daemon:
                     or result.get('failure_code') == recovery['failure_code']
                     or status == 'pending' and recovery['failure_recovery'].get('kind') == 'partial'):
                 result.update(recovery, status='failed')
-            if self._unconfirmed_owner_mcp_action(message_id):
+            if status != 'pending' and self._unconfirmed_owner_mcp_action(message_id):
                 result.update(status='failed', failure_code='action_unconfirmed')
         return result
 
@@ -1545,6 +1608,7 @@ class V2Daemon:
                       AND (q.status='failed' OR (q.status='processing' AND datetime(q.lease_expires_at)<=datetime('now')))
                     ORDER BY q.sequence DESC LIMIT 50""").fetchall() if telegram_table and telegram_ingress else []
             eligibility = self.runtime.queue.can_abandon_trusted_owner_messages([row['message_id'] for row in rows])
+            readback = self._live_owner_readback()
             items = []
             for row in rows:
                 # A pending status or expired lease alone says nothing about
@@ -1568,6 +1632,9 @@ class V2Daemon:
                         pass
                 item = {'message_id': row['message_id'], 'prompt': str(row['prompt'])[:240],
                         'status': status, 'can_abandon': bool(can_abandon)}
+                if (status == 'pending' and readback is not None and readback.task.message_id == row['message_id']
+                        and self._owner_readback_cancel.can_cancel(row['message_id'])):
+                    item.update(can_abandon=False, can_cancel_active=True)
                 if status == 'deferred':
                     pause = self._owner_deferral(row['message_id'])
                     if pause is not None:
@@ -1655,7 +1722,10 @@ class V2Daemon:
             listener_stopped = listener is None or listener.stop(timeout=12)
             if self._processor_thread is not None and self._processor_thread.is_alive():
                 self._processor_thread.join(timeout=5)
-            reminders = self._owner_telegram_reminder_thread
+            readback = getattr(self, '_owner_mcp_readback_thread', None)
+            if readback is not None and readback.is_alive():
+                readback.join(timeout=5)
+            reminders = getattr(self, '_owner_telegram_reminder_thread', None)
             if reminders is not None and reminders.is_alive():
                 reminders.join(timeout=5)
             monitor_worker = getattr(self, '_owner_monitor_thread', None)
@@ -1663,6 +1733,7 @@ class V2Daemon:
                 monitor_worker.join(timeout=5)
             wait = getattr(self.ipc, 'wait_quiescent', None)
             if (listener_stopped and (self._processor_thread is None or not self._processor_thread.is_alive())
+                    and (readback is None or not readback.is_alive())
                     and (reminders is None or not reminders.is_alive())
                     and (monitor_worker is None or not monitor_worker.is_alive())
                     and callable(wait) and wait(0)):
@@ -1735,7 +1806,7 @@ class V2Daemon:
         if result["status"] == "denied":
             return "Access denied: administrator privileges are required."
         if result["status"] == "no_active_task":
-            return "Kill switch checked: no active task is running."
+            return "Kill switch checked: no conversation task is running."
         if result["status"] == "effect_already_committed":
             return "The task's effect was already committed, so cancellation was too late."
         if result["status"] == "cancel_unconfirmed":
@@ -1744,12 +1815,25 @@ class V2Daemon:
         return f"Kill switch engaged. Active task cancelled; owner security notice {notice}. Audit: {result['audit_id']}."
 
     def trigger_killswitch(self, *, actor_user_id: str, source: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Cancel the one task actively executing in this daemon, if authorized."""
+        """Cancel the foreground task, if authorized."""
+        return self._cancel_owner_task(self.kill_switch, actor_user_id=actor_user_id, source=source)
+
+    def stop_owner_mcp_readback(self, message_id: str, actor_user_id: str) -> dict[str, Any]:
+        """Cancel only the named local owner's verified active readback."""
+        checkpoint = self._live_owner_readback(message_id)
+        if checkpoint is None or checkpoint.task.user != actor_user_id:
+            return {'status': 'no_active_task'}
+        return self._cancel_owner_task(
+            self._owner_readback_cancel, actor_user_id=actor_user_id, checkpoint=checkpoint,
+            source={'integration_id': 'desktop', 'provider_key': 'desktop'})
+
+    def _cancel_owner_task(self, coordinator, *, actor_user_id, source=None, checkpoint=None):
         actor = str(actor_user_id or "").strip()
         source_value = dict(source or {})
         if not self.runtime.user_store.is_admin(actor):
             return {"authorized": False, "status": "denied", "active_task": {}, "audit_id": ""}
-        cancel_status, active = self.kill_switch.request_cancel_status()
+        cancel_status, active = coordinator.request_cancel_status(
+            message_id=checkpoint.task.message_id if checkpoint is not None else None)
         if cancel_status == 'effect_already_committed':
             audit_id = self.kill_switch_audit.record(actor_user_id=actor, source=source_value, active=active, status=cancel_status)
             return {"authorized": True, "status": cancel_status, "active_task": {
@@ -1765,9 +1849,15 @@ class V2Daemon:
                     exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_trusted_owner_ingress'").fetchone()
                     local = exists and conn.execute('SELECT 1 FROM v2_trusted_owner_ingress WHERE message_id=? AND owner_id=?',
                         (active.message_id, active.user_id)).fetchone()
-                if local:
+                if local or checkpoint is not None:
                     from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_detached import persist_continuation_cancellation
-                    persist_continuation_cancellation(self.runtime.queue, active.message_id, active.user_id)
+                    if checkpoint is None:
+                        persist_continuation_cancellation(self.runtime.queue, active.message_id, active.user_id)
+                    else:
+                        with self.runtime.queue.trusted_local_owner_claim_transaction(
+                                checkpoint.receipt, checkpoint.task, clock=checkpoint.clock) as conn:
+                            persist_continuation_cancellation(self.runtime.queue, active.message_id, active.user_id,
+                                                              connection=conn)
             except Exception:
                 audit_id = self.kill_switch_audit.record(actor_user_id=actor, source=source_value, active=active, status='cancel_unconfirmed')
                 return {"authorized": True, "status": "cancel_unconfirmed", "active_task": {
@@ -4028,7 +4118,8 @@ class V2Daemon:
                     eligible.append('EXISTS (SELECT 1 FROM v2_owner_telegram_ingress t WHERE t.message_id=q.message_id)')
                 ready = conn.execute("SELECT count(*) FROM v2_inbound_messages q WHERE q.status='pending' AND ("
                                      + ' OR '.join(eligible) + ')').fetchone()[0] if eligible else 0
-            return {'ready': int(ready), 'processing': int(self.kill_switch.active() is not None), 'retry_wait': 0}
+            processing = int(self.kill_switch.active() is not None) + int(self._owner_readback_cancel.active() is not None)
+            return {'ready': int(ready), 'processing': processing, 'retry_wait': 0}
         counts = getattr(self.runtime.queue, "status_counts", lambda: {})()
         values = dict(counts) if isinstance(counts, dict) else {}
         ready = int(self.runtime.queue.size() or 0)

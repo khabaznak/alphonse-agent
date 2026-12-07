@@ -36,8 +36,9 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
   const title = item.prompt || "Untitled request";
   const canShow = actionsEnabled && item.status === "ready" && !item.can_abandon;
   const deferral = item.status === "deferred" ? decodeOwnerDeferral(item) : undefined;
+  const checkingAction = item.status === "pending" && item.can_cancel_active === true;
   // The server remains authoritative and rechecks eligibility during the action.
-  const canStop = actionsEnabled && item.can_abandon && !noStopStatuses.has(item.status)
+  const canStop = actionsEnabled && (checkingAction || item.can_abandon) && !noStopStatuses.has(item.status)
     && (item.status !== "deferred" || deferral !== undefined);
   const showConfirmation = canStop && confirming;
   useEffect(() => {
@@ -52,11 +53,12 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
     wasConfirming.current = showConfirmation;
     if (confirming && !canStop) setConfirming(false);
   }, [showConfirmation, canStop, confirming]);
-  const status = item.status === "ready" && item.can_abandon
+  const status = checkingAction ? "Checking the earlier action" : item.status === "ready" && item.can_abandon
     ? "Answer unavailable; request expired" : (labels[item.status] || "Request needs attention");
   const detailsId = `owner-recovery-details-${item.message_id}`;
-  const description = item.status === "action_unconfirmed"
-    ? "Check the relevant device or service before trying again. No stop action is available here."
+  const description = checkingAction ? "You can continue the conversation while Alphonse checks the current state."
+    : item.status === "action_unconfirmed"
+      ? "Check the relevant device or service before trying again. No stop action is available here."
     : item.status === "telegram_delivery_unconfirmed"
       ? "The response may have been sent. It will not be sent again automatically."
       : item.status === "telegram_reply_unavailable"
@@ -135,7 +137,8 @@ export function OwnerRecovery({ items, stopping, actionsEnabled = true, onStop, 
 }) {
   if (!items.length) return null;
   // Surface possible effects first without changing the order within each group.
-  const important = items.filter(item => noStopStatuses.has(item.status) || item.status === "started_unconfirmed" || (item.status === "ready" && !item.can_abandon));
+  const important = items.filter(item => item.can_cancel_active || noStopStatuses.has(item.status)
+    || item.status === "started_unconfirmed" || (item.status === "ready" && !item.can_abandon));
   const deferred = items.filter(item => item.status === "deferred");
   const earlier = items.filter(item => item.status !== "deferred" && !important.includes(item));
   const renderCard = (item: OwnerRecoveryItem) => <RequestCard key={item.message_id} item={item} ordinal={items.indexOf(item) + 1} stopping={stopping} actionsEnabled={actionsEnabled} onStop={onStop} onShow={onShow} workLogRequest={workLogRequest} />;

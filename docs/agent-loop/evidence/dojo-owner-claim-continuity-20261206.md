@@ -100,9 +100,9 @@ Controlled interruptions compare the following behaviors.
 - Revocation after a readback but before pickup withholds the draft.
   Revocation after a valid pickup but before ACK blocks history publication.
   The prior pickup remains unconfirmed.
-- A separate request entered Desktop IPC while the readback was held open.
-  Its pending status and the completed reply after release were verified.
-  The single owner worker could not complete it during the held call.
+- The first revision showed that Desktop could accept an unrelated request
+  while readback was held. Its foreground reply completed after release.
+  The follow-up below exercises completion during the hold.
 
 Rerun these scripted controls through the real disposable owner daemon and
 Unix-socket Desktop IPC. Use a short temporary directory for macOS socket paths.
@@ -131,10 +131,44 @@ Model-selected reconciliation and rendered Desktop review are separate checks.
 The dispatch marker and read-only restore constitute narrow portions of #320
 and #322. Other mutations, cross-provider outcome storage, general continuation,
 and readbacks against a changed connection revision remain outside this path.
-The original synchronous owner processor runs one turn at a time. Its single
-active cancellation slot binds Stop and handoff to that turn. Completing
-another turn while an operation waits needs task yielding or parking under
-#313 and #322, including task-scoped cancellation and delivery.
+
+## Independent Conversation during a pending readback
+
+The dedicated worker runs one bounded prior-daemon MCP readback while the
+existing owner worker handles ordinary Conversation. The same request cannot
+occupy both workers. Each task has its own current queue generation and
+cancellation slot. Shutdown retains the daemon lock until both workers exit.
+The foreground task and MCP readback keep their existing elapsed constraints.
+
+In the authorized control, the fake MCP response stayed held by an event while
+the owner submitted a separate request through normal Desktop ingress.
+The queue independently showed two live, distinct claims. The second task
+became ready, produced a draft on its own turn, and acknowledged it with its
+own token before the readback event was released. The original checkpoint
+remained byte-for-byte unchanged during that interval. After release, the
+original turn received and acknowledged its readback. External observations
+counted one simulated mutation and one readback throughout both deliveries.
+
+The targeted Stop control allowed the second task to enter inference before
+the owner stopped the earlier readback. Only the original task received a
+durable cancellation veto. The second task acknowledged its answer while the
+readback was still held, and the original turn remained unconfirmed after
+release. A target from the other slot and a caller-supplied actor were rejected
+by the targeted method. The reverse control stopped the foreground task
+through its existing kill switch and completed the original readback. A
+superseded readback could neither be stopped by the old receipt nor publish.
+Revocation, the unconfirmed original-turn notice, and the single mutation
+count remained covered by the same fixtures.
+
+The Desktop transport checks the server-confirmed background status. Tests
+verify that a pending readback leaves the composer available, each reply is
+acknowledged once, and the Work confirmation sends Stop only for the named
+readback. Its pending marker is not an attention request. The currently
+active foreground and the readback may proceed independently.
+
+This addresses a narrow dependency within #313 and #322. It does not remove
+the owner deadline, introduce generic parking or scheduling of providers, or
+claim that another turn can complete during any synchronous tool call.
 
 ## Decision trace
 
@@ -142,12 +176,16 @@ another turn while an operation waits needs task yielding or parking under
   It retains the 180-second crash detection bound, renews during an active
   authorized Desktop turn before expiry, and leaves the owner's work budget
   and operation watchdogs in force. Recovery retains the saved budget.
+  The dedicated readback does not occupy the owner’s foreground Conversation
+  slot and preserves its six-second operation watchdog.
 - [Decision 006](../../decisions.md#decision-006--failure-categories-and-handling) treats expired or superseded worker ownership as a harness
   interruption. The failed worker cannot publish for a successor. Settled
   observations remain available to authorized recovery. An unresolved model,
   tool, or pickup record identifies uncertainty that requires reconciliation.
 - [Decision 007](../../decisions.md#decision-007--tool-execution-and-study) preserves authority and cancellation at dispatch, settlement,
-  and publication. Renewal changes only the lease and records a clock sample.
+  and publication. Renewable claims change no dispatch contract. The two
+  execution paths have distinct generations and cancellation slots, and the
+  readback Stop persists under its exact current generation.
   Reacquisition authenticates the origin and transfers the claim atomically.
   Source access is rechecked by recovery and pickup. An interrupted write keeps
   its old claim and is never reissued. The successor has one approved readback
@@ -161,11 +199,12 @@ another turn while an operation waits needs task yielding or parking under
   new mutation or infer that the original command caused the observed state.
 
 These are implementation observations. Independent Critic, Tester, and Sensei
-reviews remain pending. Rendered Desktop, autonomous model judgment, Telegram
-and scheduled delivery continuity, and completing an unrelated turn while a
-provider call occupies the owner worker were outside these controls.
+reviews remain pending. Rendered Desktop, autonomous model judgment, and
+Telegram and scheduled delivery continuity were outside these controls.
+Concurrent completion was observed while the dedicated readback was held.
 
-## Independent re-review on December 7
+## Independent re-review on December 7 before the readback lane
+
 
 The Sensei gave **PASS** on `806718e4` after 13 scripted claim and
 recovery controls through authenticated owner IPC. A fresh generation
@@ -185,7 +224,7 @@ no inference during synchronous readback and completed after release.
 The Critic verified the restored English and Spanish notice and its
 Recovery route in the combined React App at `d57cd2b1`, using captured
 peer-verified disposable IPC history. Opening Recovery focused the right
-request and Back restored focus. Full **HOLD** remains for unrelated-turn
+request and Back restored focus. That revision remained on **HOLD** for unrelated-turn
 completion during synchronous readback. That scheduling needs yielding
 or parking under #313 and #322. It does not require repeating the
 mutation. The installed native WebView was unverified.

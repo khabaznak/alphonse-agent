@@ -117,7 +117,11 @@ def _approved_read(connection, service, actor, arguments):
 
 
 def recover_interrupted_mcp_claim(queue, store, *, service, lease_owner, clock):
-    """Issue one read-only successor claim for the interrupted original request."""
+    """Issue one read-only successor claim for a prior daemon's interrupted request.
+
+    The caller holds exclusive daemon ownership. Work started in this process
+    may still be in the foreground provider call and cannot enter this lane.
+    """
     if not isinstance(service, McpManagement):
         return None
     with queue._connect() as connection:
@@ -126,11 +130,12 @@ def recover_interrupted_mcp_claim(queue, store, *, service, lease_owner, clock):
         candidates = connection.execute("""SELECT q.message_id FROM v2_owner_mcp_dispatch_attempts d
             JOIN v2_inbound_messages q ON q.message_id=d.message_id
             JOIN v2_task_checkpoints c ON c.task_id=q.message_id AND c.owner_id=q.user_id
-            WHERE d.successor_claim IS NULL AND q.status='processing' AND q.lease_expires_at<=?
+            WHERE d.successor_claim IS NULL AND q.status='processing' AND q.lease_owner<>?
+            AND q.lease_expires_at<=?
             AND json_valid(c.task_state_json)
             AND json_extract(c.task_state_json,'$.metadata.single_loop_checkpoint.state.status')='running'
             AND json_extract(c.task_state_json,'$.metadata.owner_read_pending_action.reservation_id')=d.reservation_id
-            ORDER BY q.sequence""", (_time(clock()).isoformat(),)).fetchall()
+            ORDER BY q.sequence""", (lease_owner, _time(clock()).isoformat())).fetchall()
     for candidate in candidates:
         message_id = candidate['message_id']
         try:
@@ -141,6 +146,8 @@ def recover_interrupted_mcp_claim(queue, store, *, service, lease_owner, clock):
                 if current is None:
                     continue
                 prior, row, old, task, raw = current
+                if old.claim_receipt.lease_owner == lease_owner:
+                    continue
                 attempt = _attempt(connection, message_id)
                 state, budget = _decode(raw, task)
                 pending, arguments = _pending_write(raw, state, budget)

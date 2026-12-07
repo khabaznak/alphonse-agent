@@ -41,10 +41,12 @@ describe("explicit owner conversation transport", () => {
     expect(client.hasPending()).toBe(false);
   });
 
-  it("keeps deferred work in the background while a separate request runs", async () => {
+  it.each([
+    { phase: "deferred work", background: { status: "deferred", resume_at: "2026-12-03T10:00:00-06:00", condition: "The reference is available" } },
+    { phase: "a verified readback", background: { status: "pending", background_readback: true } },
+  ])("keeps $phase in the background while a separate request runs", async ({ background }) => {
     const otherId = "c".repeat(32);
-    const deferred = { status: "deferred", resume_at: "2026-12-03T10:00:00-06:00", condition: "The reference is available" };
-    const status = new Map<string, object>([[id, deferred], [otherId, { status: "pending" }]]);
+    const status = new Map<string, object>([[id, background], [otherId, { status: "pending" }]]);
     const request = vi.fn(async (method: string, params?: Record<string, unknown>) => {
       const messageId = String(params?.message_id ?? "");
       if (method === "experimental_owner_status") return messageId ? status.get(messageId) : { processing_ready: true };
@@ -72,6 +74,8 @@ describe("explicit owner conversation transport", () => {
     await client.poll(seen);
     expect(seen.mock.calls).toEqual([[otherId, "answer", "answer"], [id, "answer", "answer"]]);
     expect(request.mock.calls.filter(([method]) => method === "experimental_owner_take_draft")).toHaveLength(2);
+    expect(request.mock.calls.filter(([method]) => method === "experimental_owner_ack_draft").map(([, params]) => params?.message_id))
+      .toEqual([otherId, id]);
   });
 
   it("continues polling independent work while retaining an unconfirmed background acknowledgement", async () => {

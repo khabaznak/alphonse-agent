@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { OwnerRecovery } from "./OwnerRecoveryPanel";
-import { abandonOwnerRequest, listOwnerRecovery } from "./ownerRecovery";
+import { abandonOwnerRequest, listOwnerRecovery, stopOwnerReadback } from "./ownerRecovery";
 import type { OwnerRequest } from "./ownerConversation";
 
 const id = "a".repeat(32);
@@ -23,7 +23,23 @@ describe("owner request recovery", () => {
     expect(request).toHaveBeenCalledOnce();
   });
 
-  it("explains uncertainty and disables stopping an active request", () => {
+  it("stops only a confirmed active readback via its distinct action", async () => {
+    const item = { message_id: id, prompt: "Check an interrupted result", status: "pending", can_abandon: false, can_cancel_active: true };
+    const list = vi.fn(async () => ({ items: [item] }));
+    expect(await listOwnerRecovery(list as OwnerRequest)).toEqual([item]);
+    const malformed = vi.fn(async () => ({ items: [{ ...item, status: "action_unconfirmed" }] }));
+    await expect(listOwnerRecovery(malformed as OwnerRequest)).rejects.toThrow("could not be checked");
+    const request = vi.fn(async () => ({ status: "cancel_requested" }));
+    await stopOwnerReadback(request as OwnerRequest, id);
+    expect(request).toHaveBeenCalledExactlyOnceWith("experimental_owner_stop_readback", { message_id: id });
+    const html = renderToStaticMarkup(<OwnerRecovery items={[item]} stopping="" onStop={() => {}} onShow={() => {}} />);
+    expect(html).toContain("Checking the earlier action");
+    expect(html).toContain("continue the conversation");
+    expect(html).toContain("Stop request");
+    expect(html).not.toContain("Show answer");
+  });
+
+  it("explains uncertainty when the daemon has not offered a stop", () => {
     const html = renderToStaticMarkup(<OwnerRecovery items={[
       { message_id: id, prompt: "Find my note", status: "pending", can_abandon: false },
     ]} stopping="" onStop={() => {}} onShow={() => {}} />);

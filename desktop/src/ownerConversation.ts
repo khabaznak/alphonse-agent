@@ -17,7 +17,7 @@ type Pending = {
 };
 type Status = "pending" | "deferred" | "abandoned" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
 export type OwnerCapability = { owner_only?: boolean; processing_ready?: boolean; continuation_available?: boolean; blocking_reason?: string | null; paused_legacy_requests?: number };
-type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; resume_at?: unknown; condition?: unknown };
+type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; background_readback?: unknown; resume_at?: unknown; condition?: unknown };
 type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_a2ui?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true };
 type OwnerIngressReply = { message_id: string; accepted_at?: string };
 type OwnerAnswer = (
@@ -287,6 +287,7 @@ export class OwnerConversation {
       return false;
     }
     if (state.status === "pending" || state.status === "continuation_accepted" || state.status === "continuation_paused") {
+      if (state.status === "pending" && state.background_readback === true) pending.background = true;
       pending.paused = state.status === "continuation_paused";
       return false;
     }

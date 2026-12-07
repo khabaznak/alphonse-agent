@@ -482,6 +482,8 @@ class V2DaemonServer:
                     result = self._legacy_state_inventory(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'legacy_state_items':
                     result = self._legacy_state_items(connection, request)
+                elif isinstance(request, dict) and request.get('method') == 'experimental_owner_stop_readback':
+                    result = self._owner_stop_readback(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'experimental_owner_abandon':
                     result = self._owner_abandon(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'experimental_owner_recovery_list':
@@ -852,6 +854,18 @@ class V2DaemonServer:
                     'blocking_reason': reason,
                     'paused_legacy_requests': self.daemon.owner_paused_legacy_requests()}
         return self.daemon.owner_message_status_payload(params['message_id'])
+
+    def _owner_stop_readback(self, connection, request):
+        if (not self.experimental_owner_ingress or request.get('version') != PROTOCOL_VERSION
+                or not isinstance(request.get('params'), dict) or set(request['params']) != {'message_id'}):
+            raise ValueError('owner_readback_stop_unavailable')
+        self._local_peer_uid(connection)
+        message_id = request['params']['message_id']
+        owner = self.daemon.runtime.user_store.admin_user()
+        if (not isinstance(message_id, str) or re.fullmatch(r'[0-9a-f]{32}', message_id) is None
+                or owner is None or owner.is_active is not True or owner.role not in {'admin', 'owner'}):
+            raise PermissionError('owner_readback_stop_unavailable')
+        return self.daemon.stop_owner_mcp_readback(message_id, owner.user_id)
 
     def _owner_recovery_list(self, connection, request):
         if not self.experimental_owner_ingress:
