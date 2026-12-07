@@ -117,3 +117,60 @@ The email exercise simulates Gmail, inference, and the local client. It
 exercises the real daemon, owner IPC, mailbox authorization, and durable
 checkpoint. It does not assess live Gmail, live model choice of recheck
 cadence, or human receipt.
+
+## Study progress and unchanged results
+
+The disposable pantry catalog exercise submits a normal owner Conversation
+request through the Unix-socket Desktop IPC. The simulated catalog has a
+batch label and an older flyer. The flyer and the collection desk release
+have different evidentiary roles. The release check can stay pending while
+its current date is unknown. The evaluator records dispatched catalog calls,
+checkpointed assessments and criteria, returned draft, acknowledgement and
+saved Conversation.
+
+The scripted controls study the first useful read, repeat its unchanged
+result, refine the date criterion when the separate rules entry supplies a
+material distinction, and assess the pending desk check. Additional controls
+send an invented advance or a Planner reply in a Study-only decision. Verify
+that neither triggers an action or becomes a new finding, and that Planner
+receives the settled evidence and remains able to report. The scripted run
+has no effecting tools or live catalog account.
+
+Run the scripted controls from the checkout with a local Unix socket:
+
+```sh
+python -m pytest -q tests/test_dojo_study_progress.py -k through_owner_ipc
+```
+
+With an authorized configured inference model, record a separate model-selected
+attempt on the same disposable service. Set `ALPHONSE_DOJO_STUDY_MODEL` to the
+assigned model ID and run:
+
+```sh
+python -m pytest -q -s tests/test_dojo_study_progress.py -k model_selected
+```
+
+The model can choose another authorized route. A scripted decision only
+establishes harness behavior. The model-selected trace needs independent
+review of the actual decisions and final report. A control the model never
+encounters remains unexercised. These tests use Desktop's IPC path and do
+not exercise the rendered application, unrelated turns during an in-flight
+provider call, or human receipt.
+
+### Decisions 005–008 trace
+
+The automatic three-reference batch no longer determines when Study can
+record an assessment. Study can record material evidence after the first
+read. A repeated and unchanged outcome or a pending observation can request
+a focused Study decision. That decision uses the ordinary task model
+reservation and usage ledger. The owner-configured continuation checkpoint
+remains a separate review with its existing disclosure check.
+
+An unsupported Study output is an inference failure. Preserve settled
+observations and any prior supported assessment, record the rejected attempt,
+and give Planner another decision on current evidence. Provider outages
+remain inference service failures. A tool result that is pending or failed
+carries uncertainty into Study. Study selects no tools and changes no
+permissions. Dispatch and delivery keep their existing claim, cancellation,
+authorization and evidence freshness checks. The next action or report
+remains Planner's decision.

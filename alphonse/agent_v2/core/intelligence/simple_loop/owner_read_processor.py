@@ -60,7 +60,7 @@ from .owner_knowledge_snapshot import (OWNER_KNOWLEDGE_TOOL_ID, owner_knowledge_
 from .owner_private_knowledge_read import read_private_knowledge
 from .owner_tool_outcome import can_record_tool_outcome, is_tool_outcome
 from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
-from .study import REVISE_CHECKS_DESCRIPTOR
+from .study import REVISE_CHECKS_DESCRIPTOR, study_action_schema
 from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, pause_owner_work, restorable_deferred_observation
 from .owner_monitor import (
     OWNER_MONITOR_TOOL_ID, MONITOR_REVIEW, commit_monitor_action, normalize_monitor_action, monitor_review_context,
@@ -486,6 +486,9 @@ class OwnerReadConversationProcessor:
                     allow_owner_monitor=any(item.tool_id == OWNER_MONITOR_TOOL_ID for item in tools))
 
             base_chooser = coordinator_chooser(descriptors)
+            progress_chooser = RouterCandidateChooser(router=context.inference, task=task,
+                tools=(REVISE_CHECKS_DESCRIPTOR,), max_input_tokens=65536,
+                cancellation_checker=context.is_cancelled, output_schema=study_action_schema())
             mail_summary_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
                 max_input_tokens=65536, cancellation_checker=context.is_cancelled, private_mail_summary=True)
             web_summary_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
@@ -505,7 +508,8 @@ class OwnerReadConversationProcessor:
                 mail_refinement_chooser = RouterCandidateChooser(router=context.inference, task=task,
                     tools=(refinement_descriptor,), max_input_tokens=65536, cancellation_checker=context.is_cancelled)
 
-            def prepare_choice(projection: str, max_output_tokens: int, *, include_study=False):
+            def prepare_choice(projection: str, max_output_tokens: int, *, include_study=False,
+                               offer_study=False, force_study=False):
                 if include_study:
                     work = atomic.load(expected_version=atomic.version)[0].budget
                     deadline = (work.started_at_ms + work.to_dict().get('excluded_pause_ms', 0)
@@ -515,6 +519,8 @@ class OwnerReadConversationProcessor:
                     projection += ('\nRemaining allowance for work before the final reporting reserve. '
                                    'Use it to weigh the next step against what that step could establish.\n'
                                    + json.dumps(remaining, ensure_ascii=False))
+                if force_study:
+                    return progress_chooser.prepare(projection, max_output_tokens)
                 mcp_draft = mcp_observation(owner_mcp.SETUP_TOOL)
                 mcp_read = mcp_observation(owner_mcp.READ_TOOL)
                 mcp_write = mcp_observation(owner_mcp.WRITE_TOOL)
@@ -590,7 +596,7 @@ class OwnerReadConversationProcessor:
                                                OWNER_OUTLOOK_TOOL_ID, OWNER_CALENDAR_TOOL_ID, OWNER_CALENDAR_EDIT_TOOL_ID}
                     selected = coordinator_chooser(tuple(item for item in descriptors if item.tool_id not in excluded))
                 else:
-                    additions = (REVISE_CHECKS_DESCRIPTOR,) if include_study else ()
+                    additions = (REVISE_CHECKS_DESCRIPTOR,) if offer_study else ()
                     if allow_defer():
                         additions += (DEFER_DESCRIPTOR,)
                     if additions:
@@ -1623,64 +1629,11 @@ class OwnerReadConversationProcessor:
                 return observation_excerpt(content, limit)
             return content
 
-        def assess_progress(state):
-            from .owner_authority_bridge import context_authority_active
-            from .owner_progress_review import review_progress
-
-            if scheduled_origin or telegram_origin or private_provider_observed() or atomic is None:
-                return 'unknown'
-            provider = context.system_one
-            judge = getattr(provider, 'judge_observed_progress', None)
-            if not callable(judge):
-                return 'unknown'
-            disclosure = getattr(context, 'owner_progress_disclosure_check', None)
-            active_provider = getattr(context, 'owner_progress_provider_active', None)
-            if not callable(disclosure) and not callable(active_provider):
-                return 'unknown'
-            prior, latest = [], []
-            disclosed_refs = []
-            incomplete = False
-            try:
-                saved, _ = atomic.load(expected_version=atomic.version)
-                budget = saved.budget
-                excluded_pause = budget.to_dict().get('excluded_pause_ms', 0)
-                work_deadline = (budget.started_at_ms + excluded_pause + budget.limits.elapsed_ms
-                                 - budget.limits.final_reserve_ms)
-                if atomic.steering_context() or work_deadline - self.now_ms() < 3000:
-                    return 'unknown'
-                for index, ref in enumerate(state.evidence_sources):
-                    tool = observations[ref][0]
-                    # The configured destination gets only public lookup
-                    # observations. Shell, history and account content need a
-                    # separate source-scoped disclosure decision.
-                    if not callable(disclosure) and tool not in WEB_TOOL_IDS:
-                        incomplete = True
-                        continue
-                    content = load(actor, ref)
-                    excerpt = observation_excerpt(content, 2000)
-                    incomplete |= excerpt != content
-                    row = {'tool': tool, 'arguments': {},
-                           'observation': {'source_ref': ref, 'excerpt': excerpt}}
-                    (prior if index < state.progress_reviewed_count else latest).append(row)
-                    disclosed_refs.append(ref)
-
-                def authorized():
-                    if (context.is_cancelled() or not context_authority_active(context)
-                            or not access(actor, 'goal') or atomic.steering_context()
-                            or not all(access(actor, ref) for ref in disclosed_refs)):
-                        return False
-                    if callable(disclosure):
-                        return disclosure(actor, provider, tuple(disclosed_refs)) is True
-                    return active_provider(provider) is True
-
-                settings = getattr(provider, 'settings', None)
-                return review_progress(request=str(task.goal or ''), observations=latest,
-                    authorize_disclosure=authorized, judge=judge,
-                    no_threshold=getattr(settings, 'no_threshold', None),
-                    yes_threshold=getattr(settings, 'yes_threshold', None),
-                    prior_observations=prior, incomplete=incomplete)
-            except Exception:
-                return 'unknown'
+        def pending_observation(ref):
+            if ref not in observations or private_provider_observed():
+                return False
+            payload = observations[ref][2]
+            return is_tool_outcome(payload) and payload['status'] == 'pending'
 
         paused = False
         deferred = False
@@ -1784,11 +1737,14 @@ class OwnerReadConversationProcessor:
             defer_identical_failed_read=defer_identical_failed_read,
             covered_web_fetch=covered_web_fetch,
             checkpoint_pause=checkpoint_pause, prepare_choice=prepare_choice,
-            prepare_study_choice=(lambda projection, limit: prepare_choice(projection, limit, include_study=True))
-                                 if atomic is not None and not scheduled_origin and not telegram_origin else None,
+            prepare_progress_choice=(lambda projection, limit, offer, force: prepare_choice(
+                projection, limit, include_study=True, offer_study=offer, force_study=force))
+                if atomic is not None and not scheduled_origin and not telegram_origin else None,
+            pending_observation=pending_observation,
+            may_run_study_phase=lambda: not private_provider_observed(),
             defer_work=defer_work, resumed_work=({key: deferred_resume[key] for key in ('resume_at', 'condition')}
                                                 if deferred_resume else None),
-            compact_source=compact_source, review_progress_checkpoint=assess_progress,
+            compact_source=compact_source,
             observe_tool_outcomes=observe_tool_outcomes,
             refresh_observations=refresh_observations if observe_tool_outcomes else None)
 

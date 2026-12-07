@@ -811,12 +811,24 @@ class OwnerAtomicCheckpoint:
                     or (state.inflight and (state.status in {'completed', 'waiting_user'} or state.response))):
                 raise CheckpointConflict('owner_atomic_state_transition_invalid')
             marker = raw['metadata'].get('owner_read_pending_decision')
-            if state.working_checks != previous.working_checks:
-                from .study import revised_checks
+            if (state.study_assessment != previous.study_assessment
+                    or state.working_checks != previous.working_checks):
+                from .study import proposed_study_update
                 if (not consume_decision or state.status != 'running' or state.inflight
                         or not isinstance(selected_decision, dict)
                         or not _matches_decision(marker, self.receipt, selected_decision, projection_fingerprint)
-                        or revised_checks(selected_decision) != state.working_checks):
+                        or not state.study_assessment
+                        or state.study_assessment['input_key'] == previous.study_assessment.get('input_key')):
+                    raise CheckpointConflict('owner_atomic_study_update_unbound')
+                if state.study_assessment['invalid_output']:
+                    checks = None
+                    assessment = previous.study_assessment.get('assessment')
+                    if state.study_assessment['source_digests'] != previous.study_assessment.get('source_digests', {}):
+                        raise CheckpointConflict('owner_atomic_study_update_unbound')
+                else:
+                    checks, assessment = proposed_study_update(selected_decision)
+                if (state.working_checks != (previous.working_checks if checks is None else checks)
+                        or state.study_assessment['assessment'] != assessment):
                     raise CheckpointConflict('owner_atomic_study_update_unbound')
             if state.action_rejections != previous.action_rejections:
                 from .prerequisite import QUESTION_PROPOSAL, QUESTION_REFUSALS, proposal_key

@@ -31,7 +31,7 @@ class RouterCandidateChooser:
                  allow_owner_schedule: bool = False, allow_owner_host_bash: bool = False,
                  allow_disposable_handoff: bool = False, allow_owner_mcp_write: bool = False,
                  allow_owner_monitor: bool = False,
-                 private_mail_summary: bool = False):
+                 private_mail_summary: bool = False, output_schema: dict | None = None):
         if not isinstance(router, InferenceRouter) or type(max_input_tokens) is not int or max_input_tokens <= 0:
             raise ValueError('candidate_router_configuration_invalid')
         if (not isinstance(task, TaskState) or not isinstance(task.task_id, str) or not task.task_id.strip()
@@ -74,6 +74,10 @@ class RouterCandidateChooser:
             self._catalog_json = json.dumps(catalog, ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError) as exc:
             raise ValueError('candidate_router_tools_invalid') from exc
+        if output_schema is not None and not isinstance(output_schema, dict):
+            raise ValueError('candidate_router_configuration_invalid')
+        self._output_schema = deepcopy(output_schema) if output_schema is not None else action_schema(
+            include_activity_intent=bool(catalog))
         self._catalog = catalog
         self._tool_ids = frozenset(seen)
         self.router = router
@@ -109,7 +113,7 @@ class RouterCandidateChooser:
             progress = (validate_source_progress(self.observation_progress())
                         if self.observation_progress is not None else None)
             request = make_request(projection=projection, catalog=self._catalog,
-                output_schema=action_schema(include_activity_intent=bool(self._catalog)),
+                output_schema=deepcopy(self._output_schema),
                 cancellation_checker=self.cancellation_checker,
                 task_id=self._identity[0], user=self._identity[1], project_id=self._identity[2],
                 source_progress=progress, private_mail_summary=self.private_mail_summary)
