@@ -35,7 +35,7 @@ describe("owner request recovery", () => {
     const html = renderToStaticMarkup(<OwnerRecovery items={[item]} stopping="" onStop={() => {}} onShow={() => {}} />);
     expect(html).toContain("Checking the earlier action");
     expect(html).toContain("continue the conversation");
-    expect(html).toContain("Stop request");
+    expect(html).toContain("Stop check");
     expect(html).not.toContain("Show answer");
   });
 

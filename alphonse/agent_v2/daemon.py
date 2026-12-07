@@ -748,6 +748,18 @@ class V2Daemon:
             return None
         return checkpoint
 
+    def active_owner_readback_id(self, owner_id=None):
+        from .core.intelligence.simple_loop.owner_mcp_reconciliation import readback_still_authorized
+
+        checkpoint = self._live_owner_readback()
+        if checkpoint is None or (owner_id is not None and checkpoint.task.user != owner_id):
+            return None
+        message_id = checkpoint.task.message_id
+        if (readback_still_authorized(checkpoint, self.runtime.mcp_management)
+                and self._owner_readback_cancel.can_cancel(message_id)):
+            return message_id
+        return None
+
     def _owner_process_loop(self) -> None:
         from alphonse.agent_v2.core.core import ProcessingStatus
         from alphonse.agent_v2.core.intelligence.task_state import TaskState
@@ -1608,7 +1620,7 @@ class V2Daemon:
                       AND (q.status='failed' OR (q.status='processing' AND datetime(q.lease_expires_at)<=datetime('now')))
                     ORDER BY q.sequence DESC LIMIT 50""").fetchall() if telegram_table and telegram_ingress else []
             eligibility = self.runtime.queue.can_abandon_trusted_owner_messages([row['message_id'] for row in rows])
-            readback = self._live_owner_readback()
+            readback_id = self.active_owner_readback_id()
             items = []
             for row in rows:
                 # A pending status or expired lease alone says nothing about
@@ -1632,8 +1644,7 @@ class V2Daemon:
                         pass
                 item = {'message_id': row['message_id'], 'prompt': str(row['prompt'])[:240],
                         'status': status, 'can_abandon': bool(can_abandon)}
-                if (status == 'pending' and readback is not None and readback.task.message_id == row['message_id']
-                        and self._owner_readback_cancel.can_cancel(row['message_id'])):
+                if status == 'pending' and readback_id == row['message_id']:
                     item.update(can_abandon=False, can_cancel_active=True)
                 if status == 'deferred':
                     pause = self._owner_deferral(row['message_id'])

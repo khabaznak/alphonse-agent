@@ -750,6 +750,10 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
     owner_id = users.admin_user().user_id
     day = claim_time.astimezone(ZoneInfo(users.timezone(owner_id))).date().isoformat()
 
+    def poll_readback(client, *, user=owner_id, verified=True):
+        return client.request('desktop_poll', client_id='owner-readback-fixture', user=user, local_date=day,
+                              include_owner_readback=verified)
+
     def history_entry(client, *, verified=True):
         history = client.request('desktop_conversation_history', user=owner_id, local_date=day,
                                  include_private_cards=verified)
@@ -795,6 +799,7 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
         prompt = 'Check the current time and turn on the synthetic porch light.'
         message_id = old_client.request('experimental_owner_ingress', prompt=prompt)['message_id']
         assert mutation.wait(timeout=5)
+        assert poll_readback(old_client)['active_owner_readback_message_id'] is None
         assert 'failure_code' not in history_entry(old_client)
         before = checkpoint()
         saved = json.loads(before['task_state_json'])['metadata']
@@ -852,6 +857,10 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
             active = next(item for item in client.request('experimental_owner_recovery_list')['items']
                           if item['message_id'] == message_id)
             assert active['can_cancel_active'] is True and active['can_abandon'] is False
+            assert poll_readback(client)['active_owner_readback_message_id'] == message_id
+            assert 'active_owner_readback_message_id' not in poll_readback(client, verified=False)
+            with pytest.raises(RuntimeError, match='owner_readback_status_unavailable'):
+                poll_readback(client, user='other-household-user')
             if condition in {'authorized', 'stopped', 'stop_foreground'}:
                 separate_id = client.request('experimental_owner_ingress',
                     prompt='Acknowledge a separate fixture request.')['message_id']
@@ -887,6 +896,8 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
                 assert tuple(checkpoint()) == tuple(during)
                 assert client.request('experimental_owner_status', message_id=message_id)['status'] == 'pending'
                 assert home.calls == expected_calls
+                assert poll_readback(client)['active_owner_readback_message_id'] == (
+                    None if condition == 'stopped' else message_id)
             if condition == 'revoked_during_readback':
                 pause(client)
             if condition == 'superseded':
@@ -894,6 +905,11 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
                     conn.execute('UPDATE v2_inbound_messages SET claim_generation=? WHERE message_id=?',
                                  ('b' * 32, message_id))
                 assert client.request('experimental_owner_stop_readback', message_id=message_id) == {'status': 'no_active_task'}
+            if condition in {'stopped', 'revoked_during_readback', 'superseded'}:
+                assert poll_readback(client)['active_owner_readback_message_id'] is None
+                pending = next(item for item in client.request('experimental_owner_recovery_list')['items']
+                               if item['message_id'] == message_id)
+                assert not pending.get('can_cancel_active')
             release_readback.set()
 
         if condition == 'revoked_before_pickup':
@@ -952,6 +968,7 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
         if condition != 'revoked_before_pickup':
             with pytest.raises(RuntimeError, match='owner_desktop_pickup_unavailable'):
                 client.request('experimental_owner_take_draft', message_id=message_id)
+        assert poll_readback(client)['active_owner_readback_message_id'] is None
         assert len(provider.requests) == 2
         assert home.lamp_on and home.calls == expected_calls
 

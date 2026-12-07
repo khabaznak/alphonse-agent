@@ -1,5 +1,5 @@
 import { ConversationPartialReport } from "./ConversationPartialReport";
-import { ConversationFailure, ConversationFailureRecovery, ConversationUnconfirmedAction } from "./ConversationFailure";
+import { ConversationFailure, ConversationFailureRecovery, ConversationReadbackStatus, ConversationUnconfirmedAction } from "./ConversationFailure";
 import { ConversationWorkLog, focusRequestWorkLog } from "./ConversationWorkLog";
 import { ConversationTimelineMessage } from "./ConversationTimelineMessage";
 import { decodeFailureRecovery, decodePartialReport, type ConversationFailureRecord } from "./conversationFailures";
@@ -13,12 +13,13 @@ const OUTLOOK_RECOVERY = new Set([
 ]);
 
 /** Keep a locally observed failure directly after the matching conversation message. */
-export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery, showPartialReport }: {
+export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery, showPartialReport, checkingAction }: {
   message: ChatMessage; questions: Question[]; user: string; timezone: string; onDone: () => Promise<void>;
   projectName: string; memoize: boolean; renderMarkdown: boolean; failures: ConversationFailureRecord[];
   onFailureDismissedChange: (messageId: string, dismissed: boolean) => void;
   showFailureRecovery?: boolean;
   showPartialReport?: boolean;
+  checkingAction?: boolean;
   workLogRequest?: OwnerRequest; active?: boolean; onReviewRecovery?: (messageId: string) => void; onOpenModelSettings?: () => void; onDraftQuestion?: (messageId: string, content: string, createdAt?: string) => void; onActiveLogUpdate?: () => void;
   onOpenOutlookSettings?: () => void;
   onOpenGmailSettings?: () => void;
@@ -41,6 +42,10 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   if (recovery) {
     const failureCode = message.failure_code ?? failure?.failureCode;
     return <>{messageView}<ConversationFailureRecovery recovery={recovery} />{failureCode && failureCode !== "source_unavailable" && workLog}</>;
+  }
+  if (showFailureRecovery && isDesktopRequest && message.source === "desktop" && checkingAction) {
+    return <>{messageView}<ConversationReadbackStatus recoveryTriggerId={`owner-recovery-trigger-${message.id}`}
+      onReviewRecovery={onReviewRecovery ? () => onReviewRecovery(message.id) : undefined} />{workLog}</>;
   }
   if (showFailureRecovery && isDesktopRequest && message.source === "desktop" && !active
       && message.failure_code === "action_unconfirmed") {

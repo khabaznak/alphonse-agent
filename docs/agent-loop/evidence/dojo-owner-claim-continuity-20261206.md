@@ -170,6 +170,27 @@ This addresses a narrow dependency within #313 and #322. It does not remove
 the owner deadline, introduce generic parking or scheduling of providers, or
 claim that another turn can complete during any synchronous tool call.
 
+## See the active check from the original turn
+
+The verified owner’s Desktop poll identifies the exact original message while
+the successor claim, read grant, and targeted Stop are current. The signal
+contains only the message ID. It stays present while an unrelated turn
+completes and acknowledges its answer. The live signal clears on Stop,
+revocation, generation supersession, or completion. A plain poll omits the
+signal, and a mismatched household user cannot request it.
+
+Conversation displays the check below its original Desktop request. Review
+opens the refreshed Work recovery card and focuses the same request. Stop
+requires confirmation on that card. Returning to Conversation restores focus
+to Review when the check is still active. The Desktop test reopens the app
+during the check and again after an unconfirmed outcome, exercising the
+Spanish labels and the separate historical notice.
+
+```sh
+cd desktop
+npm test -- src/ConversationDraftSend.test.tsx -t "keeps the live original-turn"
+```
+
 ## Decision trace
 
 - [Decision 005](../../decisions.md#decision-005--user-directed-effort-and-accountable-limits) treats the worker lease as a renewable ownership check.

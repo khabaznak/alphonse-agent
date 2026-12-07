@@ -3,17 +3,18 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const service = vi.hoisted(() => ({ ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn() }));
+const service = vi.hoisted(() => ({ activeReadback: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn() }));
 vi.mock("./api", () => ({
   ensureDaemon: async () => {}, playAlertSound: async () => {}, showInFinder: async () => {}, stopDaemon: async () => {},
   optionalManagement: service.optionalManagement,
   daemonRequest: async (method: string, params: Record<string, unknown> = {}) => {
     if (method === "current_user") return { onboarded: true, workspace_configured: true, user: { user_id: "fixture", display_name: "Fixture", role: "admin", is_active: true } };
-    if (method === "desktop_poll") return { next_sequence: 0, next_ui_sequence: 0, daemon_id: "fixture", questions: [], events: [], deliveries: [], ui_events: [], status: { queue: { ready: 0, processing: 0 }, activity: { state: "idle" }, active_work: {} } };
+    if (method === "desktop_poll") return { next_sequence: 0, next_ui_sequence: 0, daemon_id: "fixture", active_owner_readback_message_id: params.include_owner_readback === true ? service.activeReadback() : undefined, questions: [], events: [], deliveries: [], ui_events: [], status: { queue: { ready: 0, processing: 0 }, activity: { state: "idle" }, active_work: {} } };
     if (method === "experimental_owner_status") return params.message_id ? service.ownerStatus(params.message_id) : { processing_ready: true, owner_only: true, paused_legacy_requests: 0 };
     if (method === "experimental_owner_ingress") return service.ingress(params);
     if (method === "experimental_owner_take_draft") return service.takeDraft(params.message_id);
-    if (method === "experimental_owner_ack_draft") return { status: "client_acknowledged" };
+    if (method === "experimental_owner_ack_draft") return service.ackDraft(params);
+    if (method === "experimental_owner_stop_readback") return service.stopReadback(params);
     if (method === "experimental_owner_questions") return { questions: [] };
     if (method === "experimental_owner_followup_list") return service.followupList();
     if (method === "experimental_owner_recovery_list") return service.recoveryList();
@@ -53,6 +54,8 @@ describe("confirmed conversation sends", () => {
     service.followup.mockResolvedValue({ status: "queued" }); service.steer.mockResolvedValue({ status: "accepted" });
     service.ownerStatus.mockReset(); service.ownerStatus.mockResolvedValue({ status: "pending" });
     service.takeDraft.mockReset(); service.optionalManagement.mockReset();
+    service.activeReadback.mockReset(); service.ackDraft.mockReset(); service.stopReadback.mockReset();
+    service.ackDraft.mockResolvedValue({ status: "client_acknowledged" });
   });
   afterEach(() => vi.restoreAllMocks());
   it("keeps a pending Calendar approval above the current draft without moving focus", async () => {
@@ -340,6 +343,85 @@ describe("confirmed conversation sends", () => {
     expect(panel.textContent).toContain("Request needs attention");
     expect(document.activeElement?.id).toBe(`owner-recovery-${id}`);
     await act(async () => root.unmount()); element.remove();
+  });
+
+  it("keeps the live original-turn check after a separate ACK and opens the exact Spanish Stop control", async () => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue("es-MX");
+    const id = "7".repeat(32);
+    const otherId = "8".repeat(32);
+    const prompt = "Comprueba la luz de prueba";
+    const history = { id, role: "user", source: "desktop", content: prompt, created_at: new Date().toISOString() };
+    service.history.mockResolvedValue({ messages: [history], private_cards_checked: true });
+    service.activeReadback.mockReturnValue(id);
+    service.ingress.mockResolvedValue({ message_id: otherId });
+    service.ownerStatus.mockResolvedValue({ status: "ready" });
+    service.takeDraft.mockResolvedValue({ message_id: otherId, message: "Independent reply",
+      kind: "answer", acknowledgement_token: "fixture-token", delivery_status: "started_unconfirmed" });
+    const checking = { message_id: id, prompt, status: "pending", can_abandon: false, can_cancel_active: true };
+    const unrelated = { message_id: otherId, prompt: "Other request", status: "pending", can_abandon: false };
+    service.recoveryList.mockResolvedValue({ items: [unrelated, checking] });
+    const element = document.body.appendChild(document.createElement("div"));
+    let root = createRoot(element);
+    const open = async () => {
+      await act(async () => { root.render(<App />); await flush(); });
+      await act(async () => { await flush(); });
+    };
+    const notice = () => element.querySelector<HTMLElement>(".conversation-readback-status");
+    const review = () => notice()!.querySelector("button")!;
+    const click = async (button: HTMLButtonElement) => {
+      await act(async () => button.click());
+      await act(async () => { await flush(); });
+    };
+    try {
+      await open();
+      expect(notice()?.previousElementSibling?.textContent).toContain(prompt);
+      expect(notice()?.textContent).toContain("Comprobando la acción anterior");
+      expect(notice()?.lang).toBe("es");
+      expect(review().textContent).toBe("Revisar el estado de la solicitud");
+      const editor = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      await act(async () => typeValue(editor, "Other request"));
+      await act(async () => { editor.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
+      expect(service.ackDraft).toHaveBeenCalledWith({ message_id: otherId, acknowledgement_token: "fixture-token" });
+      expect(element.textContent).toContain("Independent reply");
+      expect(notice()?.previousElementSibling?.textContent).toContain(prompt);
+
+      await act(async () => root.unmount());
+      root = createRoot(element);
+      await open();
+      expect(notice()?.previousElementSibling?.textContent).toContain(prompt);
+      await click(review());
+      const panel = () => element.querySelector('[aria-label="Alphonse’s work workspace"]:not([hidden]) dialog[open] [aria-label="Earlier work and recovery"]')!;
+      expect(panel()).toBeTruthy();
+      const card = panel().querySelector<HTMLElement>(`#owner-recovery-${id}`)!;
+      expect(document.activeElement).toBe(card);
+      expect(card.textContent).toContain("Comprobando la acción anterior");
+      await click([...panel().querySelectorAll("button")].find(button => button.textContent === "Back to conversation")!);
+      expect(document.activeElement).toBe(review());
+      await click(review());
+      const stop = panel().querySelector<HTMLButtonElement>(`#owner-recovery-${id} .owner-request-card-actions button`)!;
+      expect(stop.textContent).toBe("Detener comprobación");
+      await click(stop);
+      expect(document.activeElement?.textContent).toBe("¿Detener esta comprobación?");
+      expect(service.stopReadback).not.toHaveBeenCalled();
+      service.stopReadback.mockImplementation(async () => {
+        service.activeReadback.mockReturnValue(null);
+        service.recoveryList.mockResolvedValue({ items: [{ message_id: id, prompt, status: "action_unconfirmed", can_abandon: false }] });
+        return { status: "cancel_requested" };
+      });
+      await click(panel().querySelector<HTMLButtonElement>(`#owner-recovery-${id} .owner-request-confirmation-actions button`)!);
+      expect(service.stopReadback.mock.calls).toEqual([[{ message_id: id }]]);
+      expect(notice()).toBeNull();
+
+      await act(async () => root.unmount());
+      root = createRoot(element);
+      service.history.mockResolvedValue({ messages: [{ ...history, failure_code: "action_unconfirmed" }], private_cards_checked: true });
+      await open();
+      expect(notice()).toBeNull();
+      expect(element.textContent).toContain("Resultado de la acción sin confirmar");
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
   });
 
   it("keeps a contextual failure in order between normal messages and restores it from owner history", async () => {

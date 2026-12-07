@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown";
 import type { FailureRecovery } from "./conversationFailures";
+import { ownerReadbackCopy } from "./ownerReadbackCopy";
 
 /** A blocked request can still provide a conversational next step. */
 export function ConversationFailureRecovery({ recovery }: { recovery: FailureRecovery }) {
@@ -13,6 +14,17 @@ export function ConversationFailureRecovery({ recovery }: { recovery: FailureRec
       <ul><li>{recovery.activity.detail}</li></ul>
     </details>}
   </article>;
+}
+
+export function ConversationReadbackStatus({ recoveryTriggerId, onReviewRecovery }: {
+  recoveryTriggerId: string;
+  onReviewRecovery?: () => void;
+}) {
+  const { language, title, guidance, review } = ownerReadbackCopy();
+  return <section className="conversation-readback-status" aria-label={title} lang={language}>
+    <div role="status"><strong>{title}</strong><p>{guidance}</p></div>
+    {onReviewRecovery && <button type="button" id={recoveryTriggerId} onClick={onReviewRecovery}>{review}</button>}
+  </section>;
 }
 
 /** An interrupted action can have a durable status without a preserved result. */

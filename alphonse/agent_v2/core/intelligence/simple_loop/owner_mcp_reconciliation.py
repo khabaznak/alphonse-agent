@@ -181,11 +181,10 @@ def unresolved_dispatch_claim(connection, message_id, worker_claim):
     return worker_claim
 
 
-def _validate_readback(connection, checkpoint, context):
+def _validate_readback(connection, checkpoint, service):
     row, raw, state, budget = checkpoint._load(connection, checkpoint.version)
     pending, arguments = _pending_write(raw, state, budget)
     attempt = _attempt(connection, checkpoint.task.message_id)
-    service = context.owner_mcp_service
     if (not _matches_attempt(attempt, pending, arguments)
             or attempt['successor_claim'] != _claim_digest(checkpoint.receipt)
             or attempt['dispatch_claim'] == attempt['successor_claim']
@@ -194,13 +193,23 @@ def _validate_readback(connection, checkpoint, context):
     return row, raw, state, budget, arguments, attempt['read_tool']
 
 
+def readback_still_authorized(checkpoint, service):
+    """Check live status under the same local fence as readback dispatch."""
+    try:
+        with checkpoint._transaction() as connection:
+            _validate_readback(connection, checkpoint, service)
+        return True
+    except Exception:
+        return False
+
+
 def finish_interrupted_mcp_reply(checkpoint, context):
     """Collect the separately authorized observation and stage its original-turn draft."""
     def guard():
         if context.is_cancelled() is not False:
             raise PermissionError('owner_mcp_reconciliation_unavailable')
         with checkpoint._transaction() as connection:
-            return _validate_readback(connection, checkpoint, context)
+            return _validate_readback(connection, checkpoint, context.owner_mcp_service)
 
     _, _, state, _, arguments, read_tool = guard()
     snapshot = context.owner_mcp_service.read_reconciliation_context(
@@ -215,7 +224,8 @@ def finish_interrupted_mcp_reply(checkpoint, context):
 
     def settle():
         with checkpoint._transaction() as connection:
-            row, raw, state, budget, current_arguments, current_tool = _validate_readback(connection, checkpoint, context)
+            row, raw, state, budget, current_arguments, current_tool = _validate_readback(
+                connection, checkpoint, context.owner_mcp_service)
             if (current_arguments != arguments or current_tool != read_tool
                     or not owner_mcp.valid_binding_locked(connection, owner_mcp.WRITE_TOOL, arguments,
                                                           observation, checkpoint.task, context)):

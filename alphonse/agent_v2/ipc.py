@@ -519,6 +519,18 @@ class V2DaemonServer:
                     if actor is None or actor.user_id != request['params'].get('user'):
                         raise PermissionError('desktop_private_history_unavailable')
                     result = self._dispatch(request, desktop_private_verified=True)
+                elif (self.experimental_owner_ingress and getattr(self.daemon, 'experimental_owner_only', False) is True
+                      and isinstance(request, dict) and request.get('method') == 'desktop_poll'
+                      and isinstance(request.get('params'), dict)
+                      and request['params'].get('include_owner_readback') is True):
+                    self._local_peer_uid(connection)
+                    users = self.daemon.runtime.user_store
+                    actor = users.admin_user()
+                    if (actor is None or not actor.is_active or actor.role not in {'admin', 'owner'}
+                            or actor.user_id != request['params'].get('user') or not users.is_admin(actor.user_id)):
+                        raise PermissionError('owner_readback_status_unavailable')
+                    result = self._dispatch(request)
+                    result['active_owner_readback_message_id'] = self.daemon.active_owner_readback_id(actor.user_id)
                 else:
                     result = self._dispatch(request)
                 response = {"version": PROTOCOL_VERSION, "request_id": _request_id(request), "ok": True, "result": result}
