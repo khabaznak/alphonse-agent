@@ -97,6 +97,7 @@ export function ownerFailureMessage(code?: string): string {
     output_budget_limit: "The next model output could not be reserved within this request's budget.",
     source_unavailable: "A needed source was unavailable or access was denied.",
     source_changed: "A source changed or access was revoked during the request.",
+    action_unconfirmed: "An action may have happened. Check the relevant device or service before trying again.",
     source_incomplete: "A source could not be verified as complete.",
     unsupported_operation: "This request needs an operation that is not available in owner conversation mode.",
     action_limit: "I reached the action limit before finishing.",

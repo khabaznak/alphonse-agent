@@ -43,6 +43,40 @@ The five failures reproduced on clean baseline `b988f7aa`. In each case the
 fixture allocates a daemon without initializing `_owner_telegram_reminder_thread`,
 and the existing shutdown path raises on that field.
 
+## Ambiguous mutation after claim loss
+
+A separate disposable Desktop IPC control asked for the time and to switch on
+the synthetic porch light. The script settled a clock observation. The
+simulated MCP endpoint then switched on the fixture lamp once and withheld the
+response. The test advanced the lease clock past the worker claim and paused
+the connection through authenticated Settings IPC before releasing the response.
+
+The expired worker could neither settle the mutation nor publish a reply. A
+replacement daemon reloaded the request through the ordinary owner status and
+Recovery endpoints. It showed an unconfirmed action with pickup and abandonment
+unavailable. The exact saved checkpoint and its settled clock observation
+survived. The replacement did not infer, repeat the mutation, or read the
+revoked source for the old request. A separate new request acquired a distinct
+generation and recorded its own answer. Independent endpoint observations
+counted one mutation and zero readbacks. No production credentials or calls
+were used. The original scripted provider ran twice and the replacement ran
+once for the separate request.
+
+The first fixture setup duplicated the built-in clock registration. A second
+attempt verified the interrupted request but mixed real queue acquisition time
+and fake lease time for the separate request. The final fixture uses the
+runtime clock tool and one lease clock for acquisition and settlement.
+
+This control exercises an honest unresolved outcome after revocation. Same-task
+continuation with an independently authorized readback still needs the
+cross-generation uncertain-effect receipt and restore eligibility decisions
+tracked in #320 and #322. The pending mutation reservation proves uncertainty
+and carries no authority to reissue a command or to read a newly selected
+source. Decision 006 treats claim loss as a harness interruption and a missing
+provider reply as uncertain tool work. Decisions 005, 007, and 008 retain the
+original budget and the distinct authorization, Execution, Study, and Planner
+boundaries.
+
 ## Decision trace
 
 - [Decision 005](../../decisions.md#decision-005--user-directed-effort-and-accountable-limits) treats the worker lease as a renewable ownership check.

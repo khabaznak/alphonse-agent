@@ -171,8 +171,8 @@ def _owner_public_failure_code(error: object, *, cancelled: bool = False) -> str
     return public_failure_code(error, cancelled=cancelled)
 
 
-def _owner_bash_action_unconfirmed(raw: object, *, message_id: str, actor: str) -> bool:
-    """Identify an actor-bound unresolved shell reservation without changing it.
+def _owner_action_unconfirmed(raw: object, *, message_id: str, actor: str, tool_id: str) -> bool:
+    """Identify an actor-bound unresolved tool reservation without changing it.
 
     A reservation may have been made before dispatch. It establishes neither
     execution nor an effect, and this classification cannot authorize replay or
@@ -198,7 +198,7 @@ def _owner_bash_action_unconfirmed(raw: object, *, message_id: str, actor: str) 
                     and state.task_id == message_id and state.actor == actor and state.status == 'running'
                     and isinstance(pending, dict)
                     and set(pending) == {'reservation_id', 'kind', 'tool_id', 'arguments', 'claim_digest'}
-                    and pending.get('kind') == 'tool' and pending.get('tool_id') == 'native.bash'
+                    and pending.get('kind') == 'tool' and pending.get('tool_id') == tool_id
                     and isinstance(pending.get('arguments'), dict)
                     and isinstance(pending.get('claim_digest'), str)
                     and re.fullmatch(r'[0-9a-f]{64}', pending['claim_digest']) is not None
@@ -207,6 +207,26 @@ def _owner_bash_action_unconfirmed(raw: object, *, message_id: str, actor: str) 
                     and budget.usage()['in_flight'] == [state.inflight])
     except (AttributeError, KeyError, TypeError, ValueError):
         return False
+
+
+def _owner_bash_action_unconfirmed(raw: object, *, message_id: str, actor: str) -> bool:
+    return _owner_action_unconfirmed(raw, message_id=message_id, actor=actor, tool_id='native.bash')
+
+
+def _owner_mcp_action_unconfirmed(raw: object, *, message_id: str, actor: str, claim_digest: str) -> bool:
+    from .core.intelligence.simple_loop.owner_mcp import WRITE_TOOL
+
+    if not claim_digest or not _owner_action_unconfirmed(raw, message_id=message_id, actor=actor, tool_id=WRITE_TOOL):
+        return False
+    metadata = raw['metadata']
+    pending = metadata['owner_read_pending_action']
+    decision = metadata.get('owner_mcp_write_decision')
+    return (isinstance(decision, dict)
+            and set(decision) == {'reservation_id', 'claim_digest', 'decision_sha256', 'projection_sha256'}
+            and isinstance(decision['reservation_id'], str) and bool(decision['reservation_id'])
+            and all(isinstance(decision[key], str) and re.fullmatch(r'[0-9a-f]{64}', decision[key])
+                    for key in ('decision_sha256', 'projection_sha256'))
+            and pending['claim_digest'] == decision['claim_digest'] == claim_digest)
 
 
 @dataclass
@@ -1296,7 +1316,31 @@ class V2Daemon:
                     or result.get('failure_code') == recovery['failure_code']
                     or status == 'pending' and recovery['failure_recovery'].get('kind') == 'partial'):
                 result.update(recovery, status='failed')
+            if self._unconfirmed_owner_mcp_action(message_id):
+                result.update(status='failed', failure_code='action_unconfirmed')
         return result
+
+    def _unconfirmed_owner_mcp_action(self, message_id: str) -> bool:
+        """Read a content-free recovery classification for the authenticated owner."""
+        try:
+            with self.runtime.queue._connect() as conn:
+                exists = conn.execute("""SELECT 1 FROM sqlite_master
+                    WHERE type='table' AND name='v2_owner_worker_claims'""").fetchone()
+                if not exists:
+                    return False
+                row = conn.execute("""SELECT q.user_id,c.task_state_json,w.claim_digest FROM v2_owner_worker_claims w
+                    JOIN v2_inbound_messages q ON q.message_id=w.message_id
+                    JOIN v2_trusted_owner_ingress o ON o.message_id=q.message_id AND o.owner_id=q.user_id
+                    JOIN v2_user_settings s ON s.key='admin_user_id' AND s.value=q.user_id
+                    JOIN v2_users u ON u.user_id=q.user_id AND u.role IN ('admin','owner') AND u.is_active=1
+                    JOIN v2_task_checkpoints c ON c.task_id=q.message_id AND c.owner_id=q.user_id
+                    WHERE w.message_id=? AND q.status='processing' AND o.peer_uid=?""",
+                    (message_id, os.getuid())).fetchone()
+            return row is not None and _owner_mcp_action_unconfirmed(
+                json.loads(row['task_state_json']), message_id=message_id, actor=row['user_id'],
+                claim_digest=row['claim_digest'])
+        except (sqlite3.Error, TypeError, ValueError):
+            return False
 
     def _owner_deferral(self, message_id: str) -> dict | None:
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_deferred_work import deferred_status
@@ -1451,7 +1495,8 @@ class V2Daemon:
                 if status in {'unavailable', 'failed'} and row['task_state_json']:
                     try:
                         raw = json.loads(row['task_state_json'])
-                        if _owner_bash_action_unconfirmed(raw, message_id=row['message_id'], actor=row['user_id']):
+                        if (_owner_bash_action_unconfirmed(raw, message_id=row['message_id'], actor=row['user_id'])
+                                or self._unconfirmed_owner_mcp_action(row['message_id'])):
                             status = 'action_unconfirmed'
                             can_abandon = False
                         elif status == 'unavailable':

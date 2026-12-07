@@ -24,7 +24,7 @@ from alphonse.agent_v2.daemon import V2Daemon
 from alphonse.agent_v2.integrations.mcp_client import HttpResult
 from alphonse.agent_v2.integrations.mcp_management import McpManagement
 from alphonse.agent_v2.integrations.store import SQLiteIntegrationStore
-from alphonse.agent_v2.ipc import PROTOCOL_VERSION
+from alphonse.agent_v2.ipc import PROTOCOL_VERSION, V2DaemonClient, V2DaemonServer
 from alphonse.agent_v2.runtime import build_runtime_host
 from alphonse.agent_v2.users import V2UserStore
 from test_mcp_connections import CallbackFixture, HomeFixture, READ as HOME_CONTEXT_TOOL, WRITE, WRITE_ARGUMENTS
@@ -96,7 +96,7 @@ def owner_worker(tmp_path, monkeypatch, secure_vault):
     queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
     daemons = []
 
-    def start(provider, service, *, telegram_client=None):
+    def start(provider, service, *, telegram_client=None, socket_path=None, daemon_id='mcp-fixture'):
         integration_store = SQLiteIntegrationStore(path, credential_vault=secure_vault)
         if telegram_client is not None:
             from alphonse.agent_v2.core.intelligence.simple_loop import owner_telegram_listener as module
@@ -120,12 +120,18 @@ def owner_worker(tmp_path, monkeypatch, secure_vault):
         else:
             service.actor = users.admin_user().user_id
             runtime.mcp_management = service
-        daemon = V2Daemon(runtime, daemon_id='mcp-fixture', experimental_owner_only=True,
+        daemon = V2Daemon(runtime, daemon_id=daemon_id, experimental_owner_only=True,
                           owner_telegram_enabled=telegram_client is not None)
-        monkeypatch.setattr(daemon, '_acquire_single_instance_lock', lambda: None)
-        monkeypatch.setattr(daemon, '_release_single_instance_lock', lambda: None)
-        monkeypatch.setattr(daemon.ipc, 'start', lambda: None)
-        monkeypatch.setattr(daemon.ipc, 'stop', lambda: None)
+        if socket_path is None:
+            monkeypatch.setattr(daemon, '_acquire_single_instance_lock', lambda: None)
+            monkeypatch.setattr(daemon, '_release_single_instance_lock', lambda: None)
+            monkeypatch.setattr(daemon.ipc, 'start', lambda: None)
+            monkeypatch.setattr(daemon.ipc, 'stop', lambda: None)
+        else:
+            from alphonse.agent_v2 import daemon as daemon_module
+
+            monkeypatch.setattr(daemon_module, 'default_socket_path', lambda: socket_path.with_name('daemon.sock'))
+            daemon.ipc = V2DaemonServer(daemon, str(socket_path))
         daemon.start()
         daemons.append(daemon)
         return daemon, queue
@@ -654,3 +660,144 @@ def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, m
     assert len(provider.prompts) == prior + 1
     assert owner_mcp.WRITE_TOOL not in provider.prompts[-1] and owner_mcp.READ_TOOL not in provider.prompts[-1]
     assert home.calls == expected_calls
+
+
+def test_successor_reports_unconfirmed_mcp_mutation_after_expiry_and_revocation(owner_worker, tmp_path, monkeypatch):
+    from datetime import timedelta
+    from threading import Event
+
+    from alphonse.agent_v2.core.intelligence.simple_loop import owner_read_processor
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_clock import OWNER_CLOCK_TOOL_ID
+    from alphonse.agent_v2.core.messages import sqlite_queue
+    from alphonse.agent_v2.integrations.mcp_client import McpError
+
+    claim_time = datetime.now(timezone.utc)
+    mutation, release = Event(), Event()
+    canary = 'fixture-private-provider-diagnostic'
+
+    class LeaseClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return claim_time.replace(tzinfo=None) if tz is None else claim_time.astimezone(tz)
+
+    monkeypatch.setattr(owner_read_processor, 'datetime', LeaseClock)
+    monkeypatch.setattr(sqlite_queue, '_now', lambda: claim_time)
+
+    class InterruptedHome(HomeFixture):
+        def request(self, method, url, **options):
+            try:
+                return super().request(method, url, **options)
+            except McpError:
+                assert self.lamp_on and self.calls == [(WRITE, WRITE_ARGUMENTS)]
+                mutation.set()
+                assert release.wait(timeout=10)
+                raise McpError(canary) from None
+
+    class OriginalProvider(ScriptedProvider):
+        def generate_json(self, request):
+            if not self.requests:
+                self.requests.append(request)
+                value = {'kind': 'tool', 'tool_id': OWNER_CLOCK_TOOL_ID, 'arguments': {}, 'text': None}
+                return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
+            assert len(self.requests) == 1
+            self.requests.append(request)
+            value = {'kind': 'tool', 'tool_id': self.tool_id, 'arguments': self.arguments, 'text': None}
+            return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    class SuccessorProvider:
+        supports_image_input = False
+
+        def __init__(self):
+            self.requests = []
+
+        def generate_json(self, request):
+            self.requests.append(request)
+            assert 'Acknowledge a separate fixture request.' in request.prompt
+            value = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Separate request acknowledged.'}
+            return InferenceResult(json_value=value, raw_response=json.dumps(value), usage={'input_tokens': 100, 'output_tokens': 20})
+
+    home = InterruptedHome()
+    home.legacy = True
+    home.lose_write_response = True
+
+    def service(runtime):
+        return McpManagement(runtime.integration_store, runtime.user_store, http=home, callback_factory=CallbackFixture)
+
+    provider = OriginalProvider(owner_mcp.WRITE_TOOL, {})
+    original, queue = owner_worker(provider, service, socket_path=tmp_path / 'one.sock', daemon_id='original')
+    original._owner_claim_clock = lambda: claim_time
+    old_client = V2DaemonClient(original.ipc.socket_path)
+
+    def checkpoint():
+        with queue._connect() as conn:
+            return conn.execute("""SELECT q.lease_expires_at,q.claim_generation,c.version,c.task_state_json
+                FROM v2_inbound_messages q JOIN v2_task_checkpoints c ON c.task_id=q.message_id
+                WHERE q.message_id=?""", (message_id,)).fetchone()
+
+    def wait_for_status(client, request_id, expected):
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            status = client.request('experimental_owner_status', message_id=request_id)
+            if status.get('status') == expected:
+                return status
+            time.sleep(.01)
+        pytest.fail(f'Owner status did not become {expected}: {status}')
+
+    try:
+        draft = old_client.request('mcp_management', action='prepare',
+                                   values={'endpoint': ENDPOINT, 'bearer_token': home.access_token})
+        server = old_client.request('mcp_management', action='commit',
+                                    values={'draft_id': draft['id'], 'tool_names': [WRITE, HOME_CONTEXT_TOOL]})
+        provider.arguments = {'server_id': server['id'], 'revision': server['revision'],
+                              'tool_name': WRITE, 'arguments': WRITE_ARGUMENTS}
+        prompt = 'Check the current time and turn on the synthetic porch light.'
+        message_id = old_client.request('experimental_owner_ingress', prompt=prompt)['message_id']
+        assert mutation.wait(timeout=5)
+        before = checkpoint()
+        saved = json.loads(before['task_state_json'])['metadata']
+        assert len(saved['owner_read_observations']) == 1
+        assert next(iter(saved['owner_read_observations'].values()))['tool_id'] == OWNER_CLOCK_TOOL_ID
+        assert saved['owner_read_pending_action']['tool_id'] == owner_mcp.WRITE_TOOL
+
+        claim_time = datetime.fromisoformat(before['lease_expires_at']) + timedelta(seconds=1)
+        changed = old_client.request('mcp_management', action='pause',
+                                     values={'server_id': server['id'], 'revision': server['revision']})
+        assert changed['status'] == 'paused'
+        release.set()
+        assert wait_for_status(old_client, message_id, 'failed')['failure_code'] == 'action_unconfirmed'
+        assert tuple(checkpoint()) == tuple(before)
+        original.stop()
+
+        provider_after_restart = SuccessorProvider()
+        successor, _ = owner_worker(provider_after_restart, service, socket_path=tmp_path / 'two.sock', daemon_id='successor')
+        successor._owner_claim_clock = lambda: claim_time
+        client = V2DaemonClient(successor.ipc.socket_path)
+        assert client.request('experimental_owner_status', message_id=message_id) == {
+            'status': 'failed', 'failure_code': 'action_unconfirmed'}
+        assert client.request('experimental_owner_recovery_list')['items'] == [{
+            'message_id': message_id, 'prompt': prompt, 'status': 'action_unconfirmed', 'can_abandon': False}]
+        with pytest.raises(RuntimeError, match='owner_desktop_pickup_unavailable'):
+            client.request('experimental_owner_take_draft', message_id=message_id)
+        with pytest.raises(RuntimeError, match='owner_abandon_unavailable|owner_abandon_live_claim'):
+            client.request('experimental_owner_abandon', message_id=message_id)
+        assert tuple(checkpoint()) == tuple(before)
+        assert len(provider.requests) == 2 and not provider_after_restart.requests
+        assert home.lamp_on and home.calls == [(WRITE, WRITE_ARGUMENTS)]
+
+        separate_id = client.request('experimental_owner_ingress', prompt='Acknowledge a separate fixture request.')['message_id']
+        wait_for_status(client, separate_id, 'ready')
+        with queue._connect() as conn:
+            claim = conn.execute('SELECT lease_owner,claim_generation FROM v2_inbound_messages WHERE message_id=?',
+                                 (separate_id,)).fetchone()
+        assert claim['lease_owner'] == 'successor' and claim['claim_generation'] != before['claim_generation']
+        separate = client.request('experimental_owner_take_draft', message_id=separate_id)
+        assert client.request('experimental_owner_ack_draft', message_id=separate_id,
+                              acknowledgement_token=separate['acknowledgement_token'])['status'] == 'client_acknowledged'
+        owner = successor.runtime.user_store.admin_user()
+        assert [event.content for event in successor.runtime.conversation_store.list(owner_user_id=owner.user_id)
+                if event.role == 'assistant'] == ['Separate request acknowledged.']
+        assert home.calls == [(WRITE, WRITE_ARGUMENTS)]
+    finally:
+        release.set()
