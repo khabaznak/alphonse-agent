@@ -284,10 +284,19 @@ def test_study_progress_through_owner_ipc(tmp_path, monkeypatch, invalid):
             return InferenceResult(json_value=action, raw_response=json.dumps(action),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
 
+    def observe_activity(client, request, before, _owner, _release, _ready):
+        if before.get('state', {}).get('evidence_sources'):
+            return client.request('experimental_owner_work_log', message_id=request.task_id)['activity']
+        return None
+
     provider = Scripted()
     result = _capture(InferenceRouter(provider=provider, default_profile=ModelProfile('fixture', 'fixture', 'offline')),
-                      tmp_path, monkeypatch)
+                      tmp_path, monkeypatch, control=observe_activity)
     assert result['status']['status'] == 'ready', result
+    signals = {item.get('progress') for item in result['controls']}
+    assert 'source_pending' in signals
+    assert ('unchanged' in signals) == (invalid == 'none')
+    assert all(not item['pending_tool'] for item in result['controls'])
     assert result['answer'] == REPLY and result['history'] == [REPLY]
     assert result['ack']['status'] == 'client_acknowledged'
     assert [outcome for _, outcome in result['calls']] == [LABEL, LABEL, REFINEMENT, 'pending']

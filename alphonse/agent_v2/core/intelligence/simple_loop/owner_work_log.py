@@ -19,7 +19,9 @@ from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, owner_outlook_failure_message
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION
-from .owner_web import is_web_failure_observation
+from .owner_web import WEB_TOOL_IDS, is_web_failure_observation
+from .owner_tool_outcome import is_tool_outcome
+from .study import valid_study_checkpoint
 from .candidate_decision_policy import ACTIVITY_INTENTS
 from .prerequisite import QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL, QUESTION_REFUSALS
 
@@ -137,20 +139,52 @@ def _pending_intent(actor: str, task_id: str, state: dict, pending: object, mark
     return marker['intent']
 
 
-def _live_claim(conn, task_id: str, actor: str, marker: object) -> bool:
-    """An old checkpoint marked running does not prove a live owner claim."""
+def _active_claim(conn, task_id: str, actor: str) -> ClaimReceipt | None:
+    """Find the current unexpired processing claim for the owner turn."""
     try:
         row = conn.execute('''SELECT user_id,status,lease_owner,claim_generation,lease_expires_at
                               FROM v2_inbound_messages WHERE message_id=?''', (task_id,)).fetchone()
         if row is None or row['user_id'] != actor or row['status'] != 'processing':
-            return False
+            return None
         expiry = datetime.fromisoformat(row['lease_expires_at'])
         if expiry.tzinfo is None or expiry <= datetime.now(timezone.utc):
-            return False
-        claim = ClaimReceipt(task_id, actor, row['lease_owner'], row['claim_generation'])
-        return isinstance(marker, dict) and marker.get('claim_digest') == _claim_digest(claim)
+            return None
+        return ClaimReceipt(task_id, actor, row['lease_owner'], row['claim_generation'])
     except (sqlite3.Error, ValueError, TypeError, KeyError, IndexError, AttributeError):
-        return False
+        return None
+
+
+def _claim_matches_marker(claim: ClaimReceipt | None, marker: object) -> bool:
+    return claim is not None and isinstance(marker, dict) and marker.get('claim_digest') == _claim_digest(claim)
+
+
+def _reported_pending(item: dict) -> bool:
+    outcome = item.get('tool_outcome')
+    return (isinstance(item.get('tool_id'), str) and item['tool_id'] in WEB_TOOL_IDS
+            and is_tool_outcome(outcome) and outcome['status'] == 'pending'
+            and set(item) == {'actor', 'tool_id', 'arguments', 'observation_sha256', 'tool_outcome'}
+            and isinstance(item['arguments'], dict) and item['observation_sha256'] == observation_digest(outcome))
+
+
+def _recent_read_progress(refs: list, observations: dict, state: dict) -> str | None:
+    """Expose only recent public-read status; an older receipt may be superseded."""
+    if not refs or state.get('status') != 'running':
+        return None
+    ref = refs[-1]
+    item = observations[ref]
+    if _reported_pending(item):
+        return 'source_pending'
+    study = state.get('study_assessment')
+    if not study or not valid_study_checkpoint(study, refs) or study['invalid_output']:
+        return None
+    assessment = study.get('assessment')
+    web = item.get('web_observation')
+    if (assessment and assessment['status'] == 'stagnant' and assessment['basis'] == 'unchanged'
+            and ref in assessment['evidence_refs'] and isinstance(item.get('tool_id'), str)
+            and item['tool_id'] in WEB_TOOL_IDS and isinstance(web, dict)
+            and item.get('observation_sha256') == observation_digest(web)):
+        return 'unchanged'
+    return None
 
 
 def _gmail_scope(item: dict) -> dict[str, str]:
@@ -172,7 +206,8 @@ def _gmail_scope(item: dict) -> dict[str, str]:
 
 
 def _activity(actor: str, refs: list, observations: dict, pending: object, *,
-              task_id: str = '', state: dict | None = None, intent_marker: object = None) -> dict:
+              task_id: str = '', state: dict | None = None, intent_marker: object = None,
+              live: bool = False) -> dict:
     """Summarize retained observations without interpreting arguments or output.
 
     A reservation can survive interruption and is not evidence of execution.
@@ -188,7 +223,9 @@ def _activity(actor: str, refs: list, observations: dict, pending: object, *,
         tool = item.get('tool_id')
         kind = _TOOL_KINDS.get(tool, 'other') if isinstance(tool, str) else 'other'
         outcome, effects = 'recorded', 'not_reported'
-        if tool == 'native.bash':
+        if _reported_pending(item):
+            outcome = 'source_pending'
+        elif tool == 'native.bash':
             unconfirmed_effect_count += 1
             effects, outcome = 'unconfirmed', 'unknown'
             shell = item.get('host_bash_observation')
@@ -232,8 +269,10 @@ def _activity(actor: str, refs: list, observations: dict, pending: object, *,
             if (is_web_failure_observation(tool, web)
                     and item.get('observation_sha256') == observation_digest(web)):
                 latest['detail'] = _WEB_FAILURE_DETAILS[web['error_code']]
+    progress = _recent_read_progress(refs, observations, state or {}) if live else None
     return {'recorded_action_count': len(refs),
             'unconfirmed_effect_count': unconfirmed_effect_count,
+            **({'progress': progress} if progress is not None else {}),
             'pending_tool': isinstance(pending, dict) and pending.get('kind') == 'tool',
             'pending_intent': _pending_intent(actor, task_id, state or {}, pending, intent_marker),
             'outcome_counts': [{'tool_kind': kind, 'outcome': outcome, 'count': count}
@@ -250,6 +289,10 @@ def _events(actor: str, refs: list, observations: dict, pending: object) -> list
         if not isinstance(item, dict) or item.get('actor') != actor:
             raise ValueError('owner_work_log_unavailable')
         tool = item.get('tool_id')
+        if _reported_pending(item):
+            label = 'Web source check' if tool == 'native.web_fetch' else 'Web search'
+            events.append({'label': label, 'outcome': 'Source reported a pending result'})
+            continue
         if tool == WRITE_TOOL:
             observation = item.get('mcp_observation')
             if isinstance(observation, dict) and item.get('observation_sha256') == observation_digest(observation):
@@ -340,11 +383,11 @@ def owner_work_log(queue, message_id: str) -> dict:
                     or set(refs) != set(observations)):
                 raise ValueError('owner_work_log_unavailable')
             events = _events(actor, refs, observations, metadata.get('owner_read_pending_action'))
+            claim = _active_claim(conn, message_id, actor)
+            marker = metadata.get('owner_activity_intent')
             activity = _activity(actor, refs, observations, metadata.get('owner_read_pending_action'),
-                                 task_id=message_id, state=state,
-                                 intent_marker=(metadata.get('owner_activity_intent')
-                                                if _live_claim(conn, message_id, actor, metadata.get('owner_activity_intent'))
-                                                else None))
+                                 task_id=message_id, state=state, live=claim is not None,
+                                 intent_marker=marker if _claim_matches_marker(claim, marker) else None)
             status = state.get('status')
             if status not in {'running', 'blocked', 'completed', 'waiting_user', 'cancelled'}:
                 raise ValueError('owner_work_log_unavailable')

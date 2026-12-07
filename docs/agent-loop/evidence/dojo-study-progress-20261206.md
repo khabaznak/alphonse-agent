@@ -163,3 +163,20 @@ without treating the criterion as a dispatch receipt.
 These runs cover owner IPC and an independently observed fixture service.
 Rendered Desktop behavior and provider-operation resumption remain outside
 these results. The acceptance verdicts belong to the independent reviewers.
+
+### Live Conversation status
+
+The active original turn displays a pending report from a digest-bound public
+read and distinguishes it from a recorded synchronous tool reservation. A
+current unchanged Study assessment appears only when it cites the latest
+retained public observation. The work-log feed returns a fixed status code.
+Desktop renders English or Spanish from its system locale, outside the Work
+log disclosure. The copy describes the provider report and does not claim
+that the runtime can poll or resume the asynchronous operation.
+
+The disposable owner IPC control observed the pending status with
+`pending_tool` false while the fixture job remained open. It also observed
+the unchanged status after Study assessed the equivalent result. Desktop
+component tests verified both locales, the closed disclosure, stale-turn
+suppression, and removal on an inactive turn. Rendered Desktop review
+remains independent.

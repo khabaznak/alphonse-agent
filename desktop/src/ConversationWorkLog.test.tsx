@@ -405,3 +405,76 @@ it("quotes text without claiming to distinguish identical prior requests", async
   expect(first).toBe("I have a question about this earlier request text:\n\n> Same question");
   expect(first).not.toContain("failed attempt");
 });
+
+it.each([
+  ["en-US", "A source reported a pending result.", "The latest check added no new evidence.", "en"],
+  ["es-MX", "Una fuente informó que el resultado sigue pendiente.", "La última comprobación no aportó evidencia nueva.", "es"],
+])("announces bound read status outside the work log in %s", async (locale, waiting, unchanged, language) => {
+  vi.useFakeTimers();
+  const localeSpy = vi.spyOn(navigator, "language", "get").mockReturnValue(locale);
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  let progress = "source_pending";
+  const request = vi.fn(async () => ({
+    status: "running", failure_code: null, notice: "Recorded evidence.", events: [],
+    activity: { recorded_action_count: 1, unconfirmed_effect_count: 0, pending_tool: false, progress },
+  })) as unknown as OwnerRequest;
+  const render = (active: boolean) => root.render(<ConversationWorkLog request={request} messageId={"4".repeat(32)} active={active} />);
+  try {
+    await act(async () => render(true));
+    const status = () => container.querySelector<HTMLElement>('[role="status"]');
+    expect(status()?.textContent).toBe(waiting);
+    expect(status()?.lang).toBe(language);
+    await act(async () => {
+      const details = container.querySelector("details")!;
+      details.open = false;
+      details.dispatchEvent(new Event("toggle"));
+    });
+    expect(container.querySelector("details")?.open).toBe(false);
+    expect(status()?.closest("details")).toBeNull();
+    expect(container.textContent).not.toContain("whether it ran is unconfirmed");
+
+    progress = "unchanged";
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(status()?.textContent).toBe(unchanged);
+
+    progress = "<PRIVATE Study prose>";
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(status()).toBeNull();
+    expect(container.textContent).not.toContain("PRIVATE");
+
+    progress = "source_pending";
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(status()?.textContent).toBe(waiting);
+    await act(async () => render(false));
+    expect(status()).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    localeSpy.mockRestore();
+    vi.useRealTimers();
+  }
+});
+
+it("clears read status when switching the original turn before the next poll returns", async () => {
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const first = "5".repeat(32);
+  const next = "6".repeat(32);
+  const request = vi.fn(async (_method: string, { message_id }: { message_id: string }) => {
+    if (message_id === first) return {
+      status: "running", failure_code: null, notice: "Recorded evidence.", events: [],
+      activity: { recorded_action_count: 1, unconfirmed_effect_count: 0, pending_tool: false, progress: "source_pending" },
+    };
+    return new Promise(() => {});
+  }) as unknown as OwnerRequest;
+  try {
+    await act(async () => root.render(<ConversationWorkLog request={request} messageId={first} active />));
+    expect(container.querySelector('[role="status"]')).not.toBeNull();
+    await act(async () => root.render(<ConversationWorkLog request={request} messageId={next} active />));
+    expect(container.querySelector('[role="status"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});

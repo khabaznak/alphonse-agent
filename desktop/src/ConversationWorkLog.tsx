@@ -6,7 +6,7 @@ type WorkLog = {
   status: string; failure_code: string | null; notice: string; events: WorkEvent[];
   model_parse_stages?: string[];
   gmail_review?: unknown;
-  activity?: { recorded_action_count: number; unconfirmed_effect_count: number; pending_tool: boolean; pending_intent?: string | null; outcome_counts?: { tool_kind: string; outcome: string; count: number }[]; latest?: { tool_kind: string; outcome: string; effects: string; detail?: string | null; gmail_label?: string } | null };
+  activity?: { recorded_action_count: number; unconfirmed_effect_count: number; pending_tool: boolean; progress?: "source_pending" | "unchanged"; pending_intent?: string | null; outcome_counts?: { tool_kind: string; outcome: string; count: number }[]; latest?: { tool_kind: string; outcome: string; effects: string; detail?: string | null; gmail_label?: string } | null };
 };
 type GmailReview = { lookbackDays: number; start: Date; end: Date; pagesChecked: number; messagesChecked: number };
 
@@ -17,10 +17,14 @@ const TOOL_LABELS: Record<string, string> = {
   calendar: "Google Calendar check", skills: "Skill catalog check", named_skill: "Named skill check", other: "Tool",
 };
 const OUTCOME_LABELS: Record<string, string> = {
-  recorded: "an observation was recorded", no_results: "no results were returned", source_failed: "could not be completed",
+  recorded: "an observation was recorded", source_pending: "the source reported a pending result", no_results: "no results were returned", source_failed: "could not be completed",
   partial: "returned partial results because some search engines failed",
   timed_out: "timed out", interrupted: "was interrupted", exit_zero: "ended; what it achieved is unknown", exit_nonzero: "ended with a nonzero status; what that means for this request is unknown", unknown: "outcome is unknown",
 };
+const PROGRESS_LABELS = {
+  en: { source_pending: "A source reported a pending result.", unchanged: "The latest check added no new evidence." },
+  es: { source_pending: "Una fuente informó que el resultado sigue pendiente.", unchanged: "La última comprobación no aportó evidencia nueva." },
+} as const;
 const COMMAND_OUTCOMES: Record<string, string> = {
   exit_zero: "reported a normal command exit", exit_nonzero: "returned a code that can indicate a problem",
   timed_out: "timed out", interrupted: "were interrupted", unknown: "had an unknown outcome",
@@ -93,8 +97,10 @@ export function ConversationWorkLog({ request, messageId, active, timezone = "UT
     if ((active && !wasVisible.current.active) || (revealFailure && !wasVisible.current.revealFailure)) setOpen(true);
     wasVisible.current = { active, revealFailure };
   }, [active, revealFailure]);
-  const [log, setLog] = useState<WorkLog | null>(null);
-  const [unavailable, setUnavailable] = useState(false);
+  const [response, setResponse] = useState<{ messageId: string; log: WorkLog | null } | null>(null);
+  const currentResponse = response?.messageId === messageId ? response : null;
+  const log = currentResponse?.log;
+  const unavailable = currentResponse !== null && log === null;
   useEffect(() => {
     if (!open && !active) return;
     let cancelled = false;
@@ -123,8 +129,8 @@ export function ConversationWorkLog({ request, messageId, active, timezone = "UT
                   typeof item.tool_kind === "string" && item.tool_kind.length <= 40 && typeof item.outcome === "string" && item.outcome.length <= 40 &&
                   Number.isSafeInteger(item.count) && item.count > 0 && item.count <= 100) ||
                 result.activity.outcome_counts.reduce((total, item) => total + item.count, 0) > 100))))) throw new Error("invalid");
-        if (!cancelled && sequence > applied) { applied = sequence; setLog(result); setUnavailable(false); }
-      } catch { if (!cancelled && sequence > applied) { applied = sequence; setLog(null); setUnavailable(true); } }
+        if (!cancelled && sequence > applied) { applied = sequence; setResponse({ messageId, log: result }); }
+      } catch { if (!cancelled && sequence > applied) { applied = sequence; setResponse({ messageId, log: null }); } }
     };
     void load();
     const timer = active ? window.setInterval(() => void load(), 2000) : undefined;
@@ -157,7 +163,12 @@ export function ConversationWorkLog({ request, messageId, active, timezone = "UT
   const latestDetail = latest?.detail && Object.hasOwn(DETAIL_LABELS, latest.detail) ? DETAIL_LABELS[latest.detail] : undefined;
   const parseStages = log?.model_parse_stages ?? [];
   const review = active && log?.status === "running" ? gmailReview(log.gmail_review) : undefined;
-  return <>{review && <div className="conversation-gmail-progress" role="status">
+  const progress = active && log?.status === "running" ? log.activity?.progress : undefined;
+  const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
+  const progressLabel = progress === "source_pending" || progress === "unchanged"
+    ? PROGRESS_LABELS[language][progress] : undefined;
+  return <>{progressLabel && <p className="conversation-work-log" role="status" lang={language}>{progressLabel}</p>}
+  {review && <div className="conversation-gmail-progress" role="status">
     <strong>Gmail review · Past {review.lookbackDays} {review.lookbackDays === 1 ? "day" : "days"}</strong>
     <span>{gmailReviewDates(review, timezone)}</span>
     <span>{review.pagesChecked} {review.pagesChecked === 1 ? "page" : "pages"} checked · {review.messagesChecked} {review.messagesChecked === 1 ? "message" : "messages"} checked so far</span>
@@ -171,7 +182,7 @@ export function ConversationWorkLog({ request, messageId, active, timezone = "UT
         : !review && <p>No tool observations recorded yet.</p>}
       {commandSummary && <p>Local commands: {commandSummary}. Some commands use these codes for other reasons. They do not establish what happened with your request.</p>}
       {gmailSearchOrder && <p>Gmail search · {gmailSearchOrder}</p>}
-      {latestLabel && latestOutcome && !latestIncludedInSearchOrder && !(latest?.tool_kind === "local_command" && commandSummary) && <p>{latestLabel}{latestGmailLabel && ` · ${latestGmailLabel}`}: {latestOutcome}.{latestDetail && ` ${latestDetail}.`}</p>}
+      {latestLabel && latestOutcome && !latestIncludedInSearchOrder && progress !== "source_pending" && !(latest?.tool_kind === "local_command" && commandSummary) && <p>{latestLabel}{latestGmailLabel && ` · ${latestGmailLabel}`}: {latestOutcome}.{latestDetail && ` ${latestDetail}.`}</p>}
       {!review && Boolean(log.activity?.pending_tool) && <p>{intentLabel && `Alphonse says it plans to ${intentLabel}. `}A tool request was recorded; whether it ran is unconfirmed.</p>}
       {Boolean(log.activity?.unconfirmed_effect_count) && <p>The log cannot confirm whether the recorded local commands changed anything.</p>}
       {(groups.length > 0 || parseStages.length > 0) && <details className="conversation-work-log-details">
