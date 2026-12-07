@@ -8,6 +8,7 @@ from . import study
 from .owner_atomic_checkpoint import observation_digest
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _binding as calendar_binding
 from .owner_calendar import _failure_message as calendar_failure
+from .owner_check_targets import owner_endpoint_check, unattempted_endpoint_proof
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, gmail_authority_locked, owner_gmail_failure_message
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_locked
 from .owner_tool_outcome import is_tool_outcome
@@ -113,7 +114,9 @@ def prepare_owner_partial_report(atomic, *, authorized, cancelled):
         if _blocked_state(raw) is None or PARTIAL_REPORT_KEY in raw['metadata']:
             return None
         evidence = _report_evidence(conn, raw, state)
-        if not evidence:
+        endpoint = unattempted_endpoint_proof(raw, state)
+        if not evidence and (endpoint is None or not _open_checks(
+                state, set(), {}, owner_endpoint_check(raw['goal']))[1]):
             return None
 
     def publish():
@@ -124,18 +127,21 @@ def prepare_owner_partial_report(atomic, *, authorized, cancelled):
             if _blocked_state(raw) is None or PARTIAL_REPORT_KEY in raw['metadata']:
                 return
             current = _report_evidence(conn, raw, state)
-            raw['metadata'][PARTIAL_REPORT_KEY] = {
+            marker = {
                 'schema_version': 1,
                 'evidence': {ref: binding for ref, binding in evidence.items() if current.get(ref) == binding},
                 'withheld': any(current.get(ref) != binding for ref, binding in evidence.items()),
             }
+            if endpoint is not None and endpoint == unattempted_endpoint_proof(raw, state):
+                marker['endpoint_check'] = endpoint
+            raw['metadata'][PARTIAL_REPORT_KEY] = marker
             updated = atomic.store._write(conn, row, raw, state, budget)
         atomic.version = updated.version
 
     return publish
 
 
-def _open_checks(state, visible_refs, scopes):
+def _open_checks(state, visible_refs, scopes, endpoint):
     criteria_for_refs = getattr(study, 'study_criteria', None)
     criteria = criteria_for_refs(state, visible_refs) if callable(criteria_for_refs) else ()
     if not criteria:
@@ -147,6 +153,9 @@ def _open_checks(state, visible_refs, scopes):
     pending = [item for item in criteria if item['status'] == 'open']
     named = {}
     for item in pending:
+        if endpoint is not None and item.get('target_id') == endpoint.id:
+            named[('endpoint', endpoint.id)] = {'hostname': endpoint.hostname, 'status': 'unattempted'}
+            continue
         refs = item['evidence_refs']
         if refs and all(ref in scopes for ref in refs):
             sources = tuple(sorted({scopes[ref] for ref in refs}))
@@ -198,13 +207,18 @@ def checkpoint_partial_report(conn, raw):
                     withheld = True
         if withheld:
             rows.append({'source': 'evidence', 'status': 'withheld'})
-        open_checks, open_criteria = _open_checks(state, visible_refs, scopes)
+        endpoint = None
+        proof = marker.get('endpoint_check')
+        if proof is not None and proof == unattempted_endpoint_proof(raw, state):
+            endpoint = owner_endpoint_check(raw['goal'])
+        open_checks, open_criteria = _open_checks(state, visible_refs, scopes, endpoint)
         if any(entry['reason'] == READ_NOT_DISPATCHED for entry in state.action_rejections.values()):
             rows.append({'source': 'evidence', 'status': 'denied'})
-        if any(row.get('reason') in {'renewal_required', 'reconnect_required'} for row in rows):
-            next_action = 'open_integrations'
+        connection_issues = [row for row in rows if row.get('reason') in {'renewal_required', 'reconnect_required'}]
+        if any(row['source'] == 'gmail' for row in connection_issues):
+            next_action = 'open_gmail_settings'
         else:
-            next_action = None
+            next_action = 'open_integrations' if connection_issues else None
         from .owner_failure_diagnostics import public_failure_code
         return {
             'kind': 'partial',

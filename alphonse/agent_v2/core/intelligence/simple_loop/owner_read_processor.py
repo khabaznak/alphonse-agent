@@ -1800,6 +1800,25 @@ class OwnerReadConversationProcessor:
             observe_tool_outcomes=observe_tool_outcomes,
             refresh_observations=refresh_observations if observe_tool_outcomes else None)
 
+        if atomic is not None and not scheduled_origin and not telegram_origin and hasattr(host, 'study_targets'):
+            from alphonse.agent_v2.core.tools.registry.native.web import WEB_FETCH_TOOL_ID
+            from .owner_check_targets import owner_endpoint_check, unattempted_endpoint_proof
+            from .study import StudyTarget
+
+            def study_targets(_visible_refs):
+                if not access(actor, 'goal') or atomic.steering_context():
+                    return ()
+                target = owner_endpoint_check(task.goal)
+                if target is None or not allowed(actor, WEB_FETCH_TOOL_ID, {'url': target.url}):
+                    return ()
+                with atomic._transaction() as conn:
+                    _, saved_task, saved_state, _ = atomic._load(conn, atomic.version)
+                    verified = unattempted_endpoint_proof(saved_task, saved_state)
+                disposition = 'unattempted' if verified is not None else 'unknown'
+                return (StudyTarget(target.id, target.hostname, disposition),)
+
+            host = replace(host, study_targets=study_targets)
+
         def discard_calendar_review():
             if calendar_edit_enabled:
                 context.owner_calendar_edit_service.discard_pending_conversation_review(actor, task.message_id)

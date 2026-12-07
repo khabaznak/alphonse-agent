@@ -97,7 +97,8 @@ it("keeps a partial report with its original request and uses fresh history for 
   const report = { kind: "partial", interruption: "model_unavailable",
     rows: [{ source: "gmail", status: "failed", reason: "renewal_required" },
       { source: "inventory", status: "configured", provider: "test-status", count: 1 }],
-    open_checks: 2, open_criteria: [{ sources: ["gmail"] }], unresolved_action: false, next_action: "open_integrations" };
+    open_checks: 3, open_criteria: [{ sources: ["gmail"] }, { hostname: "example.test", status: "unattempted" }],
+    unresolved_action: false, next_action: "open_integrations" };
   const request: ChatMessage = { id, role: "user", source: "desktop", content: "Check my integrations" };
   const checked = { ...request, failure_recovery: report };
   const render = (message: ChatMessage, allowed = true) => renderToStaticMarkup(<ConversationTimelineEntry message={message}
@@ -111,6 +112,9 @@ it("keeps a partial report with its original request and uses fresh history for 
   expect(html).toContain("1 enabled connection in settings");
   expect(html).toContain("Still to verify");
   expect(html).toContain("Gmail Inbox check");
+  expect(html).toContain("Endpoint check for");
+  expect(html).toContain("example.test");
+  expect(html).toContain("I didn’t run this check.");
   expect(html).toContain("Other checks still open or unverified");
   expect(html).toContain("Settings → Integrations");
   expect(html).toContain("Open integration settings");
@@ -134,7 +138,9 @@ it("localizes a pending report and removes actions without current evidence", ()
     { sources: ["calendar"], description: "PRIVATE_DIAGNOSTIC" },
     { sources: ["calendar", "gmail"] },
     { sources: ["inventory"] },
-  ], unresolved_action: true, next_action: "open_integrations" });
+    { hostname: "example.test", status: "unattempted" },
+    { hostname: "example.test/private?secret", status: "unattempted" },
+  ], unresolved_action: true, next_action: "open_gmail_settings" });
   expect(report).toBeDefined();
   const html = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="es-MX" onOpenIntegrations={() => {}} />);
   expect(html).toContain('lang="es"');
@@ -146,6 +152,9 @@ it("localizes a pending report and removes actions without current evidence", ()
   expect(html).toContain("Eventos de Google Calendar para el período solicitado");
   expect(html).not.toContain("Cobertura de las integraciones habilitadas");
   expect(html).not.toContain("Comprobación de la bandeja de entrada de Gmail");
-  expect(html).not.toContain("Abrir ajustes de Integraciones");
+  expect(html).toContain("No hice esta comprobación.");
+  expect(html).toContain("example.test");
+  expect(html).not.toContain("/private?secret");
+  expect(html).not.toContain("Abrir ajustes de Gmail");
   expect(html).not.toContain("PRIVATE_DIAGNOSTIC");
 });

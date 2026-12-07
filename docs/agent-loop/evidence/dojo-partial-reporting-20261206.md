@@ -24,15 +24,24 @@ replaces it before the report is published.
   from fresh history and leaves the unaffected inventory. Private identifiers
   and diagnostics do not appear in the report.
 - The standalone linked-criteria control exercises the Study accessor
-  boundary through verified Desktop IPC. The report names the Gmail Inbox check
-  and the Calendar window when cited receipts remain authorized. Revocation
-  removes the affected labels. It keeps an aggregate for criteria without a
-  currently accessible source and omits arbitrary Study text.
+  boundary through verified Desktop IPC. The report names the Gmail Inbox
+  check and Calendar window while their receipts remain authorized. The host
+  derives an HTTPS check target from the versioned Desktop owner request
+  and binds it to Study's criterion. It displays the hostname and that the
+  check did not run only when the complete task tool ledger supports this.
+  The companion fixture makes exactly one status-endpoint call and checks
+  that the report withholds the unattempted label. Missing observations,
+  pending tool activity, ambiguous URLs, and credential-bearing URLs have
+  separate fail-closed controls. The report omits raw Study wording, paths,
+  query strings, and connection identifiers.
 - Desktop component tests exercise English and Spanish labels, placement,
   fresh history precedence, an unconfirmed action, and omission of unavailable
-  recovery actions. The Critic's first review was HOLD for the aggregate-only
-  presentation. The source-linked revision still needs independent rendered,
-  keyboard, and native review, as well as Sensei and Tester verdicts.
+  recovery actions. The App fixture opens the existing Gmail settings view,
+  focuses its heading, and restores focus to the original button when leaving
+  Settings. Opening the view makes no access refresh or reconnect request.
+  The Critic's first review was HOLD for the aggregate-only presentation.
+  The candidate still needs independent rendered review at desktop and
+  compact sizes, native verification, and Sensei and Tester verdicts.
 
 ## Decision trace
 
@@ -51,8 +60,11 @@ replaces it before the report is published.
 - **008.** The report consumes the existing checkpoint and Study criteria.
   It neither selects another action nor runs Execution. Legacy checklist
   wording has no criterion-level provenance, so the report uses an aggregate
-  unresolved count. Named checks describe the cited source, grounded in current
-  receipt authority. They do not establish whether further work was attempted.
+  unresolved count. Study selects a typed criterion target. Only the host
+  verifies the disposition, using the exact settled action count and a
+  complete set of actor-bound observations under the current checkpoint.
+  An unresolved, flexible, or unexpected tool makes the check's status
+  unknown. The target and report grant no new authority to dispatch.
 
 ## Reproduction
 
@@ -64,13 +76,13 @@ Use a short pytest directory on macOS.
     npm test
     npm run build
 
-The fixture confirms zero status-endpoint calls. A checklist or criterion
-without a receipt cannot establish an unattempted action in product. The
-endpoint receives no named criterion in the report. A useful label would
-require Study to bind that criterion to a typed, owner-visible target in
-authorized settings or the request. Explicit attempt status also needs a
-checkpointed target and a per-target dispatch or pre-dispatch disposition.
-This remains open for the combined review.
+The standalone script supplies the linked criterion through the Study
+accessor seam. The combined candidate has a separate scripted control that
+lets real Study and Planner wiring persist the selected target before the
+inference outage. The fallback makes no claim about coverage outside the
+authoritative owner tool ledger. Broader coverage for multiple targets,
+opaque tools, or other routes depends on verified per-target Execution
+receipts.
 
 The fixture simulates Gmail, Google Calendar, and all inference. It exercises
 the owner daemon and Desktop history protocol with normal verified local

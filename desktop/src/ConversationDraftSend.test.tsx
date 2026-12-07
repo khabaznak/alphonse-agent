@@ -126,6 +126,44 @@ describe("confirmed conversation sends", () => {
       element.remove();
     }
   });
+  it("reopens the historical report and focuses Gmail settings and the return control", async () => {
+    const messageId = "f".repeat(32);
+    service.history.mockResolvedValue({ private_cards_checked: true, messages: [{
+      id: messageId, role: "user", source: "desktop", content: "Check my connected services", failure_recovery: {
+        kind: "partial", interruption: "model_unavailable", rows: [{ source: "gmail", status: "failed", reason: "renewal_required" }],
+        open_checks: 1, open_criteria: [{ hostname: "example.test", status: "unattempted" }],
+        unresolved_action: false, next_action: "open_gmail_settings",
+      },
+    }] });
+    service.optionalManagement.mockResolvedValue({ actor_user_id: "fixture", owner_gmail_setup_only: true,
+      providers: [{ provider: "google", capabilities: ["mail_read"] }],
+      connections: [{ connection_id: "gmail", provider: "google", display_name: "Gmail", revision: 1,
+        status: "connected", capabilities: ["mail_read"] }],
+      grants: [], bindings: [], members: [{ user_id: "fixture", display_name: "Fixture" }],
+      projects: [], skills: [], sources: [],
+    });
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      expect(element.textContent).toContain("example.test");
+      expect(element.textContent).toContain("I didn’t run this check.");
+      const selector = "#partial-report-recovery-" + messageId;
+      const recover = element.querySelector<HTMLButtonElement>(selector)!;
+      expect(recover.textContent).toBe("Open Gmail settings");
+      recover.focus();
+      await act(async () => { recover.click(); await flush(); });
+      expect(document.activeElement?.textContent).toBe("Gmail");
+      expect(element.querySelector(".workspace-panel:not([hidden])")?.textContent).toContain("Gmail");
+      const close = element.querySelector<HTMLButtonElement>('button[title="Back to Alphonse"]')!;
+      await act(async () => close.click());
+      expect(document.activeElement).toBe(element.querySelector(selector));
+      expect(service.optionalManagement).not.toHaveBeenCalledWith("refresh_gmail_access", expect.anything());
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
   it("clears the exact whitespace-padded draft after confirmed send", async () => {
     let confirm!: (value: unknown) => void;
     service.ingress.mockImplementation(() => new Promise((resolve) => { confirm = resolve; }));

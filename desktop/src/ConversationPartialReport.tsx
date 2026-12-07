@@ -25,11 +25,15 @@ const words = {
     open: "Checks still open or unverified",
     openOther: "Other checks still open or unverified",
     openNamed: "Still to verify",
+    endpoint: "Endpoint check for",
+    unattempted: "I didn’t run this check.",
     criterion: { inventory: "Coverage of enabled integrations", gmail: "Gmail Inbox check",
       calendar: "Google Calendar events for the requested time window" },
     uncertain: "An action may have started. Its outcome is unconfirmed.",
     integrations: "Open integration settings",
     integrationNote: "You can review the connection in Settings → Integrations.",
+    gmailSettings: "Open Gmail settings",
+    gmailNote: "Review Gmail access or reconnect the account in Settings → Integrations → Gmail.",
   },
   es: {
     heading: "Lo que pude verificar",
@@ -55,11 +59,15 @@ const words = {
     open: "Comprobaciones pendientes o sin verificar",
     openOther: "Otras comprobaciones pendientes o sin verificar",
     openNamed: "Falta verificar",
+    endpoint: "Comprobación del endpoint en",
+    unattempted: "No hice esta comprobación.",
     criterion: { inventory: "Cobertura de las integraciones habilitadas", gmail: "Comprobación de la bandeja de entrada de Gmail",
       calendar: "Eventos de Google Calendar para el período solicitado" },
     uncertain: "Es posible que una acción haya comenzado. Su resultado sigue sin confirmarse.",
     integrations: "Abrir ajustes de Integraciones",
     integrationNote: "Puedes revisar la conexión en Ajustes → Integraciones.",
+    gmailSettings: "Abrir ajustes de Gmail",
+    gmailNote: "Revisa el acceso a Gmail o vuelve a conectar la cuenta en Ajustes → Integraciones → Gmail.",
   },
 };
 
@@ -82,8 +90,9 @@ function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.
 }
 
 /** Present only the source-checked history attached to this Desktop request. */
-export function ConversationPartialReport({ report, locale, onOpenIntegrations }: {
-  report: PartialReport; locale?: string; onOpenIntegrations?: () => void;
+export function ConversationPartialReport({ report, locale, onOpenIntegrations, onOpenGmail, recoveryButtonId }: {
+  report: PartialReport; locale?: string; onOpenIntegrations?: () => void; onOpenGmail?: () => void;
+  recoveryButtonId?: string;
 }) {
   const desktopLocale = locale ?? (typeof navigator === "undefined" ? "en" : navigator.language);
   const language = desktopLocale?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
@@ -91,7 +100,8 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations }
   const number = new Intl.NumberFormat(language);
   const list = new Intl.ListFormat(language);
   const otherChecks = report.open_checks - report.open_criteria.length;
-  const canOpenIntegrations = report.next_action === "open_integrations" && onOpenIntegrations;
+  const gmailAction = report.next_action === "open_gmail_settings" && onOpenGmail;
+  const openSettings = gmailAction || (report.next_action && onOpenIntegrations);
   const reason = report.interruption === "model_unavailable" || report.interruption === "model_timeout" ? copy.model
     : report.interruption === "time_limit" ? copy.time : copy.interrupted;
   return <article className="message assistant conversation-message conversation-failure-recovery conversation-partial-report" aria-label={copy.heading} lang={language}>
@@ -102,16 +112,18 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations }
       {report.rows.length > 0 && <ul>{report.rows.map((row, index) => <li key={index}>{describeRow(row, copy, number)}</li>)}</ul>}
       {report.open_criteria.length > 0 && <>
         <p><strong>{copy.openNamed}</strong></p>
-        <ul>{report.open_criteria.map(({ sources }) => <li key={sources.join(",")}>
-          {list.format(sources.map(source => copy.criterion[source]))}
-        </li>)}</ul>
+        <ul>{report.open_criteria.map(item => "hostname" in item
+          ? <li key={item.hostname}>{copy.endpoint} <strong>{item.hostname}</strong> · {copy.unattempted}</li>
+          : <li key={item.sources.join(",")}>{list.format(item.sources.map(source => copy.criterion[source]))}</li>)}</ul>
       </>}
       {otherChecks > 0 && <p>{report.open_criteria.length ? copy.openOther : copy.open} · {number.format(otherChecks)}</p>}
       {report.unresolved_action && <p>{copy.uncertain}</p>}
     </div>
-    {canOpenIntegrations && <>
-      <p>{copy.integrationNote}</p>
-      <div className="conversation-failure-actions"><button type="button" onClick={onOpenIntegrations}>{copy.integrations}</button></div>
+    {openSettings && <>
+      <p>{gmailAction ? copy.gmailNote : copy.integrationNote}</p>
+      <div className="conversation-failure-actions"><button id={recoveryButtonId} type="button" onClick={openSettings}>
+        {gmailAction ? copy.gmailSettings : copy.integrations}
+      </button></div>
     </>}
   </article>;
 }
