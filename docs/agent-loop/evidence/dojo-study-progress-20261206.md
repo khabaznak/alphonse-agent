@@ -49,3 +49,33 @@ its evidence. It does not qualify autonomous stagnation handling, advancement,
 or criterion refinement. The rendered application, independent Conversation
 during a blocked operation, and Stop were outside this run. The model and
 provider simulators did not execute an external effect.
+
+## Candidate db51b069
+
+The model-selected run completed in 104.821 seconds through the same owner
+IPC. The client acknowledged the draft. The reply identified the sealed kit
+as K-741 and left the collection date unverified because the desk release
+check was pending. Both recorded Study decisions kept the date criterion
+open and cited the catalog and desk observations. The checkpoint recorded
+what would resolve the gap. The model reported 312,466 input tokens and
+2,579 output tokens across ten calls. All reservations were settled.
+
+Planner reached the partial report before the existing time and action
+allowances. The service still observed five equivalent catalog searches and
+two calls to the same pending desk target. Study recorded its assessment
+after the first repeated result and did not consume another decision for
+the subsequent equivalent outcomes. The fixture simulated pending and did
+not exercise reconnecting to an existing provider operation. Pending
+operation correlation is part of issue #320.
+
+The focused regression run passed 95 tests with one opt-in live test skipped.
+This included four scripted IPC controls, the systems-check Dojo, the
+candidate and web Conversation regression tests, and the context compaction
+control. Commit `b988f7aa` independently reproduced three failures in the
+old context-limit fixtures that still expect a default model-call limit and
+three chooser tests that reserve fewer bytes than their request occupies.
+
+Model-selected advancement and criterion refinement remain open review
+items. Resourcefulness after the repeated outcomes requires independent
+review. The rendered Desktop and the end-to-end Stop and independent-turn
+checks remain open.
