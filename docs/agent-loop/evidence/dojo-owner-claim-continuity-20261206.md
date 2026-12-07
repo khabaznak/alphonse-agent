@@ -112,6 +112,16 @@ python -B -m pytest -q -p no:cacheprovider --basetemp "$(mktemp -d /tmp/a312.XXX
   tests/test_owner_mcp_conversation.py -k successor_reconciles_mcp
 ```
 
+The Conversation history replay verifies the fixed unconfirmed-action notice
+on the original versioned Desktop ingress after restart. The peer-verified
+owner receives a failure code on the matching history entry and the separate
+Recovery review action when available. The projection adds no mutation
+arguments, provider diagnostics, or controls to Stop or repeat the mutation. Unchecked
+history, a mismatched owner, and a modified origin event withhold the
+classification. Active mutation and readback controls also withhold the
+notice. The Desktop rendering test checks the history decoder and confirms
+English and Spanish copy using the Desktop locale.
+
 No real provider credentials or paid inference were used. The MCP transport and
 lamp are simulated. The original provider received two scripted decisions.
 The replacement received one for an unrelated turn and none for recovery.

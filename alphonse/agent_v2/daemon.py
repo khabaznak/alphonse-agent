@@ -1344,30 +1344,64 @@ class V2Daemon:
         return result
 
     def _unconfirmed_owner_mcp_action(self, message_id: str) -> bool:
-        """Read a content-free recovery classification for the authenticated owner."""
+        return message_id in self._unconfirmed_owner_mcp_actions(message_id=message_id)
+
+    def _unconfirmed_owner_mcp_actions(self, *, message_id=None, history_events=()):
+        """Project a fixed status from owner-bound interrupted MCP checkpoints."""
+        from .core.intelligence.simple_loop.owner_mcp_reconciliation import unresolved_dispatch_claim
+        from .core.messages.sqlite_queue import _owner_ingress_matches
+
+        history = {event.source_message_id.removeprefix('inbound:'): event for event in history_events
+                   if event.role == 'user' and event.source == 'desktop'
+                   and re.fullmatch(r'inbound:[0-9a-f]{32}', event.source_message_id)}
+        if message_id is None and not history:
+            return {}
+        with self._owner_status_lock:
+            statuses = {key: self._owner_statuses.get(key) for key in history}
+        result = {}
         try:
             with self.runtime.queue._connect() as conn:
+                conn.execute('BEGIN')
                 exists = conn.execute("""SELECT 1 FROM sqlite_master
                     WHERE type='table' AND name='v2_owner_worker_claims'""").fetchone()
                 if not exists:
-                    return False
-                row = conn.execute("""SELECT q.user_id,c.task_state_json,w.claim_digest FROM v2_owner_worker_claims w
+                    return {}
+                where = ' AND q.message_id=?' if message_id is not None else ''
+                params = (os.getuid(), message_id) if message_id is not None else (os.getuid(),)
+                rows = conn.execute("""SELECT q.*,o.history_version,o.history_event_id,o.payload_sha256,
+                    c.task_state_json,w.claim_digest FROM v2_owner_worker_claims w
                     JOIN v2_inbound_messages q ON q.message_id=w.message_id
                     JOIN v2_trusted_owner_ingress o ON o.message_id=q.message_id AND o.owner_id=q.user_id
                     JOIN v2_user_settings s ON s.key='admin_user_id' AND s.value=q.user_id
                     JOIN v2_users u ON u.user_id=q.user_id AND u.role IN ('admin','owner') AND u.is_active=1
                     JOIN v2_task_checkpoints c ON c.task_id=q.message_id AND c.owner_id=q.user_id
-                    WHERE w.message_id=? AND q.status='processing' AND o.peer_uid=?""",
-                    (message_id, os.getuid())).fetchone()
-                if row is None:
-                    return False
-                from .core.intelligence.simple_loop.owner_mcp_reconciliation import unresolved_dispatch_claim
-
-                digest = unresolved_dispatch_claim(conn, message_id, row['claim_digest'])
-                return _owner_mcp_action_unconfirmed(json.loads(row['task_state_json']),
-                    message_id=message_id, actor=row['user_id'], claim_digest=digest)
-        except (sqlite3.Error, TypeError, ValueError):
-            return False
+                    WHERE q.status='processing' AND o.peer_uid=?""" + where, params)
+                for row in rows:
+                    key = row['message_id']
+                    try:
+                        if message_id is None:
+                            event = history.get(key)
+                            if (event is None or event.owner_user_id != row['user_id']
+                                    or row['history_version'] != 1 or row['history_event_id'] != event.event_id
+                                    or statuses.get(key) == 'pending'):
+                                continue
+                            if row['lease_owner'] == self.daemon_id and statuses.get(key) != 'failed':
+                                expiry = datetime.fromisoformat(row['lease_expires_at'])
+                                if expiry.utcoffset() is None or expiry > self._owner_claim_clock():
+                                    continue
+                            payload = [row[field] for field in ('message_id', 'timestamp', 'prompt', 'user_id',
+                                       'project_id', 'tag', 'correlation_id', 'memory_session_id', 'metadata_json')]
+                            if not _owner_ingress_matches(conn, row, payload):
+                                continue
+                        digest = unresolved_dispatch_claim(conn, key, row['claim_digest'])
+                        if _owner_mcp_action_unconfirmed(json.loads(row['task_state_json']),
+                                message_id=key, actor=row['user_id'], claim_digest=digest):
+                            result[key] = row['history_event_id']
+                    except (KeyError, TypeError, ValueError):
+                        continue
+        except sqlite3.Error:
+            return {}
+        return result
 
     def _owner_deferral(self, message_id: str) -> dict | None:
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_deferred_work import deferred_status
@@ -3009,10 +3043,12 @@ class V2Daemon:
             self._record_question_conversation_event(question)
         timeline = self.runtime.conversation_store.list_between(owner_user_id=normalized_user, start_utc=start.isoformat(), end_utc=end.isoformat())
         private_cards = {}
+        unconfirmed_history = {}
         if include_verified_private_cards and self.experimental_owner_only and user == normalized_user:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_private_history import private_cards_for_desktop_history
             private_cards = private_cards_for_desktop_history(
                 self.runtime.queue, owner=normalized_user, events=timeline, timezone_name=zone.key)
+            unconfirmed_history = self._unconfirmed_owner_mcp_actions(history_events=timeline)
         recoveries = {}
         if self.experimental_owner_only:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
@@ -3052,6 +3088,8 @@ class V2Daemon:
             }
             if event.role == 'user' and event.source == 'desktop' and message_id in recoveries:
                 messages[message_id].update(recoveries[message_id])
+            if unconfirmed_history.get(message_id) == event.event_id:
+                messages[message_id]['failure_code'] = 'action_unconfirmed'
             if event.event_id in private_cards:
                 messages[message_id]['private_card'] = private_cards[event.event_id]
             if self.experimental_owner_only and event.source_message_id.startswith('outbound:owner:'):

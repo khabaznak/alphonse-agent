@@ -15,6 +15,31 @@ export function ConversationFailureRecovery({ recovery }: { recovery: FailureRec
   </article>;
 }
 
+/** An interrupted action can have a durable status without a preserved result. */
+export function ConversationUnconfirmedAction({ recoveryTriggerId, onReviewRecovery }: {
+  recoveryTriggerId: string;
+  onReviewRecovery?: () => void;
+}) {
+  const desktopLocale = typeof navigator === "undefined" ? "en" : navigator.language;
+  const language = desktopLocale?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
+  const copy = language === "es" ? {
+    title: "Resultado de la acción sin confirmar",
+    guidance: "Es posible que la acción se haya realizado. Revisa el dispositivo o servicio correspondiente antes de volver a intentarlo.",
+    review: "Revisar el estado de la solicitud",
+  } : {
+    title: "Action outcome unconfirmed",
+    guidance: "An action may have happened. Check the relevant device or service before trying again.",
+    review: "Review request status",
+  };
+  return <section className="conversation-failure" aria-label={copy.title} lang={language}>
+    <strong>{copy.title}</strong>
+    <p>{copy.guidance}</p>
+    {onReviewRecovery && <div className="conversation-failure-actions">
+      <button type="button" id={recoveryTriggerId} onClick={onReviewRecovery}>{copy.review}</button>
+    </div>}
+  </section>;
+}
+
 /** Dismissal collapses the notice without changing the request or recovery state. */
 export function ConversationFailure({ message, dismissed, onDismissedChange, onReviewRecovery, onOpenModelSettings, onDraftQuestion, onViewWorkLog, recoveryTriggerId, hasWorkLog = false }: {
   message: string; dismissed: boolean; onDismissedChange: (dismissed: boolean) => void;

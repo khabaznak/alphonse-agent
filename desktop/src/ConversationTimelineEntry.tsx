@@ -1,5 +1,5 @@
 import { ConversationPartialReport } from "./ConversationPartialReport";
-import { ConversationFailure, ConversationFailureRecovery } from "./ConversationFailure";
+import { ConversationFailure, ConversationFailureRecovery, ConversationUnconfirmedAction } from "./ConversationFailure";
 import { ConversationWorkLog, focusRequestWorkLog } from "./ConversationWorkLog";
 import { ConversationTimelineMessage } from "./ConversationTimelineMessage";
 import { decodeFailureRecovery, decodePartialReport, type ConversationFailureRecord } from "./conversationFailures";
@@ -26,7 +26,8 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   mcpConnectionStatus?: McpServer["status"];
   onManageMcp?: () => void;
 }) {
-  const failure = failures.find((entry) => entry.messageId === message.id);
+  const failure = failures.find((entry) => entry.messageId === message.id
+    && (!active || entry.failureCode !== "action_unconfirmed"));
   const isDesktopRequest = message.role === "user" && (!message.source || message.source === "desktop") && /^[0-9a-f]{32}$/.test(message.id);
   const partial = showPartialReport && isDesktopRequest ? decodePartialReport(message.failure_recovery) : undefined;
   const recovery = showFailureRecovery && isDesktopRequest ? decodeFailureRecovery(message.failure_recovery) ?? failure?.recovery : undefined;
@@ -40,6 +41,11 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   if (recovery) {
     const failureCode = message.failure_code ?? failure?.failureCode;
     return <>{messageView}<ConversationFailureRecovery recovery={recovery} />{failureCode && failureCode !== "source_unavailable" && workLog}</>;
+  }
+  if (showFailureRecovery && isDesktopRequest && message.source === "desktop" && !active
+      && message.failure_code === "action_unconfirmed") {
+    return <>{messageView}<ConversationUnconfirmedAction recoveryTriggerId={`owner-recovery-trigger-${message.id}`}
+      onReviewRecovery={onReviewRecovery ? () => onReviewRecovery(message.id) : undefined} />{workLog}</>;
   }
   return <>
     {messageView}

@@ -1,9 +1,9 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ConversationPartialReport } from "./ConversationPartialReport";
 import { ConversationTimelineEntry } from "./ConversationTimelineEntry";
 import { decodePartialReport, readConversationFailures, saveConversationFailures } from "./conversationFailures";
-import { mergeFreshConversationHistory } from "./conversationHistory";
+import { desktopHistoryMessages, mergeFreshConversationHistory } from "./conversationHistory";
 import type { ChatMessage } from "./types";
 
 it("restores a dismissed failure only beneath its original request after reloading history", () => {
@@ -157,4 +157,43 @@ it("localizes a pending report and removes actions without current evidence", ()
   expect(html).not.toContain("/private?secret");
   expect(html).not.toContain("Abrir ajustes de Gmail");
   expect(html).not.toContain("PRIVATE_DIAGNOSTIC");
+});
+
+it("shows a checked unconfirmed action beneath its original request after reload", () => {
+  const id = "e".repeat(32);
+  const request: ChatMessage = { id, role: "user", source: "desktop", content: "Original request",
+    created_at: "2026-12-06T16:00:00Z", failure_code: "action_unconfirmed" };
+  const history = mergeFreshConversationHistory(desktopHistoryMessages({ private_cards_checked: true,
+    messages: [request, { id: "f".repeat(32), role: "user", source: "desktop",
+      content: "Unrelated request", created_at: "2026-12-06T16:01:00Z" }] }, "owner"), []);
+  const common = { questions: [], user: "owner", timezone: "UTC", onDone: async () => {},
+    projectName: "", memoize: false, renderMarkdown: false, failures: [], onFailureDismissedChange: () => {} };
+  const html = renderToStaticMarkup(<>{history.map((message) => <ConversationTimelineEntry key={message.id}
+    {...common} message={message} showFailureRecovery
+    onReviewRecovery={message.id === id ? () => {} : undefined} />)}</>);
+  expect(html.indexOf("Original request")).toBeLessThan(html.indexOf("Action outcome unconfirmed"));
+  expect(html.indexOf("Action outcome unconfirmed")).toBeLessThan(html.indexOf("Unrelated request"));
+  expect(html.match(/<strong>Action outcome unconfirmed<\/strong>/g)).toHaveLength(1);
+  expect(html).toContain("Check the relevant device or service before trying again.");
+  expect(html).toContain("Review request status");
+  expect(html).not.toMatch(/>\s*(Stop|Retry|Abandon) request/);
+  expect(renderToStaticMarkup(<ConversationTimelineEntry {...common} message={request} />))
+    .not.toContain("Action outcome unconfirmed");
+  expect(renderToStaticMarkup(<ConversationTimelineEntry {...common} message={request} showFailureRecovery active
+    failures={[{ messageId: id, failureCode: "action_unconfirmed", dismissed: false }]} />))
+    .not.toContain("An action may have happened");
+  expect(renderToStaticMarkup(<ConversationTimelineEntry {...common} message={{ ...request, source: "telegram" }}
+    showFailureRecovery />)).not.toContain("Action outcome unconfirmed");
+  expect(renderToStaticMarkup(<ConversationTimelineEntry {...common} message={request} showFailureRecovery />))
+    .not.toContain("Review request status");
+  vi.stubGlobal("navigator", { language: "es-MX" });
+  try {
+    const spanish = renderToStaticMarkup(<ConversationTimelineEntry {...common} message={history[0]}
+      showFailureRecovery onReviewRecovery={() => {}} />);
+    expect(spanish).toContain('lang="es"');
+    expect(spanish).toContain("Resultado de la acción sin confirmar");
+    expect(spanish).toContain("Revisar el estado de la solicitud");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

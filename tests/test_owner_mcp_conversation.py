@@ -668,6 +668,7 @@ def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, m
 def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tmp_path, monkeypatch, condition):
     from datetime import timedelta
     from threading import Event, Thread
+    from zoneinfo import ZoneInfo
 
     from alphonse.agent_v2.core.intelligence.simple_loop import owner_read_processor
     from alphonse.agent_v2.core.intelligence.simple_loop.owner_clock import OWNER_CLOCK_TOOL_ID
@@ -741,6 +742,15 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
     original, queue = owner_worker(provider, service, socket_path=tmp_path / 'one.sock', daemon_id='original')
     original._owner_claim_clock = lambda: claim_time
     old_client = V2DaemonClient(original.ipc.socket_path)
+    users = original.runtime.user_store
+    owner_id = users.admin_user().user_id
+    day = claim_time.astimezone(ZoneInfo(users.timezone(owner_id))).date().isoformat()
+
+    def history_entry(client, *, verified=True):
+        history = client.request('desktop_conversation_history', user=owner_id, local_date=day,
+                                 include_private_cards=verified)
+        assert history.get('private_cards_checked', False) is verified
+        return next(item for item in history['messages'] if item['id'] == message_id)
 
     def checkpoint():
         with queue._connect() as conn:
@@ -768,6 +778,7 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
         prompt = 'Check the current time and turn on the synthetic porch light.'
         message_id = old_client.request('experimental_owner_ingress', prompt=prompt)['message_id']
         assert mutation.wait(timeout=5)
+        assert 'failure_code' not in history_entry(old_client)
         before = checkpoint()
         saved = json.loads(before['task_state_json'])['metadata']
         assert len(saved['owner_read_observations']) == 1
@@ -818,6 +829,7 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
             during = checkpoint()
             assert during['claim_generation'] != before['claim_generation']
             assert during['version'] == before['version'] and during['task_state_json'] == before['task_state_json']
+            assert 'failure_code' not in history_entry(client)
             if condition == 'authorized':
                 separate_id = client.request('experimental_owner_ingress',
                     prompt='Acknowledge a separate fixture request.')['message_id']
@@ -860,6 +872,7 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
                 origin = next(event for event in successor.runtime.conversation_store.list(owner_user_id=owner.user_id)
                               if event.source_message_id == 'outbound:owner:' + message_id)
                 assert origin.content == answer['message']
+                assert 'failure_code' not in history_entry(client)
         else:
             assert wait_for_status(client, message_id, 'failed')['failure_code'] == 'action_unconfirmed'
             assert client.request('experimental_owner_recovery_list')['items'] == [{
@@ -868,6 +881,21 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
                 client.request('experimental_owner_abandon', message_id=message_id)
             remaining = checkpoint()
             assert remaining['version'] == before['version'] and remaining['task_state_json'] == before['task_state_json']
+            entry = history_entry(client)
+            assert entry['failure_code'] == 'action_unconfirmed' and entry['content'] == prompt
+            assert set(entry) == {'id', 'role', 'content', 'source', 'created_at', 'project_id', 'sequence', 'failure_code'}
+            assert 'failure_code' not in history_entry(client, verified=False)
+            with pytest.raises(RuntimeError, match='desktop_private_history_unavailable'):
+                client.request('desktop_conversation_history', user='other-household-user', local_date=day,
+                               include_private_cards=True)
+            if condition == 'revoked_before_readback':
+                with queue._connect() as conn:
+                    conn.execute('UPDATE v2_conversation_events SET speaker_id=? WHERE source_message_id=?',
+                                 ('unbound-speaker', 'inbound:' + message_id))
+                assert 'failure_code' not in history_entry(client)
+                with queue._connect() as conn:
+                    conn.execute('UPDATE v2_conversation_events SET speaker_id=? WHERE source_message_id=?',
+                                 (owner_id, 'inbound:' + message_id))
         if condition != 'revoked_before_pickup':
             with pytest.raises(RuntimeError, match='owner_desktop_pickup_unavailable'):
                 client.request('experimental_owner_take_draft', message_id=message_id)
