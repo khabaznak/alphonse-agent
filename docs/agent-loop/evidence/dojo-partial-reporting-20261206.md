@@ -130,3 +130,35 @@ No native report, reload, or account action was observed in these
 attempts. The product IPC and rendered React evidence above still
 applies. The Tester HOLD for the single live native delivery path
 remains open.
+
+## Native delivery recheck
+
+The Tester gave **PASS (10/10)** for the native delivery gate on integrated
+code `9a0a2038`. The executable was the separately identified
+`local.alphonse.issue311-review` Tauri debug bundle. Its SHA-256 was
+`edcec598c2ff57e94dc55301ab57dc3410c56cd4252fdca47f14131e76b0798e`.
+The App, native bridge, daemon and product fixture matched the committed code.
+
+Two tests passed in 60.84 seconds. Six distinct English WebKit pages at
+1120×728 rendered the actual App. In each case the native Rust transport
+created one request through local owner ingress and observed model failure,
+verified owner history and Desktop polling through the real Unix daemon.
+A new daemon instance and socket and a fresh WebKit page preserved the report
+on the original request. After grant revocation a third page retained
+authorized inventory and withheld Gmail and Calendar details and the Gmail
+action. The zero-call case named the endpoint as unattempted until revocation.
+The one-dispatch comparison omitted that label. The persisted checkpoints
+corroborated the dispatch counts and absence of duplicate replies.
+
+The test used a disposable Workspace, simulated provider calls, scripted
+inference with an injected outage, native API ingress and a read-only DOM
+witness. Scope was the debug shell and live native transport and rendering.
+The previous independent English and Spanish browser review covers the
+keyboard navigation and focus interactions. The earlier native attempt reached
+verified history but failed its DOM witness before the empty fixture
+Workspace was configured through the real settings store.
+
+The evidence archive `native-315-evidence-9a0a2038.tar.gz` includes the
+reproduction harness, provider and IPC provenance, exact pytest output,
+six DOM receipts and both attempts. Its SHA-256 is
+`9fae66407f9bb481e429473c69c2351e37fd0be1e7b857783da3842a0cd81014`.
