@@ -1,7 +1,8 @@
+import { ConversationPartialReport } from "./ConversationPartialReport";
 import { ConversationFailure, ConversationFailureRecovery } from "./ConversationFailure";
 import { ConversationWorkLog, focusRequestWorkLog } from "./ConversationWorkLog";
 import { ConversationTimelineMessage } from "./ConversationTimelineMessage";
-import { decodeFailureRecovery, type ConversationFailureRecord } from "./conversationFailures";
+import { decodeFailureRecovery, decodePartialReport, type ConversationFailureRecord } from "./conversationFailures";
 import { ownerFailureMessage, type OwnerRequest } from "./ownerConversation";
 import type { ChatMessage, McpSetupDraft, Question } from "./types";
 import type { McpServer } from "./McpIntegrations";
@@ -12,11 +13,12 @@ const OUTLOOK_RECOVERY = new Set([
 ]);
 
 /** Keep a locally observed failure directly after the matching conversation message. */
-export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery }: {
+export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery, showPartialReport }: {
   message: ChatMessage; questions: Question[]; user: string; timezone: string; onDone: () => Promise<void>;
   projectName: string; memoize: boolean; renderMarkdown: boolean; failures: ConversationFailureRecord[];
   onFailureDismissedChange: (messageId: string, dismissed: boolean) => void;
   showFailureRecovery?: boolean;
+  showPartialReport?: boolean;
   workLogRequest?: OwnerRequest; active?: boolean; onReviewRecovery?: (messageId: string) => void; onOpenModelSettings?: () => void; onDraftQuestion?: (messageId: string, content: string, createdAt?: string) => void; onActiveLogUpdate?: () => void;
   onOpenOutlookSettings?: () => void;
   onOpenMcpSetup?: (draft: McpSetupDraft) => void;
@@ -25,6 +27,7 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
 }) {
   const failure = failures.find((entry) => entry.messageId === message.id);
   const isDesktopRequest = message.role === "user" && (!message.source || message.source === "desktop") && /^[0-9a-f]{32}$/.test(message.id);
+  const partial = showPartialReport && isDesktopRequest ? decodePartialReport(message.failure_recovery) : undefined;
   const recovery = showFailureRecovery && isDesktopRequest ? decodeFailureRecovery(message.failure_recovery) ?? failure?.recovery : undefined;
   const mcpDraft = message.role === "assistant" && message.private_reply_owner === user
     ? message.private_mcp_setup_draft : undefined;
@@ -32,6 +35,7 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   const display = mcpStatus ? { ...message, content: mcpSetupStatus[mcpStatus] } : message;
   const messageView = <ConversationTimelineMessage message={display} questions={questions} user={user} timezone={timezone} onDone={onDone} projectName={projectName} memoize={memoize} renderMarkdown={renderMarkdown} />;
   const workLog = workLogRequest && isDesktopRequest && <ConversationWorkLog request={workLogRequest} messageId={message.id} active={Boolean(active)} timezone={timezone} revealFailure={failure?.failureCode === "model_response_invalid" && !failure.dismissed} onActiveUpdate={onActiveLogUpdate} disclosureId={`conversation-work-log-${message.id}`} />;
+  if (partial) return <>{messageView}<ConversationPartialReport report={partial} onOpenIntegrations={onManageMcp} />{workLog}</>;
   if (recovery) {
     const failureCode = message.failure_code ?? failure?.failureCode;
     return <>{messageView}<ConversationFailureRecovery recovery={recovery} />{failureCode && failureCode !== "source_unavailable" && workLog}</>;

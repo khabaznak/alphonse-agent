@@ -1,7 +1,7 @@
 /** Opt-in owner-conversation transport; the daemon remains the authority. */
 import type { CommittedEffect, McpSetupDraft, OutlookInboxOutcome, OutlookInboxResult, OutlookInboxStatus } from "./types";
 import { decodePrivateProviderSurface, type A2uiSurface } from "./a2ui";
-import { decodeFailureRecovery, type FailureRecovery } from "./conversationFailures";
+import { decodeFailureRecovery, decodePartialReport, type FailureRecovery, type PartialReport } from "./conversationFailures";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
 import { decodeOwnerDeferral } from "./ownerRecovery";
 export type OwnerRequest = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
@@ -117,7 +117,8 @@ export class FailedReferenceUnavailableError extends Error {
 
 /** A confirmed failed request can be displayed beside its own message. */
 export class OwnerRequestFailed extends Error {
-  constructor(readonly messageId: string, readonly failureCode?: string, readonly recovery?: FailureRecovery) {
+  constructor(readonly messageId: string, readonly failureCode?: string, readonly recovery?: FailureRecovery,
+    readonly partialReport?: PartialReport) {
     super(ownerFailureMessage(failureCode));
     this.name = "OwnerRequestFailed";
   }
@@ -292,7 +293,8 @@ export class OwnerConversation {
     if (state.status !== "ready") {
       if (state.status === "failed") this.pending.delete(pending.messageId);
       pending.pickupStarted = true;
-      if (state.status === "failed") throw new OwnerRequestFailed(pending.messageId, state.failure_code, decodeFailureRecovery(state.failure_recovery));
+      if (state.status === "failed") throw new OwnerRequestFailed(pending.messageId, state.failure_code,
+        decodeFailureRecovery(state.failure_recovery), decodePartialReport(state.failure_recovery));
       throw new Error(state.status === "started_unconfirmed"
         ? "The answer could not be confirmed. It will not be fetched again automatically."
         : "This conversation needs attention; its result may be unavailable or unconfirmed.");

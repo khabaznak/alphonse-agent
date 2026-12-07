@@ -19,6 +19,51 @@ export function decodeFailureRecovery(value: unknown): FailureRecovery | undefin
   return { reply, language };
 }
 
+
+export type PartialReportRow =
+  | { source: "inventory"; status: "configured"; provider: string; count: number }
+  | { source: "inventory"; status: "empty" | "withheld" }
+  | { source: "gmail" | "calendar" | "evidence"; status: "failed" | "pending" | "incomplete" | "confirmed" | "denied" | "withheld";
+      count?: number; unit?: "threads" | "messages"; reason?: "credential_busy" | "renewal_required" | "reconnect_required" };
+export type PartialReport = { kind: "partial"; interruption: string; rows: PartialReportRow[]; open_checks: number;
+  unresolved_action: boolean; next_action: "open_integrations" | null };
+
+function naturalNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function decodePartialReportRow(value: unknown): PartialReportRow | undefined {
+  if (!value || typeof value !== "object") return;
+  const { source, status, provider, count, unit, reason } = value as Record<string, unknown>;
+  if (source === "inventory") {
+    if (status === "empty" || status === "withheld") return { source, status };
+    if (status === "configured" && typeof provider === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(provider) && naturalNumber(count)) {
+      return { source, status, provider, count };
+    }
+    return;
+  }
+  if (source !== "gmail" && source !== "calendar" && source !== "evidence") return;
+  if (status !== "failed" && status !== "pending" && status !== "incomplete" && status !== "confirmed"
+    && status !== "denied" && status !== "withheld") return;
+  return { source, status,
+    ...(source === "gmail" && status === "confirmed" && naturalNumber(count) && (unit === "threads" || unit === "messages") ? { count, unit } : {}),
+    ...(status === "failed" && (reason === "credential_busy" || reason === "renewal_required" || reason === "reconnect_required") ? { reason } : {}),
+  };
+}
+
+export function decodePartialReport(value: unknown): PartialReport | undefined {
+  if (!value || typeof value !== "object") return;
+  const { kind, interruption, rows, open_checks, unresolved_action, next_action } = value as Record<string, unknown>;
+  if (kind !== "partial" || typeof interruption !== "string" || !/^[a-z_]{1,80}$/.test(interruption)
+    || !Array.isArray(rows) || !naturalNumber(open_checks) || typeof unresolved_action !== "boolean") return;
+  const verifiedRows = rows.map(decodePartialReportRow).filter((row): row is PartialReportRow => row !== undefined);
+  return {
+    kind, interruption, rows: verifiedRows, open_checks, unresolved_action,
+    next_action: next_action === "open_integrations" && verifiedRows.some(row => row.status === "failed"
+      && (row.reason === "renewal_required" || row.reason === "reconnect_required")) ? next_action : null,
+  };
+}
+
 export function readConversationFailures(storage: Storage, user: string): ConversationFailureRecord[] {
   if (!user) return [];
   try {

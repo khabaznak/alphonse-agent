@@ -1,7 +1,8 @@
 import { expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ConversationPartialReport } from "./ConversationPartialReport";
 import { ConversationTimelineEntry } from "./ConversationTimelineEntry";
-import { readConversationFailures, saveConversationFailures } from "./conversationFailures";
+import { decodePartialReport, readConversationFailures, saveConversationFailures } from "./conversationFailures";
 import { mergeFreshConversationHistory } from "./conversationHistory";
 import type { ChatMessage } from "./types";
 
@@ -89,4 +90,45 @@ it("keeps the work log available beside a report from the final reserved call", 
     workLogRequest={async () => { throw new Error("static render"); }} />);
   expect(html).toContain("I found the catalog entry.");
   expect(html).toContain("Work log");
+});
+
+it("keeps a partial report with its original request and uses fresh history for changed access", () => {
+  const id = "c".repeat(32);
+  const report = { kind: "partial", interruption: "model_unavailable",
+    rows: [{ source: "gmail", status: "failed", reason: "renewal_required" },
+      { source: "inventory", status: "configured", provider: "test-status", count: 1 }],
+    open_checks: 2, unresolved_action: false, next_action: "open_integrations" };
+  const request: ChatMessage = { id, role: "user", source: "desktop", content: "Check my integrations" };
+  const checked = { ...request, failure_recovery: report };
+  const render = (message: ChatMessage, allowed = true) => renderToStaticMarkup(<ConversationTimelineEntry message={message}
+    questions={[]} user="owner" timezone="UTC" onDone={async () => {}} projectName="" memoize={false} renderMarkdown={false}
+    failures={[]} onFailureDismissedChange={() => {}} showPartialReport={allowed} onManageMcp={() => {}} />);
+
+  const html = render(checked);
+  expect(html.indexOf("Check my integrations")).toBeLessThan(html.indexOf("What I could verify"));
+  expect(html).toContain("I couldn’t get a model response");
+  expect(html).toContain("Access needed renewal");
+  expect(html).toContain("Open Integrations");
+  expect(render(checked, false)).not.toContain("Access needed renewal");
+
+  const [fresh] = mergeFreshConversationHistory([{ ...request, failure_recovery: { ...report,
+    rows: [{ source: "evidence", status: "withheld" }], next_action: null } }], [checked]);
+  const refreshed = render(fresh);
+  expect(refreshed).toContain("Some earlier evidence is unavailable");
+  expect(refreshed).not.toContain("Access needed renewal");
+  expect(refreshed).not.toContain("Open Integrations");
+});
+
+it("localizes a pending report and removes actions without current evidence", () => {
+  const report = decodePartialReport({ kind: "partial", interruption: "time_limit", rows: [
+    { source: "calendar", status: "pending", details: "PRIVATE_DIAGNOSTIC" },
+  ], open_checks: 2, unresolved_action: true, next_action: "open_integrations" });
+  expect(report).toBeDefined();
+  const html = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="es-MX" onOpenIntegrations={() => {}} />);
+  expect(html).toContain('lang="es"');
+  expect(html).toContain("Lo que pude verificar");
+  expect(html).toContain("seguía pendiente");
+  expect(html).toContain("sigue sin confirmarse");
+  expect(html).not.toContain("Abrir Integraciones");
+  expect(html).not.toContain("PRIVATE_DIAGNOSTIC");
 });

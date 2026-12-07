@@ -1947,6 +1947,8 @@ button.mockup-skill-card > p { flex: 1; }
 .conversation-failure-details summary { cursor: pointer; font-weight: 600; }
 .conversation-failure-details summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .message.assistant.conversation-failure-recovery { padding-block-end: 0; }
+.message.assistant.conversation-partial-report { padding-block-end: 8px; overflow-wrap: anywhere; }
+.conversation-partial-report .conversation-failure-actions { margin-block-start: 10px; }
 .conversation-failure-speaker { margin: 0 0 6px; color: var(--muted); font-size: 12px; font-weight: 700; }
 .conversation-failure-recovery .message-markdown :is(ol, ul) { padding: 0; padding-inline-start: 24px; }
 .conversation-failure-activity { width: fit-content; max-width: 100%; margin-block-start: 14px; color: var(--muted); font-size: 12px; white-space: normal; }

@@ -24,7 +24,7 @@ from alphonse.agent_v2.web_tools_settings import WebToolsSettings
 from test_calendar_acquisition import Wire
 from test_mcp_connections import CallbackFixture, HomeFixture
 from test_oauth_lifecycle import connect
-from test_owner_calendar import PAGE, TITLE, WINDOW, calendar_worker, connect_calendar, worker_status
+from test_owner_calendar import CALENDAR_ID, PAGE, TITLE, WINDOW, calendar_worker, connect_calendar, worker_status
 from test_owner_gmail import f
 
 
@@ -417,3 +417,95 @@ def test_inventory_change_before_pickup_withholds_the_older_scope(f, tmp_path):
             daemon.take_owner_desktop_draft(task)
         assert all(event.role != 'assistant' for event in conversation.list(owner_user_id='owner'))
     assert planner.calls == 2
+
+
+@pytest.mark.parametrize('replace_before_report', [False, True], ids=['outage-reload', 'replaced-grant'])
+def test_partial_report_survives_inference_outage_restart_and_revocation(f, tmp_path, replace_before_report):
+    from alphonse.agent_v2.integrations.oauth import OAuthError
+    from test_gmail_unread import grant
+
+    connect(f, connection='fixture-gmail')
+    grant(f, 'fixture-gmail', 'gmail-owner-grant')
+    connect_calendar(f)
+    f.store.upsert(integration_id='fixture-status', provider_key='fixture-status', display_name='Status fixture',
+                   config={'private_url': 'https://hostname-canary.invalid'}, secrets={'private': 'secret-canary'},
+                   enabled=True)
+    checks = ['Establish enabled connection scope and check operational health.',
+              'Check the status endpoint when its address is available.']
+    calendar_calls = []
+    web_calls = []
+    observed_inference = []
+
+    def outage(prompt):
+        observed_inference.append(prompt)
+        if replace_before_report:
+            f.accounts.revoke_grant(f.owner, grant_id='gmail-owner-grant', expected_revision=1)
+            grant(f, 'fixture-gmail', 'replacement-gmail-grant')
+        raise RuntimeError('private inference exception')
+
+    def calendar(context):
+        context.guard()
+        calendar_calls.append(context.calendar_window)
+        raise OAuthError('oauth_operation_in_progress')
+
+    def gmail(_session, *, guard, **_options):
+        guard()
+        return {'status': 'blocked', 'reason': 'gmail_access_expired'}
+
+    def configure(runtime):
+        _runtime_with_checks(runtime, f, web_calls)
+        runtime.owner_gmail_service = OwnerGmailService(f.accounts, lambda _: f.service)
+        runtime.owner_gmail_service.reader.count = gmail
+        runtime.owner_calendar_service.adapter.list_summary = calendar
+
+    planner = ScriptedStudy([
+        lambda _: _tool(INVENTORY_TOOL_ID, {}),
+        lambda _: _tool(REVISE_CHECKS_TOOL_ID, {'checks': checks}),
+        lambda _: _tool(OWNER_GMAIL_TOOL_ID, {'unit': 'messages'}),
+        lambda _: _tool(OWNER_CALENDAR_TOOL_ID, WINDOW),
+        outage,
+    ])
+
+    def owner_history(client, message_id, *, verified=True):
+        history = client.request('desktop_conversation_history', user='owner', include_private_cards=verified)
+        matches = [row for row in history['messages'] if row['id'] == message_id]
+        assert len(matches) == 1 and matches[0]['role'] == 'user'
+        return matches[0]
+
+    with calendar_worker(f, tmp_path, None, planner, socket=True, configure_runtime=configure) as (daemon, queue, conversation, client):
+        task = client.request('experimental_owner_ingress', prompt=GOAL)['message_id']
+        assert worker_status(lambda: daemon.owner_message_status(task)) == 'failed'
+        status = client.request('experimental_owner_status', message_id=task)
+        assert status['status'] == 'failed' and status['failure_code'] == 'model_unavailable'
+        report = status['failure_recovery']
+        assert report == owner_history(client, task)['failure_recovery']
+        assert 'failure_recovery' not in owner_history(client, task, verified=False)
+        assert report['open_checks'] == 2
+        gmail_failure = {'source': 'gmail', 'status': 'failed', 'reason': 'renewal_required'}
+        assert (gmail_failure in report['rows']) is not replace_before_report
+        assert report['next_action'] == (None if replace_before_report else 'open_integrations')
+        assert {'source': 'calendar', 'status': 'failed', 'reason': 'credential_busy'} in report['rows']
+        assert {'source': 'inventory', 'status': 'configured', 'provider': 'fixture-status', 'count': 1} in report['rows']
+        assert all(row['status'] != 'confirmed' for row in report['rows'])
+        assert not any(term in json.dumps(report) for term in ('hostname-canary', 'secret-canary',
+                                                               'private inference exception', CALENDAR_ID))
+        assert len(conversation.list(owner_user_id='owner')) == 1
+
+    with calendar_worker(f, tmp_path, None, planner, socket=True, configure_runtime=configure) as (_, _, _, client):
+        assert owner_history(client, task)['failure_recovery'] == report
+        assert client.request('experimental_owner_status', message_id=task)['failure_recovery'] == report
+        f.accounts.revoke_grant(f.owner, grant_id='grant', expected_revision=1)
+        changed = owner_history(client, task)['failure_recovery']
+        assert not any(row['source'] == 'calendar' for row in changed['rows'])
+        assert any(row['source'] == 'gmail' for row in changed['rows']) is not replace_before_report
+        assert changed['next_action'] == (None if replace_before_report else 'open_integrations')
+        assert 'credential_busy' not in json.dumps(changed)
+        grant_id = 'replacement-gmail-grant' if replace_before_report else 'gmail-owner-grant'
+        f.accounts.revoke_grant(f.owner, grant_id=grant_id, expected_revision=1)
+        changed = owner_history(client, task)['failure_recovery']
+        assert changed['next_action'] is None
+        assert not any(row['source'] in {'calendar', 'gmail'} for row in changed['rows'])
+        assert any(row['source'] == 'inventory' for row in changed['rows'])
+        assert 'renewal_required' not in json.dumps(changed)
+    assert planner.calls == 5 and len(observed_inference) == 1
+    assert calendar_calls == [(WINDOW['time_min'], WINDOW['time_max'])] and not web_calls

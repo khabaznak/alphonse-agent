@@ -1294,10 +1294,13 @@ class V2Daemon:
             with self._owner_status_lock:
                 if self._owner_statuses.get(message_id) == 'failed':
                     result['failure_code'] = self._owner_failure_codes.get(message_id, 'needs_attention')
-        if status in {'failed', 'unavailable'}:
+        if status in {'pending', 'failed', 'unavailable'}:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
-            recovery = stored_owner_failure_recoveries(self.runtime.queue, message_id=message_id).get(message_id)
-            if recovery is not None and (status == 'unavailable' or result.get('failure_code') == recovery['failure_code']):
+            recovery = stored_owner_failure_recoveries(self.runtime.queue, message_id=message_id,
+                                                       include_partial=True).get(message_id)
+            if recovery is not None and (status == 'unavailable'
+                    or result.get('failure_code') == recovery['failure_code']
+                    or status == 'pending' and recovery['failure_recovery'].get('kind') == 'partial'):
                 result.update(recovery, status='failed')
         return result
 
@@ -2948,7 +2951,8 @@ class V2Daemon:
         if self.experimental_owner_only:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
             recoveries = stored_owner_failure_recoveries(self.runtime.queue, actor=normalized_user,
-                                                        start=start.isoformat(), end=end.isoformat())
+                start=start.isoformat(), end=end.isoformat(),
+                include_partial=include_verified_private_cards and user == normalized_user)
         messages: dict[str, dict[str, Any]] = {}
         for event in timeline:
             # Older stores may contain both an outbound question and its

@@ -1112,7 +1112,8 @@ class OwnerReadConversationProcessor:
                                       ensure_ascii=False, sort_keys=True)
                 if tool_id == OWNER_GMAIL_TOOL_ID:
                     if payload['status'] == 'unavailable':
-                        return json.dumps({**payload, 'notice': 'The Inbox count is unavailable. The host will report '
+                        public = {key: payload[key] for key in ('schema_version', 'status', 'provider', 'reason')}
+                        return json.dumps({**public, 'notice': 'The Inbox count is unavailable. The host will report '
                             'the setup or renewal needed. Do not bypass an account or grant restriction.'}, ensure_ascii=False)
                     # The model needs the count and as-of time, not grant IDs.
                     return json.dumps({key: payload[key] for key in ('status', 'provider', 'label_id',
@@ -1816,23 +1817,28 @@ class OwnerReadConversationProcessor:
                                     status=ProcessingStatus.CANCELLED, error='owner_read_cancelled')
         if result.status not in {'completed', 'waiting_user'}:
             discard_calendar_review()
-            from .owner_failure_recovery import LIMIT_REASONS, compose_owner_failure_recovery
-            at_limit = result.blocker in LIMIT_REASONS
-            if atomic is not None and (result.blocker == 'candidate_read_denied' or
-                                       (at_limit and not private_provider_observed())):
+            if atomic is not None:
                 from .owner_authority_bridge import context_authority_active
+                from .owner_failure_recovery import LIMIT_REASONS, compose_owner_failure_recovery
+                from .owner_partial_report import prepare_owner_partial_report
 
                 def authorized_recovery():
-                    return (self._authorized(task, context) and context_authority_active(context)
-                            and (not at_limit or all(access(actor, ref) for ref in result.evidence_sources)))
+                    return self._authorized(task, context) and context_authority_active(context)
 
                 try:
-                    context._owner_failure_recovery_publish = compose_owner_failure_recovery(
-                        atomic, router=context.inference, cancelled=context.is_cancelled, now_ms=self.now_ms,
-                        authorized=authorized_recovery,
-                        read_evidence=lambda ref, limit: observation_excerpt(load(actor, ref), limit))
+                    publish = prepare_owner_partial_report(
+                        atomic, authorized=authorized_recovery, cancelled=context.is_cancelled)
+                    at_limit = result.blocker in LIMIT_REASONS
+                    if publish is None and (result.blocker == 'candidate_read_denied' or
+                                            (at_limit and not private_provider_observed())):
+                        publish = compose_owner_failure_recovery(
+                            atomic, router=context.inference, cancelled=context.is_cancelled, now_ms=self.now_ms,
+                            authorized=lambda: authorized_recovery() and (
+                                not at_limit or all(access(actor, ref) for ref in result.evidence_sources)),
+                            read_evidence=lambda ref, limit: observation_excerpt(load(actor, ref), limit))
+                    context._owner_failure_recovery_publish = publish
                 except Exception:
-                    # Recovery copy is optional. Its failure cannot replace the original blocker.
+                    # Failure reporting cannot replace the interruption itself.
                     pass
             return self._failure(task, result.blocker or 'owner_read_blocked')
         if result.status == 'waiting_user' and any(tool == OWNER_GMAIL_TOOL_ID for tool, _, _ in observations.values()):

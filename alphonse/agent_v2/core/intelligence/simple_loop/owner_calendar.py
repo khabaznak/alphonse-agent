@@ -153,7 +153,7 @@ class OwnerCalendarService:
     def observe(self, actor, arguments, *, guard, timezone_name=None):
         started = datetime.now(timezone.utc)
         window = calendar_window(arguments, at=started, timezone_name=timezone_name)
-        return self._observe_window(actor, window, started=started, guard=guard)
+        return self._observe_window(actor, window, started=started, guard=guard, bind_failure=True)
 
     def observe_agenda(self, actor, start_day, end_day, *, zone, guard):
         """Read one page for the local Agenda's visible range, with managed renewal if needed."""
@@ -202,7 +202,7 @@ class OwnerCalendarService:
         return self._observe_window(actor, window, started=datetime.now(timezone.utc), guard=check_grant,
                                     limits=_AGENDA_LIMITS)
 
-    def _observe_window(self, actor, window, *, started, guard, limits=None):
+    def _observe_window(self, actor, window, *, started, guard, limits=None, bind_failure=False):
         time_min, time_max = (value.isoformat() for value in window)
         guard()
         binding, failure = self.binding(actor)
@@ -214,6 +214,14 @@ class OwnerCalendarService:
             guard()
             if self.binding(actor)[0] != binding:
                 raise CheckStopped('blocked', 'owner_calendar_authority_changed')
+
+        def unavailable(reason):
+            result = {'status': 'unavailable', 'reason': reason}
+            if bind_failure:
+                from .owner_atomic_checkpoint import observation_digest
+
+                result['failure_scope_sha256'] = observation_digest(binding)
+            return result
 
         resources = (binding['resource'],)
         handle = AccountHandle(binding['connection_id'], '', binding['grant_id'], binding['connection_revision'],
@@ -238,15 +246,15 @@ class OwnerCalendarService:
                 reason = 'reconnect_required'
             elif exc.args == ('oauth_operation_in_progress',):
                 reason = 'credential_busy'
-            return {'status': 'unavailable', 'reason': reason}
+            return unavailable(reason)
         except CheckStopped as exc:
             check()
             reason = {'calendar_api_disabled': 'api_disabled',
                       'calendar_google_approval_required': 'approval_required'}.get(exc.code, 'read_unavailable')
-            return {'status': 'unavailable', 'reason': reason}
+            return unavailable(reason)
         except (AttributeError, CursorExpired, KeyError, OSError, TypeError, ValueError):
             check()  # Revocations and cancellation are not ordinary provider failures.
-            return {'status': 'unavailable', 'reason': 'read_unavailable'}
+            return unavailable('read_unavailable')
         check()
         partial = 'nextPageToken' in value or not value['coverage_complete']
         return {'status': 'partial' if partial else 'complete', 'events': events,
@@ -279,7 +287,10 @@ def execute_owner_calendar(arguments, *, context):
 
 
 def _failure_message(payload):
-    if (isinstance(payload, dict) and set(payload) == {'status', 'reason'} and payload['status'] == 'unavailable'
+    if (isinstance(payload, dict) and set(payload) - {'failure_scope_sha256'} == {'status', 'reason'}
+            and ('failure_scope_sha256' not in payload or (isinstance(payload['failure_scope_sha256'], str)
+                and re.fullmatch(r'[0-9a-f]{64}', payload['failure_scope_sha256'])))
+            and payload['status'] == 'unavailable'
             and isinstance(payload['reason'], str)):
         return _FAILURES.get(payload['reason'])
     return None
