@@ -165,11 +165,12 @@ class StudyInputs:
     condition_key: str
 
     @classmethod
-    def from_projection(cls, state, projection, *, resumed_work, pending_observation):
+    def from_projection(cls, state, projection, *, resumed_work, pending_observation, observation_identity):
         # The range starts with the projection's source-ID heading. Remove it
         # before hashing so rerecording the same result cannot create a fact.
         digests = {}
         goal = None
+        evidence_refs = set(state.evidence_sources)
         for record in projection.manifest['records']:
             if record['status'] != 'included':
                 continue
@@ -177,20 +178,23 @@ class StudyInputs:
             content = projection.text[bounds['start_char']:bounds['end_char']].partition('\n')[2]
             if ref == state.goal_source:
                 goal = _digest(content)
-            elif ref in state.evidence_sources and not record['truncated']:
+            elif ref in evidence_refs and not record['truncated']:
                 digests[ref] = _digest(content)
+        # A host can identify the same verified facts reached by different
+        # requests. Preserve the exact projection digests for citation checks.
+        facts = {ref: observation_identity(ref) or digest for ref, digest in digests.items()}
         novel, seen = set(), set()
-        for ref, digest in digests.items():
-            if digest not in seen:
+        for ref, fact in facts.items():
+            if fact not in seen:
                 novel.add(ref)
-                seen.add(digest)
+                seen.add(fact)
         latest = state.evidence_sources[-1] if state.evidence_sources else None
         pending = frozenset(ref for ref in digests if pending_observation(ref))
         refusals = sorted({(item['tool'], item['reason']) for item in state.action_rejections.values()})
         repeated = latest in digests and latest not in novel
         condition_key = _digest([goal, refusals, resumed_work])
         key = _digest([condition_key, sorted(seen),
-                       sorted({digests[ref] for ref in pending}), repeated, projection.manifest['coverage']])
+                       sorted({facts[ref] for ref in pending}), repeated, projection.manifest['coverage']])
         return cls(key, digests, frozenset(novel), pending, repeated, condition_key)
 
     def prior_assessment(self, state):

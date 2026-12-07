@@ -252,6 +252,7 @@ class CandidateHost:
     prepare_choice: Callable[[str, int], Callable[[], dict]] | None = None
     prepare_progress_choice: Callable[[str, int, bool, bool], Callable[[], dict]] | None = None
     pending_observation: Callable[[str], bool] | None = None
+    study_observation_identity: Callable[[str], str | None] | None = None
     may_run_study_phase: Callable[[], bool] | None = None
     defer_work: Callable[[dict, str], None] | None = None
     resumed_work: dict[str, str] | None = None
@@ -455,7 +456,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 if not repairing_parse and host.prepare_progress_choice is not None:
                     study_inputs = StudyInputs.from_projection(
                         state, projection, resumed_work=host.resumed_work,
-                        pending_observation=host.pending_observation or (lambda ref: False))
+                        pending_observation=host.pending_observation or (lambda ref: False),
+                        observation_identity=host.study_observation_identity or (lambda ref: None))
                     offer_study = study_inputs.key != state.study_assessment.get('input_key')
                     latest = state.evidence_sources[-1] if state.evidence_sources else None
                     force_study = (offer_study and host.may_run_study_phase is not None
@@ -480,7 +482,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                         study_input += '\nStudy the observations already assessed before selecting the next action.'
                     if study_inputs.repeated_result:
                         study_input += ('\nThe latest observation repeats an unchanged outcome already observed. '
-                                        'Its new reference adds no evidence by itself.')
+                                        'Its new reference adds no evidence by itself. If no distinct source '
+                                        'or changed condition could resolve an open criterion, report the verified '
+                                        'findings and the specific gap on this turn.')
                     if latest in study_inputs.pending_refs:
                         study_input += ('\nThe latest observation records an operation still pending. '
                                         'Repeating a pending operation does not establish the outcome. '

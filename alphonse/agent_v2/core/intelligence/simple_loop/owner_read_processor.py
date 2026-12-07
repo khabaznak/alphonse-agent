@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from copy import copy, deepcopy
 from dataclasses import replace
+import hashlib
 import json
 import time
 from typing import Any, Callable
@@ -1630,10 +1631,26 @@ class OwnerReadConversationProcessor:
             return content
 
         def pending_observation(ref):
-            if ref not in observations or private_provider_observed():
+            if ref not in observations:
                 return False
             payload = observations[ref][2]
             return is_tool_outcome(payload) and payload['status'] == 'pending'
+
+        def study_observation_identity(ref):
+            tool, args, payload = observations[ref]
+            if is_tool_outcome(payload):
+                # Without a result, the state applies to the operation's
+                # target. A different fetch size does not change that target.
+                scope = args.get('url') if tool == 'native.web_fetch' else args
+                value = (tool, scope, payload)
+            elif tool == 'native.web_search' and (payload.get('results') or payload.get('answers')):
+                # Query wording alone is not a new finding if the provider
+                # returns exactly the same facts and scope indicators. Keep
+                # empty search scopes distinct, as the query affects coverage.
+                value = (tool, {key: item for key, item in payload.items() if key != 'query'})
+            else:
+                return None
+            return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
 
         paused = False
         deferred = False
@@ -1740,7 +1757,7 @@ class OwnerReadConversationProcessor:
             prepare_progress_choice=(lambda projection, limit, offer, force: prepare_choice(
                 projection, limit, include_study=True, offer_study=offer, force_study=force))
                 if atomic is not None and not scheduled_origin and not telegram_origin else None,
-            pending_observation=pending_observation,
+            pending_observation=pending_observation, study_observation_identity=study_observation_identity,
             may_run_study_phase=lambda: not private_provider_observed(),
             defer_work=defer_work, resumed_work=({key: deferred_resume[key] for key in ('resume_at', 'condition')}
                                                 if deferred_resume else None),

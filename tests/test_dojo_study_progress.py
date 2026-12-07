@@ -150,8 +150,10 @@ def test_study_progress_through_owner_ipc(tmp_path, monkeypatch, invalid):
             prompt = request.prompt
             self.call += 1
             refs = re.findall(r'^\[(owner-read:[a-f0-9]+)\] Observation:', prompt, flags=re.MULTILINE)
-            if self.call in (1, 3):
+            if self.call == 1:
                 action = _tool(WEB_SEARCH_TOOL_ID, {'query': 'fictional pantry batch label'})
+            elif self.call == 3:
+                action = _tool(WEB_SEARCH_TOOL_ID, {'query': 'which batch is the fictional sealed kit'})
             elif self.call == 5:
                 assert ('Study could not record a supported assessment' in prompt) == (invalid != 'none')
                 assert 'Planner owns scope and the next action' in prompt and LABEL in prompt
