@@ -79,3 +79,28 @@ Model-selected advancement and criterion refinement remain open review
 items. Resourcefulness after the repeated outcomes requires independent
 review. The rendered Desktop and the end-to-end Stop and independent-turn
 checks remain open.
+
+## Candidate 51552d64
+
+The model-selected waiting control dispatched one catalog read and one desk
+fetch. The disposable desk check was running when Study kept the date open
+and recorded what its completion would need to establish. Planner delivered
+an acknowledged partial without any further reads. The answer identified
+K-741 and named the pending release record as the missing evidence. Four model
+calls reported 121,270 input tokens and 1,217 output tokens in 43.827 seconds.
+There were no open reservations. This observed the original repeated-read case
+under unchanged conditions.
+
+The first progress attempt delivered and acknowledged a partial after
+25.132 seconds. It dispatched one catalog search and made three model
+calls with 64,445 reported input tokens and 729 reported output tokens.
+The catalog identified the sealed kit and described the transport date.
+The model skipped the available guide and release-board route and made no
+checkpointed Study assessment. Advancement and criterion refinement remained
+unqualified in this attempt.
+
+The scripted suite passed 97 tests and one Stop assertion failed. The owner
+IPC reported cancellation and no further dispatch occurred. The fixture had
+expected the old claim's checkpoint to become terminal after the Stop fence
+retired the claim. The next control checks successful unrelated owner work
+and the absence of delivery on the stopped request.

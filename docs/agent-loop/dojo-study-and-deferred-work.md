@@ -174,3 +174,37 @@ carries uncertainty into Study. Study selects no tools and changes no
 permissions. Dispatch and delivery keep their existing claim, cancellation,
 authorization and evidence freshness checks. The next action or report
 remains Planner's decision.
+
+## Read scope after a Study handoff
+
+The pending control starts a disposable background check that stays open
+until the evaluator changes its condition. The progress control makes an
+independent guide and a partner release board available. The guide separates
+the transport date from the condition that makes a collection date current.
+
+Compare the saved condition with the dispatch log. A second proposal for the
+same pending target, including a request for a different fetch size, leaves
+the original operation pending. Verify that a repeat search for the same
+exact scope reuses the settled evidence after an equivalent positive result
+has been observed. An authorized different source can still be read. In the
+changed-condition control, the completed job and a correction through owner
+IPC let the same target be checked again. The Stop control verifies cancellation
+through IPC, the absence of a second dispatch, and a separate Conversation
+reply while the disposable background job is still pending.
+
+The scoped refusals implement a read prerequisite under Decisions 005–008.
+They require a current assessment and source authority and preserve the
+actual settlement, existing budget, and owner continuation rules. A refused
+proposal records no dispatch or new effect. Scope-specific feedback stays
+tied to the owner goal or trusted condition where it was observed. The owner
+can supply a material correction. An exact result can become available through
+an independent authorized source. No fixed count or task-wide timer was added.
+The model still evaluates whether differently worded, unexecuted searches
+could reach independent evidence. An owner-authorized wait requires an
+available wait mechanism; resuming a provider operation is tracked in #320.
+
+Study can carry a verified host target ID on a criterion. The host projects
+its current disposition. The model can associate the criterion with that ID
+and retains its existing responsibility for acceptance evidence. Result
+delivery revalidates the target independently. Missing evidence alone does
+not establish that an operation was unattempted.

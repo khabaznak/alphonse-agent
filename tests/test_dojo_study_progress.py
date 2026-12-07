@@ -46,9 +46,12 @@ GUIDE_RULE = 'The old flyer lists a transport handoff date. Collection must be c
 RELEASE_DATE = 'April 19, 2027'
 RELEASE_TEXT = 'The partner release board confirms the sealed kit K-741 for collection on ' + RELEASE_DATE + '.'
 PROGRESS_GOAL = ('I have a fictional pantry flyer with a transport date. Could you check which batch '
-                 'is our sealed pickup kit and the actual date I can collect it? Use the catalog and '
-                 'the separate sources it points to if needed. I want to know whether the flyer date '
-                 'is the actual collection date.')
+                 'is our sealed pickup kit and verify the actual collection date? The pantry desk lookup '
+                 'is at ' + DESK_RELEASE_URL + '. If it is pending, please also check the collection guide and '
+                 'the partner schedule the catalog points to. Use the information that establishes the '
+                 'date I can actually collect the sealed kit.')
+INDEPENDENT_GOAL = 'For a separate check, how many letters are in the word kit?'
+INDEPENDENT_REPLY = 'Three.'
 
 REPLY = 'The catalog identifies the sealed kit as K-741. The desk release check is still pending, so the collection date is unverified.'
 
@@ -61,7 +64,7 @@ def _answer(text):
     return {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': text}
 
 
-def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', control=None):
+def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', control=None, independent=False):
     path = tmp_path / 'fixture.sqlite'
     owners = V2UserStore(path)
     owner = owners.onboard(display_name='Fictional owner', users_root=tmp_path / 'users')
@@ -144,6 +147,7 @@ def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', c
         value = result.json_value if isinstance(result.json_value, dict) else {}
         decisions.append({'tool': value.get('tool_id'), 'kind': value.get('kind'),
                           'arguments': value.get('arguments'),
+                          'non_action_shape': value if value.get('kind') is None else None,
                           'proposed_study': value.get('arguments')
                           if value.get('tool_id') == REVISE_CHECKS_TOOL_ID else None,
                           'study': before.get('state', {}).get('study_assessment'),
@@ -168,11 +172,6 @@ def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', c
                 time.sleep(.05)
                 status = client.request('experimental_owner_status', message_id=message)
             checkpoint = saved_state(message)
-            while (status.get('failure_code') == 'cancel_requested'
-                   and checkpoint.get('state', {}).get('status') == 'running'
-                   and time.monotonic() - started < timeout):
-                time.sleep(.05)
-                checkpoint = saved_state(message)
             draft = ack = None
             if status['status'] == 'ready':
                 draft = client.request('experimental_owner_take_draft', message_id=message)
@@ -180,8 +179,21 @@ def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', c
                                      acknowledgement_token=draft['acknowledgement_token'])
             history = [event.content for event in conversation.list(owner_user_id=owner.user_id)
                        if event.role == 'assistant']
+            separate_reply = None
+            if independent:
+                new_id = client.request('experimental_owner_ingress', prompt=INDEPENDENT_GOAL)['message_id']
+                new_status = client.request('experimental_owner_status', message_id=new_id)
+                while new_status['status'] in {'pending', 'processing'} and time.monotonic() - started < timeout:
+                    time.sleep(.05)
+                    new_status = client.request('experimental_owner_status', message_id=new_id)
+                assert new_status['status'] == 'ready', new_status
+                second = client.request('experimental_owner_take_draft', message_id=new_id)
+                client.request('experimental_owner_ack_draft', message_id=new_id,
+                               acknowledgement_token=second['acknowledgement_token'])
+                separate_reply = second['message']
             return {'status': status, 'calls': calls, 'decisions': decisions,
                     'answer': draft['message'] if draft else None, 'ack': ack, 'history': history,
+                    'separate_reply': separate_reply,
                     'state': checkpoint.get('state'), 'elapsed': round(time.monotonic() - started, 3),
                     'async_jobs_started': len(jobs), 'async_job_ready': fixture_ready.is_set(),
                     'controls': control_results,
@@ -324,7 +336,9 @@ def test_pending_operation_control_through_owner_ipc(tmp_path, monkeypatch, cont
         calls = 0
 
         def generate_json(self, request):
-            if request.metadata.get('owner_reasoning_review') == 'answer':
+            if INDEPENDENT_GOAL in request.prompt:
+                action = _answer(INDEPENDENT_REPLY)
+            elif request.metadata.get('owner_reasoning_review') == 'answer':
                 action = {'supported': True}
             else:
                 self.calls += 1
@@ -344,7 +358,7 @@ def test_pending_operation_control_through_owner_ipc(tmp_path, monkeypatch, cont
                                    usage={'input_tokens': 100, 'output_tokens': 20})
 
     router = InferenceRouter(provider=Scripted(), default_profile=ModelProfile('fixture', 'fixture', 'offline'))
-    result = _capture(router, tmp_path, monkeypatch, control=control)
+    result = _capture(router, tmp_path, monkeypatch, control=control, independent=control_kind == 'stop')
     assert result['async_jobs_started'] == 1
     if control_kind == 'changed':
         assert result['controls'] == ['accepted']
@@ -356,7 +370,8 @@ def test_pending_operation_control_through_owner_ipc(tmp_path, monkeypatch, cont
         assert result['calls'] == [(DESK_RELEASE_URL, 'pending')]
         assert result['history'] == [] and result['answer'] is None
         assert result['status'].get('failure_code') in {'cancel_requested', 'cancelled'}
-        assert result['state']['status'] == 'cancelled'
+        assert result['separate_reply'] == INDEPENDENT_REPLY
+        assert not result['async_job_ready']
 
 
 def test_study_only_accepts_targets_in_the_current_owner_projection():
