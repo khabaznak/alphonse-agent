@@ -662,7 +662,7 @@ def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, m
     assert home.calls == expected_calls
 
 
-@pytest.mark.parametrize('condition', ['authorized', 'missing_dispatch', 'unapproved_readback',
+@pytest.mark.parametrize('condition', ['authorized', 'eligible_later', 'missing_dispatch', 'unapproved_readback',
                                        'revoked_before_readback', 'revoked_during_readback',
                                        'stopped', 'stop_foreground', 'superseded',
                                        'revoked_before_pickup', 'revoked_before_ack'])
@@ -671,7 +671,7 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
     from threading import Event, Thread
     from zoneinfo import ZoneInfo
 
-    from alphonse.agent_v2.core.intelligence.simple_loop import owner_read_processor
+    from alphonse.agent_v2.core.intelligence.simple_loop import owner_mcp_reconciliation, owner_read_processor
     from alphonse.agent_v2.core.intelligence.simple_loop.owner_clock import OWNER_CLOCK_TOOL_ID
     from alphonse.agent_v2.core.messages import sqlite_queue
     from alphonse.agent_v2.integrations.mcp_client import McpError
@@ -679,6 +679,9 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
     claim_time = datetime.now(timezone.utc)
     mutation, release, readback, release_readback = Event(), Event(), Event(), Event()
     foreground, release_foreground = Event(), Event()
+    checked_before_expiry, checked_without_grant = Event(), Event()
+    restore_grant = Event()
+    restore_grant.set()
     canary = 'fixture-private-provider-diagnostic'
 
     class LeaseClock(datetime):
@@ -740,11 +743,24 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
     ]})
 
     def service(runtime):
-        return McpManagement(runtime.integration_store, runtime.user_store, http=home, callback_factory=CallbackFixture)
+        management = McpManagement(runtime.integration_store, runtime.user_store, http=home, callback_factory=CallbackFixture)
+        if condition == 'eligible_later':
+            approved_tools = management.approved_tools_locked
+
+            def check_grant(connection, actor):
+                if not restore_grant.is_set():
+                    checked_without_grant.set()
+                    return []
+                return approved_tools(connection, actor)
+
+            monkeypatch.setattr(management, 'approved_tools_locked', check_grant)
+        return management
 
     provider = OriginalProvider(owner_mcp.WRITE_TOOL, {})
     original, queue = owner_worker(provider, service, socket_path=tmp_path / 'one.sock', daemon_id='original')
     original._owner_claim_clock = lambda: claim_time
+    original._owner_mcp_readback_thread.join(timeout=2)
+    assert not original._owner_mcp_readback_thread.is_alive()
     old_client = V2DaemonClient(original.ipc.socket_path)
     users = original.runtime.user_store
     owner_id = users.admin_user().user_id
@@ -837,6 +853,20 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
             with queue._connect() as conn:
                 conn.execute('DELETE FROM v2_owner_mcp_dispatch_attempts WHERE message_id=?', (message_id,))
 
+        if condition == 'eligible_later':
+            expired_time = claim_time
+            claim_time = datetime.fromisoformat(before['lease_expires_at']) - timedelta(seconds=1)
+            restore_grant.clear()
+            original_probe = owner_mcp_reconciliation._probe_interrupted_mcp_claims
+
+            def observe_probe(queue, store, service, lease_owner, now):
+                pending, ready = original_probe(queue, store, service, lease_owner, now)
+                if now < expired_time and pending and not ready:
+                    checked_before_expiry.set()
+                return pending, ready
+
+            monkeypatch.setattr(owner_mcp_reconciliation, '_probe_interrupted_mcp_claims', observe_probe)
+
         provider_after_restart = SuccessorProvider()
         successor, _ = owner_worker(provider_after_restart, service, socket_path=tmp_path / 'two.sock', daemon_id='successor')
         successor._owner_claim_clock = lambda: claim_time
@@ -845,6 +875,13 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
         expected_calls = [(WRITE, WRITE_ARGUMENTS)]
         expected_assistant = []
         separate_id = None
+        if condition == 'eligible_later':
+            assert checked_before_expiry.wait(timeout=3)
+            assert not readback.is_set() and tuple(checkpoint()) == tuple(before)
+            claim_time = expired_time
+            assert checked_without_grant.wait(timeout=3)
+            assert not readback.is_set() and tuple(checkpoint()) == tuple(before)
+            restore_grant.set()
         if condition not in {'missing_dispatch', 'unapproved_readback', 'revoked_before_readback'}:
             assert readback.wait(timeout=5)
             expected_calls.append((HOME_CONTEXT_TOOL, {}))
@@ -917,7 +954,7 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
             pause(client)
             with pytest.raises(RuntimeError, match='owner_recovery_unavailable'):
                 client.request('experimental_owner_take_draft', message_id=message_id)
-        elif condition in {'authorized', 'stop_foreground', 'revoked_before_ack'}:
+        elif condition in {'authorized', 'eligible_later', 'stop_foreground', 'revoked_before_ack'}:
             wait_for_status(client, message_id, 'ready')
             answer = client.request('experimental_owner_take_draft', message_id=message_id)
             assert answer['message_id'] == message_id and 'Home Assistant reported the device was on.' in answer['message']

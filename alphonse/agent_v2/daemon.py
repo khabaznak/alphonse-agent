@@ -691,8 +691,11 @@ class V2Daemon:
         store = self.runtime.processor.owner_read_candidate.atomic_checkpoints
         while not self._stop.is_set():
             try:
-                recovered = recover_interrupted_mcp_claim(queue, store, service=self.runtime.mcp_management,
+                pending, recovered = recover_interrupted_mcp_claim(queue, store, service=self.runtime.mcp_management,
                     lease_owner=self.daemon_id, clock=self._owner_claim_clock)
+                if not pending:
+                    # Exclusive ownership prevents new prior-daemon dispatches.
+                    return
                 if recovered is not None:
                     self._run_owner_mcp_readback(store, *recovered)
             except Exception as exc:

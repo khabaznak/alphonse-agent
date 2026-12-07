@@ -170,6 +170,14 @@ This addresses a narrow dependency within #313 and #322. It does not remove
 the owner deadline, introduce generic parking or scheduling of providers, or
 claim that another turn can complete during any synchronous tool call.
 
+An idle daemon closes its readback lane after a read-only probe finds no
+outstanding dispatch from a prior daemon. A separate control kept a proven
+dispatch visible before lease expiry and temporarily withheld the existing
+read grant at expiry. Once the same revision's grant was available, the
+successor read the device state once and acknowledged the original turn.
+The probe performs no schema initialization. Claim and authority checks run
+again in the write transaction before transferring ownership.
+
 ## See the active check from the original turn
 
 The verified owner’s Desktop poll identifies the exact original message while

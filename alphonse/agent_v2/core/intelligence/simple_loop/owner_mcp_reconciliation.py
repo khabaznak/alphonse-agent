@@ -1,7 +1,9 @@
 """Reconcile one interrupted Desktop power mutation without repeating it."""
 from __future__ import annotations
 
+from contextlib import closing
 from hashlib import sha256
+from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
@@ -116,49 +118,72 @@ def _approved_read(connection, service, actor, arguments):
     return tools[0] if len(tools) == 1 else None
 
 
+def _eligible_readback(connection, queue, store, service, message_id, lease_owner, now):
+    try:
+        current = _expired_checkpoint(queue, store, connection, message_id, now)
+        if current is None:
+            return None
+        prior, row, old, task, raw = current
+        if old.claim_receipt.lease_owner == lease_owner:
+            return None
+        attempt = _attempt(connection, message_id)
+        state, budget = _decode(raw, task)
+        pending, arguments = _pending_write(raw, state, budget)
+        if (not _matches_attempt(attempt, pending, arguments)
+                or attempt['successor_claim'] is not None
+                or attempt['dispatch_claim'] != _claim_digest(old.claim_receipt)
+                or _has_other_work(connection, message_id)):
+            return None
+        read_tool = _approved_read(connection, service, task.user, arguments)
+        if read_tool is not None:
+            return prior, row, task, read_tool
+    except (CheckpointConflict, ClaimFenceUnavailable, PermissionError, KeyError, TypeError, ValueError):
+        pass
+    return None
+
+
+def _probe_interrupted_mcp_claims(queue, store, service, lease_owner, now):
+    # An idle probe must never open the configured writer connection, which
+    # runs migration bookkeeping. Close the advisory snapshot before a rebind.
+    path = Path(queue.db_path).expanduser().resolve(strict=True)
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=.1)) as connection:
+        connection.row_factory = sqlite3.Row
+        connection.execute('BEGIN')
+        if not _table_exists(connection):
+            return False, []
+        candidates = connection.execute("""SELECT q.message_id, q.lease_expires_at
+            FROM v2_owner_mcp_dispatch_attempts d
+            JOIN v2_inbound_messages q ON q.message_id=d.message_id
+            JOIN v2_task_checkpoints c ON c.task_id=q.message_id AND c.owner_id=q.user_id
+            WHERE d.successor_claim IS NULL AND q.status='processing' AND q.lease_owner<>?
+            AND json_valid(c.task_state_json)
+            AND json_extract(c.task_state_json,'$.metadata.single_loop_checkpoint.state.status')='running'
+            AND json_extract(c.task_state_json,'$.metadata.owner_read_pending_action.reservation_id')=d.reservation_id
+            ORDER BY q.sequence""", (lease_owner,)).fetchall()
+        eligible = [candidate['message_id'] for candidate in candidates
+                    if candidate['lease_expires_at'] <= now.isoformat()
+                    and _eligible_readback(connection, queue, store, service, candidate['message_id'], lease_owner, now)]
+        return bool(candidates), eligible
+
+
 def recover_interrupted_mcp_claim(queue, store, *, service, lease_owner, clock):
-    """Issue one read-only successor claim for a prior daemon's interrupted request.
+    """Return whether prior-daemon work remains and the newly acquired readback.
 
     The caller holds exclusive daemon ownership. Work started in this process
     may still be in the foreground provider call and cannot enter this lane.
     """
     if not isinstance(service, McpManagement):
-        return None
-    with queue._connect() as connection:
-        if not _table_exists(connection):
-            return None
-        candidates = connection.execute("""SELECT q.message_id FROM v2_owner_mcp_dispatch_attempts d
-            JOIN v2_inbound_messages q ON q.message_id=d.message_id
-            JOIN v2_task_checkpoints c ON c.task_id=q.message_id AND c.owner_id=q.user_id
-            WHERE d.successor_claim IS NULL AND q.status='processing' AND q.lease_owner<>?
-            AND q.lease_expires_at<=?
-            AND json_valid(c.task_state_json)
-            AND json_extract(c.task_state_json,'$.metadata.single_loop_checkpoint.state.status')='running'
-            AND json_extract(c.task_state_json,'$.metadata.owner_read_pending_action.reservation_id')=d.reservation_id
-            ORDER BY q.sequence""", (lease_owner, _time(clock()).isoformat())).fetchall()
-    for candidate in candidates:
-        message_id = candidate['message_id']
+        return False, None
+    pending, candidates = _probe_interrupted_mcp_claims(queue, store, service, lease_owner, _time(clock()))
+    for message_id in candidates:
         try:
             with queue._connect() as connection:
                 connection.execute('BEGIN IMMEDIATE')
                 now = _time(clock())
-                current = _expired_checkpoint(queue, store, connection, message_id, now)
+                current = _eligible_readback(connection, queue, store, service, message_id, lease_owner, now)
                 if current is None:
                     continue
-                prior, row, old, task, raw = current
-                if old.claim_receipt.lease_owner == lease_owner:
-                    continue
-                attempt = _attempt(connection, message_id)
-                state, budget = _decode(raw, task)
-                pending, arguments = _pending_write(raw, state, budget)
-                if (not _matches_attempt(attempt, pending, arguments)
-                        or attempt['successor_claim'] is not None
-                        or attempt['dispatch_claim'] != _claim_digest(old.claim_receipt)
-                        or _has_other_work(connection, message_id)):
-                    continue
-                read_tool = _approved_read(connection, service, task.user, arguments)
-                if read_tool is None:
-                    continue
+                prior, row, task, read_tool = current
                 claim = _rebind(connection, prior, task, lease_owner, now)
                 changed = connection.execute("""UPDATE v2_owner_mcp_dispatch_attempts
                     SET successor_claim=?, read_tool=? WHERE message_id=? AND successor_claim IS NULL""",
@@ -167,10 +192,10 @@ def recover_interrupted_mcp_claim(queue, store, *, service, lease_owner, clock):
                     raise CheckpointConflict('owner_mcp_reconciliation_unavailable')
                 queued = connection.execute('SELECT * FROM v2_inbound_messages WHERE message_id=?',
                                             (message_id,)).fetchone()
-                return _row_to_message(queued, include_claim=True), row['version']
-        except (CheckpointConflict, ClaimFenceUnavailable, PermissionError, KeyError, TypeError, ValueError):
+                return True, (_row_to_message(queued, include_claim=True), row['version'])
+        except (CheckpointConflict, ClaimFenceUnavailable):
             continue
-    return None
+    return pending, None
 
 
 def unresolved_dispatch_claim(connection, message_id, worker_claim):
