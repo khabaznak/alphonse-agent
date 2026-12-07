@@ -1636,6 +1636,32 @@ class OwnerReadConversationProcessor:
             payload = observations[ref][2]
             return is_tool_outcome(payload) and payload['status'] == 'pending'
 
+        def study_read_refusal(actor_id, tool_id, args, inputs, assessment):
+            from .prerequisite import READ_ALREADY_PENDING, READ_SCOPE_CHECKED
+
+            if tool_id not in WEB_TOOL_IDS:
+                return None
+            for ref in reversed(inputs.source_digests):
+                observed_tool, observed_args, payload = observations[ref]
+                if (observed_tool != tool_id or ref in prior_refs
+                        or ref in (continuation_evidence_baseline or ())):
+                    continue
+                if tool_id == 'native.web_fetch':
+                    if args['url'].strip() != observed_args['url'].strip():
+                        continue
+                    if pending_observation(ref) and access(actor_id, ref) and any(
+                            cited in inputs.pending_refs and observations[cited][0] == tool_id
+                            and observations[cited][1]['url'].strip() == args['url'].strip()
+                            for cited in assessment['evidence_refs']):
+                        return READ_ALREADY_PENDING
+                    return None
+                if args == observed_args:
+                    if (ref not in inputs.fresh_refs and not payload.get('partial')
+                            and (payload.get('results') or payload.get('answers')) and access(actor_id, ref)):
+                        return READ_SCOPE_CHECKED
+                    return None
+            return None
+
         def study_observation_identity(ref):
             tool, args, payload = observations[ref]
             if is_tool_outcome(payload):
@@ -1763,6 +1789,7 @@ class OwnerReadConversationProcessor:
                 projection, limit, include_study=True, offer_study=offer, force_study=force))
                 if atomic is not None and not scheduled_origin and not telegram_origin else None,
             pending_observation=pending_observation, study_observation_identity=study_observation_identity,
+            study_read_refusal=study_read_refusal,
             may_run_study_phase=lambda: not private_provider_observed(),
             defer_work=defer_work, resumed_work=({key: deferred_resume[key] for key in ('resume_at', 'condition')}
                                                 if deferred_resume else None),

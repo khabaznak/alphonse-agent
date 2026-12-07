@@ -31,11 +31,20 @@ QUESTION_SKILL_LOOKUP = 'question_requires_named_skill_lookup'
 QUESTION_AUTHORITY_CHANGED = 'question_authority_changed'
 QUESTION_REFUSALS = frozenset({QUESTION_REJECTED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP})
 READ_NOT_DISPATCHED = 'read_not_dispatched'
+READ_ALREADY_PENDING = 'read_already_pending'
+READ_SCOPE_CHECKED = 'read_scope_already_checked'
+STUDY_READ_REFUSALS = frozenset({READ_ALREADY_PENDING, READ_SCOPE_CHECKED})
 
 REJECTION_FEEDBACK = {
     READ_NOT_DISPATCHED: 'The proposed read was not run. Its arguments or current access did not satisfy the '
                          'host checks. Use the authorized evidence already available, correct the request if '
                          'possible, or report what could not be checked.',
+    READ_ALREADY_PENDING: 'That read already has a pending outcome for the same target. No second '
+                          'operation was started. Use a genuinely independent source or report the '
+                          'pending condition and verified findings.',
+    READ_SCOPE_CHECKED: 'That search scope has already returned the same observed sources. No new '
+                        'search was dispatched. Use the existing observations or choose an independent '
+                        'source that can establish a specific missing fact.',
     QUESTION_REJECTED: 'The proposed question was withheld because the host could not '
                                        'verify it was free of unconfirmed effect claims. Reconsider the goal '
                                        'with the evidence already gathered. Continue the work if possible. '
@@ -80,11 +89,14 @@ class ActionRejected(Exception):
         super().__init__(code)
 
 
-def proposal_key(decision: dict, *, reason: str = '') -> str:
+def proposal_key(decision: dict, *, reason: str = '', scope_key: str = '') -> str:
     """Identify a proposal independently of model usage and activity labels."""
     if decision.get('kind') == 'question':
         decision = {'tool_id': QUESTION_PROPOSAL, 'arguments': {'text': decision['text'].strip()}}
         if reason and reason != QUESTION_REJECTED:
             decision['arguments']['reason'] = reason
-    encoded = json.dumps([decision['tool_id'], decision['arguments']], sort_keys=True, allow_nan=False)
+    identity = [decision['tool_id'], decision['arguments']]
+    if scope_key:
+        identity.append(scope_key)
+    encoded = json.dumps(identity, sort_keys=True, allow_nan=False)
     return hashlib.sha256(encoded.encode()).hexdigest()

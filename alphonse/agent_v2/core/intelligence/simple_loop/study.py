@@ -7,10 +7,12 @@ import json
 import re
 
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
+from .prerequisite import STUDY_READ_REFUSALS
 
 REVISE_CHECKS_TOOL_ID = 'native.owner_revise_progress_checks'
 ASSESSMENTS = ('advancing', 'waiting', 'stagnant', 'unknown')
 BASES = ('evidence', 'condition', 'criterion', 'unchanged', 'unknown')
+TARGET_DISPOSITIONS = ('unattempted', 'pending', 'blocked', 'verified', 'unknown')
 
 STUDY_INSTRUCTIONS = (
     '\nStudy the observations against each requested outcome and its acceptance evidence. '
@@ -21,15 +23,27 @@ STUDY_INSTRUCTIONS = (
     'evidence or changed condition that would resolve each gap. A new reference, a restated criterion, '
     'and an operation still pending do not establish progress. Explain a refinement by the material '
     'difference in the evidence it now requires. A pending outcome requires an observed pending operation. '
-    'Keep coverage open when the projection is incomplete. Planner chooses what to do next.'
+    'Keep coverage open when the projection is incomplete. Use only a supplied target_id for an '
+    'associated criterion and use null otherwise. Planner chooses what to do next.'
 )
 
 PLANNER_INSTRUCTIONS = (
     '\nPlanner owns scope and the next action. Use an authoritative authorized source when the goal '
     'depends on the scope of a whole set. Use working checks and recorded observations to choose '
     'independent work, a different route, a recheck after a meaningful change, or an authorized deferral. '
+    'Record Study when a new observation materially advances or refines an open criterion before '
+    'spending another lookup on it.'
     'Reconcile uncertain effects before repeating an action. If the remaining work cannot proceed, '
     'report verified findings and open gaps, and ask only for input that can unblock a current outcome.'
+)
+
+STUDY_HANDOFF = (
+    '\nChoose the next action for the specific open criteria. A useful new lookup must have a distinct '
+    'source, target, scope, or observed change capable of establishing the missing fact. Rephrasing a '
+    'query that reached the same sources does not open a new route. Keep an already pending target out '
+    'of new dispatch until its condition changes. If you have no concrete independent source, give the '
+    'verified findings and what remains open on this turn, or use an available owner-authorized wait. '
+    'An honest partial report completes this step. You do not need to try every tool or fill the allowance.'
 )
 
 STUDY_ONLY_INSTRUCTIONS = (
@@ -46,6 +60,7 @@ _REFS = {'type': 'array', 'items': _TEXT}
 _CRITERION = {
     'id': _TEXT, 'description': _TEXT, 'status': {'type': 'string', 'enum': ['open', 'satisfied']},
     'evidence_refs': _REFS, 'resolves_when': {'type': 'string'},
+    'target_id': {'type': ['string', 'null']},
 }
 _ASSESSMENT = {
     'status': {'type': 'string', 'enum': list(ASSESSMENTS)},
@@ -74,6 +89,18 @@ def study_action_schema():
             'additionalProperties': False}
 
 
+@dataclass(frozen=True)
+class StudyTarget:
+    id: str
+    label: str
+    disposition: str
+
+    def __post_init__(self):
+        if (not valid_working_checks([self.id]) or not valid_working_checks([self.label])
+                or self.disposition not in TARGET_DISPOSITIONS):
+            raise ValueError('candidate_study_target_invalid')
+
+
 def valid_working_checks(checks) -> bool:
     return (isinstance(checks, list)
             and all(isinstance(check, str) and check and check == check.strip() for check in checks)
@@ -88,7 +115,8 @@ def valid_assessment(value: object) -> bool:
         return False
     ids = []
     for criterion in value['criteria']:
-        if (not isinstance(criterion, dict) or set(criterion) != set(_CRITERION)
+        if (not isinstance(criterion, dict) or set(criterion) - {'target_id'} != set(_CRITERION) - {'target_id'}
+                or (criterion.get('target_id') is not None and not valid_working_checks([criterion['target_id']]))
                 or not valid_working_checks([criterion['id']])
                 or not valid_working_checks([criterion['description']])
                 or not valid_working_checks(criterion['evidence_refs'])
@@ -122,15 +150,18 @@ def _grounded_refs(assessment):
     return set(assessment['evidence_refs']).union(*(criterion['evidence_refs'] for criterion in assessment['criteria']))
 
 
+def _valid_digest(value):
+    return isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) is not None
+
+
 def valid_study_checkpoint(study, evidence_refs) -> bool:
     if study == {}:
         return True
     if (not isinstance(study, dict)
-            or set(study) != {'input_key', 'condition_key', 'assessment', 'source_digests', 'invalid_output'}
-            or not isinstance(study['input_key'], str)
-            or re.fullmatch(r'[0-9a-f]{64}', study['input_key']) is None
-            or not isinstance(study['condition_key'], str)
-            or re.fullmatch(r'[0-9a-f]{64}', study['condition_key']) is None
+            or set(study) - {'scope_key'} != {
+                'input_key', 'condition_key', 'assessment', 'source_digests', 'invalid_output'}
+            or ('scope_key' in study and not _valid_digest(study['scope_key']))
+            or not _valid_digest(study['input_key']) or not _valid_digest(study['condition_key'])
             or type(study['invalid_output']) is not bool):
         return False
     assessment, grounds = study['assessment'], study['source_digests']
@@ -138,8 +169,7 @@ def valid_study_checkpoint(study, evidence_refs) -> bool:
         return False
     expected = _grounded_refs(assessment) if assessment is not None else set()
     return (isinstance(grounds, dict) and set(grounds) == expected and expected <= set(evidence_refs)
-            and all(isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest) is not None
-                    for digest in grounds.values()))
+            and all(_valid_digest(digest) for digest in grounds.values()))
 
 
 def study_criteria(state, visible_evidence_refs) -> tuple[dict, ...]:
@@ -163,9 +193,12 @@ class StudyInputs:
     pending_refs: frozenset[str]
     repeated_result: bool
     condition_key: str
+    scope_key: str
+    targets: tuple[StudyTarget, ...]
 
     @classmethod
-    def from_projection(cls, state, projection, *, resumed_work, pending_observation, observation_identity):
+    def from_projection(cls, state, projection, *, resumed_work, pending_observation, observation_identity,
+                        project_targets=None):
         # The range starts with the projection's source-ID heading. Remove it
         # before hashing so rerecording the same result cannot create a fact.
         digests = {}
@@ -190,12 +223,19 @@ class StudyInputs:
                 seen.add(fact)
         latest = state.evidence_sources[-1] if state.evidence_sources else None
         pending = frozenset(ref for ref in digests if pending_observation(ref))
-        refusals = sorted({(item['tool'], item['reason']) for item in state.action_rejections.values()})
+        refusals = sorted({(item['tool'], item['reason']) for item in state.action_rejections.values()
+                           if item['reason'] not in STUDY_READ_REFUSALS})
+        targets = project_targets(tuple(digests)) if project_targets is not None else ()
+        if (not isinstance(targets, tuple) or not all(isinstance(target, StudyTarget) for target in targets)
+                or len({target.id for target in targets}) != len(targets)):
+            raise ValueError('candidate_study_targets_invalid')
         repeated = latest in digests and latest not in novel
-        condition_key = _digest([goal, refusals, resumed_work])
+        target_conditions = sorted((target.id, target.disposition) for target in targets)
+        scope_key = _digest([goal, resumed_work, target_conditions])
+        condition_key = _digest([goal, refusals, resumed_work] + ([target_conditions] if targets else []))
         key = _digest([condition_key, sorted(seen),
                        sorted({facts[ref] for ref in pending}), repeated, projection.manifest['coverage']])
-        return cls(key, digests, frozenset(novel), pending, repeated, condition_key)
+        return cls(key, digests, frozenset(novel), pending, repeated, condition_key, scope_key, targets)
 
     def prior_assessment(self, state):
         saved = state.study_assessment
@@ -205,11 +245,21 @@ class StudyInputs:
             return None
         return saved['assessment']
 
+    def same_scope(self, state):
+        saved = state.study_assessment
+        if 'scope_key' in saved:
+            return self.scope_key == saved['scope_key']
+        return self.condition_key == saved.get('condition_key')
+
     def record(self, assessment, state):
         grounds = _grounded_refs(assessment) if assessment is not None else set()
         if not grounds <= self.source_digests.keys():
             raise ValueError('candidate_study_evidence_unavailable')
         if assessment is not None:
+            target_ids = {target.id for target in self.targets}
+            if any(item.get('target_id') is not None and item['target_id'] not in target_ids
+                   for item in assessment['criteria']):
+                raise ValueError('candidate_study_target_unavailable')
             status, basis = assessment['status'], assessment['basis']
             cited = set(assessment['evidence_refs'])
             if status == 'waiting' and (basis != 'condition' or not cited & self.pending_refs):
@@ -230,14 +280,19 @@ class StudyInputs:
                         or basis == 'criterion' and not (refined and (changed_evidence or condition_changed))
                         or basis in ('unchanged', 'unknown')):
                     raise ValueError('candidate_study_progress_unbound')
-        return {'input_key': self.key, 'condition_key': self.condition_key,
+        return {'input_key': self.key, 'condition_key': self.condition_key, 'scope_key': self.scope_key,
                 'assessment': assessment, 'invalid_output': False,
                 'source_digests': {ref: self.source_digests[ref] for ref in sorted(grounds)}}
-
 
     def record_invalid(self, state):
         # A malformed interpretation is an inference failure. Preserve the last
         # grounded assessment and offer Planner the original settled evidence.
         saved = state.study_assessment
-        return {'input_key': self.key, 'condition_key': self.condition_key, 'invalid_output': True,
-                'assessment': saved.get('assessment'), 'source_digests': saved.get('source_digests', {})}
+        record = {'input_key': self.key, 'condition_key': self.condition_key, 'invalid_output': True,
+                  'assessment': saved.get('assessment'), 'source_digests': saved.get('source_digests', {})}
+        if saved.get('assessment') is not None:
+            if 'scope_key' in saved:
+                record['scope_key'] = saved['scope_key']
+        else:
+            record['scope_key'] = self.scope_key
+        return record
