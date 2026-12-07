@@ -25,7 +25,9 @@ export type PartialReportRow =
   | { source: "inventory"; status: "empty" | "withheld" }
   | { source: "gmail" | "calendar" | "evidence"; status: "failed" | "pending" | "incomplete" | "confirmed" | "denied" | "withheld";
       count?: number; unit?: "threads" | "messages"; reason?: "credential_busy" | "renewal_required" | "reconnect_required" };
+export type PartialCriterionSource = "inventory" | "gmail" | "calendar";
 export type PartialReport = { kind: "partial"; interruption: string; rows: PartialReportRow[]; open_checks: number;
+  open_criteria: { sources: PartialCriterionSource[] }[];
   unresolved_action: boolean; next_action: "open_integrations" | null };
 
 function naturalNumber(value: unknown): value is number {
@@ -51,14 +53,33 @@ function decodePartialReportRow(value: unknown): PartialReportRow | undefined {
   };
 }
 
+function decodeOpenCriteria(value: unknown, rows: PartialReportRow[], count: number): PartialReport["open_criteria"] {
+  if (!Array.isArray(value)) return [];
+  const available = new Set(rows.filter(row => row.status !== "withheld" && row.status !== "denied").map(row => row.source));
+  if (rows.some(row => row.source === "inventory" && row.status === "withheld")) available.delete("inventory");
+  const verified: PartialReport["open_criteria"] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (!item || typeof item !== "object" || !Array.isArray(item.sources) || !item.sources.length) continue;
+    const sources = [...new Set<unknown>(item.sources)].filter((source): source is PartialCriterionSource =>
+      (source === "inventory" || source === "gmail" || source === "calendar") && available.has(source)).sort();
+    if (sources.length !== item.sources.length) continue;
+    const key = sources.join(",");
+    if (!seen.has(key) && verified.length < count) verified.push({ sources });
+    seen.add(key);
+  }
+  return verified;
+}
+
 export function decodePartialReport(value: unknown): PartialReport | undefined {
   if (!value || typeof value !== "object") return;
-  const { kind, interruption, rows, open_checks, unresolved_action, next_action } = value as Record<string, unknown>;
+  const { kind, interruption, rows, open_checks, open_criteria, unresolved_action, next_action } = value as Record<string, unknown>;
   if (kind !== "partial" || typeof interruption !== "string" || !/^[a-z_]{1,80}$/.test(interruption)
     || !Array.isArray(rows) || !naturalNumber(open_checks) || typeof unresolved_action !== "boolean") return;
   const verifiedRows = rows.map(decodePartialReportRow).filter((row): row is PartialReportRow => row !== undefined);
   return {
     kind, interruption, rows: verifiedRows, open_checks, unresolved_action,
+    open_criteria: decodeOpenCriteria(open_criteria, verifiedRows, open_checks),
     next_action: next_action === "open_integrations" && verifiedRows.some(row => row.status === "failed"
       && (row.reason === "renewal_required" || row.reason === "reconnect_required")) ? next_action : null,
   };

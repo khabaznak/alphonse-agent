@@ -7,9 +7,11 @@ const words = {
     model: "I couldn’t get a model response to finish this request.",
     time: "This request reached its time limit before I could finish.",
     gmail: "Gmail", calendar: "Google Calendar",
+    configuredOne: "enabled connection in settings",
     configured: "enabled connections in settings",
     empty: "I found no enabled integrations in settings.",
     withheld: "Some earlier evidence is unavailable.",
+    inventoryChanged: "Some settings have changed since I checked which integrations were enabled.",
     denied: "A check was blocked before it ran.",
     pending: "The check was pending when work stopped.",
     incomplete: "The check returned limited results.",
@@ -21,8 +23,13 @@ const words = {
     messages: "unread messages at the time of the check",
     threads: "unread threads at the time of the check",
     open: "Checks still open or unverified",
+    openOther: "Other checks still open or unverified",
+    openNamed: "Still to verify",
+    criterion: { inventory: "Coverage of enabled integrations", gmail: "Gmail Inbox check",
+      calendar: "Google Calendar events for the requested time window" },
     uncertain: "An action may have started. Its outcome is unconfirmed.",
-    integrations: "Open Integrations",
+    integrations: "Open integration settings",
+    integrationNote: "You can review the connection in Settings → Integrations.",
   },
   es: {
     heading: "Lo que pude verificar",
@@ -30,9 +37,11 @@ const words = {
     model: "No pude obtener una respuesta del modelo para terminar la solicitud.",
     time: "La solicitud alcanzó su límite de tiempo antes de que pudiera terminarla.",
     gmail: "Gmail", calendar: "Calendario de Google",
+    configuredOne: "conexión habilitada en Ajustes",
     configured: "conexiones habilitadas en Ajustes",
     empty: "No encontré integraciones habilitadas en Ajustes.",
     withheld: "Parte de la evidencia anterior ya no está disponible.",
+    inventoryChanged: "Parte de la configuración cambió desde que revisé qué integraciones estaban habilitadas.",
     denied: "Una comprobación se bloqueó antes de ejecutarse.",
     pending: "La comprobación seguía pendiente cuando se interrumpió el trabajo.",
     incomplete: "La comprobación devolvió resultados limitados.",
@@ -44,18 +53,23 @@ const words = {
     messages: "mensajes sin leer al momento de la comprobación",
     threads: "conversaciones sin leer al momento de la comprobación",
     open: "Comprobaciones pendientes o sin verificar",
+    openOther: "Otras comprobaciones pendientes o sin verificar",
+    openNamed: "Falta verificar",
+    criterion: { inventory: "Cobertura de las integraciones habilitadas", gmail: "Comprobación de la bandeja de entrada de Gmail",
+      calendar: "Eventos de Google Calendar para el período solicitado" },
     uncertain: "Es posible que una acción haya comenzado. Su resultado sigue sin confirmarse.",
-    integrations: "Abrir Integraciones",
+    integrations: "Abrir ajustes de Integraciones",
+    integrationNote: "Puedes revisar la conexión en Ajustes → Integraciones.",
   },
 };
 
 function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.NumberFormat) {
   if (row.status === "configured") {
     const provider = row.provider === "google" ? "Google" : row.provider === "mcp" ? "MCP" : row.provider;
-    return <><strong>{provider}</strong> · {number.format(row.count)} {copy.configured}</>;
+    return <><strong>{provider}</strong> · {number.format(row.count)} {row.count === 1 ? copy.configuredOne : copy.configured}</>;
   }
   if (row.status === "empty") return copy.empty;
-  if (row.status === "withheld") return copy.withheld;
+  if (row.status === "withheld") return row.source === "inventory" ? copy.inventoryChanged : copy.withheld;
   if (row.status === "denied") return copy.denied;
   const source = row.source === "calendar" ? copy.calendar : row.source === "gmail" ? copy.gmail : undefined;
   const detail = row.status === "failed" && row.reason === "credential_busy" ? copy.busy
@@ -75,6 +89,9 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations }
   const language = desktopLocale?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
   const copy = words[language];
   const number = new Intl.NumberFormat(language);
+  const list = new Intl.ListFormat(language);
+  const otherChecks = report.open_checks - report.open_criteria.length;
+  const canOpenIntegrations = report.next_action === "open_integrations" && onOpenIntegrations;
   const reason = report.interruption === "model_unavailable" || report.interruption === "model_timeout" ? copy.model
     : report.interruption === "time_limit" ? copy.time : copy.interrupted;
   return <article className="message assistant conversation-message conversation-failure-recovery conversation-partial-report" aria-label={copy.heading} lang={language}>
@@ -83,10 +100,18 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations }
       <p><strong>{copy.heading}</strong></p>
       <p>{reason}</p>
       {report.rows.length > 0 && <ul>{report.rows.map((row, index) => <li key={index}>{describeRow(row, copy, number)}</li>)}</ul>}
-      {report.open_checks > 0 && <p>{copy.open} · {number.format(report.open_checks)}</p>}
+      {report.open_criteria.length > 0 && <>
+        <p><strong>{copy.openNamed}</strong></p>
+        <ul>{report.open_criteria.map(({ sources }) => <li key={sources.join(",")}>
+          {list.format(sources.map(source => copy.criterion[source]))}
+        </li>)}</ul>
+      </>}
+      {otherChecks > 0 && <p>{report.open_criteria.length ? copy.openOther : copy.open} · {number.format(otherChecks)}</p>}
       {report.unresolved_action && <p>{copy.uncertain}</p>}
     </div>
-    {report.next_action === "open_integrations" && onOpenIntegrations
-      && <div className="conversation-failure-actions"><button type="button" onClick={onOpenIntegrations}>{copy.integrations}</button></div>}
+    {canOpenIntegrations && <>
+      <p>{copy.integrationNote}</p>
+      <div className="conversation-failure-actions"><button type="button" onClick={onOpenIntegrations}>{copy.integrations}</button></div>
+    </>}
   </article>;
 }

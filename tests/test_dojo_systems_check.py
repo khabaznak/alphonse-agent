@@ -420,10 +420,13 @@ def test_inventory_change_before_pickup_withholds_the_older_scope(f, tmp_path):
     assert planner.calls == 2
 
 
-@pytest.mark.parametrize('replace_before_report', [False, True], ids=['outage-reload', 'replaced-grant'])
-@pytest.mark.parametrize('structured_study', [False, True], ids=['legacy-checks', 'grounded-criteria'])
+@pytest.mark.parametrize('replace_before_report, linked_criteria', [
+    pytest.param(False, False, id='legacy-outage-reload'),
+    pytest.param(False, True, id='linked-criteria'),
+    pytest.param(True, True, id='replaced-grant'),
+])
 def test_partial_report_survives_inference_outage_restart_and_revocation(
-    f, tmp_path, replace_before_report, structured_study,
+    f, tmp_path, replace_before_report, linked_criteria,
 ):
     from alphonse.agent_v2.integrations.oauth import OAuthError
     from test_gmail_unread import grant
@@ -439,6 +442,26 @@ def test_partial_report_survives_inference_outage_restart_and_revocation(
     calendar_calls = []
     web_calls = []
     observed_inference = []
+
+    def assess_provider_checks(prompt):
+        refs = re.findall(r'^\[(owner-read:[a-f0-9]+)\] Observation:', prompt, flags=re.MULTILINE)
+        inventory_ref, gmail_ref, calendar_ref = refs
+        return _tool(REVISE_CHECKS_TOOL_ID, {'assessment': {
+            'status': 'advancing',
+            'basis': 'evidence',
+            'reason': 'The authorized checks established scope and two provider blockers.',
+            'evidence_refs': refs,
+            'criteria': [
+                {'id': 'scope', 'status': 'satisfied', 'description': 'Enabled connections established',
+                 'evidence_refs': [inventory_ref], 'resolves_when': ''},
+                {'id': 'gmail', 'status': 'open', 'description': 'Check the Gmail Inbox',
+                 'evidence_refs': [gmail_ref], 'resolves_when': 'Gmail confirms a count'},
+                {'id': 'calendar', 'status': 'open', 'description': 'Check Calendar: private-study-canary',
+                 'evidence_refs': [calendar_ref], 'resolves_when': 'Calendar returns an authorized response'},
+                {'id': 'public-status', 'status': 'open', 'description': 'Check the public status endpoint',
+                 'evidence_refs': [], 'resolves_when': 'The status endpoint responds'},
+            ],
+        }})
 
     def outage(prompt):
         observed_inference.append(prompt)
@@ -462,31 +485,16 @@ def test_partial_report_survives_inference_outage_restart_and_revocation(
         runtime.owner_gmail_service.reader.count = gmail
         runtime.owner_calendar_service.adapter.list_summary = calendar
 
-    def assess_inventory(prompt):
-        if not structured_study:
-            return _tool(REVISE_CHECKS_TOOL_ID, {'checks': checks})
-        refs = re.findall(r'^\[(owner-read:[a-f0-9]+)\] Observation:', prompt, flags=re.MULTILINE)
-        assert len(refs) == 1
-        return _tool(REVISE_CHECKS_TOOL_ID, {'assessment': {
-            'status': 'advancing',
-            'basis': 'evidence',
-            'reason': 'El inventario identifica las integraciones habilitadas.',
-            'evidence_refs': refs,
-            'criteria': [
-                {'id': 'scope', 'description': 'Identificar las integraciones habilitadas.',
-                 'status': 'satisfied', 'evidence_refs': refs, 'resolves_when': ''},
-                {'id': 'health', 'description': 'Comprobar su estado operativo.',
-                 'status': 'open', 'evidence_refs': refs, 'resolves_when': 'Obtener resultados de las comprobaciones.'},
-            ],
-        }})
-
-    planner = ScriptedStudy([
-        lambda _: _tool(INVENTORY_TOOL_ID, {}),
-        assess_inventory,
+    steps = [lambda _: _tool(INVENTORY_TOOL_ID, {})]
+    if not linked_criteria:
+        steps.append(lambda _: _tool(REVISE_CHECKS_TOOL_ID, {'checks': checks}))
+    steps.extend([
         lambda _: _tool(OWNER_GMAIL_TOOL_ID, {'unit': 'messages'}),
         lambda _: _tool(OWNER_CALENDAR_TOOL_ID, WINDOW),
-        outage,
     ])
+    if linked_criteria:
+        steps.append(assess_provider_checks)
+    planner = ScriptedStudy([*steps, outage])
 
     def owner_history(client, message_id, *, verified=True):
         history = client.request('desktop_conversation_history', user='owner', include_private_cards=verified)
@@ -502,7 +510,13 @@ def test_partial_report_survives_inference_outage_restart_and_revocation(
         report = status['failure_recovery']
         assert report == owner_history(client, task)['failure_recovery']
         assert 'failure_recovery' not in owner_history(client, task, verified=False)
-        assert report['open_checks'] == (1 if structured_study else 2)
+        named = linked_criteria and not replace_before_report
+        expected_open = 3 if named else 4 if linked_criteria else 2
+        assert report['open_checks'] == expected_open
+        assert report['open_criteria'] == ([{'sources': ['gmail']}, {'sources': ['calendar']}] if named else [])
+        assert not any(row['status'] == 'unattempted' for row in report['rows'])
+        assert 'Check the public status endpoint' not in json.dumps(report)
+        assert 'private-study-canary' not in json.dumps(report)
         gmail_failure = {'source': 'gmail', 'status': 'failed', 'reason': 'renewal_required'}
         assert (gmail_failure in report['rows']) is not replace_before_report
         assert report['next_action'] == (None if replace_before_report else 'open_integrations')
@@ -519,6 +533,7 @@ def test_partial_report_survives_inference_outage_restart_and_revocation(
         f.accounts.revoke_grant(f.owner, grant_id='grant', expected_revision=1)
         changed = owner_history(client, task)['failure_recovery']
         assert not any(row['source'] == 'calendar' for row in changed['rows'])
+        assert changed['open_criteria'] == []
         assert any(row['source'] == 'gmail' for row in changed['rows']) is not replace_before_report
         assert changed['next_action'] == (None if replace_before_report else 'open_integrations')
         assert 'credential_busy' not in json.dumps(changed)

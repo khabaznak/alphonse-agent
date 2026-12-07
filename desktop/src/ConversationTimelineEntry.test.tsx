@@ -97,7 +97,7 @@ it("keeps a partial report with its original request and uses fresh history for 
   const report = { kind: "partial", interruption: "model_unavailable",
     rows: [{ source: "gmail", status: "failed", reason: "renewal_required" },
       { source: "inventory", status: "configured", provider: "test-status", count: 1 }],
-    open_checks: 2, unresolved_action: false, next_action: "open_integrations" };
+    open_checks: 2, open_criteria: [{ sources: ["gmail"] }], unresolved_action: false, next_action: "open_integrations" };
   const request: ChatMessage = { id, role: "user", source: "desktop", content: "Check my integrations" };
   const checked = { ...request, failure_recovery: report };
   const render = (message: ChatMessage, allowed = true) => renderToStaticMarkup(<ConversationTimelineEntry message={message}
@@ -108,7 +108,12 @@ it("keeps a partial report with its original request and uses fresh history for 
   expect(html.indexOf("Check my integrations")).toBeLessThan(html.indexOf("What I could verify"));
   expect(html).toContain("I couldn’t get a model response");
   expect(html).toContain("Access needed renewal");
-  expect(html).toContain("Open Integrations");
+  expect(html).toContain("1 enabled connection in settings");
+  expect(html).toContain("Still to verify");
+  expect(html).toContain("Gmail Inbox check");
+  expect(html).toContain("Other checks still open or unverified");
+  expect(html).toContain("Settings → Integrations");
+  expect(html).toContain("Open integration settings");
   expect(render(checked, false)).not.toContain("Access needed renewal");
 
   const [fresh] = mergeFreshConversationHistory([{ ...request, failure_recovery: { ...report,
@@ -116,19 +121,31 @@ it("keeps a partial report with its original request and uses fresh history for 
   const refreshed = render(fresh);
   expect(refreshed).toContain("Some earlier evidence is unavailable");
   expect(refreshed).not.toContain("Access needed renewal");
-  expect(refreshed).not.toContain("Open Integrations");
+  expect(refreshed).not.toContain("Gmail Inbox check");
+  expect(refreshed).not.toContain("Open integration settings");
 });
 
 it("localizes a pending report and removes actions without current evidence", () => {
   const report = decodePartialReport({ kind: "partial", interruption: "time_limit", rows: [
     { source: "calendar", status: "pending", details: "PRIVATE_DIAGNOSTIC" },
-  ], open_checks: 2, unresolved_action: true, next_action: "open_integrations" });
+    { source: "inventory", status: "configured", provider: "google", count: 1 },
+    { source: "inventory", status: "withheld" },
+  ], open_checks: 2, open_criteria: [
+    { sources: ["calendar"], description: "PRIVATE_DIAGNOSTIC" },
+    { sources: ["calendar", "gmail"] },
+    { sources: ["inventory"] },
+  ], unresolved_action: true, next_action: "open_integrations" });
   expect(report).toBeDefined();
   const html = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="es-MX" onOpenIntegrations={() => {}} />);
   expect(html).toContain('lang="es"');
   expect(html).toContain("Lo que pude verificar");
   expect(html).toContain("seguía pendiente");
   expect(html).toContain("sigue sin confirmarse");
-  expect(html).not.toContain("Abrir Integraciones");
+  expect(html).toContain("1 conexión habilitada en Ajustes");
+  expect(html).toContain("Falta verificar");
+  expect(html).toContain("Eventos de Google Calendar para el período solicitado");
+  expect(html).not.toContain("Cobertura de las integraciones habilitadas");
+  expect(html).not.toContain("Comprobación de la bandeja de entrada de Gmail");
+  expect(html).not.toContain("Abrir ajustes de Integraciones");
   expect(html).not.toContain("PRIVATE_DIAGNOSTIC");
 });

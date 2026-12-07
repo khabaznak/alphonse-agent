@@ -80,7 +80,7 @@ def _inventory_rows(conn, actor, binding):
             for provider, count in counts.items()]
     if not saved['integrations'] and not current:
         rows.append({'source': 'inventory', 'status': 'empty'})
-    elif len(verified) < len(saved['integrations']) or not saved['integrations']:
+    elif saved != configured:
         rows.append({'source': 'inventory', 'status': 'withheld'})
     return rows
 
@@ -135,6 +135,25 @@ def prepare_owner_partial_report(atomic, *, authorized, cancelled):
     return publish
 
 
+def _open_checks(state, visible_refs, scopes):
+    criteria_for_refs = getattr(study, 'study_criteria', None)
+    criteria = criteria_for_refs(state, visible_refs) if callable(criteria_for_refs) else ()
+    if not criteria:
+        assessment = getattr(state, 'study_assessment', {}).get('assessment')
+        # When source access changes, even a previously satisfied criterion
+        # is unverified here. Count the work without reusing any old labels.
+        return len(assessment['criteria'] if assessment else state.working_checks), []
+
+    pending = [item for item in criteria if item['status'] == 'open']
+    named = {}
+    for item in pending:
+        refs = item['evidence_refs']
+        if refs and all(ref in scopes for ref in refs):
+            sources = tuple(sorted({scopes[ref] for ref in refs}))
+            named[sources] = {'sources': list(sources)}
+    return len(pending), list(named.values())
+
+
 def checkpoint_partial_report(conn, raw):
     """Project safe detail from an already published marker using today's source access."""
     try:
@@ -147,6 +166,7 @@ def checkpoint_partial_report(conn, raw):
             return None
         rows = []
         visible_refs = set()
+        scopes = {}
         withheld = marker['withheld'] is True
         for ref, saved in marker['evidence'].items():
             binding = metadata['owner_read_observations'].get(ref)
@@ -166,22 +186,19 @@ def checkpoint_partial_report(conn, raw):
                 rows.extend(inventory)
                 if inventory and not any(row['status'] == 'withheld' for row in inventory):
                     visible_refs.add(ref)
+                    scopes[ref] = 'inventory'
             elif tool in _PROVIDER_READS:
                 result = _provider_row(conn, state.actor, binding)
                 if result is not None and saved['scope'] == result[1]:
                     rows.append(result[0])
                     if result[1] is not None:
                         visible_refs.add(ref)
+                        scopes[ref] = result[0]['source']
                 else:
                     withheld = True
         if withheld:
             rows.append({'source': 'evidence', 'status': 'withheld'})
-        # The legacy checkpoint has checklist wording without criterion-level
-        # evidence references. Its text cannot establish which work is still
-        # open or reveal content after one of its sources loses access.
-        criteria_for_refs = getattr(study, 'study_criteria', None)
-        criteria = criteria_for_refs(state, visible_refs) if callable(criteria_for_refs) else ()
-        open_checks = sum(item['status'] == 'open' for item in criteria) if criteria else len(state.working_checks)
+        open_checks, open_criteria = _open_checks(state, visible_refs, scopes)
         if any(entry['reason'] == READ_NOT_DISPATCHED for entry in state.action_rejections.values()):
             rows.append({'source': 'evidence', 'status': 'denied'})
         if any(row.get('reason') in {'renewal_required', 'reconnect_required'} for row in rows):
@@ -194,6 +211,7 @@ def checkpoint_partial_report(conn, raw):
             'interruption': public_failure_code(state.blocker),
             'rows': list({tuple(row.items()): row for row in rows}.values()),
             'open_checks': open_checks,
+            'open_criteria': open_criteria,
             'unresolved_action': 'owner_read_pending_action' in metadata,
             'next_action': next_action,
         }
