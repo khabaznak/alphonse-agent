@@ -115,3 +115,51 @@ source were not checked. The run used five model calls, 137,918 reported
 input tokens and 1,243 output tokens, and took 48.471 seconds. This exposed
 the need to supply exact currently projected identifiers to the structured
 output transport as well as validate them at the checkpoint.
+
+## December 7 candidate 5ec32cf8
+
+Both model-selected cases used the normal owner IPC and inference router
+with the ChatGPT-bundled Codex CLI and `gpt-6-luna`. Providers for the public
+catalog, guide, release board, and asynchronous desk lookup were simulated.
+No live source was accessed or modified.
+
+### Unchanged waiting
+
+Planner searched the catalog once, Study recorded advancement on the
+supported batch label, and Planner started one background desk lookup.
+Study then kept the date open and identified what would confirm it. Planner
+proposed a second fetch of the pending target with a different byte limit.
+The checkpoint recorded `read_already_pending` and the mock provider received
+no second fetch. Planner made one differently worded search, which returned
+the same catalog facts. Study recorded stagnation and Planner delivered an
+acknowledged partial containing K-741, the pending date, and what would
+resolve it. The run recorded three reads, one async job, eight model
+calls, 201,027 reported input tokens, and 1,755 reported output tokens.
+The run took 69.035 seconds. All reservations were settled.
+
+### Independent evidence and criterion refinement
+
+The desk check was pending throughout. Planner read the separate catalog,
+then the collection guide, then the partner release board. Study first
+marked the batch confirmed from the catalog while leaving the date open.
+After the collection guide, Study kept the same criterion ID and refined
+what would resolve it to the board specified by the guide. It cited the guide
+when rejecting the flyer’s transport date as pickup evidence. The board
+confirmed April 19, 2027 for K-741. Study marked the date criterion satisfied
+against that evidence and Planner delivered the correct date, distinguishing
+it from the April 12 transport date and accounting for the pending desk
+lookup. The client acknowledged the draft. The run took 94.104 seconds
+and recorded four reads, one async job, and nine model calls with 267,099
+reported input tokens and 2,625 output tokens. All reservations were settled.
+
+The final focused suites passed 98 tests with two opt-in model cases skipped
+in the scripted invocation, plus 76 atomic checkpoint and continuation tests.
+Scripted owner IPC controls verified two read refusals with no dispatch,
+the owner-steered recheck after the simulated job completed, Stop, and a
+separate Conversation reply while the stopped task’s simulated job was
+still pending. The typed-target control validated current target membership
+without treating the criterion as a dispatch receipt.
+
+These runs cover owner IPC and an independently observed fixture service.
+Rendered Desktop behavior and provider-operation resumption remain outside
+these results. The acceptance verdicts belong to the independent reviewers.
