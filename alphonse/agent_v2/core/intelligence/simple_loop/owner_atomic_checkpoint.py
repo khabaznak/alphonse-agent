@@ -683,6 +683,14 @@ class OwnerAtomicCheckpoint:
                 raise CheckpointConflict('owner_desktop_ack_unavailable')
             if marker['status'] == 'client_acknowledged':
                 return
+            from . import owner_mcp
+
+            for binding in raw['metadata']['owner_read_observations'].values():
+                mcp = binding.get('mcp_observation')
+                if (isinstance(mcp, dict) and 'reconciliation_read_tool' in mcp
+                        and not owner_mcp.valid_binding_locked(conn, binding['tool_id'], binding['arguments'],
+                                                              mcp, self.task, context)):
+                    raise CheckpointConflict('owner_mcp_evidence_unavailable')
             origin = conn.execute('''SELECT history_version,history_event_id FROM v2_trusted_owner_ingress
                 WHERE message_id=? AND owner_id=?''', (self.task.message_id, self.task.user)).fetchone()
             if origin is None:

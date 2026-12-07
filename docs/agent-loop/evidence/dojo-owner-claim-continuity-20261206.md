@@ -67,15 +67,64 @@ attempt verified the interrupted request but mixed real queue acquisition time
 and fake lease time for the separate request. The final fixture uses the
 runtime clock tool and one lease clock for acquisition and settlement.
 
-This control exercises an honest unresolved outcome after revocation. Same-task
-continuation with an independently authorized readback still needs the
-cross-generation uncertain-effect receipt and restore eligibility decisions
-tracked in #320 and #322. The pending mutation reservation proves uncertainty
-and carries no authority to reissue a command or to read a newly selected
-source. Decision 006 treats claim loss as a harness interruption and a missing
-provider reply as uncertain tool work. Decisions 005, 007, and 008 retain the
-original budget and the distinct authorization, Execution, Study, and Planner
-boundaries.
+This earlier control exercises an honest unresolved outcome after revocation.
+The pending mutation reservation proves uncertainty. A successor can use an
+independently authorized readback through the narrow path described below.
+
+## Authorized readback on the originating turn
+
+The follow-up candidate records a dispatch start after MCP discovery verifies
+the exact approved Home Assistant power command and immediately before the
+invocation. This marker binds the action arguments, tool reservation, and
+original claim. It does not certify provider receipt. The simulated endpoint
+independently counts the call and updates the synthetic lamp.
+
+After claim expiry, the replacement daemon acquired a fresh generation for
+the same request. It acquired permission to reconcile only when the unchanged
+server and revision still exposed a uniquely approved, explicitly read-only
+GetLiveContext. The original write stayed bound to the old claim. The successor
+ran one read and no new model calls on the interrupted request. It kept the
+settled clock observation and delivered the reported device state on the
+original Conversation turn, with the earlier command’s effect still
+unconfirmed. The recorded assistant event used the original request’s ID.
+There was one mutation and one readback.
+
+Controlled interruptions compare the following behaviors.
+
+- Missing dispatch proof, absent approval of the readback tool, and revocation
+  before readback make no readback or additional mutation. The original
+  action remains unconfirmed.
+- Revocation during readback, Stop, and forced lease supersession prevent
+  settlement and pickup. The saved checkpoint and exact earlier clock
+  observation stay intact. No mutation is repeated.
+- Revocation after a readback but before pickup withholds the draft.
+  Revocation after a valid pickup but before ACK blocks history publication.
+  The prior pickup remains unconfirmed.
+- A separate request entered Desktop IPC while the readback was held open.
+  Its pending status and the completed reply after release were verified.
+  The single owner worker could not complete it during the held call.
+
+Rerun these scripted controls through the real disposable owner daemon and
+Unix-socket Desktop IPC. Use a short temporary directory for macOS socket paths.
+
+```sh
+python -B -m pytest -q -p no:cacheprovider --basetemp "$(mktemp -d /tmp/a312.XXXXXX)" \
+  tests/test_owner_mcp_conversation.py -k successor_reconciles_mcp
+```
+
+No real provider credentials or paid inference were used. The MCP transport and
+lamp are simulated. The original provider received two scripted decisions.
+The replacement received one for an unrelated turn and none for recovery.
+This run exercises dispatch and settlement authority and the observed outcome.
+Model-selected reconciliation and rendered Desktop review are separate checks.
+
+The dispatch marker and read-only restore constitute narrow portions of #320
+and #322. Other mutations, cross-provider outcome storage, general continuation,
+and readbacks against a changed connection revision remain outside this path.
+The original synchronous owner processor runs one turn at a time. Its single
+active cancellation slot binds Stop and handoff to that turn. Completing
+another turn while an operation waits needs task yielding or parking under
+#313 and #322, including task-scoped cancellation and delivery.
 
 ## Decision trace
 
@@ -90,11 +139,16 @@ boundaries.
 - [Decision 007](../../decisions.md#decision-007--tool-execution-and-study) preserves authority and cancellation at dispatch, settlement,
   and publication. Renewal changes only the lease and records a clock sample.
   Reacquisition authenticates the origin and transfers the claim atomically.
-  Source access is rechecked by recovery and pickup.
+  Source access is rechecked by recovery and pickup. An interrupted write keeps
+  its old claim and is never reissued. The successor has one approved readback
+  with a six-second operation watchdog. Settlement, pickup, and ACK recheck
+  the current read grant.
 - [Decision 008](../../decisions.md#decision-008--planner-study-and-execution) preserves the runtime roles. The successor supplies revalidated
   checkpoint evidence. Study can assess it and Planner can choose a follow-up
   under the current authorization. A renewed lease adds no evidence about an
-  external effect.
+  external effect. The power recovery lane performs verification of an
+  admitted operation and records the new observation. It does not choose a
+  new mutation or infer that the original command caused the observed state.
 
 These are implementation observations. Independent Critic, Tester, and Sensei
 reviews remain pending. Rendered Desktop, autonomous model judgment, Telegram

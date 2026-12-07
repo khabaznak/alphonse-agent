@@ -645,13 +645,16 @@ class V2Daemon:
                 return
 
     def _owner_process_loop(self) -> None:
-        from alphonse.agent_v2.core.core import CoreLoopContext, ProcessingStatus
+        from alphonse.agent_v2.core.core import CoreLoopContext, ProcessingResult, ProcessingStatus, StateSnapshot
         from alphonse.agent_v2.core.intelligence.task_state import TaskState
         from alphonse.agent_v2.core.messages.queue import MessageSelector
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_deferred_work import due_deferred_work, wake_deferred_work
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_claim_continuity import (
             OWNER_WORKER_LEASE, recover_quiescent_owner_claim,
+        )
+        from .core.intelligence.simple_loop.owner_mcp_reconciliation import (
+            finish_interrupted_mcp_reply, recover_interrupted_mcp_claim,
         )
         queue = self.runtime.queue
         processor = self.runtime.processor.owner_read_candidate
@@ -665,6 +668,7 @@ class V2Daemon:
                                        if continuation_config['enabled'] and getattr(self, '_continuation_experimental_enabled', False) else None)
                 continuation_version = None
                 recovered_claim_version = None
+                mcp_readback_version = None
                 deferred_resume = None
                 recovered_active = False
                 held = None
@@ -736,6 +740,12 @@ class V2Daemon:
                             continue
                         message_id = deferred_id
                         break
+                if acquired is None and processor.atomic_checkpoints is not None:
+                    readback = recover_interrupted_mcp_claim(queue, processor.atomic_checkpoints,
+                        service=self.runtime.mcp_management, lease_owner=self.daemon_id, clock=self._owner_claim_clock)
+                    if readback is not None:
+                        acquired, mcp_readback_version = readback
+                        message_id = acquired.claim_receipt.message_id
                 if acquired is None and processor.atomic_checkpoints is not None:
                     recovered = recover_quiescent_owner_claim(
                         queue, processor.atomic_checkpoints, lease_owner=self.daemon_id, clock=self._owner_claim_clock)
@@ -890,7 +900,20 @@ class V2Daemon:
                         args=(worker_claim, heartbeat_finished, claim_lost, is_cancelled), name='owner-claim-heartbeat')
                     heartbeat.start()
                 try:
-                    result = processor.process(task, context)
+                    if mcp_readback_version is not None:
+                        worker_claim.version = mcp_readback_version
+                        snapshot = StateSnapshot(task_owner=task.user)
+                        try:
+                            finish_interrupted_mcp_reply(worker_claim, context)
+                            self.register_owner_checkpoint(worker_claim, context)
+                        except Exception as exc:
+                            logger.info('owner MCP reconciliation did not produce a reply (%s)', type(exc).__name__)
+                            result = ProcessingResult(snapshot=snapshot, status=ProcessingStatus.FAILED,
+                                                      error='candidate_mcp_effect_unconfirmed')
+                        else:
+                            result = ProcessingResult(snapshot=snapshot, status=ProcessingStatus.WAITING)
+                    else:
+                        result = processor.process(task, context)
                 finally:
                     if heartbeat is not None:
                         heartbeat_finished.set()
@@ -1336,9 +1359,13 @@ class V2Daemon:
                     JOIN v2_task_checkpoints c ON c.task_id=q.message_id AND c.owner_id=q.user_id
                     WHERE w.message_id=? AND q.status='processing' AND o.peer_uid=?""",
                     (message_id, os.getuid())).fetchone()
-            return row is not None and _owner_mcp_action_unconfirmed(
-                json.loads(row['task_state_json']), message_id=message_id, actor=row['user_id'],
-                claim_digest=row['claim_digest'])
+                if row is None:
+                    return False
+                from .core.intelligence.simple_loop.owner_mcp_reconciliation import unresolved_dispatch_claim
+
+                digest = unresolved_dispatch_claim(conn, message_id, row['claim_digest'])
+                return _owner_mcp_action_unconfirmed(json.loads(row['task_state_json']),
+                    message_id=message_id, actor=row['user_id'], claim_digest=digest)
         except (sqlite3.Error, TypeError, ValueError):
             return False
 

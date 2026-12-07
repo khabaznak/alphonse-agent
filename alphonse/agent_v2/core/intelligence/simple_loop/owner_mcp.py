@@ -217,6 +217,12 @@ def valid_binding_locked(connection, tool_id, arguments, observation, task, cont
 
 
 def _observation_grant(service, actor, tool_id, arguments, observation, *, connection=None):
+    if tool_id == WRITE_TOOL and 'reconciliation_read_tool' in observation:
+        params = {'server_id': arguments['server_id'], 'revision': arguments['revision'],
+                  'tool_name': observation['reconciliation_read_tool']}
+        if connection is None:
+            return service.valid_read_grant(actor, **params) is True
+        return service.valid_read_grant_locked(connection, actor, **params) is True
     if tool_id == WRITE_TOOL and is_reconnect_receipt(observation):
         return service.valid_reconnect_receipt(actor, server_id=arguments['server_id'],
             revision=arguments['revision'], tool_name=arguments['tool_name'], connection=connection)
@@ -250,6 +256,12 @@ def valid_tool_result(tool_id, result, *, arguments=None):
         if not _valid_argument_keys(arguments) or not isinstance(result, dict):
             return False
         status = result.get('status')
+        if 'reconciliation_read_tool' in result:
+            name = result['reconciliation_read_tool']
+            return (result.keys() == {'status', 'verification', 'reconciliation_read_tool'}
+                    and status == 'unconfirmed' and isinstance(name, str) and is_live_context(name)
+                    and isinstance(result['verification'], dict) and result['verification'].get('status') == 'observed'
+                    and _valid_readback(result['verification'], arguments['tool_name']))
         if (status not in ('unconfirmed', 'acknowledged')
                 or not result.keys() <= {'status', 'output', 'error', 'verification'}):
             return False
@@ -372,6 +384,10 @@ def read_unavailable_response(observation):
 
 
 def write_response(observation):
+    if 'reconciliation_read_tool' in observation:
+        readback = observation['verification']
+        return (f"After the interruption, Home Assistant reported the device was {readback['state']}. "
+                "I couldn’t verify whether the earlier command caused that state.")
     error = observation.get('error')
     readback = observation.get('verification')
     if error:
@@ -409,6 +425,8 @@ def write_response(observation):
 def write_work_log(arguments, observation):
     if not valid_tool_result(WRITE_TOOL, observation, arguments=arguments) or is_lookup_result(observation):
         return None
+    if 'reconciliation_read_tool' in observation:
+        return [{'label': 'Home Assistant state check', 'outcome': 'A readback was recorded after the interruption'}]
     details = []
     error = observation.get('error')
     readback = observation.get('verification') or {}
@@ -482,10 +500,11 @@ def _read_power_state(service, actor, arguments, expected, *, guard):
     return result
 
 
-def execute_write(service, actor, arguments, *, guard):
+def execute_write(service, actor, arguments, *, guard, before_dispatch=None):
     guard()
+    dispatch = {'before_dispatch': before_dispatch} if before_dispatch is not None else {}
     try:
-        result = service.call_write(actor, **_remote_arguments(arguments), guard=guard)
+        result = service.call_write(actor, **_remote_arguments(arguments), guard=guard, **dispatch)
     except PermissionError:
         raise
     except (ConnectionError, TimeoutError, ValueError, OSError) as exc:

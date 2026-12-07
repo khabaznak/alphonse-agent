@@ -1730,7 +1730,12 @@ class OwnerReadConversationProcessor:
                         or not atomic.check_claim(action_id, 'tool', tool_id=owner_mcp.WRITE_TOOL, arguments=args)):
                     raise PermissionError('mcp_write_authority_unavailable')
 
-            return owner_mcp.execute_write(mcp_service, actor_id, args, guard=guard)
+            from .owner_mcp_reconciliation import record_dispatch_start, supports_dispatch_record
+
+            before_dispatch = None
+            if supports_dispatch_record(atomic, mcp_service, args):
+                before_dispatch = lambda: record_dispatch_start(atomic, context, action_id, args)
+            return owner_mcp.execute_write(mcp_service, actor_id, args, guard=guard, before_dispatch=before_dispatch)
 
         host = CandidateHost(task, host_context, self.budgets, lambda snapshot: self.save_checkpoint(task, snapshot),
             chooser, access, load, allowed, lambda *_: '', lambda *_: False, self.now_ms,
