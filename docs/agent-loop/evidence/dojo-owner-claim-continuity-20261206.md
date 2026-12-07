@@ -257,3 +257,36 @@ request and Back restored focus. That revision remained on **HOLD** for unrelate
 completion during synchronous readback. That scheduling needs yielding
 or parking under #313 and #322. It does not require repeating the
 mutation. The installed native WebView was unverified.
+
+## Independent validation of concurrent readback
+
+The Sensei passed the final scheduling and claim controls on combined
+`9a0a2038`. All 11 successor modes passed over disposable local Desktop
+IPC. An unrelated turn acknowledged its reply while readback was held,
+named Stop stayed scoped, and the original provider received one
+mutation. The restored-approval case waited past expiry while approval
+was absent, then performed one authorized readback and acknowledged the
+original turn. The idle advisory scan took no writer lock.
+
+The Tester gave PASS (10/10) on `509ff836`. Eighteen branch checks and
+20 combined checks passed. Both proposal fixture variants passed all
+six independent stress repetitions. The wider integration run had
+observed a SQLite deferred read-to-write upgrade failure. The proposal
+fixture now starts the writer transaction before it reads. The branch
+also eliminated idle migration-connection polling. The same tested
+question fixture reproduced the lock after idle polling was removed.
+Controlled baseline runs and 40 final branch stress checks passed.
+
+The Critic passed the rendered App on `034dc0b8` and combined
+`81ba21d2`. The checked pending status stayed on the original turn at
+desktop and compact sizes in English and Spanish while a separate turn
+completed. Review focused its exact Recovery card. Back restored focus,
+and keyboard Stop targeted only that readback. Scores were comprehension
+9/10, honesty 9/10, recovery 9/10, continuity 9/10 and accessibility 8/10.
+The final polling and test follow-up did not change Desktop source.
+
+Combined `9a0a2038` passed 205 backend tests with two live opt-ins
+skipped. The identical Desktop source passed 428 tests and the
+production build. These controls qualify the dedicated MCP successor
+readback lane. General task yielding, deadline removal, and generic
+provider resumption remain separate.

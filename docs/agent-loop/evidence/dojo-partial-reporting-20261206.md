@@ -115,3 +115,18 @@ Desktop history parser and headless React renderer. The native review
 build succeeded. The computer-use session expired during the
 disposable app inspection, leaving a single live rendered native
 WebView-to-daemon run unverified.
+
+## Native delivery retry
+
+A separate native debug review bundle launched against a disposable
+Unix socket and the exact reviewed frontend. The fixture waited for the
+real Desktop composer to create the original owner ingress. Native
+accessibility attachment did not return application state, and the
+independent attempt received no composer request. The fresh manual
+fixture also expired without an ingress. The expired review app and
+frontend were closed.
+
+No native report, reload, or account action was observed in these
+attempts. The product IPC and rendered React evidence above still
+applies. The Tester HOLD for the single live native delivery path
+remains open.
