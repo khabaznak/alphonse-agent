@@ -117,23 +117,26 @@ and [checkpoint](alphonse/agent_v2/core/intelligence/simple_loop/owner_atomic_ch
 
 1. **Build context.** Assemble the current request, relevant conversation
    history and corrections, accessible evidence, and available tools.
-2. **Decide the next step.** The LLM proposes a tool call, a clarifying
-   question, or an answer based on what it knows so far.
-3. **Act and observe.** The harness checks authorization, tool arguments,
-   prerequisites, cancellation, and budget. It runs the permitted action and
-   records the validated observation. The loop uses that evidence to decide
-   whether to continue or change course.
-4. **Respond or stop.** Apply the relevant completion and delivery checks
+2. **Plan.** Planner establishes scope from authorized sources and chooses
+   the next action in service of the user's goal.
+3. **Execute and record.** Execution runs the permitted action and records
+   its outcome. The harness checks authorization, arguments, prerequisites,
+   cancellation, and budget.
+4. **Study.** Assess what the evidence verifies, what remains open, and what
+   would make further work worthwhile. Refine working acceptance criteria
+   as needed within the user's goal and scope. Feed that assessment back to
+   Planner for the next action.
+5. **Respond or stop.** Apply the relevant completion and delivery checks
    before handing off an answer or question. Record a blocker or cancellation
    when work cannot continue. Keep claims about effects tied to verified results.
 
-A straightforward request can end after the first decision. A harder request
-can use several steps and adapt as evidence arrives. The same execution path
-makes it possible to trace what Alphonse did, what it learned, and why it stopped.
+Planner and Study are distinct responsibilities within the simpler loop. A
+straightforward request can end after the first decision. A harder request
+can use several steps and adapt as evidence arrives. Follow
+[Decision 008](docs/decisions.md#decision-008--planner-study-and-execution).
 
-Use Jev for bounded judgments. The LLM plans, chooses next steps, and writes
-replies. The harness enforces authorization and requires evidence before
-claiming an effect.
+Use Jev for bounded judgments. The LLM plans, studies evidence, and writes
+replies. The harness requires evidence before claiming an effect.
 
 Use [Decision 006](docs/decisions.md#decision-006--failure-categories-and-handling)
 to distinguish system failures, inference service failures, inference and loop
@@ -143,11 +146,9 @@ to diagnose a system. Continue independent authorized checks and report any
 remaining gaps and current blockers that need the user's help.
 
 Follow [Decision 007](docs/decisions.md#decision-007--tool-execution-and-study)
-when designing tool calls and the Study stage. Execution assembles, runs,
-and records permitted calls, including tool-reported failures. Study
-interprets those observations against the active plan and decides whether
-to revise it, retry, or continue. Keep the harness authorization and
-cancellation checks at dispatch and preserve uncertainty about effects.
+when designing tool calls. Record tool-reported failures alongside other
+outcomes. Keep the harness authorization and cancellation checks at dispatch
+and preserve uncertainty about effects.
 
 ## User-directed effort and accountable limits
 

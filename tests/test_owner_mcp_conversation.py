@@ -393,7 +393,7 @@ def test_legacy_home_assistant_lookup_answers_from_snapshot(owner_worker, case):
                 return super().generate_json(request)
             self.requests.append(request)
             self.summary_prompt = request.prompt
-            assert 'native.owner_mcp_write' not in request.prompt
+            assert ('native.owner_mcp_write' not in request.prompt) is (case != 'unavailable')
             answer = {
                 'large_match': 'Encontré Lámpara del escritorio en Oficina. Está apagada.',
                 'ambiguous': 'Encontré Lámpara del escritorio en Oficina e Interruptor del escritorio en Estudio. ¿Cuál buscas?',
@@ -431,10 +431,11 @@ def test_legacy_home_assistant_lookup_answers_from_snapshot(owner_worker, case):
     assert ('Interruptor del escritorio' in provider.summary_prompt) is (case == 'ambiguous')
     assert len(provider.requests) == 2 and home.calls == [('GetLiveContext', {})] and not home.lamp_on
     pickup = daemon.take_owner_desktop_draft(message_id)
-    assert pickup['message'] == provider.answer and pickup['private_mcp_read'] is True and pickup['kind'] == 'answer'
+    assert pickup['message'] == provider.answer and pickup['kind'] == 'answer'
+    assert bool(pickup.get('private_mcp_read')) is (case != 'unavailable')
     daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
     history = daemon.desktop_conversation_history(user=daemon.runtime.user_store.admin_user().user_id)
-    assert history[-1]['content'] == owner_mcp.READ_RECEIPT
+    assert history[-1]['content'] == (provider.answer if case == 'unavailable' else owner_mcp.READ_RECEIPT)
 
 
 @pytest.mark.parametrize('overflow', [False, True])

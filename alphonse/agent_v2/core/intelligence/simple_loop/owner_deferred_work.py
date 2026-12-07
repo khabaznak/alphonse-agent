@@ -13,6 +13,7 @@ from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _failure_message as calendar
 from .owner_continuation_detached import _identity
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, gmail_search_can_refine
+from .owner_integration_inventory import INVENTORY_TOOL_ID
 from .owner_tool_outcome import is_tool_outcome
 from .single_loop_candidate import CandidateState
 from .single_loop_checkpoint import CheckpointConflict, STATE_KEY
@@ -35,6 +36,7 @@ RESUMED_KEY = 'owner_deferred_resume'
 DEFERRED_RESTORABLE_TOOLS = frozenset({
     'native.owner_clock', 'native.web_search', 'native.web_fetch',
     'native.search_memory', 'native.read_memory_source',
+    INVENTORY_TOOL_ID,
 })
 _FORBIDDEN_MARKERS = (
     'owner_read_pending_action', 'owner_read_selected_draft', 'owner_read_desktop_pickup_started',
