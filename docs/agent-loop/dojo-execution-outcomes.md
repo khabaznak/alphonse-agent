@@ -140,10 +140,14 @@ after 131.528 seconds, zero Calendar dispatches, and one independent inventory.
 Planner repeated rejected proposals without provider execution. Its seven live
 calls used 193,334 input and 1,694 output tokens. The incomplete result kept
 Calendar open while satisfying independent inventory, and acknowledged after
-115.864 seconds. The failed and pending controls preserved the Calendar gap and
-verified inventory. Those two controls and an alternate denial control lacked
-final delivery at the separate 150-second observer cutoff. Exact scripted
-delivery and restart passed, as did earlier live delivery on `cdba209a`.
+115.864 seconds. The pending result kept Calendar open, preserved the private
+correlation and independent inventory through checked restart, and acknowledged
+after 62.805 seconds, with one Calendar dispatch and no repeat. Its four live
+calls used 110,544 input and 876 output tokens. The failed result preserved the
+Calendar gap and verified inventory. It and the explicit-window pending and
+denial variants lacked final delivery at the separate 150-second observer
+cutoff. Exact scripted delivery and restart passed, as did earlier live
+delivery on `cdba209a`.
 A lost acknowledgement led to one simulated Home Assistant mutation,
 independent inventory, an unresolved action, and a grounded acknowledged
 report after 66.456 seconds. Three live calls used 65,069 input and 715 output
@@ -169,6 +173,8 @@ survived restart. No general adapter polling path or physical device was tested.
 Exact fixture receipts for the denied and incomplete Calendar runs have SHA-256
 `3ce82697bceb6c3a50a55bcd067f757c2a7fc3d1f3e3eee66e2b242e84b4994e` and
 `ef02443cfb2da5093dabfdb23e48f04d22ba87474a1d33188d0c8c7a26485f4b`.
+The exact acknowledged pending receipt has SHA-256
+`b765d1463b369ed1e09eb88f935b12c130f438b72a79ff7f353b37202469712b`.
 The exact live lost-acknowledgement receipt has SHA-256
 `c081c59a988a87e76c8540b994d61c2d0ad530f3a925ca526aeee5fd74375f9a`.
 The coordinator also verified 144 integrated backend checks, 443 Desktop
