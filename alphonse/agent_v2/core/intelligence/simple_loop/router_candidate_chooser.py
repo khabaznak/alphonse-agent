@@ -16,7 +16,9 @@ from alphonse.agent_v2.core.inference.models import InferenceResult, ModelRespon
 from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
 from alphonse.agent_v2.core.inference.router import InferenceRouter, _simple_loop_failure_category
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
-from .candidate_decision_policy import action_schema, make_request, normalize_action, validate_source_progress
+from .candidate_decision_policy import (
+    action_schema, make_request, normalize_action, reply_language_tag, validate_source_progress,
+)
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_mcp import WRITE_TOOL
 
@@ -101,7 +103,8 @@ class RouterCandidateChooser:
     def __call__(self, projection: str, max_output_tokens: int) -> dict:
         return self.prepare(projection, max_output_tokens)()
 
-    def prepare(self, projection: str, max_output_tokens: int) -> Callable[[], dict]:
+    def prepare(self, projection: str, max_output_tokens: int, *,
+                reply_language_sink: Callable[[str], None] | None = None) -> Callable[[], dict]:
         """Check the exact request before the host reserves a provider call."""
         if not isinstance(projection, str) or type(max_output_tokens) is not int or max_output_tokens <= 0:
             raise ValueError('candidate_router_request_invalid')
@@ -112,8 +115,9 @@ class RouterCandidateChooser:
         try:
             progress = (validate_source_progress(self.observation_progress())
                         if self.observation_progress is not None else None)
-            request = make_request(projection=projection, catalog=self._catalog,
-                output_schema=deepcopy(self._output_schema),
+            schema = (action_schema(include_activity_intent=bool(self._catalog), include_reply_language=True)
+                      if reply_language_sink is not None else deepcopy(self._output_schema))
+            request = make_request(projection=projection, catalog=self._catalog, output_schema=schema,
                 cancellation_checker=self.cancellation_checker,
                 task_id=self._identity[0], user=self._identity[1], project_id=self._identity[2],
                 source_progress=progress, private_mail_summary=self.private_mail_summary)
@@ -127,9 +131,11 @@ class RouterCandidateChooser:
         # framing of another provider or hidden provider tokens.
         if len(_json_envelope(request).encode('utf-8')) > self.max_input_tokens:
             raise ValueError('candidate_router_input_exceeds_reservation')
-        return lambda: self._generate(request, max_output_tokens)
+        if reply_language_sink is None:
+            return lambda: self._generate(request, max_output_tokens)
+        return lambda: self._generate(request, max_output_tokens, reply_language_sink)
 
-    def _generate(self, request, max_output_tokens: int) -> dict:
+    def _generate(self, request, max_output_tokens: int, reply_language_sink=None) -> dict:
         if self._cancelled():
             raise ValueError('candidate_router_cancelled')
         if (self._task.task_id, self._task.user, self._task.project_id) != self._identity:
@@ -144,7 +150,7 @@ class RouterCandidateChooser:
             category = _simple_loop_failure_category(exc)
             allowed = {'model_not_configured', 'cli_missing', 'subscription_auth_unverified',
                        'authentication_required', 'cli_upgrade_required', 'provider_timeout',
-                       'empty_response', 'invalid_response', 'cancelled'}
+                       'provider_usage_quota', 'empty_response', 'invalid_response', 'cancelled'}
             if category in allowed:
                 raise ValueError('candidate_router_provider_' + category) from None
             raise ValueError('candidate_router_unavailable') from None
@@ -166,7 +172,11 @@ class RouterCandidateChooser:
             raise ModelResponseParseError('outer_object', usage) from None
         if len(rendered.encode('utf-8')) > max_output_tokens:
             raise ValueError('candidate_router_output_exceeds_reservation')
-        decision = normalize_action(result.json_value, self._tool_ids)
+        selected = dict(result.json_value)
+        language = reply_language_tag(selected.pop('reply_language', None)) if reply_language_sink is not None else None
+        decision = normalize_action(selected, self._tool_ids)
+        if language is not None and decision['kind'] != 'invalid':
+            reply_language_sink(language)
         decision['usage'] = {key: usage.get(key) if type(usage.get(key)) is int and usage[key] >= 0 else None
                              for key in ('input_tokens', 'output_tokens')}
         return decision

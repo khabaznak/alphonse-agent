@@ -61,6 +61,20 @@ export function ownerActionLimitCopy(locale?: string) {
   };
 }
 
+export function ownerEffortLimitCopy(code?: string, locale?: string) {
+  const language = locale ? (locale.split("-")[0].toLowerCase() === "es" ? "es" : "en") : separateConversationCopy().language;
+  const messages: Record<string, string> = language === "es" ? {
+    model_provider_quota: "El proveedor del modelo informó que se alcanzó su cuota de uso.",
+    input_budget_limit: "La siguiente consulta superaba el presupuesto de entrada configurado para esta solicitud.",
+    output_budget_limit: "La siguiente respuesta superaba el presupuesto de salida configurado para esta solicitud.",
+  } : {
+    model_provider_quota: "The model provider reported that its usage quota was reached.",
+    input_budget_limit: "The next model call would exceed the input budget configured for this request.",
+    output_budget_limit: "The next model call would exceed the output budget configured for this request.",
+  };
+  return code && Object.prototype.hasOwnProperty.call(messages, code) ? { language, message: messages[code] } : undefined;
+}
+
 export function parseOwnerActionLimit(input: string): number | undefined | null {
   const text = input.trim();
   if (!text) return undefined;
@@ -143,8 +157,6 @@ export function ownerFailureMessage(code?: string): string {
     usage_unconfirmed: "Model usage could not be verified.",
     usage_limit_exceeded: "The model exceeded the request's usage limit.",
     model_call_limit: "The next model call could not be reserved within this request's limit.",
-    input_budget_limit: "The next model input could not be reserved within this request's budget.",
-    output_budget_limit: "The next model output could not be reserved within this request's budget.",
     source_unavailable: "A needed source was unavailable or access was denied.",
     source_changed: "A source changed or access was revoked during the request.",
     action_unconfirmed: "An action may have happened. Check the relevant device or service before trying again.",
@@ -158,7 +170,9 @@ export function ownerFailureMessage(code?: string): string {
     clarification_unverified: "The follow-up question could not be checked, so it was not sent.",
     clarification_review_unavailable: "The clarification check is unavailable, so the follow-up question was not sent.",
   };
-  return (code && Object.prototype.hasOwnProperty.call(messages, code))
+  const effortLimit = ownerEffortLimitCopy(code);
+  if (effortLimit) return effortLimit.message;
+  return code && Object.prototype.hasOwnProperty.call(messages, code)
     ? messages[code] : "The request could not be completed; its result may be unavailable or unconfirmed.";
 }
 

@@ -200,6 +200,20 @@ it("shows a checked unconfirmed action beneath its original request after reload
   }
 });
 
+it("keeps a recorded provider quota distinct from a configured request budget", () => {
+  const common = { kind: "partial", rows: [{ source: "inventory", status: "configured", provider: "google", count: 1 }],
+    open_checks: 1, open_criteria: [], unresolved_action: false, next_action: null };
+  const render = (interruption: string, locale: string) => renderToStaticMarkup(
+    <ConversationPartialReport report={decodePartialReport({ ...common, interruption })!} locale={locale} />);
+  const provider = render("model_provider_quota", "en");
+  expect(provider).toContain("The model provider reported that its usage quota was reached.");
+  expect(provider).toContain("enabled connection in settings");
+  expect(provider).toContain("Checks still open or unverified");
+  const request = render("input_budget_limit", "es");
+  expect(request).toContain("presupuesto de entrada configurado para esta solicitud");
+  expect(request).not.toContain("cuota de uso");
+});
+
 it.each([
   ["en-US", "Google Calendar", "A check was blocked before it ran.", "Still to verify"],
   ["es-MX", "Calendario de Google", "Una comprobación se bloqueó antes de ejecutarse.", "Falta verificar"],
@@ -338,4 +352,42 @@ it.each([
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it.each([
+  ["en", "Request stopped", "The model provider reported that its usage quota was reached.", "I don’t have any verified findings"],
+  ["es", "Solicitud interrumpida", "El proveedor del modelo informó que se alcanzó su cuota de uso.", "No tengo ningún hallazgo verificado"],
+])("shows an opening quota stop with no findings in %s", (locale, heading, cause, findings) => {
+  const report = decodePartialReport({ kind: "partial", interruption: "model_provider_quota", rows: [],
+    scope_unverified: true, open_checks: 0, open_criteria: [], unresolved_action: false, next_action: null });
+  const html = renderToStaticMarkup(<ConversationPartialReport report={report!} locale={locale} />);
+  expect(html).toContain(heading);
+  expect(html).toContain(cause);
+  expect(html).toContain(findings);
+  expect(html).not.toContain("<button");
+});
+
+it.each([
+  ["en", "input budget configured for this request", "any conclusions that depend on them are still unverified"],
+  ["es", "presupuesto de entrada configurado para esta solicitud", "las conclusiones que dependen de ellas siguen sin verificarse"],
+])("shows recorded Web excerpts and unresolved scope at the configured cap in %s", (locale, cause, remaining) => {
+  const report = decodePartialReport({ kind: "partial", interruption: "input_budget_limit",
+    rows: [
+      { source: "web", status: "confirmed", hostname: "example.test", excerpt: "Official kit A=16 g." },
+      { source: "web", status: "confirmed", hostname: "example.test", excerpt: "Official kit B=42 g." },
+      { source: "web", status: "confirmed", hostname: "example.test", excerpt: "Official kit C=31 g." },
+      { source: "web", status: "confirmed", hostname: "example.test/private", excerpt: "Private path." },
+      { source: "web", status: "confirmed", hostname: "example.test", excerpt: "https://example.test/private" },
+    ],
+    scope_unverified: true, language: locale, open_checks: 1, open_criteria: [], unresolved_action: false,
+    next_action: null });
+  const html = renderToStaticMarkup(<ConversationPartialReport report={report!} />);
+  expect(html).toContain(cause);
+  expect(html).toContain(remaining);
+  expect(html).toContain("<strong>example.test</strong>");
+  expect(html).toContain("<q dir=\"auto\">Official kit A=16 g.</q>");
+  expect(html).toContain("<q dir=\"auto\">Official kit B=42 g.</q>");
+  expect(html).toContain("<q dir=\"auto\">Official kit C=31 g.</q>");
+  expect(html).not.toContain("private");
+  expect(html).not.toContain("<button");
 });

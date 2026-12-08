@@ -5,8 +5,9 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_processor import OwnerReadConversationProcessor
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_origin import stage_due_occurrence_locked
-from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import TaskBudget
+from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetLimits, TaskBudget
 from alphonse.agent_v2.evaluation.dojo_failure_diagnosis import _wait
 from test_dojo_evidence_scoped_recovery import run_fixture, tool
 
@@ -55,6 +56,19 @@ def test_reviewed_question_plus_targeted_time_preserves_executable_task(tmp_path
     ]
     if reply_mode != 'natural':
         plan.insert(0, tool(SCHEDULE_TOOL, request_quote=original, run_at='fixture-time-not-supplied'))
+    if locale == 'es' and reply_mode == 'natural':
+        plan[0]['reply_language'] = 'es-MX'
+        plan[-2]['reply_language'] = 'es-MX'
+        new_budget = OwnerReadConversationProcessor._new_task_budget
+
+        def limited_budget(self):
+            budget = new_budget(self)
+            limits = budget.limits
+            return TaskBudget(BudgetLimits({**limits.total, 'input_tokens': 340_000},
+                              limits.final_reserve, limits.elapsed_ms, limits.final_reserve_ms),
+                              started_at_ms=budget.started_at_ms)
+
+        monkeypatch.setattr(OwnerReadConversationProcessor, '_new_task_budget', limited_budget)
 
     def inspect(client, daemon, owner, message, raw):
         questions = client.request('experimental_owner_questions')['questions']
@@ -97,6 +111,15 @@ def test_reviewed_question_plus_targeted_time_preserves_executable_task(tmp_path
         assert confirmation['content'] == draft['message']
         assert not any(item['message_id'] == message for item in client.request('experimental_owner_questions')['questions'])
         queue = daemon.runtime.queue
+        if locale == 'es' and reply_mode == 'natural':
+            assert raw['metadata']['owner_reply_language']['tag'] == 'es-mx'
+            with queue._connect() as conn:
+                snapshot, = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (target,)).fetchone()
+            metadata = json.loads(snapshot)['metadata']
+            assert metadata['owner_reply_language']['tag'] == 'es-mx'
+            observations = metadata['owner_read_observations'].values()
+            receipt, = [item['schedule_observation'] for item in observations if 'schedule_observation' in item]
+            assert receipt['clarification_language'] == 'es'
         # Use the actual due-occurrence staging function. Roll back before the
         # running disposable daemon can claim the occurrence. No provider or task runs here.
         with queue._connect() as conn:

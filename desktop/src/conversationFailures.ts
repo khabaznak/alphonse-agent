@@ -44,6 +44,7 @@ export function decodeFailureRecovery(value: unknown): FailureRecovery | undefin
 export type PartialReportRow =
   | { source: "inventory"; status: "configured"; provider: string; count: number }
   | { source: "inventory"; status: "empty" | "withheld" }
+  | { source: "web"; status: "confirmed" | "incomplete"; hostname: string; excerpt: string }
   | { source: "conversation"; status: "incomplete"; scope: "search_matches" | "message"; checked: number; total: number }
   | { source: "conversation"; status: "incomplete"; scope: "message_context"; checked: number; total: number;
       omitted_ranges: [number, number][] }
@@ -53,10 +54,16 @@ export type PartialCriterionSource = "inventory" | "gmail" | "calendar";
 export type PartialReportCriterion = { sources: PartialCriterionSource[] } | { hostname: string; status: "unattempted" };
 export type PartialReport = { kind: "partial"; interruption: string; rows: PartialReportRow[]; open_checks: number;
   open_criteria: PartialReportCriterion[];
-  unresolved_action: boolean; next_action: "open_integrations" | "open_gmail_settings" | null };
+  unresolved_action: boolean; next_action: "open_integrations" | "open_gmail_settings" | null;
+  scope_unverified?: true; language?: "en" | "es" };
 
 function naturalNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function hostnameLabel(hostname: unknown): hostname is string {
+  return typeof hostname === "string" && hostname.length <= 253
+    && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/.test(hostname);
 }
 
 function decodePartialReportRow(value: unknown): PartialReportRow | undefined {
@@ -66,6 +73,14 @@ function decodePartialReportRow(value: unknown): PartialReportRow | undefined {
     if (status === "empty" || status === "withheld") return { source, status };
     if (status === "configured" && typeof provider === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(provider) && naturalNumber(count)) {
       return { source, status, provider, count };
+    }
+    return;
+  }
+  if (source === "web") {
+    const { hostname, excerpt } = value as Record<string, unknown>;
+    if ((status === "confirmed" || status === "incomplete") && hostnameLabel(hostname)
+      && boundedText(excerpt, 240) && !/[\p{C}]/u.test(excerpt) && !excerpt.includes("://")) {
+      return { source, status, hostname, excerpt };
     }
     return;
   }
@@ -107,8 +122,7 @@ function decodeOpenCriteria(value: unknown, rows: PartialReportRow[], count: num
     if (verified.length === count) break;
     if (!item || typeof item !== "object") continue;
     const { hostname, status } = item as Record<string, unknown>;
-    if (status === "unattempted" && typeof hostname === "string" && hostname.length <= 253
-      && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/.test(hostname)) {
+    if (status === "unattempted" && hostnameLabel(hostname)) {
       if (!seen.has(hostname)) verified.push({ hostname, status });
       seen.add(hostname);
       continue;
@@ -126,10 +140,13 @@ function decodeOpenCriteria(value: unknown, rows: PartialReportRow[], count: num
 
 export function decodePartialReport(value: unknown): PartialReport | undefined {
   if (!value || typeof value !== "object") return;
-  const { kind, interruption, rows, open_checks, open_criteria, unresolved_action, next_action } = value as Record<string, unknown>;
+  const { kind, interruption, rows, open_checks, open_criteria, unresolved_action, next_action, scope_unverified, language } =
+    value as Record<string, unknown>;
   if (kind !== "partial" || typeof interruption !== "string" || !/^[a-z_]{1,80}$/.test(interruption)
     || !Array.isArray(rows) || !naturalNumber(open_checks) || typeof unresolved_action !== "boolean") return;
-  const verifiedRows = rows.map(decodePartialReportRow).filter((row): row is PartialReportRow => row !== undefined);
+  const tokenStop = scope_unverified === true && ["input_budget_limit", "output_budget_limit", "model_provider_quota"].includes(interruption);
+  const verifiedRows = rows.map(decodePartialReportRow).filter((row): row is PartialReportRow =>
+    row !== undefined && (row.source !== "web" || tokenStop));
   const accountProblems = verifiedRows.filter(row => row.status === "failed"
     && (row.reason === "renewal_required" || row.reason === "reconnect_required"));
   const action = next_action === "open_gmail_settings" && accountProblems.some(row => row.source === "gmail")
@@ -137,6 +154,8 @@ export function decodePartialReport(value: unknown): PartialReport | undefined {
   return {
     kind, interruption, rows: verifiedRows, open_checks, unresolved_action,
     open_criteria: decodeOpenCriteria(open_criteria, verifiedRows, open_checks), next_action: action,
+    ...(tokenStop ? { scope_unverified: true } : {}),
+    ...(tokenStop && (language === "en" || language === "es") ? { language } : {}),
   };
 }
 

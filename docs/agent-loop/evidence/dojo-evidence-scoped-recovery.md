@@ -164,8 +164,11 @@ still available.
 The fixture providers were scripted and the per-success reservation remains
 two model calls at 200 input and 40 output tokens, plus the existing clock and
 schedule actions. The repair adds no inference call. The Desktop regression
-covers keyboard focus and empty local storage in an app fixture. Independent
-browser review and configured-model behavior are separate acceptance checks.
+covers keyboard focus and empty local storage in an app fixture. The combined
+token-accounting fixture retains the Planner’s checked `es-MX` language tag
+alongside the receipt’s `es` format. Independent browser review and configured-
+model behavior are separate acceptance checks. The seven inherited source-
+failure fixture errors in the wider run also reproduce at `11f5af10`.
 
 ## Decisions 005–008
 
