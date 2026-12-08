@@ -1633,6 +1633,12 @@ button.agenda-today-event:hover { background: var(--surface-subtle); }
 .desktop-shell .composer textarea { display: block; width: 100%; min-height: 40px; padding: 0; border: 0; border-radius: 0; background: transparent; color: var(--text); font-size: 13px; line-height: 1.5; }
 .desktop-shell .composer textarea:focus-visible { outline-offset: 3px; border-radius: 3px; }
 .composer-bottom { display: flex; align-items: center; gap: 8px; margin-top: 5px; }
+.composer-action-limit { position: relative; color: var(--muted); font-size: 11px; }
+.composer-action-limit > summary { cursor: pointer; padding: 4px 2px; }
+.composer-action-limit > div { position: absolute; z-index: 4; bottom: calc(100% + 10px); inset-inline-end: 0; width: min(13rem, 60vw); padding: 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-raised); box-shadow: 0 6px 20px var(--shadow); }
+.composer-action-limit label { display: grid; gap: 5px; color: var(--text); }
+.composer-action-limit input { min-width: 0; width: 100%; }
+.composer-action-limit p { margin: 6px 0 0; }
 .composer-context { padding: 4px 8px; border-radius: 6px; color: var(--accent); background: var(--accent-soft); font-size: 10px; }
 .desktop-shell .composer .send { display: grid; place-items: center; flex: 0 0 31px; width: 31px; height: 30px; margin-left: auto; padding: 6px; border-radius: 8px; }
 .composer .send svg { width: 18px; height: 18px; }

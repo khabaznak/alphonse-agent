@@ -106,6 +106,7 @@ class SQLiteMessageQueue:
                                     failed_request_message_id: str | None = None,
                                     return_receipt: bool = False,
                                     separate_conversation: bool = False,
+                                    max_tool_actions: int | None = None,
                                     _authority_binding: tuple[str, str] | None = None) -> str | dict[str, str]:
         """Atomically bind a local-peer ingress to its newly created queue row.
 
@@ -124,6 +125,9 @@ class SQLiteMessageQueue:
                 or separate_conversation and any(link is not None for link in (
                     reply_to_message_id, failed_request_message_id, _authority_binding))):
             raise ValueError('owner_separate_conversation_payload_denied')
+        if max_tool_actions is not None:
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_budget import validate_owner_action_limit
+            validate_owner_action_limit(max_tool_actions)
         if reply_to_message_id is not None and failed_request_message_id is not None:
             raise ValueError('owner_failure_reference_unavailable')
         if _authority_binding is not None:
@@ -152,6 +156,8 @@ class SQLiteMessageQueue:
                 'intelligence_schema_version': 1, 'routing_disposition': 'pdca_task'}
             if separate_conversation:
                 metadata_fields['separate_conversation'] = True
+            if max_tool_actions is not None:
+                metadata_fields['max_tool_actions'] = max_tool_actions
             if reply_to_message_id is not None:
                 from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import bind_owner_question
                 metadata_fields['owner_clarification'] = bind_owner_question(conn, actor, reply_to_message_id)
@@ -1302,12 +1308,9 @@ def finalized_owner_history_matches(conn: sqlite3.Connection, message_id: str, o
             return False
         metadata = raw['metadata']
         source_metadata = {key: metadata[key] for key in ('intelligence_engine', 'intelligence_schema_version', 'routing_disposition')}
-        if 'owner_clarification' in metadata:
-            source_metadata['owner_clarification'] = metadata['owner_clarification']
-        if 'owner_followup' in metadata:
-            source_metadata['owner_followup'] = metadata['owner_followup']
-        if 'owner_failed_request' in metadata:
-            source_metadata['owner_failed_request'] = metadata['owner_failed_request']
+        optional = ('owner_clarification', 'owner_followup', 'owner_failed_request',
+                    'separate_conversation', 'max_tool_actions')
+        source_metadata.update({key: metadata[key] for key in optional if key in metadata})
         payload = [message_id, origin['created_at'], raw['goal'], raw['user'], raw['project_id'],
                    raw['tag'], raw['correlation_id'], raw['memory_session_id'], json.dumps(source_metadata, sort_keys=True)]
         if version == 0:

@@ -8,7 +8,7 @@ const token = "b".repeat(32);
 it("distinguishes known usage overrun from unconfirmed usage", () => {
   expect(ownerFailureMessage("usage_limit_exceeded")).toContain("exceeded");
   expect(ownerFailureMessage("usage_unconfirmed")).toContain("could not be verified");
-  expect(ownerFailureMessage("action_limit")).toContain("action limit");
+  expect(ownerFailureMessage("action_limit")).toContain("tool call limit");
 });
 
 it("uses the accepted server instant even when the response arrives after midnight", () => {

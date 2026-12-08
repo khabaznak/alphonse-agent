@@ -507,11 +507,11 @@ class V2Daemon:
 
     @staticmethod
     def _owner_continuation_window(metric: str, interval: int, *, count_limited: bool,
-                                   elapsed_limited: bool = True) -> dict[str, Any]:
+                                   elapsed_limited: bool = True, extend_actions: bool = True) -> dict[str, Any]:
         # Keep the exact grant terms for checkpoints from count-limited builds.
-        increment = {'actions': 10, 'model_calls': 12 if count_limited else 0,
+        increment = {'actions': 10 if extend_actions else 0, 'model_calls': 12 if count_limited else 0,
                      'input_tokens': 786432, 'output_tokens': 196608}
-        if metric != 'model_calls' or count_limited:
+        if increment[metric]:
             increment[metric] = interval
         elapsed_increment = 165000 if elapsed_limited else 0
         return {'increment': increment, 'increment_caps': dict(increment),
@@ -1055,6 +1055,7 @@ class V2Daemon:
         from .core.core import ProcessingStatus
         from .core.intelligence.task_state import TaskState
         from .core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
+        from .core.intelligence.simple_loop.owner_budget import owner_action_ceiling
 
         queue = self.runtime.queue
         processor = self.runtime.processor.owner_read_candidate
@@ -1122,7 +1123,9 @@ class V2Daemon:
                 context.owner_continuation_budget_window = self._owner_continuation_window(
                     pause['metric'], pause['interval'],
                     count_limited=saved_limits['total']['model_calls'] is not None,
-                    elapsed_limited=saved_limits['elapsed_ms'] is not None)
+                    elapsed_limited=saved_limits['elapsed_ms'] is not None,
+                    extend_actions=(saved_limits['total']['actions'] is not None
+                                    and owner_action_ceiling(task.metadata, metadata) is None))
             result = None
             scheduled_recorded = False
             activity = None
@@ -1430,7 +1433,8 @@ class V2Daemon:
                     selected, marker = md.get('owner_read_selected_draft'), md.get('owner_read_ready_handoff')
                     allowed = set(task.metadata) | {STATE_KEY, 'owner_read_observations',
                                                     'owner_read_selected_draft', 'owner_read_ready_handoff',
-                                                    'owner_steering_included_projection', 'owner_deferred_resume'}
+                                                    'owner_steering_included_projection', 'owner_deferred_resume',
+                                                    'owner_host_action_limit'}
                     outbox_exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_outbox'").fetchone()
                     if (state.status not in {'completed', 'waiting_user'} or state.inflight
                             or budget.usage()['in_flight'] or unresolved_delivery_usage(budget)
@@ -1671,6 +1675,7 @@ class V2Daemon:
         Same-UID processes have the same authority as Desktop in local mode.
         A continuation choice never comes from the model or a client actor ID.
         """
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_budget import owner_action_ceiling
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_detached import open_detached_paused_checkpoint
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_question import (
             _paused, render_window_question, start_question, valid_question,
@@ -1701,7 +1706,9 @@ class V2Daemon:
                     window = self._owner_continuation_window(
                         pause['metric'], pause['interval'],
                         count_limited=budget.limits.total['model_calls'] is not None,
-                        elapsed_limited=budget.limits.elapsed_ms is not None)
+                        elapsed_limited=budget.limits.elapsed_ms is not None,
+                        extend_actions=(budget.limits.total['actions'] is not None
+                                        and owner_action_ceiling(checkpoint.task.metadata, raw['metadata']) is None))
                     text = render_window_question(pause, window)
                     start_question(checkpoint, expected_version=checkpoint.version, question=text,
                                    cancellation_checker=cancelled)
