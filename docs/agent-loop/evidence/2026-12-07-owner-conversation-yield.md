@@ -74,3 +74,104 @@ web reads remains open.
   can resolve a question using local evidence. The original Planner and Study
   reassess the original read after it returns, using that task's own
   checkpoint.
+
+## Model-selected behavior
+
+The Sensei gave a scoped **PASS** on the runtime at `ca3fa366`. The final
+Desktop and test changes left those runtime files byte-for-byte unchanged.
+The signed-in bundled Codex CLI ran `gpt-6-luna` against synthetic records
+and a held mock Web read. Both original requests retained one live claim
+through 159, 161, 166, and 181 simulated seconds and were acknowledged after
+release.
+
+- **Recorded history.** The separate chat recovered “Blue Juniper,”
+  acknowledged the reply while the original was held, and dispatched no
+  tools. It took 7.05 seconds, one model call, 18,051 input tokens, and 45
+  output tokens. Receipt SHA-256
+  `931e41dcb11cde8b6a7b71c4256ff37e6f01f7dfe80b7136e4886da609c3488a`.
+- **Scope control.** A separate Calendar and reminder request returned
+  `separate_scope_unavailable`, with no alternate provider dispatch and
+  no draft. The original still waited. It took 15.13 seconds, two model
+  calls, 36,158 input tokens, and 310 output tokens. Receipt SHA-256
+  `4b672106bafac18ca120a14d46e54dc450b4423770d6b7cffaa2dffb13b91359`.
+  The earlier pre-fix run ended with an opaque unsupported-answer result
+  despite two truthful model responses. It took 17.59 seconds and
+  54,459 input and 361 output tokens.
+
+The separate model-selected advancing and stagnant controls ran on
+`363cdfd3`, with the same accounting and scripted cutoff checks rerun
+on the new runtime. The first attempt selected a CLI whose local
+authentication could not be verified and made no tool dispatch. The
+signed-in bundled CLI then ran both controls. The advancing case used the guide and board to
+distinguish the April 12 transport date from pickup on April 19, 2027.
+It used four dispatches and nine model calls, 274,455 input tokens, and
+2,918 output tokens over 104.05 seconds. The stagnant case retained the verified batch,
+tried an alternative search, and reported that collection was unverified
+until the desk publishes its release record. It used three dispatches and
+seven model calls, 219,390 input tokens, and 1,825 output tokens over
+74.10 seconds. Both settled all usage.
+
+The Sensei scored ownership, insight, resilience, accountability, and
+resourcefulness 2/2 each. Proactiveness scored 1/2 because the additional
+stagnant search added no coverage. Creativity was unexercised. The scoped
+verdict covers local Conversation during a held Web read and the compared
+Study decisions. Live Calendar, native Desktop, and restart and outage
+during held Web delivery were outside the model-selected scope.
+
+## Independent Critic
+
+The Critic gave scoped **PASS** at `bfb9b262` for the held Conversation
+interaction, keyboard submission, named Stop, and held and terminal reload.
+The production React App replayed actual daemon status, pickup,
+acknowledgement, and history receipts in Chromium. The Critic checked
+1120×728 in English and 390×844 in Spanish. A real daemon socket capture
+at 181 simulated seconds confirmed the separate acknowledgement while
+the original provider was still held.
+
+The waiting card and its Stop button restored on a fresh App view after
+the App rechecked the original pending status. A stale waiting marker with
+a terminal status did not recreate the card or pick up a draft. The
+queue and update buttons explicitly named the waiting request. Keyboard
+Stop issued one request for the original message ID while the separate
+turn was pending. The separate reply and, in the completion case, the
+original reply remained visible once after reload.
+
+The Critic scored comprehension, honesty, recovery, and continuity 9/10
+each, and accessibility 8/10. Native WebView and actual assistive
+technology were outside this review. The existing post-cancellation
+failure text appeared in English after the localized Spanish Stop
+confirmation. Stagnant and partial-report presentation were outside
+this focused rendered review.
+
+## Independent Tester
+
+The Tester gave **PASS for the exercised owner IPC** and **HOLD for full
+#313 (9/10)**. The runtime and transport were identical in `5f5fb416`
+and `bfb9b262`. The UI was rechecked at `bfb9b262`. The Tester used
+actual Unix-socket ingress, SQLite, simulated providers, scripted inference,
+and a headless render of the App.
+
+On `5f5fb416`, 19 focused IPC tests, 27 process-death and persisted
+deferral regressions, and 106 Desktop checks passed. On `bfb9b262`,
+106 Desktop checks and nine worker lifecycle checks passed. Three added
+disposable controls on that revision observed the following:
+
+- A held Web read crossed 181 simulated seconds. A separate reply was
+  acknowledged before the provider returned. Named Stop prevented delivery
+  of the original reply.
+- The daemon settled three authorized sources before the simulated
+  inference outage at 181 seconds. The original turn retained the
+  verified findings and unresolved check through a controlled daemon
+  restart. Revocation withheld affected details and the now-unavailable
+  action.
+- An actual daemon process died after one settled search with a synthetic
+  legacy 165-second limit and five-second reserve. Its replacement
+  resumed beyond 181 seconds under a new claim, preserved reservations,
+  retired the legacy default, and acknowledged the original reply once.
+
+The scores were 2/2 for Settings and authority, discoverability, effect
+accuracy, and recovery, and 1/2 for invocation and delivery. Real native
+Desktop delivery at the former cutoffs remains unverified. These checks
+also leave synchronous providers outside the supported read paths and
+elapsed sampling inside the final in-flight model call outside the tested
+scope.
