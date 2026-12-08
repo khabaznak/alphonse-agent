@@ -170,7 +170,7 @@ def power_target(arguments):
     return _normalized_name(name), _normalized_name(area), {_normalized_name(domain) for domain in domains}
 
 
-def observe_power_state(result, target):
+def observe_power_state(result, target, *, query=''):
     """Match against the full snapshot. Persist only the named target's power state."""
     rows = _decode(result)
     if not isinstance(rows, list):
@@ -195,7 +195,10 @@ def observe_power_state(result, target):
         return {'status': 'not_found'}
     if len(matches) != 1:
         return {'status': 'ambiguous'}
-    state = matches[0].get('state')
+    matched = matches[0]
+    if query and not any(_exact_name(matched.get(field), _normalized_name(query)) for field in ('names', 'entity_id')):
+        return {'status': 'not_found'}
+    state = matched.get('state')
     if state not in ('on', 'off'):
         return {'status': 'state_unavailable'}
     return {'status': 'observed', 'state': state}

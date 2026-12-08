@@ -3362,7 +3362,9 @@ class V2Daemon:
             recoveries = stored_owner_failure_recoveries(self.runtime.queue, actor=normalized_user,
                 start=start.isoformat(), end=end.isoformat(),
                 include_partial=include_verified_private_cards and user == normalized_user,
-                include_schedule_refusal=include_verified_private_cards and user == normalized_user)
+                include_schedule_refusal=include_verified_private_cards and user == normalized_user,
+                mcp_service=(getattr(self.runtime, 'mcp_management', None)
+                             if include_verified_private_cards and user == normalized_user else None))
         messages: dict[str, dict[str, Any]] = {}
         for event in timeline:
             # Older stores may contain both an outbound question and its

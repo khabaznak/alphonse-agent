@@ -15,7 +15,7 @@ from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, _decision_digest
 from .single_loop_checkpoint import CheckpointConflict, ExperimentalCheckpointStore
 
 
-def _identity(conn, receipt, task):
+def _trusted_claim_identity(conn, receipt, task):
     row = conn.execute('''SELECT q.*,o.owner_id,o.peer_uid,o.payload_sha256,o.history_version,o.history_event_id
         FROM v2_inbound_messages q JOIN v2_trusted_owner_ingress o ON o.message_id=q.message_id
         JOIN v2_user_settings s ON s.key='admin_user_id' AND s.value=q.user_id
@@ -30,11 +30,16 @@ def _identity(conn, receipt, task):
     if (not _owner_ingress_matches(conn, row, payload) or task.goal != row['prompt']
             or task.message_id != receipt.message_id or task.task_id != receipt.message_id):
         raise CheckpointConflict('owner_detached_pause_unavailable')
+    return tuple(row)
+
+
+def _identity(conn, receipt, task):
+    row = _trusted_claim_identity(conn, receipt, task)
     exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_continuation_cancellations'").fetchone()
     if exists and conn.execute('SELECT 1 FROM v2_owner_continuation_cancellations WHERE message_id=?',
                                (receipt.message_id,)).fetchone():
         raise CheckpointConflict('owner_detached_pause_cancelled')
-    return tuple(row)
+    return row
 
 
 def persist_continuation_cancellation(queue, message_id, owner_id, *, connection=None):

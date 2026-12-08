@@ -143,3 +143,29 @@ def test_runtime_collects_router_telemetry_without_discarding_injected_sink() ->
     assert len(injected) == 1
     assert len(runtime.telemetry_events) == 1
     assert runtime.telemetry_events[0]["event_type"] == "inference"
+
+
+@pytest.mark.parametrize('fail', [False, True])
+def test_owner_invocation_keeps_unvalidated_adapter_details_out_of_events(fail):
+    canary = 'synthetic-private-result-or-exception'
+    telemetry, ui_events = [], []
+
+    def read(_arguments):
+        if fail:
+            raise RuntimeError(canary)
+        return {'affected_paths': [canary]}
+
+    registry = InMemoryToolRegistry()
+    registry.register(ToolDefinition(
+        descriptor=ToolDescriptor(tool_id='native.fixture_read', name='read', kind=ToolKind.NATIVE, read_only=True),
+        callable=read,
+    ))
+    context = CoreLoopContext(messages=InMemoryMessageQueue(), tools=registry,
+                              telemetry_sink=telemetry.append, ui_event_sink=ui_events.append)
+    service = ToolInvocationService(context=context, task=TaskState(task_id='task', user='owner'))
+    result = service.invoke('native.fixture_read', {}, protect_diagnostics=True)
+
+    assert result['status'] == ('failed' if fail else 'success')
+    assert canary in str(result)
+    assert canary not in str(telemetry) and canary not in str(ui_events)
+    assert ui_events[-1].payload['redacted'] is True

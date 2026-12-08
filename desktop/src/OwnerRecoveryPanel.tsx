@@ -24,8 +24,8 @@ const labels: Record<string, string> = {
 
 const noStopStatuses = new Set(["action_unconfirmed", "telegram_delivery_unconfirmed", "telegram_reply_unavailable", "telegram_reconciliation_required", "effect_committed"]);
 
-function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, workLogRequest }: {
-  item: OwnerRecoveryItem; ordinal: number; stopping: string; actionsEnabled: boolean; onStop: (id: string) => void; onShow: (id: string) => void; workLogRequest?: OwnerRequest;
+function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, workLogRequest, workLogHistoryRevision }: {
+  item: OwnerRecoveryItem; ordinal: number; stopping: string; actionsEnabled: boolean; onStop: (id: string) => void; onShow: (id: string) => void; workLogRequest?: OwnerRequest; workLogHistoryRevision?: number;
 }) {
   const [confirming, setConfirming] = useState(false);
   const cardRef = useRef<HTMLLIElement>(null);
@@ -94,7 +94,7 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
       {canShow && <button type="button" disabled={Boolean(stopping)} aria-label={`Show answer for request ${ordinal}: ${title}`} onClick={() => onShow(item.message_id)}>Show answer</button>}
       {canStop && !confirming && <button ref={stopButtonRef} type="button" disabled={Boolean(stopping)} lang={readback?.language} aria-label={`${readback?.stop ?? `Stop request ${ordinal}`}: ${title}`} onClick={() => setConfirming(true)}>{readback?.stop ?? "Stop request"}</button>}
     </div>
-    {workLogRequest && <ConversationWorkLog request={workLogRequest} messageId={item.message_id} active={false} summary="Review recorded activity" showEvidenceLimits labelContextId={`owner-recovery-prompt-${item.message_id}`} />}
+    {workLogRequest && <ConversationWorkLog request={workLogRequest} messageId={item.message_id} historyRevision={workLogHistoryRevision} active={false} summary="Review recorded activity" showEvidenceLimits labelContextId={`owner-recovery-prompt-${item.message_id}`} />}
     {showConfirmation && <div className="owner-request-confirmation" role="group" lang={readback?.language} aria-label={`${readback?.confirm ?? `Confirm stopping request ${ordinal}`}: ${title}`}
       onFocusCapture={() => { focusInConfirmation.current = true; }}
       onBlurCapture={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) focusInConfirmation.current = false; }}>
@@ -126,7 +126,7 @@ export function focusConversationRequest(messageId: string): boolean {
   return document.activeElement === target;
 }
 
-export function OwnerRecovery({ items, stopping, actionsEnabled = true, onStop, onShow, onReturnToConversation, workLogRequest }: {
+export function OwnerRecovery({ items, stopping, actionsEnabled = true, onStop, onShow, onReturnToConversation, workLogRequest, workLogHistoryRevision }: {
   items: OwnerRecoveryItem[];
   stopping: string;
   actionsEnabled?: boolean;
@@ -134,6 +134,7 @@ export function OwnerRecovery({ items, stopping, actionsEnabled = true, onStop, 
   onShow: (id: string) => void;
   onReturnToConversation?: () => void;
   workLogRequest?: OwnerRequest;
+  workLogHistoryRevision?: number;
 }) {
   if (!items.length) return null;
   // Surface possible effects first without changing the order within each group.
@@ -141,7 +142,7 @@ export function OwnerRecovery({ items, stopping, actionsEnabled = true, onStop, 
     || item.status === "started_unconfirmed" || (item.status === "ready" && !item.can_abandon));
   const deferred = items.filter(item => item.status === "deferred");
   const earlier = items.filter(item => item.status !== "deferred" && !important.includes(item));
-  const renderCard = (item: OwnerRecoveryItem) => <RequestCard key={item.message_id} item={item} ordinal={items.indexOf(item) + 1} stopping={stopping} actionsEnabled={actionsEnabled} onStop={onStop} onShow={onShow} workLogRequest={workLogRequest} />;
+  const renderCard = (item: OwnerRecoveryItem) => <RequestCard key={item.message_id} item={item} ordinal={items.indexOf(item) + 1} stopping={stopping} actionsEnabled={actionsEnabled} onStop={onStop} onShow={onShow} workLogRequest={workLogRequest} workLogHistoryRevision={workLogHistoryRevision} />;
   return <section aria-label="Earlier requests" className="owner-recovery">
     <h2>Earlier requests</h2>
     {onReturnToConversation && <button type="button" onClick={onReturnToConversation}>Back to conversation</button>}

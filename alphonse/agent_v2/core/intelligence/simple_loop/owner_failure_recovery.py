@@ -316,11 +316,12 @@ def checkpoint_failure_recovery(raw):
 
 
 def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start=None, end=None,
-                                    include_partial=False, include_schedule_refusal=False):
+                                    include_partial=False, include_schedule_refusal=False, mcp_service=None):
     """Read contextual copy only for versioned, matching local-owner history."""
     from .owner_failure_diagnostics import public_failure_code
     from .owner_partial_report import PARTIAL_REPORT_KEY, checkpoint_partial_report
     from .owner_schedule_failure import SCHEDULE_FAILURE_KEY, checkpoint_schedule_failure
+    from .owner_tool_outcome import device_state_guidance
 
     if message_id is not None:
         filter_sql = 'AND o.message_id=?'
@@ -342,8 +343,11 @@ def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start
                 WHERE o.peer_uid=? AND o.history_version=1 AND e.role='user' AND e.source='desktop'
                 AND (instr(c.task_state_json, '"owner_failure_recovery":')>0
                     OR (? AND instr(c.task_state_json, '"owner_partial_report":')>0)
-                    OR (? AND instr(c.task_state_json, '"owner_schedule_failure":')>0)) '''
-                + filter_sql, (os.getuid(), include_partial, include_schedule_refusal, *params))
+                    OR (? AND instr(c.task_state_json, '"owner_schedule_failure":')>0)
+                    OR (? AND (instr(c.task_state_json, '"effect_unconfirmed"')>0
+                        OR instr(c.task_state_json, '"effect_reconciliation_required"')>0))) '''
+                + filter_sql, (os.getuid(), include_partial, include_schedule_refusal,
+                               mcp_service is not None, *params))
             for row in rows:
                 try:
                     request_id, owner = row['message_id'], row['owner_id']
@@ -364,6 +368,15 @@ def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start
                     if copy is not None:
                         blocker = raw['metadata'][STATE_KEY]['state']['blocker']
                         replies[request_id] = {'failure_code': public_failure_code(blocker), 'failure_recovery': copy}
+                    metadata = raw['metadata']
+                    state = metadata[STATE_KEY]['state']
+                    observations = metadata.get('owner_read_observations', {})
+                    if (mcp_service is not None and state['actor'] == owner and state['task_id'] == request_id
+                            and state['status'] in {'completed', 'blocked'} and not state['inflight']
+                            and set(observations) == set(state['evidence_sources'])):
+                        guidance = device_state_guidance(conn, owner, observations, mcp_service)
+                        if guidance:
+                            replies.setdefault(request_id, {})['action_recovery'] = guidance
                 except (AttributeError, KeyError, TypeError, ValueError):
                     continue
     except sqlite3.Error:

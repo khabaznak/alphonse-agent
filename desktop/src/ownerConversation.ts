@@ -20,7 +20,7 @@ type Pending = {
 type Status = "pending" | "deferred" | "abandoned" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
 export type OwnerCapability = { owner_only?: boolean; processing_ready?: boolean; continuation_available?: boolean; blocking_reason?: string | null; paused_legacy_requests?: number };
 type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; schedule_failure?: unknown; background_readback?: unknown; foreground_yielded?: unknown; foreground_waiting?: unknown; resume_at?: unknown; condition?: unknown };
-type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_a2ui?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true };
+type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_a2ui?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true; action_recovery?: unknown };
 export function separateConversationCopy() {
   const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es"
     ? "es" : "en";
@@ -72,7 +72,7 @@ type OwnerIngressReply = { message_id: string; accepted_at?: string };
 type OwnerAnswer = (
   messageId: string, answer: string, kind: "answer" | "question", effect?: CommittedEffect,
   privateReply?: "calendar" | "gmail" | "outlook" | "mcp", privateSurface?: A2uiSurface,
-  outlookInbox?: OutlookInboxOutcome, mcpDraft?: McpSetupDraft,
+  outlookInbox?: OutlookInboxOutcome, mcpDraft?: McpSetupDraft, actionRecovery?: "check_device_state",
 ) => void;
 const OUTLOOK_INBOX_STATUSES: ReadonlySet<OutlookInboxStatus> = new Set([
   "complete", "inbox_access_required", "account_ambiguous", "paused", "refresh_required",
@@ -441,6 +441,9 @@ export class OwnerConversation {
       onAnswer(pending.messageId, pickup.message, "answer", undefined, "mcp", undefined, undefined, mcpDraft);
     }
     else if (pickup.committed_effect) onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer", pickup.committed_effect);
+    else if (pickup.kind === "answer" && pickup.action_recovery === "check_device_state") {
+      onAnswer(pending.messageId, pickup.message, "answer", undefined, undefined, undefined, undefined, undefined, pickup.action_recovery);
+    }
     else onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer");
     pending.acknowledgementToken = pickup.acknowledgement_token;
     await this.acknowledge(pending);

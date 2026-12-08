@@ -264,6 +264,10 @@ def test_rejected_read_reaches_study_without_dispatch(f, tmp_path):
         task = queue.enqueue_trusted_local_owner(prompt=GOAL, peer_uid=os.getuid())
         assert worker_status(lambda: daemon.owner_message_status(task)) == 'ready'
         assert daemon.take_owner_desktop_draft(task)['message'] == 'No pude comprobar ese intervalo.'
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_work_log import owner_work_log
+        events = owner_work_log(queue, task)['events']
+        assert any(event['label'] == 'Google Calendar check' and 'did not run' in event['outcome'] for event in events)
+        assert all('Checked Google Calendar' not in event['label'] for event in events)
     assert not wire.calls and planner.calls == 3
 
 
@@ -535,7 +539,7 @@ def test_partial_report_survives_inference_outage_restart_and_revocation(
         assert report == owner_history(client, task)['failure_recovery']
         assert 'failure_recovery' not in owner_history(client, task, verified=False)
         named = linked_criteria and not replace_before_report
-        expected_open_checks = 3 if named else 4 if real_study else 2
+        expected_open_checks = 3 if named or real_study else 2
         assert report['open_checks'] == expected_open_checks
         expected_criteria = [{'sources': ['gmail']}, {'sources': ['calendar']}] if named else []
         if named and not attempt_endpoint:
@@ -598,3 +602,153 @@ def test_endpoint_target_does_not_label_ambiguous_or_credential_bearing_urls(goa
     from alphonse.agent_v2.core.intelligence.simple_loop.owner_check_targets import owner_endpoint_check
 
     assert owner_endpoint_check(goal) is None
+
+
+@pytest.mark.parametrize('disposition', ['denied', 'failed', 'incomplete', 'pending'])
+def test_scoped_execution_receipt_preserves_independent_work_and_original_turn(
+    f, tmp_path, monkeypatch, disposition,
+):
+    from alphonse.agent_v2.core.intelligence.simple_loop import owner_calendar, owner_read_processor
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_tool_outcome import PendingOwnerRead
+    from test_owner_calendar import grant_calendar
+
+    connect_calendar(f)
+    f.store.upsert(integration_id='fixture-status', provider_key='fixture-status', display_name='Fixture status',
+                   enabled=True, config={})
+    correlation = 'opaque-private-operation-token'
+    diagnostic = 'secret-bearing-adapter-diagnostic'
+    dispositions = []
+    calls = []
+    reserved = []
+
+    def plan_inventory(prompt):
+        assert f'"status": "{disposition}"' in prompt
+        assert correlation not in prompt and diagnostic not in prompt
+        dispositions.append(disposition)
+        return _tool(INVENTORY_TOOL_ID, {})
+
+    def outage(prompt):
+        assert '"provider": "fixture-status"' in prompt
+        assert correlation not in prompt and diagnostic not in prompt
+        raise RuntimeError('disposable inference outage')
+
+    def pending_study(prompt):
+        assert 'This decision is Study' in prompt and correlation not in prompt
+        [ref] = re.findall(r'^\[(owner-read:[a-f0-9]+)\] Observation:', prompt, flags=re.MULTILINE)
+        return _tool(REVISE_CHECKS_TOOL_ID, {'assessment': {'status': 'waiting', 'basis': 'condition',
+            'reason': 'The Calendar operation was reported pending.',
+            'evidence_refs': [ref], 'criteria': [{
+                'id': 'calendar-window', 'status': 'open', 'description': 'Check the requested Calendar window.',
+                'evidence_refs': [ref], 'resolves_when': 'Calendar finishes processing the request.',
+            }]}})
+
+    def repeat_pending(prompt):
+        assert 'Previous Study assessment' in prompt and '"status": "waiting"' in prompt
+        return _tool(OWNER_CALENDAR_TOOL_ID, WINDOW)
+
+    def inventory_after_refusal(prompt):
+        assert 'No second operation was started' in prompt
+        return plan_inventory(prompt)
+
+    def inventory_study(prompt):
+        assert 'This decision is Study' in prompt and correlation not in prompt
+        pending_ref, inventory_ref = re.findall(r'^\[(owner-read:[a-f0-9]+)\] Observation:', prompt, flags=re.MULTILINE)
+        return _tool(REVISE_CHECKS_TOOL_ID, {'assessment': {'status': 'advancing', 'basis': 'evidence',
+            'reason': 'The enabled integration scope is recorded, and the Calendar result is still pending.',
+            'evidence_refs': [pending_ref, inventory_ref], 'criteria': [{
+                'id': 'calendar-window', 'status': 'open', 'description': 'Check the requested Calendar window.',
+                'evidence_refs': [pending_ref], 'resolves_when': 'Calendar finishes processing the request.',
+            }, {
+                'id': 'integration-scope', 'status': 'satisfied', 'description': 'Check the enabled integration scope.',
+                'evidence_refs': [inventory_ref], 'resolves_when': '',
+            }]}})
+
+    steps = [pending_study, repeat_pending, inventory_after_refusal, inventory_study] if disposition == 'pending' else [plan_inventory]
+    planner = ScriptedStudy([lambda _: _tool(OWNER_CALENDAR_TOOL_ID, WINDOW), *steps, outage])
+
+    def calendar(actor, arguments, *, guard, **_options):
+        assert actor == "owner" and arguments == WINDOW
+        guard()
+        calls.append(arguments)
+        if disposition == 'failed':
+            raise RuntimeError(diagnostic)
+        if disposition == 'pending':
+            return PendingOwnerRead(correlation)
+        assert disposition == 'incomplete'
+        return {'status': 'complete', 'unexpected_private_field': diagnostic}
+
+    original_reserve = OwnerAtomicCheckpoint.reserve
+
+    def reserve(checkpoint, **kwargs):
+        result = original_reserve(checkpoint, **kwargs)
+        if kwargs.get('tool_id') == OWNER_CALENDAR_TOOL_ID:
+            reserved.append(kwargs['reservation_id'])
+        return result
+
+    original_window = owner_read_processor.calendar_window
+
+    def calendar_window(arguments, **options):
+        if disposition == 'denied' and reserved:
+            raise ValueError('disposable scope changed before dispatch')
+        return original_window(arguments, **options)
+
+    monkeypatch.setattr(OwnerAtomicCheckpoint, 'reserve', reserve)
+    monkeypatch.setattr(owner_read_processor, 'calendar_window', calendar_window)
+
+    def configure(runtime):
+        runtime.owner_calendar_service.observe = calendar
+        definition = owner_calendar.build_owner_calendar_tool_definition()
+        metadata = {**definition.descriptor.metadata, 'owner_pending_read': True}
+        runtime.core.tools.register(replace(definition, descriptor=replace(definition.descriptor, metadata=metadata)))
+
+    def history(client, message_id):
+        messages = client.request('desktop_conversation_history', user='owner', include_private_cards=True)['messages']
+        return next(message for message in messages if message['id'] == message_id)
+
+    with calendar_worker(f, tmp_path, None, planner, socket=True, configure_runtime=configure) as (daemon, queue, _, client):
+        task = client.request('experimental_owner_ingress', prompt=GOAL)['message_id']
+        assert worker_status(lambda: daemon.owner_message_status(task)) == 'failed'
+        status = client.request('experimental_owner_status', message_id=task)
+        report = status['failure_recovery']
+        assert status['failure_code'] == 'model_unavailable'
+        assert {'source': 'calendar', 'status': disposition} in report['rows']
+        assert report['open_checks'] == 1
+        assert report['open_criteria'] == [{'sources': ['calendar']}]
+        log = client.request('experimental_owner_work_log', message_id=task)
+        assert any(event['label'] == 'Google Calendar check' for event in log['events'])
+        if disposition == 'denied':
+            assert all('Checked Google Calendar' not in event['label'] for event in log['events'])
+        assert {'source': 'inventory', 'status': 'configured', 'provider': 'fixture-status', 'count': 1} in report['rows']
+        assert report['next_action'] is None and not report['unresolved_action']
+        assert history(client, task)['failure_recovery'] == report
+        with queue._connect() as conn:
+            raw = json.loads(conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?',
+                                            (task,)).fetchone()[0])
+        metadata = raw['metadata']
+        [binding] = [item for item in metadata['owner_read_observations'].values()
+                     if item['tool_id'] == OWNER_CALENDAR_TOOL_ID]
+        assert binding['tool_outcome']['status'] == disposition
+        assert binding.get('pending_correlation') == (correlation if disposition == 'pending' else None)
+        reservation = metadata['single_loop_checkpoint']['budget']['reservations'][reserved[0]]
+        assert reservation['status'] == ('released' if disposition == 'denied' else 'settled')
+        assert diagnostic not in json.dumps(raw)
+        assert correlation not in json.dumps(status)
+
+    with calendar_worker(f, tmp_path, None, planner, socket=True, configure_runtime=configure) as (_, _, _, client):
+        assert history(client, task)['failure_recovery'] == report
+        assert correlation not in json.dumps(history(client, task))
+        f.accounts.revoke_grant(f.owner, grant_id='grant', expected_revision=1)
+        for replacement in (False, True):
+            if replacement:
+                grant_calendar(f, CALENDAR_ID, 'replacement-calendar-grant')
+            updated = history(client, task)['failure_recovery']
+            assert {'source': 'evidence', 'status': 'withheld'} in updated['rows']
+            assert not any(row['source'] == 'calendar' for row in updated['rows'])
+            assert updated['open_checks'] == 1 and updated['open_criteria'] == []
+            assert updated['next_action'] is None
+            log = client.request('experimental_owner_work_log', message_id=task)
+            assert all('Calendar' not in event['label'] for event in log['events'])
+            assert {'label': 'Tool action', 'outcome': 'Earlier evidence is unavailable'} in log['events']
+
+    assert planner.calls == (6 if disposition == 'pending' else 3) and dispositions == [disposition]
+    assert calls == ([] if disposition == 'denied' else [WINDOW])
