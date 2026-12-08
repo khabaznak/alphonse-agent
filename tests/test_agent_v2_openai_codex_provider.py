@@ -188,6 +188,27 @@ def test_simple_loop_requires_unambiguous_chatgpt_login_without_dispatch(monkeyp
     assert len(calls) == 1 and calls[0][-2:] == ['login', 'status']
 
 
+@pytest.mark.parametrize(('terminal_event', 'diagnostic'), [
+    ({'type': 'turn.failed', 'error': {'code': 'insufficient_quota', 'message': 'disposable detail'}},
+     'openai_codex_usage_quota'),
+    ({'type': 'turn.failed', 'error': {'message': 'quota in private model output'}},
+     'openai_codex_exec_failed'),
+    ({'type': 'item.completed', 'item': {'type': 'agent_message', 'text': 'insufficient_quota'}},
+     'openai_codex_exec_failed'),
+])
+def test_simple_loop_provider_preserves_only_confirmed_quota(monkeypatch, terminal_event, diagnostic):
+    def fake_run(command, **_kwargs):
+        if command[-2:] == ['login', 'status']:
+            return SimpleNamespace(returncode=0, stdout='Logged in using ChatGPT', stderr='')
+        return SimpleNamespace(returncode=1, stdout=json.dumps(terminal_event), stderr='private stderr')
+
+    monkeypatch.setattr('alphonse.agent_v2.core.inference.openai_codex.shutil.which', lambda _: '/bin/codex')
+    monkeypatch.setattr('alphonse.agent_v2.core.inference.openai_codex.subprocess.run', fake_run)
+    with pytest.raises(ValueError, match=diagnostic) as failure:
+        OpenAICodexProvider().generate_json(InferenceRequest(prompt='fixture', purpose=InferencePurpose.SIMPLE_LOOP_ACTION))
+    assert 'private' not in str(failure.value) and 'disposable detail' not in str(failure.value)
+
+
 def test_simple_loop_interruptible_dispatch_uses_same_scrubbed_environment(monkeypatch):
     seen = {}
     def login(command, **kwargs):
