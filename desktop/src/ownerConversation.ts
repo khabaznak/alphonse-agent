@@ -1,7 +1,7 @@
 /** Opt-in owner-conversation transport; the daemon remains the authority. */
 import type { CommittedEffect, McpSetupDraft, OutlookInboxOutcome, OutlookInboxResult, OutlookInboxStatus } from "./types";
 import { decodePrivateProviderSurface, type A2uiSurface } from "./a2ui";
-import { decodeFailureRecovery, decodePartialReport, type FailureRecovery, type PartialReport } from "./conversationFailures";
+import { decodeFailureRecovery, decodePartialReport, isGmailReviewDisposition, type FailureRecovery, type PartialReport } from "./conversationFailures";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
 import { decodeOwnerDeferral, sameOwnerDeferral, type OwnerDeferral } from "./ownerRecovery";
 export type OwnerRequest = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
@@ -59,6 +59,25 @@ export function ownerActionLimitCopy(locale?: string) {
     unavailable: "The tool call limit could not be applied. Your draft is preserved.",
     reached: "I reached the tool call limit before finishing.",
     continueChecks: "To continue, send a new request for just the remaining checks and choose a limit that covers them.",
+  };
+}
+
+export function ownerGmailReviewDispositionCopy(code?: string, locale?: string) {
+  if (!code || !isGmailReviewDisposition(code)) return;
+  const language = locale ? (locale.split("-")[0].toLowerCase() === "es" ? "es" : "en") : separateConversationCopy().language;
+  const message = language === "es" ? {
+    gmail_review_access_changed: "El acceso a Gmail cambió antes de que pudiera terminar la revisión.",
+    gmail_review_stopped: "Detuve la revisión de Gmail como pediste.",
+    gmail_review_interrupted: "La lectura de Gmail se interrumpió antes de que pudiera verificar el resultado.",
+  } : {
+    gmail_review_access_changed: "Gmail access changed before I could finish the review.",
+    gmail_review_stopped: "I stopped the Gmail review as requested.",
+    gmail_review_interrupted: "The Gmail read was interrupted before I could verify its result.",
+  };
+  return {
+    message: message[code],
+    remaining: language === "es" ? "Los resultados restantes de Gmail siguen sin verificarse."
+      : "The remaining Gmail results are unverified.",
   };
 }
 
@@ -168,8 +187,8 @@ export function ownerFailureMessage(code?: string): string {
     clarification_unverified: "The follow-up question could not be checked, so it was not sent.",
     clarification_review_unavailable: "The clarification check is unavailable, so the follow-up question was not sent.",
   };
-  const effortLimit = ownerEffortLimitCopy(code);
-  if (effortLimit) return effortLimit.message;
+  const reason = ownerEffortLimitCopy(code) ?? ownerGmailReviewDispositionCopy(code);
+  if (reason) return reason.message;
   return code && Object.prototype.hasOwnProperty.call(messages, code)
     ? messages[code] : "The request could not be completed; its result may be unavailable or unconfirmed.";
 }

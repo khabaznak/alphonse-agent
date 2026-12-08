@@ -341,6 +341,8 @@ class OwnerReadConversationProcessor:
             return self._failure(task, 'owner_read_tools_unavailable')
         # Advertise the exact narrower scope the host will permit, so the
         # chooser can form an executable read without learning private data.
+        gmail_acquisition = None
+        gmail_resume = getattr(context, 'owner_gmail_acquisition_resume', False) is True
         try:
             search_schema = deepcopy(descriptors[0].argument_schema)
             search_schema['properties']['source_types'] = {
@@ -718,8 +720,6 @@ class OwnerReadConversationProcessor:
             atomic = None
             candidate_state = CandidateState(task.task_id, actor, 'goal')
             restored_observations = {}
-            gmail_acquisition = None
-            gmail_resume = getattr(context, 'owner_gmail_acquisition_resume', False) is True
             continuation_start = 0
             continuation_evidence_baseline = set()
             if self.atomic_checkpoints is None:
@@ -770,6 +770,8 @@ class OwnerReadConversationProcessor:
                                 raise ValueError('owner_continuation_recovery_unavailable')
                             continuation_start = history[-1]['grant']['checkpoint']
         except Exception:
+            if gmail_resume and gmail_acquisition is not None:
+                gmail_acquisition.record_access_change()
             return self._failure(task, 'candidate_read_revoked' if gmail_resume else 'owner_read_initialization_unavailable')
 
         # Each recovered binding has already been checked against the current
@@ -2062,6 +2064,7 @@ class OwnerReadConversationProcessor:
                 if arguments is not None and pause_gmail_acquisition(arguments):
                     return ProcessingResult(snapshot=StateSnapshot(task_owner=actor,
                         metadata={'status': 'gmail_review_handoff'}), status=ProcessingStatus.WAITING)
+                gmail_acquisition.record_access_change()
                 return self._failure(task, 'candidate_read_revoked')
 
         try:
@@ -2069,6 +2072,9 @@ class OwnerReadConversationProcessor:
         except Exception:
             discard_calendar_review()
             return self._failure(task, 'owner_read_execution_unavailable')
+        if (result.blocker == 'candidate_read_revoked' and gmail_acquisition is not None
+                and result.status == 'blocked'):
+            gmail_acquisition.record_access_change()
         if gmail_handoff:
             return ProcessingResult(snapshot=StateSnapshot(task_owner=actor,
                 metadata={'status': 'gmail_review_handoff'}), status=ProcessingStatus.WAITING)

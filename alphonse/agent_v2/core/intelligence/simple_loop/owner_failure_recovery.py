@@ -345,6 +345,7 @@ def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start
                                     mcp_service=None):
     """Read contextual copy and safe guidance for matching local-owner history."""
     from .owner_failure_diagnostics import public_failure_code
+    from .owner_gmail_acquisition import DISPOSITION_KEY, gmail_disposition_report
     from .owner_partial_report import PARTIAL_REPORT_KEY, checkpoint_partial_report
     from .owner_tool_outcome import device_state_guidance
 
@@ -367,7 +368,8 @@ def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start
                 JOIN v2_conversation_events e ON e.event_id=o.history_event_id AND e.owner_user_id=o.owner_id
                 WHERE o.peer_uid=? AND o.history_version=1 AND e.role='user' AND e.source='desktop'
                 AND (instr(c.task_state_json, '"owner_failure_recovery":')>0
-                    OR (? AND instr(c.task_state_json, '"owner_partial_report":')>0)
+                    OR (? AND (instr(c.task_state_json, '"owner_partial_report":')>0
+                        OR instr(c.task_state_json, '"owner_gmail_review_disposition":')>0))
                     OR (? AND (instr(c.task_state_json, '"effect_unconfirmed"')>0
                         OR instr(c.task_state_json, '"effect_reconciliation_required"')>0))) '''
                 + filter_sql, (os.getuid(), include_partial, mcp_service is not None, *params))
@@ -378,13 +380,18 @@ def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start
                     if (raw.get('message_id') != request_id or raw.get('task_id') != request_id
                             or not finalized_owner_history_matches(conn, request_id, owner, raw)):
                         continue
-                    if PARTIAL_REPORT_KEY in raw['metadata']:
-                        copy = checkpoint_partial_report(conn, raw) if include_partial else None
+                    if DISPOSITION_KEY in raw['metadata']:
+                        copy = gmail_disposition_report(conn, raw) if include_partial else None
+                        if copy is not None:
+                            replies[request_id] = {'failure_code': copy['interruption'], 'failure_recovery': copy}
                     else:
-                        copy = checkpoint_failure_recovery(raw)
-                    if copy is not None:
-                        blocker = raw['metadata'][STATE_KEY]['state']['blocker']
-                        replies[request_id] = {'failure_code': public_failure_code(blocker), 'failure_recovery': copy}
+                        if PARTIAL_REPORT_KEY in raw['metadata']:
+                            copy = checkpoint_partial_report(conn, raw) if include_partial else None
+                        else:
+                            copy = checkpoint_failure_recovery(raw)
+                        if copy is not None:
+                            blocker = raw['metadata'][STATE_KEY]['state']['blocker']
+                            replies[request_id] = {'failure_code': public_failure_code(blocker), 'failure_recovery': copy}
                     metadata = raw['metadata']
                     state = metadata[STATE_KEY]['state']
                     observations = metadata.get('owner_read_observations', {})

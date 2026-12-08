@@ -124,13 +124,18 @@ def test_managed_gmail_graceful_restart_preserves_exact_page_scope(f, monkeypatc
             if case == 'owner_cancelled':
                 cancelled = client.request('experimental_owner_stop_conversation', message_id=mid)
                 assert cancelled['status'] == 'cancel_requested'
+                stopped = client.request('experimental_owner_status', message_id=mid)
+                assert stopped['failure_code'] == 'gmail_review_stopped'
         assert [tool for tool, _ in original_wire.calls] == ['search_threads'] * (
             2 if case == 'provider_inflight' else 1)
         with queue._connect() as conn:
-            held, = conn.execute('SELECT * FROM v2_owner_gmail_acquisitions WHERE message_id=?', (mid,)).fetchall()
-            stage = {'owner_cancelled': 'between_pages', 'provider_inflight': 'active'}.get(case, 'paused')
-            assert held['stage'] == stage and CURSOR in held['envelope']
-            original_scope = json.loads(held['envelope'])
+            held = conn.execute('SELECT * FROM v2_owner_gmail_acquisitions WHERE message_id=?', (mid,)).fetchone()
+            if case == 'owner_cancelled':
+                assert held is None
+            else:
+                stage = 'active' if case == 'provider_inflight' else 'paused'
+                assert held['stage'] == stage and CURSOR in held['envelope']
+                original_scope = json.loads(held['envelope'])
 
         if case == 'resume':
             until = datetime.fromisoformat(original_scope['until'])
@@ -148,16 +153,12 @@ def test_managed_gmail_graceful_restart_preserves_exact_page_scope(f, monkeypatc
         resumed_planner = ReopenedPlanner()
         with calendar_worker(f, root, resumed_wire, resumed_planner, socket=True, daemon_id='gmail-after',
                              configure_runtime=setup(resumed_wire)) as (_, queue, _, client):
-            expected = 'failed' if case == 'grant_changed' else 'ready'
-            if case in {'owner_cancelled', 'provider_inflight'}:
-                checked = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
-                assert CURSOR not in json.dumps(checked)
-                assert not resumed_wire.calls and not resumed_planner.prompts
-                with queue._connect() as conn:
-                    old_claim, = conn.execute('SELECT lease_owner FROM v2_inbound_messages WHERE message_id=?',
-                                              (mid,)).fetchall()
-                    assert old_claim['lease_owner'] == 'gmail-before'
-                return
+            disposition = {
+                'grant_changed': 'gmail_review_access_changed',
+                'owner_cancelled': 'gmail_review_stopped',
+                'provider_inflight': 'gmail_review_interrupted',
+            }.get(case)
+            expected = 'failed' if disposition else 'ready'
 
             if case == 'approval_denied':
                 new_approval = approval(client, 'search')
@@ -172,11 +173,43 @@ def test_managed_gmail_graceful_restart_preserves_exact_page_scope(f, monkeypatc
                 return 'pending' if state == 'unavailable' else state
 
             assert worker_status(status) == expected
-            if case == 'grant_changed':
+            if disposition:
                 assert not resumed_wire.calls and not resumed_planner.prompts
+                live = client.request('experimental_owner_status', message_id=mid)
+                assert live['failure_code'] == disposition
+                report = live['failure_recovery']
+                assert report == {'kind': 'partial', 'interruption': disposition, 'scope_unverified': True,
+                                  'rows': [], 'open_checks': 0, 'open_criteria': [], 'unresolved_action': False,
+                                  'next_action': 'open_gmail_settings' if case == 'grant_changed' else None}
                 checked = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
-                assert 'First workshop record' not in json.dumps(checked)
-                assert CURSOR not in json.dumps(checked)
+                [original] = [item for item in checked['messages'] if item['id'] == mid]
+                assert original['failure_code'] == disposition and original['failure_recovery'] == report
+                assert not any(item['role'] == 'assistant' for item in checked['messages'])
+                assert all(value not in json.dumps(checked) + json.dumps(live) + caplog.text for value in (
+                    CURSOR, 'First workshop record', 'Synthetic workshop finding.'))
+                unverified = client.request('desktop_conversation_history', user='owner', include_private_cards=False)
+                assert disposition not in json.dumps(unverified)
+                with pytest.raises(RuntimeError, match='desktop_private_history_unavailable'):
+                    client.request('desktop_conversation_history', user='other', include_private_cards=True)
+                with queue._connect() as conn:
+                    assert not conn.execute('SELECT 1 FROM v2_owner_gmail_acquisitions WHERE message_id=?', (mid,)).fetchone()
+                    if case == 'grant_changed':
+                        conn.execute("UPDATE v2_integrations SET enabled=0 WHERE integration_id='one'")
+                if case == 'grant_changed':
+                    without_settings = client.request('experimental_owner_status', message_id=mid)
+                    assert without_settings['failure_recovery']['next_action'] is None
+                if case == 'provider_inflight':
+                    with queue._connect() as conn:
+                        saved, = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?',
+                                              (mid,)).fetchone()
+                        altered = json.loads(saved)
+                        altered['metadata']['owner_gmail_review_disposition']['pending_sha256'] = '0' * 64
+                        conn.execute('UPDATE v2_task_checkpoints SET task_state_json=? WHERE task_id=?',
+                                     (json.dumps(altered), mid))
+                    corrupted = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
+                    assert disposition not in json.dumps(corrupted)
+                    assert CURSOR not in json.dumps(corrupted)
+                    assert not resumed_wire.calls
                 return
             draft = client.request('experimental_owner_take_draft', message_id=mid)
             page_count = '2 Gmail pages checked' if case == 'resume' else '1 Gmail page checked'

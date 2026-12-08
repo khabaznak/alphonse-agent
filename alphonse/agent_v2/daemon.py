@@ -1599,9 +1599,11 @@ class V2Daemon:
                     result['failure_code'] = self._owner_failure_codes.get(message_id, 'needs_attention')
         if status in {'pending', 'failed', 'unavailable'}:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_acquisition import GMAIL_REVIEW_DISPOSITIONS
             recovery = stored_owner_failure_recoveries(self.runtime.queue, message_id=message_id,
                                                        include_partial=True).get(message_id)
             if recovery is not None and (status == 'unavailable'
+                    or recovery['failure_code'] in GMAIL_REVIEW_DISPOSITIONS
                     or result.get('failure_code') == recovery['failure_code']
                     or status == 'pending' and recovery['failure_recovery'].get('kind') == 'partial'):
                 result.update(recovery, status='failed')
@@ -2087,6 +2089,9 @@ class V2Daemon:
                                 checkpoint.receipt, checkpoint.task, clock=checkpoint.clock) as conn:
                             persist_continuation_cancellation(self.runtime.queue, active.message_id, active.user_id,
                                                               connection=conn)
+                            from .core.intelligence.simple_loop.owner_gmail_acquisition import record_gmail_stop_locked
+
+                            record_gmail_stop_locked(conn, checkpoint)
             except Exception:
                 audit_id = self.kill_switch_audit.record(actor_user_id=actor, source=source_value, active=active, status='cancel_unconfirmed')
                 return {"authorized": True, "status": "cancel_unconfirmed", "active_task": {

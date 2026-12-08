@@ -15,11 +15,18 @@ from alphonse.agent_v2.services.project_check_worker import CheckStopped
 from .owner_atomic_checkpoint import _decision_digest
 from .owner_claim_continuity import _expired_checkpoint, _has_other_work, _rebind
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, _binding, gmail_search_arguments
-from .single_loop_checkpoint import CheckpointConflict
+from .single_loop_candidate import CandidateState
+from .single_loop_checkpoint import CheckpointConflict, SCHEMA_VERSION, STATE_KEY
+from .task_budget import TaskBudget
 
 _TABLE = 'v2_owner_gmail_acquisitions'
 _MAX_JOURNAL_BYTES = 8 * 1024 * 1024
 _COUNTERS = ('counts', 'rejections', 'coverage_gaps', 'provider_omissions')
+DISPOSITION_KEY = 'owner_gmail_review_disposition'
+ACCESS_CHANGED = 'gmail_review_access_changed'
+STOPPED = 'gmail_review_stopped'
+INTERRUPTED = 'gmail_review_interrupted'
+GMAIL_REVIEW_DISPOSITIONS = frozenset({ACCESS_CHANGED, STOPPED, INTERRUPTED})
 
 
 def _table_exists(conn):
@@ -56,9 +63,13 @@ def _bound_envelope(row, raw, state, claim):
     return envelope, pending['arguments']
 
 
-def _current_grant(conn, actor, arguments, envelope):
+def _same_grant(conn, actor, arguments, envelope):
     _, _, label = gmail_search_arguments(arguments)
-    if _binding(conn, actor, label)[0] != envelope['authority']:
+    return _binding(conn, actor, label)[0] == envelope['authority']
+
+
+def _current_grant(conn, actor, arguments, envelope):
+    if not _same_grant(conn, actor, arguments, envelope):
         raise CheckpointConflict('gmail_acquisition_grant_changed')
 
 
@@ -191,6 +202,109 @@ class OwnerGmailAcquisition:
         except (ClaimFenceUnavailable, KeyError, TypeError, ValueError, sqlite3.Error):
             return False
 
+    def record_access_change(self):
+        try:
+            result = None
+            with self.checkpoint._transaction() as conn:
+                row, raw, state, budget = self.checkpoint._load(conn, self.checkpoint.version)
+                envelope, arguments = _bound_envelope(_saved(conn, state.task_id), raw, state, self.claim)
+                if not _same_grant(conn, state.actor, arguments, envelope):
+                    result = _record_disposition(
+                        conn, self.checkpoint.store, row, raw, state, budget, envelope, ACCESS_CHANGED)
+            if result is not None:
+                self.checkpoint.version = result.version
+        except (ClaimFenceUnavailable, AttributeError, KeyError, TypeError, ValueError, sqlite3.Error):
+            return
+
+
+def _disposition_state(raw, message_id, actor):
+    metadata = raw['metadata']
+    checkpoint = metadata[STATE_KEY]
+    state = CandidateState.restore(checkpoint['state'])
+    budget = TaskBudget.from_dict(checkpoint['budget'])
+    pending = metadata.get('owner_read_pending_action')
+    reservation = budget.to_dict()['reservations'].get(state.inflight, {})
+    if (type(checkpoint.get('schema_version')) is not int or checkpoint['schema_version'] != SCHEMA_VERSION
+            or state.task_id != message_id or state.actor != actor or state.response
+            or state.status not in ('running', 'blocked', 'cancelled')
+            or 'owner_read_selected_draft' in metadata or not state.inflight
+            or not isinstance(pending, dict) or set(pending) != {
+                'kind', 'tool_id', 'arguments', 'reservation_id', 'claim_digest'}
+            or pending['kind'] != 'tool' or pending['tool_id'] != OWNER_GMAIL_SEARCH_TOOL_ID
+            or pending['reservation_id'] != state.inflight or not isinstance(pending['claim_digest'], str)
+            or not isinstance(pending['arguments'], dict)
+            or reservation.get('kind') != 'tool' or reservation.get('status') != 'reserved'):
+        raise CheckpointConflict('gmail_disposition_binding_unavailable')
+    return state, budget, pending
+
+
+def _cancelled_locked(conn, message_id, actor):
+    has_veto = conn.execute("""SELECT 1 FROM sqlite_master
+        WHERE name='v2_owner_continuation_cancellations' AND type='table'""").fetchone()
+    return bool(has_veto and conn.execute("""SELECT 1 FROM v2_owner_continuation_cancellations
+        WHERE message_id=? AND owner_id=?""", (message_id, actor)).fetchone())
+
+
+def _record_disposition(conn, store, row, raw, state, budget, envelope, reason):
+    metadata = raw['metadata']
+    marker = {'reason': reason, 'pending_sha256': _decision_digest(metadata['owner_read_pending_action'])}
+    if reason == ACCESS_CHANGED:
+        marker['connection_id'] = envelope['authority']['connection_id']
+    metadata[DISPOSITION_KEY] = marker
+    result = store._write(conn, row, raw, state, budget)
+    clear_gmail_acquisition_locked(conn, state.task_id)
+    return result
+
+
+def record_gmail_stop_locked(conn, checkpoint):
+    """Seal a targeted owner Stop after the same transaction records its veto."""
+    claim = checkpoint.receipt
+    journal = _saved(conn, claim.message_id)
+    if journal is None or not _cancelled_locked(conn, claim.message_id, claim.user_id):
+        return
+    try:
+        row = checkpoint.store._row(conn, claim.message_id)
+        raw = checkpoint.store._validate_identity(row, claim.message_id, claim.user_id, row['version'])
+        state, budget, _ = _disposition_state(raw, claim.message_id, claim.user_id)
+        envelope, _ = _bound_envelope(journal, raw, state, _claim_digest(claim))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        # An unverifiable Gmail attempt must not prevent a known owner Stop.
+        return
+    _record_disposition(conn, checkpoint.store, row, raw, state, budget, envelope, STOPPED)
+
+
+def _gmail_settings_available(conn, actor, connection_id):
+    row = conn.execute("""SELECT connection_json FROM v2_integrations
+        WHERE integration_id=? AND provider_key='google' AND enabled=1 AND revocation_pending=0
+          AND credential_deletion_pending=0""", (connection_id,)).fetchone()
+    if row is None:
+        return False
+    connection = json.loads(row['connection_json'])
+    return connection.get('owner_user_id') == actor and 'mail_read' in connection.get('capabilities', ())
+
+
+def gmail_disposition_report(conn, raw):
+    """Project a checked outcome without any Gmail findings or replay control."""
+    try:
+        marker = raw['metadata'].get(DISPOSITION_KEY)
+        if not isinstance(marker, dict) or marker.get('reason') not in GMAIL_REVIEW_DISPOSITIONS:
+            return None
+        reason = marker['reason']
+        state, _, pending = _disposition_state(raw, raw['message_id'], raw['user'])
+        expected_keys = {'reason', 'pending_sha256'}
+        if reason == ACCESS_CHANGED:
+            expected_keys.add('connection_id')
+        if (set(marker) != expected_keys or marker['pending_sha256'] != _decision_digest(pending)
+                or (reason == STOPPED and not _cancelled_locked(conn, state.task_id, state.actor))
+                or _saved(conn, state.task_id) is not None):
+            return None
+        settings = reason == ACCESS_CHANGED and _gmail_settings_available(conn, state.actor, marker['connection_id'])
+        return {'kind': 'partial', 'interruption': reason, 'scope_unverified': True,
+                'rows': [], 'open_checks': 0, 'open_criteria': [], 'unresolved_action': False,
+                'next_action': 'open_gmail_settings' if settings else None}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+
 
 def clear_gmail_acquisition_locked(conn, message_id):
     if _table_exists(conn):
@@ -204,7 +318,7 @@ def recover_gmail_acquisition(queue, store, *, lease_owner, clock):
             return None
         candidates = conn.execute("""SELECT g.message_id FROM v2_owner_gmail_acquisitions g
             JOIN v2_inbound_messages q ON q.message_id=g.message_id AND q.user_id=g.owner_id
-            WHERE g.stage='paused' AND q.status='processing' AND q.lease_owner<>?
+            WHERE q.status='processing' AND q.lease_owner<>?
             ORDER BY q.sequence""", (lease_owner,)).fetchall()
     for item in candidates:
         message_id = item['message_id']
@@ -212,17 +326,26 @@ def recover_gmail_acquisition(queue, store, *, lease_owner, clock):
             with queue._connect() as conn:
                 conn.execute('BEGIN IMMEDIATE')
                 now = clock()
-                current = _expired_checkpoint(queue, store, conn, message_id, now, allow_live=True)
-                if current is None or _has_other_work(conn, message_id):
+                current = _expired_checkpoint(queue, store, conn, message_id, now,
+                                              allow_live=True, inspect_cancelled=True)
+                if current is None:
                     continue
                 prior, row, old, task, raw = current
-                state, budget = store._decode(raw, message_id, task.user)
-                pending = budget.to_dict()['reservations'].get(state.inflight, {})
+                state, budget, _ = _disposition_state(raw, task.message_id, task.user)
                 journal = _saved(conn, message_id)
-                envelope, _ = _bound_envelope(journal, raw, state, _claim_digest(old.claim_receipt))
-                if (journal['stage'] != 'paused' or not envelope['progress'] or pending.get('kind') != 'tool'
-                        or pending.get('status') != 'reserved' or budget.usage()['unknown_usage']
-                        or 'owner_gmail_batch_model' in raw['metadata']):
+                envelope, arguments = _bound_envelope(journal, raw, state, _claim_digest(old.claim_receipt))
+                if _cancelled_locked(conn, task.message_id, task.user):
+                    _record_disposition(conn, store, row, raw, state, budget, envelope, STOPPED)
+                    continue
+                if journal['stage'] != 'paused':
+                    _record_disposition(conn, store, row, raw, state, budget, envelope, INTERRUPTED)
+                    continue
+                if not _same_grant(conn, state.actor, arguments, envelope):
+                    _record_disposition(conn, store, row, raw, state, budget, envelope, ACCESS_CHANGED)
+                    continue
+                state, budget = store._decode(raw, message_id, task.user)
+                if (not envelope['progress'] or budget.usage()['unknown_usage']
+                        or 'owner_gmail_batch_model' in raw['metadata'] or _has_other_work(conn, message_id)):
                     continue
                 claim = _rebind(conn, prior, task, lease_owner, now)
                 digest = _claim_digest(claim)
