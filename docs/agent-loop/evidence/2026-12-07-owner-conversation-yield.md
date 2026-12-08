@@ -290,3 +290,11 @@ recorded only the public receipt in ordinary history. The checks use
 simulated providers and actual owner IPC. The supported wait boundary
 is an authorized native read. The separate worker does not acquire an
 effect-capable tool scope.
+
+The Critic separately replayed the exact stagnant pantry receipt in the
+production App at desktop and compact widths. It showed verified batch K-741,
+left the collection date open, and named the specific desk release record
+needed to establish it. Working status cleared, the composer accepted new
+work, and reload preserved one acknowledged answer. The browser used the
+captured model-selected IPC receipt for the original answer and verified its
+presentation and reload behavior independently.
