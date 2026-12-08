@@ -109,3 +109,75 @@ provider call. The integrated candidate passed 89 Python checks for the
 systems, MCP, yield, Study and telemetry paths, with two optional configured
 model checks skipped. All 431 Desktop tests and the production build passed.
 The independent personas have yet to review this integrated revision.
+
+## Final independent review
+
+The three personas reviewed product revision
+`df991a41c291bb84883ab66e2ad86a069d56e800` in PR #328. The earlier gate
+HOLDs covered the Desktop explanation, withdrawal of old source details, and
+cross-turn replay from acknowledged and unpicked legacy records. The final
+review retains the Decision 005–008 trace above. Saved legacy state restricts
+another action. It cannot grant read access, prove a completed effect, or
+retain revoked provider content in Conversation.
+
+**The Critic gave PASS.** The exact candidate passed 17 disposable owner IPC
+checks and 131 focused Desktop checks. Rendered English desktop and Spanish
+compact runs inspected ten operation states, three authority and response
+races, four Conversation coverage states from #317, and six legacy and readback
+states. Withdrawal removed the stale label while retaining Work Log disclosure
+and keyboard focus. The safe readback opened the original request, kept the
+earlier outcome unconfirmed, and returned focus to its Conversation turn.
+An acknowledged reply described observed state without attributing its cause.
+Scores out of 10 were comprehension 9, honesty 9, recovery 9, continuity 9,
+and accessibility 8. The affected Home Assistant scenario scored 10/10.
+Chromium replay and disposable IPC were used. Native WebKit, screen reader
+speech, and physical devices were outside this review.
+
+**The Sensei gave PASS.** The exact owner IPC review used configured
+`gpt-6-luna` for autonomous Study and Planner choices after scripted setup
+with simulated providers. The denied Calendar run acknowledged its report
+after 131.528 seconds, zero Calendar dispatches, and one independent inventory.
+Planner repeated rejected proposals without provider execution. Its seven live
+calls used 193,334 input and 1,694 output tokens. The incomplete result kept
+Calendar open while satisfying independent inventory, and acknowledged after
+115.864 seconds. The pending result kept Calendar open, preserved the private
+correlation and independent inventory through checked restart, and acknowledged
+after 62.805 seconds, with one Calendar dispatch and no repeat. Its four live
+calls used 110,544 input and 876 output tokens. The failed result preserved the
+Calendar gap and verified inventory. It and the explicit-window pending and
+denial variants lacked final delivery at the separate 150-second observer
+cutoff. Exact scripted delivery and restart passed, as did earlier live
+delivery on `cdba209a`.
+A lost acknowledgement led to one simulated Home Assistant mutation,
+independent inventory, an unresolved action, and a grounded acknowledged
+report after 66.456 seconds. Three live calls used 65,069 input and 715 output
+tokens. Separate approved readback and legacy restart controls corroborated
+the current-state result and zero repeats. The 38 exact scripted checks passed.
+Ownership, insight, accountability, resourcefulness, and proactiveness scored
+2 out of 2. Resilience scored 1 for repeating denied proposals. Creativity
+scored 1 for proposing a safe independent device check. Compound work after a
+confirmed successful effect is tracked in #323.
+
+**The Tester gave PASS (10/10).** The exact archive passed 185 integration
+checks and one expected failure. Seven independent upgrades ran separate old
+and new daemon processes with a disposable encrypted store and simulated
+providers. They exercised two acknowledged formats, unread ready, pickup
+started, abandoned, live pending, and expired pending. Each observed one
+original mutation and zero repeats. The new lease could record an authorized
+state observation while the old lease was live without resolving that dispatch.
+After expiry, the wrong approved device left the fence open. The matching
+approved read recorded the current state on the original reservation. The
+unapproved read made no requests. Independent inventory and checked history
+survived restart. No general adapter polling path or physical device was tested.
+
+Exact fixture receipts for the denied and incomplete Calendar runs have SHA-256
+`3ce82697bceb6c3a50a55bcd067f757c2a7fc3d1f3e3eee66e2b242e84b4994e` and
+`ef02443cfb2da5093dabfdb23e48f04d22ba87474a1d33188d0c8c7a26485f4b`.
+The exact acknowledged pending receipt has SHA-256
+`b765d1463b369ed1e09eb88f935b12c130f438b72a79ff7f353b37202469712b`.
+The exact live lost-acknowledgement receipt has SHA-256
+`c081c59a988a87e76c8540b994d61c2d0ad530f3a925ca526aeee5fd74375f9a`.
+The coordinator also verified 144 integrated backend checks, 443 Desktop
+tests, and the production build. An earlier broad worker repeat found an
+intermittent legacy Desktop queue fixture failure that passed in isolated
+candidate and predecessor runs.
