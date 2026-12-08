@@ -39,9 +39,29 @@ device’s current state appears on the original turn before another action
 is considered. No replay control exists. The provider records exactly one
 mutation. Pausing the approved connection removes the instruction on fresh
 history and Work Log reads.
-The normal MCP readback controls additionally check the returned device state
-independently. The resulting state alone cannot show that the original command
-caused it.
+The cross-turn control acknowledges the reply, restarts the daemon, and submits
+fresh requests for the same target and alternate wording. The provider still
+records one mutation. A different approved connection can operate while the
+original effect remains open. An approved read of the original connection
+checks the original selector’s current state. A different queried device or a
+snapshot that lacks the original device leaves the fence open. A unique match resolves that attempt even if the state differs from the
+original goal. The reconciliation turn cannot replay the command. A later owner
+request can authorize a new command. The observed state alone cannot show that
+the original command caused it.
+
+The fence uses the owner, configured connection, and endpoint identity at
+dispatch. A different alias or selector on one connection cannot establish a
+different device. Two separately configured endpoints can still point at the
+same hardware outside that identity. The supported Home Assistant reconciliation
+uses a separately granted read-only GetLiveContext and an unambiguous power
+selector. A write-shaped legacy lookup can serve ordinary searches where no
+effect remains open. Generic MCP writes without an acknowledgement stay open
+when the runtime has no supported readback. An acknowledgement can establish
+that a generic tool responded while the resulting external state remains
+unverified. The durable fence covers writes recorded at this version’s dispatch
+boundary. Existing in-flight legacy power recovery keeps its original readback
+path. Already removed legacy dispatch records lack an independent durable
+reservation from which to reconstruct a fence.
 
 ## Decision trace
 
@@ -54,9 +74,11 @@ caused it.
   saved when inference became unavailable.
 - Decision 007. The harness checks the claim, cancellation, exact reservation,
   and authorization at dispatch. Protected receipts carry only bounded
-  statuses into Study. An unresolved mutation prevents more MCP writes and
-  shell commands in that turn so aliases cannot replay the action. A lost
-  claim still requires the established, separately authorized recovery path.
+  statuses into Study. An unresolved mutation fences further writes to that
+  MCP connection across chats, acknowledgements and daemon restarts. The
+  originating turn still refuses shell commands after an unconfirmed effect.
+  A lost claim still requires the established, separately authorized recovery
+  path.
 - Decision 008. Study reports what the pending condition leaves open. Planner
   chooses an independent inventory read. The recorded source outcome does not
   grant access, confirm an effect, or tell Planner that the task is complete.
@@ -69,7 +91,8 @@ review the rendered Desktop interaction.
 
 ```sh
 .venv/bin/python -m pytest --basetemp=/tmp/alphonse-320 \
-  tests/test_dojo_systems_check.py tests/test_owner_mcp_conversation.py
+  tests/test_dojo_systems_check.py tests/test_owner_mcp_conversation.py \
+  tests/test_owner_mcp_effect_fence.py
 ```
 
 ## Integration with the owner deadline change

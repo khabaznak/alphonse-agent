@@ -457,7 +457,7 @@ def format_write_output(observation):
     return write_response(observation) + '\n\nMCP tool output\n\n' + '\n'.join('    ' + line for line in text.splitlines())
 
 
-def _execute_read(arguments, *, context):
+def _execute_read(arguments, *, context, capture_readback=None):
     actor = context.task.user
     service = context.owner_mcp_service
     channel = invocation_channel(context.task, context)
@@ -475,6 +475,8 @@ def _execute_read(arguments, *, context):
             return dict(_READ_STORAGE_UNAVAILABLE)
         return _lookup_result(arguments) or {'status': 'unavailable'}
     guard()
+    if capture_readback is not None and is_live_context(arguments['tool_name']):
+        capture_readback(result)
     return _lookup_result(arguments, result) or _project_result(result)
 
 

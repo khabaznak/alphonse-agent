@@ -1109,10 +1109,14 @@ class OwnerReadConversationProcessor:
             if ref != 'goal':
                 tool_id, args, payload = observations[ref]
                 if is_tool_outcome(payload):
-                    return json.dumps({'tool': tool_id, **payload,
-                        'notice': ('An effect may have occurred. Obtain authorized verification before any repeat.'
-                                   if payload['status'] == 'unconfirmed'
-                                   else 'This observation verifies no source content or effect.')}, sort_keys=True)
+                    notice = 'This observation verifies no source content or effect.'
+                    if payload['status'] == 'unconfirmed':
+                        notice = 'An effect may have occurred. Obtain authorized verification before any repeat.'
+                    if payload['reason'] == 'effect_reconciliation_required':
+                        notice = ('The proposed action was not run. Use an approved read-only source to check '
+                                  'the earlier outcome. Report any verified current state and continue independent '
+                                  'authorized work. A new change needs a later owner request.')
+                    return json.dumps({'tool': tool_id, **payload, 'notice': notice}, sort_keys=True)
                 if tool_id == INVENTORY_TOOL_ID:
                     return json.dumps({'tool': tool_id, **payload,
                         'notice': 'This establishes the enabled configuration scope only. '
@@ -1791,12 +1795,24 @@ class OwnerReadConversationProcessor:
                         or not atomic.check_claim(action_id, 'tool', tool_id=owner_mcp.WRITE_TOOL, arguments=args)):
                     raise PermissionError('mcp_write_authority_unavailable')
 
-            from .owner_mcp_reconciliation import record_dispatch_start, supports_dispatch_record
+            from .owner_mcp_effect_fence import managed_write
+            from .owner_mcp_reconciliation import check_pending_effect, record_dispatch_start
 
             before_dispatch = None
-            if supports_dispatch_record(atomic, mcp_service, args):
+            if managed_write(mcp_service, args):
+                check_pending_effect(atomic, context, action_id, args)
                 before_dispatch = lambda: record_dispatch_start(atomic, context, action_id, args)
             return owner_mcp.execute_write(mcp_service, actor_id, args, guard=guard, before_dispatch=before_dispatch)
+
+        def execute_mcp_read(args, action_id):
+            from alphonse.agent_v2.integrations.mcp_management import McpManagement
+
+            target = (atomic.mcp_readback_target(reservation_id=action_id, arguments=args, context=context)
+                      if isinstance(mcp_service, McpManagement) else None)
+            readback = []
+            result = owner_mcp._execute_read(args, context=execution_context,
+                                             capture_readback=readback.append if target else None)
+            return result, (target, readback[0]) if readback else None
 
         host = CandidateHost(task, host_context, self.budgets, lambda snapshot: self.save_checkpoint(task, snapshot),
             chooser, access, load, allowed, lambda *_: '', lambda *_: False, self.now_ms,
@@ -1808,6 +1824,7 @@ class OwnerReadConversationProcessor:
             commit_owner_monitor=commit_monitor if monitor_enabled else None,
             commit_disposable_handoff=commit_disposable_handoff if handoff_scope else None,
             execute_mcp_write=execute_mcp_write if mcp_write_descriptor is not None else None,
+            execute_mcp_read=execute_mcp_read if mcp_read_descriptor is not None else None,
             allow_question=allow_question,
             verify_selected_answer=provenance,
             read_private_knowledge=(lambda: read_private_knowledge(context, task)) if knowledge_enabled else None,

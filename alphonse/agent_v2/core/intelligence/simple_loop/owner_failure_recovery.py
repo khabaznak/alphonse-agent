@@ -342,7 +342,8 @@ def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start
                 WHERE o.peer_uid=? AND o.history_version=1 AND e.role='user' AND e.source='desktop'
                 AND (instr(c.task_state_json, '"owner_failure_recovery":')>0
                     OR (? AND instr(c.task_state_json, '"owner_partial_report":')>0)
-                    OR (? AND instr(c.task_state_json, '"effect_unconfirmed"')>0)) '''
+                    OR (? AND (instr(c.task_state_json, '"effect_unconfirmed"')>0
+                        OR instr(c.task_state_json, '"effect_reconciliation_required"')>0))) '''
                 + filter_sql, (os.getuid(), include_partial, mcp_service is not None, *params))
             for row in rows:
                 try:

@@ -9,7 +9,7 @@ from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 
 
 _TOOL_OUTCOME_REASONS = {
-    'denied': frozenset({'not_dispatched'}),
+    'denied': frozenset({'not_dispatched', 'effect_reconciliation_required'}),
     'incomplete': frozenset({'invalid_result'}),
     'unconfirmed': frozenset({'effect_unconfirmed'}),
     'failed': frozenset({'read_unavailable', 'invalid_result'}),
@@ -123,6 +123,7 @@ def device_state_guidance(conn, actor, bindings, mcp_service):
     """Offer a read-only check for an unresolved, still-authorized power operation."""
     from .owner_atomic_checkpoint import observation_digest
     from .owner_mcp import WRITE_TOOL, _valid_argument_keys, expected_power_state, power_target
+    from .owner_mcp_effect_fence import current_blocker
 
     if mcp_service is None:
         return None
@@ -131,9 +132,16 @@ def device_state_guidance(conn, actor, bindings, mcp_service):
             continue
         outcome = item.get('tool_outcome')
         arguments = item.get('arguments')
-        if (outcome != {'status': 'unconfirmed', 'reason': 'effect_unconfirmed'}
+        if (not is_tool_outcome(outcome)
                 or item.get('observation_sha256') != observation_digest(outcome)
-                or not _valid_argument_keys(arguments)
+                or not _valid_argument_keys(arguments)):
+            continue
+        if outcome['reason'] == 'effect_reconciliation_required':
+            blocker = current_blocker(conn, mcp_service, actor, arguments)
+            if blocker is not None and blocker['power_selector'] is not None:
+                return 'check_device_state'
+            continue
+        if (outcome['reason'] != 'effect_unconfirmed'
                 or not expected_power_state(arguments['tool_name'])
                 or power_target(arguments['arguments']) is None):
             continue

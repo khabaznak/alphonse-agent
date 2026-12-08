@@ -1216,10 +1216,27 @@ class OwnerAtomicCheckpoint:
         self.version = result.version
         return result
 
+    def mcp_readback_target(self, *, reservation_id, arguments, context):
+        """Select a still-open effect under this exact granted read reservation."""
+        from .owner_mcp import READ_TOOL
+        from .owner_mcp_effect_fence import readback_target
+
+        expected = {'reservation_id': reservation_id, 'kind': 'tool', 'tool_id': READ_TOOL,
+                    'arguments': arguments, 'claim_digest': _claim_digest(self.receipt)}
+        with self._transaction() as conn:
+            _, raw, state, budget = self._load(conn, self.version)
+            pending = budget.to_dict()['reservations'].get(reservation_id)
+            if (state.status != 'running' or state.inflight != reservation_id
+                    or not isinstance(pending, dict) or pending['status'] != 'reserved' or pending['kind'] != 'tool'
+                    or raw['metadata'].get('owner_read_pending_action') != expected
+                    or context.is_cancelled() is not False):
+                raise CheckpointConflict('owner_mcp_readback_authority_unavailable')
+            return readback_target(conn, context.owner_mcp_service, state.actor, arguments)
+
     def settle_read(self, *, expected_version: int, reservation_id: str, tool_id: str,
                     arguments: dict, evidence_ref: str, observation: dict,
                     knowledge_snapshot_digest: str | None = None, cancellation_checker=None,
-                    read_context=None) -> Checkpoint:
+                    read_context=None, mcp_readback=None) -> Checkpoint:
         """Store an already-validated read result, action binding, and budget together.
 
         A bounded read outcome settles the attempt as a failure without storing
@@ -1231,7 +1248,7 @@ class OwnerAtomicCheckpoint:
         return self._settle_tool_observation(expected_version=expected_version, reservation_id=reservation_id,
             tool_id=tool_id, arguments=arguments, evidence_ref=evidence_ref, observation=observation,
             knowledge_snapshot_digest=knowledge_snapshot_digest, cancellation_checker=cancellation_checker,
-            read_context=read_context)
+            read_context=read_context, mcp_readback=mcp_readback)
 
     def settle_mcp_write(self, *, expected_version, reservation_id, arguments, evidence_ref, observation, context):
         """Record a provider acknowledgement or unconfirmed outcome without inferring an effect."""
@@ -1240,9 +1257,10 @@ class OwnerAtomicCheckpoint:
             tool_id=WRITE_TOOL, arguments=arguments, evidence_ref=evidence_ref, observation=observation,
             mcp_write_context=context)
 
-    def execution_refusal(self, tool_id, arguments):
+    def execution_refusal(self, tool_id, arguments, *, context=None):
         """Protect outstanding provider work independently of model judgment."""
         from .owner_mcp import WRITE_TOOL
+        from .owner_mcp_effect_fence import current_blocker
         from .prerequisite import EFFECT_RECONCILIATION_REQUIRED, PENDING_RESULT_OUTSTANDING
 
         with self._transaction() as conn:
@@ -1251,7 +1269,13 @@ class OwnerAtomicCheckpoint:
                 outcome = binding.get('tool_outcome')
                 if not is_tool_outcome(outcome) or observation_digest(outcome) != binding.get('observation_sha256'):
                     continue
-                if outcome['status'] == 'unconfirmed' and tool_id in {WRITE_TOOL, 'native.bash'}:
+                if outcome['status'] == 'unconfirmed' and tool_id == 'native.bash':
+                    return EFFECT_RECONCILIATION_REQUIRED
+                if (tool_id == WRITE_TOOL and binding['tool_id'] == WRITE_TOOL
+                        and binding['arguments'] == arguments
+                        and outcome['reason'] == EFFECT_RECONCILIATION_REQUIRED
+                        and current_blocker(conn, getattr(context, 'owner_mcp_service', None), raw['user'], arguments,
+                                            task_id=self.task.message_id)):
                     return EFFECT_RECONCILIATION_REQUIRED
                 if (outcome['status'] == 'pending' and 'pending_correlation' in binding
                         and binding['tool_id'] == tool_id and binding['arguments'] == arguments):
@@ -1315,7 +1339,7 @@ class OwnerAtomicCheckpoint:
     def _settle_tool_observation(self, *, expected_version, reservation_id, tool_id, arguments, evidence_ref,
                                  observation, knowledge_snapshot_digest=None, cancellation_checker=None,
                                  mcp_write_context=None, read_context=None, undispatched=False,
-                                 pending_correlation=None):
+                                 pending_correlation=None, mcp_readback=None):
         if (not isinstance(evidence_ref, str) or not evidence_ref.strip()
                 or not isinstance(observation, dict) or not isinstance(arguments, dict)):
             raise ValueError('owner_atomic_observation_invalid')
@@ -1369,6 +1393,15 @@ class OwnerAtomicCheckpoint:
             if observation.get('status') in ('failed', 'pending', 'withheld') and not (failed_web_read or bounded_outcome):
                 raise CheckpointConflict('owner_atomic_failed_observation_invalid')
             from . import owner_mcp
+            if mcp_readback is not None:
+                if (tool_id != owner_mcp.READ_TOOL or bounded_outcome or read_context is None
+                        or read_context.is_cancelled() is not False
+                        or not owner_mcp.valid_binding_locked(conn, tool_id, arguments, observation,
+                                                             self.task, read_context, telegram=self.telegram_origin)):
+                    raise CheckpointConflict('owner_mcp_readback_authority_unavailable')
+                from .owner_mcp_effect_fence import settle_readback
+
+                settle_readback(conn, read_context.owner_mcp_service, state.actor, state.task_id, arguments, mcp_readback)
             mcp_write = tool_id == owner_mcp.WRITE_TOOL
             terminal_write = mcp_write and not bounded_outcome and not owner_mcp.is_lookup_result(observation)
             if mcp_write and not bounded_outcome:
@@ -1380,6 +1413,9 @@ class OwnerAtomicCheckpoint:
                         or not owner_mcp.valid_binding_locked(conn, tool_id, arguments, observation,
                                                              self.task, mcp_write_context, telegram=self.telegram_origin)):
                     raise CheckpointConflict('owner_mcp_evidence_unavailable')
+                from .owner_mcp_effect_fence import settle_write
+
+                settle_write(conn, state.actor, state.task_id, reservation_id, arguments, observation)
                 if terminal_write:
                     state.status = 'completed'
                     state.response = owner_mcp.write_response(observation)
