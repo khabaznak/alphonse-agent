@@ -81,6 +81,8 @@ _READ_FAILURES = {
     'gmail_bytes_budget': _GMAIL_DATA_LIMIT,
     'gmail_response_budget': _GMAIL_DATA_LIMIT,
     'gmail_response_invalid': 'Alphonse couldn’t read a response from Gmail. A fresh search may help.',
+    'gmail_provider_rate_limit': ('Gmail reported a rate or quota limit. '
+                                 'Any remaining matches in this date range are unverified.'),
     'gmail_throttled_or_unavailable': _GMAIL_TEMPORARILY_UNAVAILABLE,
     'gmail_transport_unavailable': _GMAIL_TEMPORARILY_UNAVAILABLE,
     'gmail_mime_budget': 'A message exceeded the review limit. The same search may hit that limit again.',

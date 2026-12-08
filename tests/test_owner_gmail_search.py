@@ -310,19 +310,23 @@ def test_unreadable_matches_cannot_be_reported_as_no_results(f, partial):
     assert ('Coverage for this Gmail review couldn’t be verified.' in answer) is partial
 
 
-def test_temporary_gmail_failure_before_any_page_recommends_a_retry(f):
+@pytest.mark.parametrize(('status', 'reason', 'notice'), [
+    (503, 'gmail_throttled_or_unavailable', 'Gmail access was temporarily unavailable. Try again in a moment.'),
+    (429, 'gmail_provider_rate_limit', 'Gmail reported a rate or quota limit. Any remaining matches in this date range are unverified.'),
+])
+def test_gmail_reports_provider_failure_before_any_page(f, status, reason, notice):
     from alphonse.agent_v2.integrations.gmail import GmailTransport
 
     connect(f)
     grant_content(f)
-    wire = McpWire(GoogleMcpError(503, 'unavailable'))
+    wire = McpWire(GoogleMcpError(status, 'unavailable'))
     service = OwnerGmailSearchService(f.accounts, lambda _: f.service, transport=GmailTransport(wire))
 
     result = service.observe('owner', {'query': '', 'lookback_days': 3}, guard=lambda: None)
 
-    assert result == {'status': 'unavailable', 'reason': 'gmail_throttled_or_unavailable'}
-    assert format_gmail_search_observation(result, private_delivery=True) == (
-        'Gmail access was temporarily unavailable. Try again in a moment.')
+    assert result == {'status': 'unavailable', 'reason': reason}
+    assert format_gmail_search_observation(result, private_delivery=True) == notice
+    assert len(wire.calls) == 1
 
 
 def test_revocation_during_list_prevents_reading_message_content(f):

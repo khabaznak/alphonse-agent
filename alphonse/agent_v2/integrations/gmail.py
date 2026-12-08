@@ -31,7 +31,7 @@ _WINDOW_BODY_BYTES = 192 * 1024
 _WINDOW_PREVIEW_CHARS = 1024
 _BODY_SIZE_LIMITS = {'gmail_bytes_budget', 'gmail_response_budget', 'gmail_mime_budget'}
 _BODY_READ_STOPS = {
-    'gmail_deadline', 'gmail_throttled_or_unavailable', 'gmail_transport_unavailable',
+    'gmail_deadline', 'gmail_provider_rate_limit', 'gmail_throttled_or_unavailable', 'gmail_transport_unavailable',
     'gmail_provider_approval_required', 'gmail_provider_approval_denied',
     'gmail_provider_approval_expired', 'gmail_provider_approval_unsupported',
     'gmail_body_request_unavailable', 'gmail_response_invalid', 'gmail_read_denied',
@@ -83,7 +83,7 @@ class GmailSearchDiagnostics:
     def record_stop(self, exc):
         if exc.code in (
             'gmail_deadline', 'gmail_bytes_budget', 'gmail_response_invalid', 'gmail_response_budget',
-            'gmail_throttled_or_unavailable', 'gmail_transport_unavailable', 'gmail_mime_budget',
+            'gmail_provider_rate_limit', 'gmail_throttled_or_unavailable', 'gmail_transport_unavailable', 'gmail_mime_budget',
             'gmail_read_denied', 'gmail_reauth_required', 'gmail_provider_approval_required',
             'gmail_provider_approval_denied', 'gmail_provider_approval_expired', 'gmail_provider_approval_unsupported',
             'gmail_label_search_unsupported', 'gmail_label_search_unavailable',
@@ -288,7 +288,9 @@ class GmailAdapter:
                 raise CheckStopped('blocked', 'gmail_reauth_required') from None
             if exc.status == 403:
                 raise CheckStopped('blocked', 'gmail_read_denied') from None
-            if exc.status == 429 or exc.status >= 500:
+            if exc.status == 429:
+                raise CheckStopped('partial', 'gmail_provider_rate_limit') from None
+            if exc.status >= 500:
                 raise CheckStopped('partial', 'gmail_throttled_or_unavailable') from None
             raise
         if type(size) is not int or size < 0 or not isinstance(value, dict):
