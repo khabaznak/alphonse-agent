@@ -44,7 +44,7 @@ export function ownerActionLimitCopy(locale?: string) {
   const language = locale ? (locale.split("-")[0].toLowerCase() === "es" ? "es" : "en") : separateConversationCopy().language;
   return language === "es" ? {
     language, label: "Límite de herramientas", field: "Máximo de llamadas a herramientas",
-    hint: "Solo para esta solicitud. Deja el campo vacío para no fijar un límite.",
+    hint: "Solo para esta solicitud. Deja el campo vacío para no fijar un límite. Alphonse aún puede verificar el resultado de un cambio que ya intentó hacer.",
     invalid: "Escribe un número entero no negativo dentro del rango permitido.",
     newRequest: "El límite de herramientas solo se puede aplicar a una solicitud nueva.",
     unavailable: "No se pudo aplicar el límite de herramientas. Tu borrador se conserva.",
@@ -52,7 +52,7 @@ export function ownerActionLimitCopy(locale?: string) {
     continueChecks: "Para continuar, envía una nueva solicitud solo para las comprobaciones pendientes y elige un límite que las cubra.",
   } : {
     language, label: "Tool call limit", field: "Maximum tool calls",
-    hint: "For this request only. Leave blank to set no limit.",
+    hint: "For this request only. Leave blank to set no limit. Alphonse may still check the outcome of a change it already attempted.",
     invalid: "Enter a whole number of zero or more within the supported range.",
     newRequest: "A tool call limit can only be set for a new request.",
     unavailable: "The tool call limit could not be applied. Your draft is preserved.",
