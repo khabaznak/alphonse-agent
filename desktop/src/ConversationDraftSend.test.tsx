@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const service = vi.hoisted(() => ({ pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn() }));
+const service = vi.hoisted(() => ({ pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopParked: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn() }));
 vi.mock("./api", () => ({
   ensureDaemon: async () => {}, playAlertSound: async () => {}, showInFinder: async () => {}, stopDaemon: async () => {},
   optionalManagement: service.optionalManagement,
@@ -15,6 +15,7 @@ vi.mock("./api", () => ({
     if (method === "experimental_owner_take_draft") return service.takeDraft(params.message_id);
     if (method === "experimental_owner_ack_draft") return service.ackDraft(params);
     if (method === "experimental_owner_stop_readback") return service.stopReadback(params);
+    if (method === "experimental_owner_abandon") return service.stopParked(params);
     if (method === "experimental_owner_stop_conversation") return service.stopConversation(params);
     if (method === "experimental_owner_questions") return { questions: [] };
     if (method === "experimental_owner_followup_list") return service.followupList();
@@ -57,10 +58,58 @@ describe("confirmed conversation sends", () => {
     service.followup.mockResolvedValue({ status: "queued" }); service.steer.mockResolvedValue({ status: "accepted" });
     service.ownerStatus.mockReset(); service.ownerStatus.mockResolvedValue({ status: "pending" });
     service.takeDraft.mockReset(); service.optionalManagement.mockReset();
-    service.activeReadback.mockReset(); service.activeWaiting.mockReset(); service.ackDraft.mockReset(); service.stopReadback.mockReset(); service.stopConversation.mockReset();
+    service.activeReadback.mockReset(); service.activeWaiting.mockReset(); service.ackDraft.mockReset(); service.stopReadback.mockReset(); service.stopParked.mockReset(); service.stopConversation.mockReset();
     service.ackDraft.mockResolvedValue({ status: "client_acknowledged" });
   });
   afterEach(() => vi.restoreAllMocks());
+  it.each([
+    ["en-US", "Waiting until the next check", "Review or stop request", "Stop this request?"],
+    ["es-MX", "En espera hasta la próxima comprobación", "Revisar o detener la solicitud", "¿Detener esta solicitud?"],
+  ])("restores parked work on its original turn and stops only that request in %s", async (locale, title, review, confirm) => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue(locale);
+    const id = "9".repeat(32);
+    const other = "8".repeat(32);
+    const resume_at = "2099-01-01T10:00:00Z";
+    const created_at = new Date().toISOString();
+    service.history.mockResolvedValue({ private_cards_checked: true, messages: [
+      { id, role: "user", source: "desktop", created_at, content: "Check the status endpoint later." },
+      { id: other, role: "user", source: "desktop", created_at, content: "What is in my calendar?" },
+    ] });
+    service.recoveryList.mockResolvedValue({ items: [{
+      message_id: id, status: "deferred", can_abandon: true, prompt: "Check the status endpoint later.",
+      resume_at, condition: "Wait for the service to be ready.",
+    }] });
+    service.stopParked.mockImplementation(async () => {
+      service.recoveryList.mockResolvedValue({ items: [] });
+      return { status: "abandoned", delivery_status: "no_pickup_recorded" };
+    });
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      const alert = [...element.querySelectorAll("section")].find((node) => node.getAttribute("aria-label") === title);
+      expect(alert?.textContent).toContain("Wait for the service to be ready.");
+      expect(alert?.querySelector("time")?.dateTime).toBe(resume_at);
+      const goToRecovery = element.querySelector<HTMLButtonElement>("#owner-recovery-trigger-" + id);
+      expect(goToRecovery?.textContent).toBe(review);
+      expect(element.querySelector("#owner-recovery-trigger-" + other)).toBeNull();
+      await act(async () => { goToRecovery?.click(); await flush(); });
+      await act(async () => { await flush(); });
+      const exactCard = element.querySelector("#owner-recovery-" + id);
+      expect(document.activeElement).toBe(exactCard);
+      const stop = exactCard?.querySelector<HTMLButtonElement>("button");
+      await act(async () => { stop?.click(); await flush(); });
+      const heading = [...(exactCard?.querySelectorAll("h4") ?? [])].find((node) => node.textContent === confirm);
+      expect(document.activeElement).toBe(heading);
+      expect(service.stopParked).not.toHaveBeenCalled();
+      await act(async () => { heading?.parentElement?.querySelector("button")?.click(); await flush(); });
+      expect(service.stopParked).toHaveBeenCalledExactlyOnceWith({ message_id: id });
+      expect(service.ingress).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
   it("keeps a pending Calendar approval above the current draft without moving focus", async () => {
     let reveal!: (value: unknown) => void;
     service.optionalManagement.mockImplementation((action: string) => action === "calendar_edit_reviews"

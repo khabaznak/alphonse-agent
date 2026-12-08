@@ -1,7 +1,7 @@
 import type { OwnerRequest } from "./ownerConversation";
 import type { CommittedEffect } from "./types";
 
-type OwnerDeferral = { resume_at: string; condition: string };
+export type OwnerDeferral = { resume_at: string; condition: string };
 
 /** Only the peer-verified server can return the current owner's requests. */
 export type OwnerRecoveryItem = {
@@ -20,6 +20,31 @@ export function decodeOwnerDeferral(value: unknown): OwnerDeferral | undefined {
       || !/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(resume_at) || !Number.isFinite(Date.parse(resume_at))
       || typeof condition !== "string" || !condition.trim()) return undefined;
   return { resume_at, condition };
+}
+
+export function ownerDeferralCopy() {
+  const locale = typeof navigator === "undefined" ? "en" : navigator.language;
+  return locale?.split("-")[0].toLowerCase() === "es" ? {
+    language: "es",
+    title: "En espera hasta la próxima comprobación",
+    condition: "Condición para continuar",
+    review: "Revisar o detener la solicitud",
+    stop: "Detener solicitud",
+    confirm: "¿Detener esta solicitud?",
+    consequence: "Alphonse dejará de comprobar esta condición. Los registros de lo ya realizado se conservan.",
+    busy: "Deteniendo…",
+    keep: "Mantener la solicitud",
+  } : {
+    language: "en",
+    title: "Waiting until the next check",
+    condition: "Condition for continuing",
+    review: "Review or stop request",
+    stop: "Stop request",
+    confirm: "Stop this request?",
+    consequence: "Alphonse will stop checking this condition. Earlier work stays recorded.",
+    busy: "Stopping…",
+    keep: "Keep request",
+  };
 }
 
 export async function listOwnerRecovery(request: OwnerRequest): Promise<OwnerRecoveryItem[]> {

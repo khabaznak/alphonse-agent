@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { decodeOwnerDeferral, type OwnerRecoveryItem } from "./ownerRecovery";
+import { decodeOwnerDeferral, ownerDeferralCopy, type OwnerRecoveryItem } from "./ownerRecovery";
 import type { OwnerRequest } from "./ownerConversation";
 import { ConversationWorkLog } from "./ConversationWorkLog";
 import { ownerReadbackCopy } from "./ownerReadbackCopy";
@@ -7,7 +7,6 @@ import "./ownerRecoveryPanel.css";
 
 const labels: Record<string, string> = {
   pending: "Pending or in progress",
-  deferred: "Scheduled to resume",
   ready: "An answer is ready",
   failed: "Request needs attention",
   started_unconfirmed: "Answer delivery is unconfirmed",
@@ -37,7 +36,9 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
   const title = item.prompt || "Untitled request";
   const canShow = actionsEnabled && item.status === "ready" && !item.can_abandon;
   const deferral = item.status === "deferred" ? decodeOwnerDeferral(item) : undefined;
+  const parked = deferral ? ownerDeferralCopy() : undefined;
   const readback = item.status === "pending" && item.can_cancel_active === true ? ownerReadbackCopy() : undefined;
+  const actionCopy = readback ?? parked;
   // The server remains authoritative and rechecks eligibility during the action.
   const canStop = actionsEnabled && (readback || item.can_abandon) && !noStopStatuses.has(item.status)
     && (item.status !== "deferred" || deferral !== undefined);
@@ -54,7 +55,7 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
     wasConfirming.current = showConfirmation;
     if (confirming && !canStop) setConfirming(false);
   }, [showConfirmation, canStop, confirming]);
-  const status = readback?.title ?? (item.status === "ready" && item.can_abandon
+  const status = actionCopy?.title ?? (item.status === "ready" && item.can_abandon
     ? "Answer unavailable; request expired" : (labels[item.status] || "Request needs attention"));
   const detailsId = `owner-recovery-details-${item.message_id}`;
   const description = readback?.guidance ?? (item.status === "action_unconfirmed"
@@ -78,13 +79,13 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
     <div className="owner-request-card-main">
       <h3 id={`owner-recovery-prompt-${item.message_id}`}>{title}</h3>
       {Array.from(item.prompt).length >= 240 && <p className="owner-request-excerpt-note">Request text may be shortened.</p>}
-      <p className="owner-request-status"><strong lang={readback?.language}>{status}</strong></p>
+      <p className="owner-request-status"><strong lang={actionCopy?.language}>{status}</strong></p>
       {description && <p id={detailsId} lang={readback?.language}>{description}</p>}
-      {deferral && <div id={detailsId}>
-        <p>Alphonse will check again on <time dateTime={deferral.resume_at}>{new Date(deferral.resume_at).toLocaleString(undefined, {
-          year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "numeric", timeZoneName: "short",
-        })}</time>.</p>
-        <p><strong>Condition to check</strong><br />{deferral.condition}</p>
+      {deferral && parked && <div id={detailsId} lang={parked.language}>
+        <p><time dateTime={deferral.resume_at}>{new Date(deferral.resume_at).toLocaleString(parked.language, {
+          dateStyle: "medium", timeStyle: "short",
+        })}</time></p>
+        <p><strong>{parked.condition}</strong><br /><span dir="auto">{deferral.condition}</span></p>
       </div>}
       {item.committed_effect && <p>Scheduled task: {item.committed_effect.name}.{item.committed_effect.execution_may_have_started && " The task may already have started."}</p>}
       {!actionsEnabled && <p>Check requests again before acting.</p>}
@@ -92,17 +93,17 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
     </div>
     <div className="owner-request-card-actions">
       {canShow && <button type="button" disabled={Boolean(stopping)} aria-label={`Show answer for request ${ordinal}: ${title}`} onClick={() => onShow(item.message_id)}>Show answer</button>}
-      {canStop && !confirming && <button ref={stopButtonRef} type="button" disabled={Boolean(stopping)} lang={readback?.language} aria-label={`${readback?.stop ?? `Stop request ${ordinal}`}: ${title}`} onClick={() => setConfirming(true)}>{readback?.stop ?? "Stop request"}</button>}
+      {canStop && !confirming && <button ref={stopButtonRef} type="button" disabled={Boolean(stopping)} lang={actionCopy?.language} aria-label={`${actionCopy?.stop ?? `Stop request ${ordinal}`}: ${title}`} onClick={() => setConfirming(true)}>{actionCopy?.stop ?? "Stop request"}</button>}
     </div>
     {workLogRequest && <ConversationWorkLog request={workLogRequest} messageId={item.message_id} historyRevision={workLogHistoryRevision} active={false} summary="Review recorded activity" showEvidenceLimits labelContextId={`owner-recovery-prompt-${item.message_id}`} />}
-    {showConfirmation && <div className="owner-request-confirmation" role="group" lang={readback?.language} aria-label={`${readback?.confirm ?? `Confirm stopping request ${ordinal}`}: ${title}`}
+    {showConfirmation && <div className="owner-request-confirmation" role="group" lang={actionCopy?.language} aria-label={`${actionCopy?.confirm ?? `Confirm stopping request ${ordinal}`}: ${title}`}
       onFocusCapture={() => { focusInConfirmation.current = true; }}
       onBlurCapture={(event) => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget as Node)) focusInConfirmation.current = false; }}>
-      <h4 ref={confirmationHeadingRef} tabIndex={-1}>{readback?.confirm ?? "Stop this request?"}</h4>
-      <p>{readback?.consequence ?? "Stopping prevents Alphonse from continuing this request. Earlier records are kept; anything that may already have happened is not undone. An answer may already have been shown."}</p>
+      <h4 ref={confirmationHeadingRef} tabIndex={-1}>{actionCopy?.confirm ?? "Stop this request?"}</h4>
+      <p>{actionCopy?.consequence ?? "Stopping prevents Alphonse from continuing this request. Earlier records are kept; anything that may already have happened is not undone. An answer may already have been shown."}</p>
       <div className="owner-request-confirmation-actions">
-        <button type="button" disabled={Boolean(stopping)} aria-label={`${readback?.stop ?? `Confirm stop request ${ordinal}`}: ${title}`} onClick={() => onStop(item.message_id)}>{stopping === item.message_id ? (readback?.busy ?? "Stopping…") : (readback?.stop ?? "Stop request")}</button>
-        <button type="button" disabled={Boolean(stopping)} aria-label={`${readback?.keep ?? `Keep request ${ordinal}`}: ${title}`} onClick={() => { restoreStopFocus.current = true; setConfirming(false); }}>{readback?.keep ?? "Keep request"}</button>
+        <button type="button" disabled={Boolean(stopping)} aria-label={`${actionCopy?.stop ?? `Confirm stop request ${ordinal}`}: ${title}`} onClick={() => onStop(item.message_id)}>{stopping === item.message_id ? (actionCopy?.busy ?? "Stopping…") : (actionCopy?.stop ?? "Stop request")}</button>
+        <button type="button" disabled={Boolean(stopping)} aria-label={`${actionCopy?.keep ?? `Keep request ${ordinal}`}: ${title}`} onClick={() => { restoreStopFocus.current = true; setConfirming(false); }}>{actionCopy?.keep ?? "Keep request"}</button>
       </div>
     </div>}
   </li>;
