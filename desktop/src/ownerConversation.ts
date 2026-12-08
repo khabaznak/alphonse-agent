@@ -1,7 +1,7 @@
 /** Opt-in owner-conversation transport; the daemon remains the authority. */
 import type { CommittedEffect, McpSetupDraft, OutlookInboxOutcome, OutlookInboxResult, OutlookInboxStatus } from "./types";
 import { decodePrivateProviderSurface, type A2uiSurface } from "./a2ui";
-import { decodeFailureRecovery, decodePartialReport, type FailureRecovery, type PartialReport } from "./conversationFailures";
+import { decodeFailureRecovery, decodePartialReport, decodeScheduleNotice, type FailureRecovery, type PartialReport, type ScheduleNotice } from "./conversationFailures";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
 import { decodeOwnerDeferral } from "./ownerRecovery";
 import { decodePrivateCardCompanion } from "./conversationHistory";
@@ -21,7 +21,7 @@ type Pending = {
 };
 type Status = "pending" | "deferred" | "abandoned" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
 export type OwnerCapability = { owner_only?: boolean; processing_ready?: boolean; continuation_available?: boolean; blocking_reason?: string | null; paused_legacy_requests?: number };
-type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; background_readback?: unknown; foreground_yielded?: unknown; foreground_waiting?: unknown; resume_at?: unknown; condition?: unknown };
+type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; schedule_failure?: unknown; schedule_reply_to?: unknown; background_readback?: unknown; foreground_yielded?: unknown; foreground_waiting?: unknown; resume_at?: unknown; condition?: unknown };
 type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_gmail_count?: true; private_history_read?: true; private_a2ui?: unknown; private_card_companion?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true; action_recovery?: unknown };
 export function separateConversationCopy() {
   const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es"
@@ -164,6 +164,9 @@ export function ownerFailureMessage(code?: string): string {
     action_unconfirmed: "An action may have happened. Check the relevant device or service before trying again.",
     source_incomplete: "A source could not be verified as complete.",
     unsupported_operation: "This request needs an operation that is not available in owner conversation mode.",
+    prerequisite_unavailable: separateConversationCopy().language === "es"
+      ? "Faltaba una comprobación necesaria. Consulta el registro para ver qué se pudo verificar."
+      : "A required check was still missing. Review the Work Log to see what could be verified.",
     action_limit: ownerActionLimitCopy().reached,
     answer_unverified: "Alphonse could not verify its proposed answer. The specific reason was not recorded.",
     clarification_unverified: "The follow-up question could not be checked, so it was not sent.",
@@ -182,10 +185,20 @@ export class FailedReferenceUnavailableError extends Error {
   }
 }
 
+export class OwnerQuestionUnavailableError extends Error {
+  constructor() {
+    const spanish = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es";
+    super(spanish
+      ? "Ya no puedes responder a esta pregunta. Quita la referencia y añade la solicitud completa a tu borrador antes de enviarlo."
+      : "You can no longer reply to this question. Remove the reference and add the full request to your draft before sending.");
+    this.name = "OwnerQuestionUnavailableError";
+  }
+}
+
 /** A confirmed failed request can be displayed beside its own message. */
 export class OwnerRequestFailed extends Error {
   constructor(readonly messageId: string, readonly failureCode?: string, readonly recovery?: FailureRecovery,
-    readonly partialReport?: PartialReport) {
+    readonly partialReport?: PartialReport, readonly scheduleNotice?: ScheduleNotice) {
     super(ownerFailureMessage(failureCode));
     this.name = "OwnerRequestFailed";
   }
@@ -317,6 +330,9 @@ export class OwnerConversation {
         if (failedRequestMessageId && cause instanceof Error && cause.message === "ValueError: owner_failure_reference_unavailable") {
           throw new FailedReferenceUnavailableError();
         }
+        if (replyToMessageId && cause instanceof Error && cause.message === "ValueError: owner_question_context_unavailable") {
+          throw new OwnerQuestionUnavailableError();
+        }
         if (maxToolActions !== undefined && cause instanceof Error
             && ["ValueError: owner_action_limit_invalid", "ValueError: owner_ingress_payload_denied"].includes(cause.message)) {
           throw new Error(ownerActionLimitCopy().unavailable);
@@ -402,7 +418,8 @@ export class OwnerConversation {
       if (state.status === "failed") this.pending.delete(pending.messageId);
       pending.pickupStarted = true;
       if (state.status === "failed") throw new OwnerRequestFailed(pending.messageId, state.failure_code,
-        decodeFailureRecovery(state.failure_recovery), decodePartialReport(state.failure_recovery));
+        decodeFailureRecovery(state.failure_recovery), decodePartialReport(state.failure_recovery),
+        decodeScheduleNotice(state.failure_code, state.schedule_failure, state.schedule_reply_to));
       throw new Error(state.status === "started_unconfirmed"
         ? "The answer could not be confirmed. It will not be fetched again automatically."
         : "This conversation needs attention; its result may be unavailable or unconfirmed.");

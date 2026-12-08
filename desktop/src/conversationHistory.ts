@@ -1,6 +1,7 @@
 import type { ChatMessage } from "./types";
 import { decodePrivateProviderSurface } from "./a2ui";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
+import { decodeScheduleNotice } from "./conversationFailures";
 
 type HistoryMessage = ChatMessage & { private_card?: { provider?: unknown; envelopes?: unknown; draft?: unknown; companion?: unknown } };
 export type HistoryResponse = { messages: HistoryMessage[]; private_cards_checked?: boolean };
@@ -10,10 +11,13 @@ export function decodePrivateCardCompanion(value: unknown): string | undefined {
 }
 
 export function desktopHistoryMessages(history: HistoryResponse, owner: string): ChatMessage[] {
-  return history.messages.map(({ private_card: card, action_recovery: actionRecovery, private_card_companion: _companion, ...message }) => {
-    if (history.private_cards_checked === true && owner && message.role === "user" && message.source === "desktop"
-      && /^[0-9a-f]{32}$/.test(message.id) && actionRecovery === "check_device_state") {
-      return { ...message, action_recovery: actionRecovery };
+  return history.messages.map(({ private_card: card, schedule_failure, schedule_reply_to, action_recovery: actionRecovery, private_card_companion: _companion, ...message }) => {
+    if (history.private_cards_checked === true && owner && message.role === "user"
+      && message.source === "desktop" && /^[0-9a-f]{32}$/.test(message.id)) {
+      const refusal = decodeScheduleNotice(message.failure_code, schedule_failure, schedule_reply_to);
+      if (refusal) return { ...message, schedule_failure: refusal.reason,
+        ...(refusal.replyTo ? { schedule_reply_to: refusal.replyTo } : {}) };
+      if (actionRecovery === "check_device_state") return { ...message, action_recovery: actionRecovery };
     }
     if (history.private_cards_checked !== true || !owner || message.role !== "assistant" || message.source !== "desktop"
       || !/^owner:[0-9a-f]{32}$/.test(message.id)) return message;

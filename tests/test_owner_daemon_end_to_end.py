@@ -385,10 +385,13 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
             assert client.request('experimental_owner_ack_draft', message_id=message_id,
                                   acknowledgement_token=token)['status'] == 'client_acknowledged'
             assert client.request('experimental_owner_status', message_id=message_id)['status'] == 'client_acknowledged'
-            assert [(event.role, event.content) for event in conversation.list(owner_user_id=owner.user_id)] == [
+            effect_followup = mode in {'effect_claim', 'effect_missing', 'effect_uncertain'}
+            followup_source = 'inbound:' + 'e' * 32
+            assert [(event.role, event.content) for event in conversation.list(owner_user_id=owner.user_id)
+                    if not effect_followup or event.source_message_id != followup_source] == [
                 ('user', 'Synthetic apples.'), ('user', 'Find the apples note.'),
                 ('assistant', 'Which apples?' if is_question else 'Synthetic answer.')]
-            if mode in {'effect_claim', 'effect_missing', 'effect_uncertain'}:
+            if effect_followup:
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
                     next_status = client.request('experimental_owner_status', message_id='e' * 32)['status']
@@ -398,6 +401,8 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
                 assert next_status == 'failed'
                 failure = 'model_unavailable' if mode == 'effect_missing' else 'answer_unverified'
                 assert client.request('experimental_owner_status', message_id='e' * 32)['failure_code'] == failure
+                followup = conversation.event_for_source_message_id(owner_user_id=owner.user_id, source_message_id=followup_source)
+                assert (followup.role, followup.content) == ('user', 'Save it to the shopping list.')
                 assert reviews and reviews[-1]['proposed_reply'] == 'I saved the shopping list.'
                 with pytest.raises(RuntimeError, match='owner_desktop_pickup_unavailable'):
                     client.request('experimental_owner_take_draft', message_id='e' * 32)

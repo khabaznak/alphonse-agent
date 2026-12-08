@@ -119,6 +119,8 @@ export type ChatMessage = {
   sequence?: number;
   failure_code?: string;
   failure_recovery?: unknown;
+  schedule_failure?: unknown;
+  schedule_reply_to?: unknown;
   action_recovery?: "check_device_state";
   committed_effect?: CommittedEffect;
   private_reply_owner?: string;

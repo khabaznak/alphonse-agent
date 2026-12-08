@@ -575,6 +575,26 @@ def test_deferred_retry_allows_different_action_after_restore(fixture):
     assert not result.retry_feedback_pending
 
 
+def test_distinct_failed_read_proposals_each_get_grounded_feedback(fixture):
+    fixture.sources['prior'] = '{"status":"failed"}'
+    state = CandidateState('task', 'fixture-user', 'goal', evidence_sources=['prior'])
+    decisions = iter([
+        {'kind': 'tool', 'tool_id': 'native.read', 'arguments': {'key': key},
+         'usage': {'input_tokens': 10, 'output_tokens': 10}}
+        for key in ('duplicate-one', 'duplicate-two', 'independent')
+    ] + [{'kind': 'answer', 'text': 'The value is 42.', 'usage': {'input_tokens': 10, 'output_tokens': 10}}])
+    host = replace(fixture.host, choose=lambda *_: next(decisions), input_reservation=2200,
+                   defer_identical_failed_read=lambda _actor, _tool, args, _refs: args['key'].startswith('duplicate'))
+
+    result = run_candidate(state, host)
+
+    assert result.status == 'completed', result.blocker
+    assert fixture.calls == [{'key': 'independent'}]
+    restored = CandidateState.restore(result.snapshot())
+    assert len(restored.action_rejections) == 2
+    assert all(item['reason'] == 'read_retry_unchanged' for item in restored.action_rejections.values())
+
+
 def test_answer_review_allows_relevant_read_without_forcing_distractors(fixture):
     decisions = iter([
         {'kind': 'answer', 'text': 'provisional private draft', 'usage': {'input_tokens': 10, 'output_tokens': 10}},
@@ -947,8 +967,8 @@ def test_unsupported_recovery_is_bounded_and_no_answer_delivered(fixture):
         remaining_advertised_evidence=lambda actor, refs: True, input_reservation=1024)
     result = run_candidate(fixture.state, host)
     assert (result.status, result.blocker, result.response) == ('blocked', 'candidate_answer_unsupported', '')
-    assert result.unsupported_retries == 2
-    assert fixture.host.budgets.load('task').usage()['charged']['model_calls'] == 3
+    assert result.unsupported_retries == 1
+    assert fixture.host.budgets.load('task').usage()['charged']['model_calls'] == 2
     assert fixture.calls == []
 
 
@@ -988,8 +1008,8 @@ def test_recovery_limit_persists_after_restart(fixture):
         run_candidate(fixture.state, host)
     restored = CandidateState.restore(snapshots[-1])
     result = run_candidate(restored, replace(host, checkpoint=fixture.snapshots.append))
-    assert (result.status, result.blocker, result.unsupported_retries) == ('blocked', 'candidate_answer_unsupported', 2)
-    assert fixture.host.budgets.load('task').usage()['charged']['model_calls'] == 3
+    assert (result.status, result.blocker, result.unsupported_retries) == ('blocked', 'candidate_answer_unsupported', 1)
+    assert fixture.host.budgets.load('task').usage()['charged']['model_calls'] == 2
 
 
 def test_recovery_eligibility_exception_fails_closed(fixture):

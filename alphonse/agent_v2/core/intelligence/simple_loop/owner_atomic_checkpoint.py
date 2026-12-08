@@ -92,9 +92,14 @@ def _decision_digest(decision: Any) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+_DECISION_BINDING_KEYS = frozenset({'reservation_id', 'claim_digest', 'decision_sha256', 'projection_sha256'})
+
+
 def _matches_decision(marker: Any, receipt: Any, decision: Any, fingerprint: str) -> bool:
-    return bool(isinstance(marker, dict) and set(marker) == {
-        'reservation_id', 'claim_digest', 'decision_sha256', 'projection_sha256'}
+    return bool(isinstance(marker, dict)
+        and set(marker) in (_DECISION_BINDING_KEYS, _DECISION_BINDING_KEYS | {'recovery_scope'})
+        and ('recovery_scope' not in marker or (isinstance(marker['recovery_scope'], str)
+                                                and re.fullmatch(r'[0-9a-f]{64}', marker['recovery_scope'])))
         and marker['claim_digest'] == _claim_digest(receipt)
         and isinstance(fingerprint, str) and re.fullmatch(r'[0-9a-f]{64}', fingerprint)
         and marker['projection_sha256'] == fingerprint
@@ -1026,29 +1031,45 @@ class OwnerAtomicCheckpoint:
                         or state.study_assessment['assessment'] != assessment):
                     raise CheckpointConflict('owner_atomic_study_update_unbound')
             if state.action_rejections != previous.action_rejections:
-                from .prerequisite import QUESTION_PROPOSAL, QUESTION_REFUSALS, READ_NOT_DISPATCHED, STUDY_READ_REFUSALS, proposal_key
+                from .prerequisite import (DUPLICATE_PROPOSAL_WITHHELD, PARSE_REPAIR_EFFECT_WITHHELD,
+                                           QUESTION_PROPOSAL, QUESTION_REFUSALS, READ_NOT_DISPATCHED, READ_RETRY_UNCHANGED,
+                                           RECOVERY_REFUSALS, STUDY_READ_REFUSALS, proposal_key,
+                                           recovery_key, recovery_subject)
                 if (not consume_decision or state.status != 'running' or state.inflight
-                        or not isinstance(selected_decision, dict) or selected_decision.get('kind') not in ('tool', 'question')
+                        or not isinstance(selected_decision, dict)
                         or not _matches_decision(marker, self.receipt, selected_decision, projection_fingerprint)):
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
-                question = selected_decision['kind'] == 'question'
-                proposal = QUESTION_PROPOSAL if question else selected_decision['tool_id']
                 added = state.action_rejections.keys() - previous.action_rejections.keys()
                 if len(added) != 1:
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
                 key, = added
                 rejected = state.action_rejections[key]
                 scope_key = rejected.get('scope_key', '')
-                prior_scope = previous.study_assessment.get('scope_key', previous.study_assessment.get('condition_key'))
-                if ('source_scope_sha256' in rejected or rejected['tool'] != proposal
-                        or (rejected['reason'] in QUESTION_REFUSALS) != question
-                        or (rejected['reason'] in STUDY_READ_REFUSALS and (not scope_key or scope_key != prior_scope))
-                        or key != proposal_key(selected_decision, reason=rejected['reason'] if question else '',
-                                               scope_key=scope_key)
-                        or state.action_rejections != {**previous.action_rejections, key: rejected}):
+                reason = rejected['reason']
+                if reason in RECOVERY_REFUSALS or (reason == READ_NOT_DISPATCHED and scope_key):
+                    subject = recovery_subject(selected_decision, reason)
+                    valid = (subject == rejected['tool'] and scope_key == marker.get('recovery_scope')
+                             and key == recovery_key(reason, subject, scope_key))
+                    if reason == DUPLICATE_PROPOSAL_WITHHELD:
+                        valid = valid and proposal_key(selected_decision) in previous.action_rejections
+                    if reason == PARSE_REPAIR_EFFECT_WITHHELD:
+                        valid = valid and previous.parse_repair_pending
+                else:
+                    kind = selected_decision.get('kind')
+                    question = kind == 'question'
+                    proposal = QUESTION_PROPOSAL if question else selected_decision.get('tool_id')
+                    prior_scope = previous.study_assessment.get('scope_key', previous.study_assessment.get('condition_key'))
+                    latest = previous.evidence_sources[-1] if previous.evidence_sources else None
+                    valid = (kind in ('tool', 'question') and rejected['tool'] == proposal
+                             and (reason in QUESTION_REFUSALS) == question
+                             and (reason not in STUDY_READ_REFUSALS or bool(scope_key and scope_key == prior_scope))
+                             and (reason != READ_RETRY_UNCHANGED
+                                  or latest is not None and scope_key == hashlib.sha256(latest.encode()).hexdigest())
+                             and key == proposal_key(selected_decision, reason=reason if question else '', scope_key=scope_key))
+                if ('source_scope_sha256' in rejected or not valid or state.action_rejections != {**previous.action_rejections, key: rejected}):
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
                 if rejected['reason'] == READ_NOT_DISPATCHED and not self.scheduled_origin and not self.telegram_origin:
-                    scope = calendar_outcome_scope(conn, state.actor, proposal)
+                    scope = calendar_outcome_scope(conn, state.actor, rejected['tool'])
                     if scope:
                         rejected['source_scope_sha256'] = scope
             if state.status in {'completed', 'waiting_user'}:
@@ -1200,7 +1221,9 @@ class OwnerAtomicCheckpoint:
                     del raw['metadata']['owner_read_pending_decision']
                     from .owner_mcp import WRITE_TOOL
                     if tool_id == WRITE_TOOL:
-                        raw['metadata'][_MCP_WRITE_DECISION] = pending_decision
+                        raw['metadata'][_MCP_WRITE_DECISION] = {
+                            key: pending_decision[key] for key in _DECISION_BINDING_KEYS
+                        }
                 if kind == 'model' and conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_steering'").fetchone():
                     steer_rows = conn.execute('''SELECT id,content,content_digest FROM v2_owner_steering
                         WHERE message_id=? AND owner_id=? ORDER BY sequence''', (self.task.message_id, self.task.user)).fetchall()
@@ -1240,7 +1263,8 @@ class OwnerAtomicCheckpoint:
                             'claim_digest': _claim_digest(self.receipt),
                             'decision_sha256': _decision_digest(selected_decision),
                             'projection_sha256': projection_fingerprint, 'intent': intent,
-                            'usage': deepcopy(usage), 'selection': deepcopy(pending_decision),
+                            'usage': deepcopy(usage),
+                            'selection': {key: pending_decision[key] for key in _DECISION_BINDING_KEYS},
                         }
                 result = self.store._write(conn, row, raw, state, budget)
         if result is not None:
@@ -1253,7 +1277,7 @@ class OwnerAtomicCheckpoint:
     def settle_model(self, *, expected_version: int, reservation_id: str, outcome: str,
                      input_tokens: int | None, output_tokens: int | None, decision: Any = None,
                      projection_fingerprint: str = '', parse_stage: str | None = None,
-                     reviewed_decision: dict | None = None) -> Checkpoint:
+                     reviewed_decision: dict | None = None, recovery_scope: str = '') -> Checkpoint:
         if outcome not in {'success', 'failure', 'timeout'}:
             raise ValueError('owner_atomic_outcome_invalid')
         decision_digest = _decision_digest(decision)
@@ -1310,15 +1334,20 @@ class OwnerAtomicCheckpoint:
                 raw['metadata'].setdefault(OWNER_REPLY_LANGUAGE_KEY, {
                     'tag': language, 'reservation_id': reservation_id, 'goal_sha256': _decision_digest(raw['goal']),
                 })
-            retry_parse = parse_stage is not None and state.request_parse_repair(budget)
+            if recovery_scope and not (isinstance(recovery_scope, str) and re.fullmatch(r'[0-9a-f]{64}', recovery_scope)):
+                raise ValueError('owner_atomic_recovery_scope_invalid')
+            if parse_stage is not None and recovery_scope and not stale:
+                state.request_parse_repair(budget, recovery_scope)
             if stale:
                 raw['metadata'].pop('owner_read_pending_decision', None)
                 raw['metadata'].pop('owner_steering_pending_projection', None)
-            elif not retry_parse and reviewed_decision is None:
+            elif parse_stage is None and reviewed_decision is None:
                 raw['metadata']['owner_read_pending_decision'] = {
                     'reservation_id': reservation_id, 'claim_digest': _claim_digest(self.receipt),
                     'decision_sha256': decision_digest, 'projection_sha256': projection_fingerprint,
                 }
+                if recovery_scope:
+                    raw['metadata']['owner_read_pending_decision']['recovery_scope'] = recovery_scope
                 if projection_marker is not None:
                     raw['metadata']['owner_steering_pending_projection'] = projection_marker
             result = self.store._write(conn, row, raw, state, budget)
@@ -2131,7 +2160,8 @@ class OwnerAtomicCheckpoint:
         self.version = result.version
         return state, ref, effect
 
-    def commit_owner_schedule(self, *, context, decision, projection_fingerprint, now_ms):
+    def commit_owner_schedule(self, *, context, decision, projection_fingerprint, now_ms,
+                              reviewed_clarification=None, confirmation_language=None):
         """Commit one owner-origin schedule, provenance and response together.
 
         This method is dormant until a trusted scheduled execution path exists.
@@ -2141,8 +2171,10 @@ class OwnerAtomicCheckpoint:
         from .owner_clock import OWNER_CLOCK_TOOL_ID, execute_owner_clock, valid_clock_observation
         from .prerequisite import ActionRejected, MissingPrerequisite
         from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
-        from .owner_schedule_create import (SCHEDULED_TASK_TOOL_ID, format_reminder_confirmation,
+        from .owner_schedule_create import (SCHEDULED_TASK_TOOL_ID, format_linked_schedule_confirmation,
+            format_reminder_confirmation, owner_schedule_timezone_locked, schedule_clock_is_fresh,
             telegram_reminder_arguments, validate_schedule_request, valid_schedule_locked)
+        from .owner_schedule_clarification import schedule_clarification
         from .owner_schedule_origin import create_schedule_origin_locked
 
         if (context.messages is not self.queue or context.claim_receipt is not self.receipt
@@ -2159,14 +2191,21 @@ class OwnerAtomicCheckpoint:
                     or not _matches_decision(marker, self.receipt, decision, projection_fingerprint)
                     or not isinstance(observations, dict) or set(observations) != set(state.evidence_sources)):
                 raise CheckpointConflict('owner_schedule_unavailable')
-            clocks = [item for item in observations.values() if item.get('tool_id') == OWNER_CLOCK_TOOL_ID]
+            exchange = None
+            if self.task.metadata.get('owner_clarification') is not None:
+                candidate = schedule_clarification(conn, self.task, args)
+                if candidate != reviewed_clarification or confirmation_language not in ('en', 'es'):
+                    raise ActionRejected('owner_schedule_clarification_unverified')
+                exchange = candidate.exchange
+            work = self.task.goal if exchange is None else exchange.prior_user_message
+            clock = next((observations[ref].get('clock_observation') for ref in reversed(state.evidence_sources)
+                          if observations[ref].get('tool_id') == OWNER_CLOCK_TOOL_ID), None)
             execution = context.tool_execution_context(self.task)
-            zone_row = conn.execute('SELECT timezone FROM v2_user_timezones WHERE user_id=?', (self.task.user,)).fetchone()
-            setting = conn.execute("SELECT value FROM v2_user_settings WHERE key='timezone'").fetchone()
-            zone = str((zone_row[0] if zone_row and zone_row[0] else None) or (setting[0] if setting else None) or 'UTC')
-            if (not clocks or not valid_clock_observation(self.task.user, {},
-                    clocks[-1].get('clock_observation'), context=execution)
-                    or zone != clocks[-1]['clock_observation']['timezone']):
+            zone = owner_schedule_timezone_locked(conn, self.task.user)
+            clock_verified = valid_clock_observation(self.task.user, {}, clock, context=execution)
+            now = datetime.now(timezone.utc)
+            if (not clock_verified or zone != clock['timezone']
+                    or not schedule_clock_is_fresh(clock['observed_at_utc'], now=now)):
                 # The host owns this read-only prerequisite. It is recorded
                 # as evidence, budgeted, and committed with the effect; no
                 # model-chosen action or owner permission is fabricated.
@@ -2174,7 +2213,10 @@ class OwnerAtomicCheckpoint:
                 budget.reserve(clock_reservation, kind='tool', amounts={'actions': 1, 'model_calls': 0,
                     'input_tokens': 0, 'output_tokens': 0}, now_ms=now_ms)
                 clock = execute_owner_clock({}, context=execution)
-                if (zone != clock.get('timezone') or not valid_clock_observation(self.task.user, {}, clock, context=execution)
+                clock_verified = valid_clock_observation(self.task.user, {}, clock, context=execution)
+                now = datetime.now(timezone.utc)
+                if (not clock_verified or zone != clock['timezone']
+                        or not schedule_clock_is_fresh(clock['observed_at_utc'], now=now)
                         or context.is_cancelled() is not False):
                     raise CheckpointConflict('owner_schedule_clock_required')
                 clock_ref = 'owner-clock:' + secrets.token_hex(16)
@@ -2182,11 +2224,8 @@ class OwnerAtomicCheckpoint:
                     'arguments': {}, 'observation_sha256': observation_digest(clock), 'clock_observation': deepcopy(clock)}
                 state.evidence_sources.append(clock_ref)
                 budget.settle(clock_reservation, outcome='success')
-                clocks = [observations[clock_ref]]
-            now = datetime.now(timezone.utc)
             try:
-                due = validate_schedule_request(self.task, args, zone,
-                    observed_at=clocks[-1]['clock_observation']['observed_at_utc'], now=now)
+                due = validate_schedule_request(self.task, args, zone, observed_at=clock['observed_at_utc'], now=now)
             except ValueError as exc:
                 if str(exc) == 'owner_schedule_time_invalid':
                     raise MissingPrerequisite('owner_schedule_time') from None
@@ -2200,15 +2239,17 @@ class OwnerAtomicCheckpoint:
             budget.reserve(reservation, kind='tool', amounts={'actions': 1, 'model_calls': 0,
                 'input_tokens': 0, 'output_tokens': 0}, now_ms=now_ms)
             effect = context.owner_schedule_store.create_task(owner_user_id=self.task.user,
-                name=self.task.goal[:100], prompt=self.task.goal, schedule_kind='once', run_at=due,
+                name=work[:100], prompt=work, schedule_kind='once', run_at=due,
                 timezone_name=zone, idempotency_key='owner-schedule:' + self.task.message_id,
                 job_kind=OWNER_TELEGRAM_REMINDER if reminder else 'prompt',
                 payload={'message': reminder['message']} if reminder else None,
                 delivery_mode='direct' if reminder else 'pdca', now=now, connection=conn)
-            create_schedule_origin_locked(conn, self.task, effect)
-            observation = {'id': effect.scheduled_task_id, 'run_at': due, 'prompt': self.task.goal}
+            create_schedule_origin_locked(conn, self.task, effect, exchange=exchange)
+            observation = {'id': effect.scheduled_task_id, 'run_at': due, 'prompt': work}
             if reminder:
                 observation['reminder'] = reminder['message']
+            elif exchange is not None:
+                observation['clarification_language'] = confirmation_language
             if context.is_cancelled() is not False or not valid_schedule_locked(conn, state.actor, args, observation, task=self.task):
                 raise CheckpointConflict('owner_schedule_unavailable')
             ref = 'owner-schedule:' + effect.scheduled_task_id
@@ -2220,6 +2261,8 @@ class OwnerAtomicCheckpoint:
             state.status = 'completed'
             if reminder:
                 state.response = format_reminder_confirmation(reminder, due, zone)
+            elif exchange is not None:
+                state.response = format_linked_schedule_confirmation(work, due, zone, confirmation_language)
             else:
                 state.response = f"Task scheduled for {datetime.fromisoformat(due).astimezone(ZoneInfo(zone)).isoformat()} ({zone})."
             budget.settle(reservation, outcome='success')

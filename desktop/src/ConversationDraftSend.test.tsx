@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const service = vi.hoisted(() => ({ pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn() }));
+const service = vi.hoisted(() => ({ pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), questions: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn() }));
 vi.mock("./api", () => ({
   ensureDaemon: async () => {}, playAlertSound: async () => {}, showInFinder: async () => {}, stopDaemon: async () => {},
   optionalManagement: service.optionalManagement,
@@ -16,7 +16,7 @@ vi.mock("./api", () => ({
     if (method === "experimental_owner_ack_draft") return service.ackDraft(params);
     if (method === "experimental_owner_stop_readback") return service.stopReadback(params);
     if (method === "experimental_owner_stop_conversation") return service.stopConversation(params);
-    if (method === "experimental_owner_questions") return { questions: [] };
+    if (method === "experimental_owner_questions") return service.questions();
     if (method === "experimental_owner_followup_list") return service.followupList();
     if (method === "experimental_owner_recovery_list") return service.recoveryList();
     if (method === "experimental_owner_composer_list") return service.drafts();
@@ -57,6 +57,7 @@ describe("confirmed conversation sends", () => {
     service.followup.mockResolvedValue({ status: "queued" }); service.steer.mockResolvedValue({ status: "accepted" });
     service.ownerStatus.mockReset(); service.ownerStatus.mockResolvedValue({ status: "pending" });
     service.takeDraft.mockReset(); service.optionalManagement.mockReset();
+    service.questions.mockReset(); service.questions.mockResolvedValue({ questions: [] });
     service.activeReadback.mockReset(); service.activeWaiting.mockReset(); service.ackDraft.mockReset(); service.stopReadback.mockReset(); service.stopConversation.mockReset();
     service.ackDraft.mockResolvedValue({ status: "client_acknowledged" });
   });
@@ -226,6 +227,111 @@ describe("confirmed conversation sends", () => {
       element.remove();
     }
   });
+  it("shows a verified scheduling refusal on the live turn and after clearing local history state", async () => {
+    const id = "9".repeat(32);
+    const prompt = "At 2099-12-07T10:00:00Z, schedule the pantry check.";
+    const refusal = { failure_code: "prerequisite_unavailable", schedule_failure: "supplied_time_unusable" };
+    const accepted = new Date().toISOString();
+    service.ingress.mockResolvedValue({ message_id: id, accepted_at: accepted });
+    service.ownerStatus.mockResolvedValue({ status: "failed", ...refusal });
+    const element = document.body.appendChild(document.createElement("div"));
+    let root = createRoot(element);
+    const mount = () => act(async () => { root.render(<App />); await flush(); });
+    const notice = () => element.querySelector('[aria-label="Task wasn’t scheduled"]');
+    try {
+      await mount();
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      await act(async () => typeValue(textarea, prompt));
+      await act(async () => { textarea.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
+      expect(notice()?.previousElementSibling?.textContent).toContain(prompt);
+      expect(notice()?.textContent).toContain("Your request includes a date and time.");
+      expect(element.textContent).not.toContain("effects may be unconfirmed");
+
+      await act(async () => root.unmount());
+      window.localStorage.clear();
+      service.history.mockResolvedValue({ private_cards_checked: true, messages: [
+        { id, role: "user", content: prompt, created_at: accepted, source: "desktop", ...refusal },
+      ] });
+      root = createRoot(element);
+      await mount();
+      expect(notice()?.previousElementSibling?.textContent).toContain(prompt);
+      expect(notice()?.textContent).toContain("Review recorded activity");
+      expect(service.ingress).toHaveBeenCalledTimes(1);
+      expect(service.takeDraft).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
+
+  it("offers the exact ambiguous timing question and removes only the consumed question after the correction", async () => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue("es-MX");
+    const prior = "b".repeat(32);
+    const other = "c".repeat(32);
+    const ambiguous = "d".repeat(32);
+    const correction = "e".repeat(32);
+    const created = new Date().toISOString();
+    const question = "¿Qué fecha y hora uso para comprobar la tarjeta B-271?";
+    const unrelated = { message_id: other, question: "¿De qué otro asunto hablamos?", waiting_for_reply: true };
+    const related = { message_id: prior, question, waiting_for_reply: false };
+    const ambiguousReply = { id: ambiguous, role: "user", source: "desktop", content: "En algún momento mañana.",
+      created_at: created, failure_code: "unsupported_operation", schedule_failure: "reply_time_unresolved" };
+    const oldQuestion = { id: "owner:" + prior, role: "assistant", source: "desktop", content: question, created_at: created };
+    const eventualReply = "Programé esta tarea para el 08/12/2026 a las 09:00 (America/Mexico_City).\n\nSolicitud original\n\nConsulta la tarjeta B-271.";
+    service.history.mockResolvedValue({ private_cards_checked: true, messages: [oldQuestion,
+      { ...ambiguousReply, schedule_reply_to: prior }] });
+    service.questions.mockResolvedValue({ questions: [related, unrelated] });
+    service.ingress.mockResolvedValue({ message_id: correction, accepted_at: created });
+    service.ownerStatus.mockResolvedValue({ status: "ready" });
+    service.takeDraft.mockResolvedValue({ message_id: correction, kind: "answer", message: eventualReply,
+      delivery_status: "started_unconfirmed", acknowledgement_token: "fixture-confirmation" });
+    service.ackDraft.mockImplementation(async () => {
+      service.questions.mockResolvedValue({ questions: [unrelated] });
+      service.history.mockResolvedValue({ private_cards_checked: true, messages: [oldQuestion, ambiguousReply,
+        { id: "owner:" + correction, role: "assistant", source: "desktop", content: eventualReply, created_at: created }] });
+      return { status: "client_acknowledged" };
+    });
+
+    const element = document.body.appendChild(document.createElement("div"));
+    let root = createRoot(element);
+    const mount = () => act(async () => { root.render(<App />); await flush(); });
+    try {
+      await mount();
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      await act(async () => typeValue(textarea, "Mañana a las nueve."));
+      const exactReply = [...element.querySelectorAll("button")]
+        .find(button => button.textContent === "Responder con una fecha y hora")!;
+      await act(async () => { exactReply.focus(); exactReply.click(); });
+      expect(document.activeElement).toBe(textarea);
+      expect(textarea.value).toBe("Mañana a las nueve.");
+      expect(service.ingress).not.toHaveBeenCalled();
+      await act(async () => {
+        textarea.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        await flush();
+      });
+      expect(service.ingress).toHaveBeenCalledWith({ prompt: "Mañana a las nueve.", reply_to_message_id: prior });
+      expect(service.ackDraft).toHaveBeenCalledTimes(1);
+      expect(element.textContent).toContain("Programé esta tarea para el");
+      expect(element.textContent).toContain("Consulta la tarjeta B-271.");
+      expect([...element.querySelectorAll("button")].some(button => button.textContent?.includes(related.question))).toBe(false);
+      expect(element.textContent).toContain(unrelated.question);
+
+      await act(async () => root.unmount());
+      window.localStorage.clear();
+      root = createRoot(element);
+      await mount();
+      expect(element.textContent).toContain(question);
+      expect(element.textContent).toContain("Consulta la tarjeta B-271.");
+      expect(element.textContent).not.toContain("Responder con una fecha y hora");
+      expect([...element.querySelectorAll("button")].some(button => button.textContent?.includes(related.question))).toBe(false);
+      expect(element.textContent).toContain(unrelated.question);
+      expect(service.ingress).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
+
   it.each(["pickup", "ack"])("shows the sourced partial without exposing a private reply revoked at %s", async (boundary) => {
     vi.spyOn(navigator, "language", "get").mockReturnValue(boundary === "ack" ? "es-MX" : "en-US");
     const messageId = "c".repeat(32);

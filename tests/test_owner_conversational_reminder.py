@@ -532,8 +532,9 @@ def test_dojo_reminder_studies_a_rejected_action_and_saves_a_corrected_one(tmp_p
         snapshot = json.loads(encoded)['metadata']['single_loop_checkpoint']['state']
         state = CandidateState.restore(snapshot)
         assert state.snapshot() == snapshot
-        assert list(state.action_rejections.values()) == [
-            {'tool': 'native.owner_reminder_create', 'reason': 'owner_reminder_time_invalid'}]
+        rejection_reasons = {item['reason'] for item in state.action_rejections.values()
+                             if item['tool'] == 'native.owner_reminder_create'}
+        assert rejection_reasons == {'owner_reminder_time_invalid', 'duplicate_proposal_withheld'}
         assert state.working_checks == checks
     finally:
         daemon.stop()

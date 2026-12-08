@@ -293,6 +293,68 @@ it("makes clear that no characters were checked when model input was refused", (
 });
 
 it.each([
+  ["en-US", "supplied_time_unusable", "Task wasn’t scheduled", "Your request includes a date and time."],
+  ["es-MX", "time_unresolved", "No se programó la tarea", "No pude confirmar una fecha y una hora válidas"],
+] as const)("restores only the original verified scheduling refusal in %s", (locale, reason, title, outcome) => {
+  vi.stubGlobal("navigator", { language: locale });
+  try {
+    const id = "e".repeat(32);
+    const first: ChatMessage = { id, role: "user", source: "desktop", content: "Original schedule request",
+      created_at: "2026-12-06T16:00:00Z", failure_code: "prerequisite_unavailable", schedule_failure: reason };
+    const messages: ChatMessage[] = [
+      first,
+      { ...first, id: "f".repeat(32), content: "Later request", created_at: "2026-12-06T16:01:00Z",
+        schedule_failure: { reason, private_note: "invalid upstream time bytes" } },
+      { ...first, id: "a".repeat(32), content: "Request from another channel", source: "telegram" },
+    ];
+    const common = { questions: [], user: "owner", timezone: "UTC", onDone: async () => {},
+      projectName: "", memoize: false, renderMarkdown: false, failures: [], onFailureDismissedChange: () => {},
+      showFailureRecovery: true };
+    const render = (checked: boolean, owner: string, entries = messages) => renderToStaticMarkup(<>
+      {desktopHistoryMessages({ private_cards_checked: checked, messages: entries }, owner)
+        .map((message) => <ConversationTimelineEntry key={message.id} {...common} message={message} />)}
+    </>);
+    const html = render(true, "owner");
+    expect(html.indexOf("Original schedule request")).toBeLessThan(html.indexOf(title));
+    expect(html.indexOf(title)).toBeLessThan(html.indexOf("Later request"));
+    expect(html.match(new RegExp(`<strong>${title}</strong>`, "g"))).toHaveLength(1);
+    expect(html).toContain(outcome);
+    expect(html).toContain(`lang="${locale.split("-")[0]}"`);
+    expect(html).not.toMatch(/invalid upstream time bytes|effects may be unconfirmed|Retry|Volver a intentar/);
+    expect(render(false, "owner")).not.toContain(title);
+    expect(render(true, "")).not.toContain(title);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+
+it.each([
+  ["en-US", "reply_question_consumed", "unsupported_operation", "This question already led to a schedule", "Review schedules"],
+  ["es-MX", "reply_question_stale", "source_changed", "Ya no puedes responder a esta pregunta", "solicitud completa"],
+] as const)("restores the verified %s linked scheduling outcome", (locale, reason, code, title, guidance) => {
+  vi.stubGlobal("navigator", { language: locale });
+  try {
+    const id = "2".repeat(32);
+    const targeted = { id, role: "user" as const, content: "Exact linked owner reply", source: "desktop",
+      failure_code: code, schedule_failure: reason, schedule_reply_to: "3".repeat(32) };
+    const [message] = desktopHistoryMessages({ private_cards_checked: true, messages: [targeted] }, "owner");
+    expect(message.schedule_reply_to).toBeUndefined();
+    const html = renderToStaticMarkup(<ConversationTimelineEntry message={message} questions={[]} user="owner" timezone="UTC"
+      onDone={async () => {}} projectName="" memoize={false} renderMarkdown={false} failures={[]}
+      onFailureDismissedChange={() => {}} onReviewSchedules={() => {}} showFailureRecovery />);
+    expect(html).toContain(title);
+    expect(html).toContain(guidance);
+    expect(html).not.toMatch(/effects may be unconfirmed|Reintentar|Retry|Reply with a date and time/);
+    expect(desktopHistoryMessages({ messages: [targeted] }, "owner")[0].schedule_failure).toBeUndefined();
+    expect(desktopHistoryMessages({ private_cards_checked: true, messages: [{ ...targeted, failure_code: "cancel_requested" }] },
+      "owner")[0].schedule_failure).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
   ["en", "Request stopped", "The model provider reported that its usage quota was reached.", "I don’t have any verified findings"],
   ["es", "Solicitud interrumpida", "El proveedor del modelo informó que se alcanzó su cuota de uso.", "No tengo ningún hallazgo verificado"],
 ])("shows an opening quota stop with no findings in %s", (locale, heading, cause, findings) => {

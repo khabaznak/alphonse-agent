@@ -1,5 +1,5 @@
 import ReactMarkdown from "react-markdown";
-import type { FailureRecovery } from "./conversationFailures";
+import type { FailureRecovery, ScheduleFailure } from "./conversationFailures";
 import { ownerReadbackCopy } from "./ownerReadbackCopy";
 import { ownerActionLimitCopy, ownerEffortLimitCopy } from "./ownerConversation";
 
@@ -58,7 +58,55 @@ export function ConversationUnconfirmedAction({ recoveryTriggerId, onReviewRecov
   </section>;
 }
 
-/** Dismissal collapses the notice without changing the request or recovery state. */
+/** A verified scheduling outcome stays with the reply that produced it. */
+export function ConversationScheduleFailure({ reason, onReplyWithTime, onReviewSchedules, onViewWorkLog }: {
+  reason: ScheduleFailure;
+  onReplyWithTime?: () => void;
+  onReviewSchedules?: () => void;
+  onViewWorkLog?: () => void;
+}) {
+  const locale = typeof navigator === "undefined" ? "en" : navigator.language;
+  const language = locale?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
+  const copy = language === "es" ? {
+    title: "No se programó la tarea",
+    supplied_time_unusable: "Tu solicitud incluye una fecha y una hora. No pude programar la tarea con esos datos.",
+    time_unresolved: "No pude confirmar una fecha y una hora válidas para esta tarea.",
+    reply_time_unresolved: "Esta respuesta dejó pendiente la fecha o la hora exacta. No programé la tarea con ella.",
+    reply_question_consumed: "No programé otra tarea con esta respuesta.",
+    reply_question_stale: "No pude verificar la pregunta anterior y no actué a partir de esta respuesta. Envía un mensaje nuevo con la solicitud completa y los detalles que quieres añadir.",
+    consumed: "Esta pregunta ya dio lugar a una tarea programada",
+    stale: "Ya no puedes responder a esta pregunta",
+    reply: "Responder con una fecha y hora",
+    schedules: "Revisar tareas programadas",
+    activity: "Revisar la actividad registrada",
+  } : {
+    title: "Task wasn’t scheduled",
+    supplied_time_unusable: "Your request includes a date and time. I couldn’t form a valid schedule from it.",
+    time_unresolved: "I couldn’t verify a valid date and time for this task.",
+    reply_time_unresolved: "This reply didn’t specify an exact date and time. I didn’t schedule the task from this reply.",
+    reply_question_consumed: "I didn’t create another schedule from this reply.",
+    reply_question_stale: "I couldn’t verify the earlier question and didn’t act on this reply. Send a new message with the full request and the details you want to add.",
+    consumed: "This question already led to a schedule",
+    stale: "You can no longer reply to this question",
+    reply: "Reply with a date and time",
+    schedules: "Review schedules",
+    activity: "Review recorded activity",
+  };
+  const title = reason === "reply_question_consumed" ? copy.consumed
+    : reason === "reply_question_stale" ? copy.stale : copy.title;
+  return <section className="conversation-failure" aria-label={title} lang={language}>
+    <div role="status">
+      <strong>{title}</strong>
+      <p>{copy[reason]}</p>
+    </div>
+    {(onReplyWithTime || onReviewSchedules || onViewWorkLog) && <div className="conversation-failure-actions">
+      {onReplyWithTime && <button type="button" onClick={onReplyWithTime}>{copy.reply}</button>}
+      {onReviewSchedules && <button type="button" onClick={onReviewSchedules}>{copy.schedules}</button>}
+      {onViewWorkLog && <button type="button" onClick={onViewWorkLog}>{copy.activity}</button>}
+    </div>}
+  </section>;
+}
+
 export function ConversationFailure({ message, dismissed, onDismissedChange, onReviewRecovery, onOpenModelSettings, onDraftQuestion, onViewWorkLog, recoveryTriggerId, hasWorkLog = false }: {
   message: string; dismissed: boolean; onDismissedChange: (dismissed: boolean) => void;
   onReviewRecovery?: () => void;

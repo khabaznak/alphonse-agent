@@ -21,9 +21,11 @@ from alphonse.agent_v2.core.intelligence.context_projection import ContextBudget
 from .evidence_projection import EvidenceAccessError, EvidenceSource, project_evidence
 from .task_budget import BudgetExhausted, SQLiteTaskBudgetStore, SyntheticEvaluationBudgetStore
 from .prerequisite import (
+    ANSWER_NOT_VERIFIED, DECISION_FORMAT_INVALID, DUPLICATE_PROPOSAL_WITHHELD, PARSE_REPAIR_EFFECT_WITHHELD,
+    RECOVERY_REFUSALS,
     ActionRejected, FEEDBACK, MissingPrerequisite, PENDING_RESULT_OUTSTANDING, QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL,
-    QUESTION_REFUSALS, QUESTION_REJECTED, READ_ALREADY_PENDING, READ_NOT_DISPATCHED, REJECTION_FEEDBACK,
-    STUDY_READ_REFUSALS, proposal_key,
+    QUESTION_REFUSALS, QUESTION_REJECTED, READ_ALREADY_PENDING, READ_NOT_DISPATCHED, READ_RETRY_UNCHANGED,
+    REJECTION_FEEDBACK, STUDY_READ_REFUSALS, proposal_key, recovery_key,
 )
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reasoning_review import DecisionSuperseded, ReasoningReviewUnavailable
@@ -86,13 +88,25 @@ class CandidateState:
     def has_withheld_question(self) -> bool:
         return any(item['reason'] == QUESTION_REJECTED for item in self.action_rejections.values())
 
-    def request_parse_repair(self, budget) -> bool:
-        if self.invalid_decision_retries or budget.usage()['unknown_usage'] or not budget.within_work_limits():
+    def note_recovery_refusal(self, reason: str, subject: str, scope: str) -> bool:
+        key = recovery_key(reason, subject, scope)
+        if key in self.action_rejections:
             return False
-        self.invalid_decision_retries = 1
-        self.decision_format_pending = True
-        self.parse_repair_pending = True
+        self.action_rejections[key] = {'tool': subject, 'reason': reason, 'scope_key': scope}
         return True
+
+    def request_format_repair(self, scope: str, *, parse: bool = False) -> bool:
+        if not self.note_recovery_refusal(DECISION_FORMAT_INVALID, 'model decision', scope):
+            return False
+        self.invalid_decision_retries = 1  # Legacy snapshot field. Admission uses the scoped refusal.
+        self.decision_format_pending = True
+        self.parse_repair_pending = self.parse_repair_pending or parse
+        return True
+
+    def request_parse_repair(self, budget, scope: str) -> bool:
+        if budget.usage()['unknown_usage'] or not budget.within_work_limits():
+            return False
+        return self.request_format_repair(scope, parse=True)
 
     def snapshot(self) -> dict[str, Any]:
         data = asdict(self)
@@ -170,12 +184,14 @@ class CandidateState:
                        or any(letter not in '0123456789abcdef' for letter in key)
                        or not isinstance(item, dict)
                        or set(item) - {'source_scope_sha256'} != ({'tool', 'reason', 'scope_key'}
-                                                                if 'scope_key' in item else {'tool', 'reason'})
+                                        if 'scope_key' in item else {'tool', 'reason'})
+                       or not isinstance(item.get('reason'), str)
                        or ('source_scope_sha256' in item and (
                            item['reason'] != READ_NOT_DISPATCHED
-                           or not valid_calendar_outcome_scope(item['tool'], item['source_scope_sha256'])))
-                       or ('scope_key' in item) != (isinstance(item.get('reason'), str)
-                                                    and item['reason'] in STUDY_READ_REFUSALS)
+                           or not valid_calendar_outcome_scope(item.get('tool'), item['source_scope_sha256'])))
+                       or (item['reason'] != READ_NOT_DISPATCHED and
+                           ('scope_key' in item) != (item['reason'] in STUDY_READ_REFUSALS | RECOVERY_REFUSALS
+                                                    | {READ_RETRY_UNCHANGED}))
                        or ('scope_key' in item and (not isinstance(item['scope_key'], str)
                            or len(item['scope_key']) != 64
                            or any(letter not in '0123456789abcdef' for letter in item['scope_key'])))
@@ -435,7 +451,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                    'original goal, scope and work allowance.\n'
                                    + json.dumps(host.resumed_work, ensure_ascii=False))
             rejections = {(item['tool'], item['reason']) for item in state.action_rejections.values()
-                          if item['reason'] not in STUDY_READ_REFUSALS}
+                          if item['reason'] not in STUDY_READ_REFUSALS | RECOVERY_REFUSALS}
             if rejections and not repairing_parse:
                 decision_input += '\nThe host withheld these proposals. They did not make a change.\n'
                 decision_input += '\n'.join(f'- {tool}: {REJECTION_FEEDBACK[reason]}' for tool, reason in sorted(rejections))
@@ -463,7 +479,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             if repairing_parse:
                 decision_input += ('\nThe previous model response could not be decoded. Return one valid answer or '
                                    'question using the recorded observations. Explain any limits of the evidence. '
-                                   'Do not request a tool or repeat a command.')
+                                   'If a finding is missing, choose an authorized read-only native check. '
+                                   'Do not repeat a command, propose an effect, or claim that one occurred.')
             elif state.decision_format_pending:
                 decision_input += ('\nThe previous decision had an invalid format and was not executed. '
                                    'Return one valid action: an answer or question with text, '
@@ -487,12 +504,14 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     continue
                 study_inputs, force_study, offer_study = None, False, False
                 study_input = ''
+                inputs = StudyInputs.from_projection(
+                    state, projection, resumed_work=host.resumed_work,
+                    pending_observation=host.pending_observation or (lambda ref: False),
+                    observation_identity=host.study_observation_identity or (lambda ref: None),
+                    project_targets=host.study_targets)
+                recovery_scope = inputs.recovery_scope
                 if not repairing_parse and host.prepare_progress_choice is not None:
-                    study_inputs = StudyInputs.from_projection(
-                        state, projection, resumed_work=host.resumed_work,
-                        pending_observation=host.pending_observation or (lambda ref: False),
-                        observation_identity=host.study_observation_identity or (lambda ref: None),
-                        project_targets=host.study_targets)
+                    study_inputs = inputs
                     offer_study = study_inputs.key != state.study_assessment.get('input_key')
                     latest = state.evidence_sources[-1] if state.evidence_sources else None
                     prior = study_inputs.prior_assessment(state)
@@ -626,6 +645,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         try:
             outcome = 'success' if isinstance(decision, dict) else 'failure'
             retry_parse = False
+            repair_key = recovery_key(DECISION_FORMAT_INVALID, 'model decision', recovery_scope)
+            repair_already_offered = repair_key in state.action_rejections
             if host.atomic_checkpoint is None:
                 budget = host.budgets.load(state.task_id)
                 revision = budget.revision
@@ -633,17 +654,17 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                               output_tokens=usage.get('output_tokens'), parse_stage=parse_stage)
                 host.budgets.save(state.task_id, budget, expected_revision=revision)
                 if parse_error is not None:
-                    retry_parse = state.request_parse_repair(budget)
+                    retry_parse = state.request_parse_repair(budget, recovery_scope)
             else:
                 settled = host.atomic_checkpoint.settle_model(expected_version=host.atomic_checkpoint.version,
                     reservation_id=call_id, outcome=outcome, input_tokens=usage.get('input_tokens'),
                     output_tokens=usage.get('output_tokens'), decision=decision, projection_fingerprint=fingerprint,
-                    parse_stage=parse_stage)
+                    parse_stage=parse_stage, recovery_scope=recovery_scope)
                 budget = settled.budget
                 if parse_error is not None:
-                    # Settlement and the one retry grant share a transaction.
+                    # The refusal and opportunity to repair share settlement.
                     state = settled.state
-                    retry_parse = not repairing_parse and state.parse_repair_pending
+                    retry_parse = not repair_already_offered and repair_key in state.action_rejections
         except (ValueError, KeyError):
             return _terminal(host, state, 'blocked', 'candidate_model_settlement_unavailable')
         state.inflight = ''
@@ -651,8 +672,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             _save(host, state)
         if _cancelled(host):
             return _terminal(host, state, 'cancelled', 'cancelled')
+        stale = host.atomic_checkpoint is not None and getattr(host.atomic_checkpoint, 'steering_decision_stale', False)
         if parse_error is not None:
-            if retry_parse:
+            if retry_parse or (stale and not budget.usage()['unknown_usage'] and budget.within_work_limits()):
                 continue
             return _terminal(host, state, 'blocked', 'candidate_model_response_invalid')
         if not isinstance(decision, dict):
@@ -679,12 +701,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             return _terminal(host, state, 'blocked', repair_failure or 'candidate_model_usage_unknown_or_overrun')
         if not budget.within_work_limits():
             return _terminal(host, state, 'blocked', repair_failure or 'candidate_model_usage_overrun')
-        if host.atomic_checkpoint is not None and getattr(host.atomic_checkpoint, 'steering_decision_stale', False):
+        if stale:
             # Usage was settled, but a user correction arrived during the
             # model call. The atomic checkpoint intentionally kept no selected
             # decision; re-project the current goal before any action.
-            if repairing_parse:
-                return _terminal(host, state, 'blocked', repair_failure)
             continue
         # A still-authorized source may nevertheless have changed during inference.
         if not _is_fresh(host, state, fingerprint, compact_limit):
@@ -694,22 +714,17 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             state.study_assessment = study_inputs.record_invalid(state)
             _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
             continue
-        if repairing_parse and (not isinstance(kind, str) or kind not in {'answer', 'question'}):
-            return _terminal(host, state, 'blocked', repair_failure)
         valid_shape = (isinstance(kind, str) and (kind in {'answer', 'question'} or
                        (kind == 'tool' and isinstance(decision.get('tool_id'), str)
                         and isinstance(decision.get('arguments'), dict))))
         if not valid_shape:
-            # Do not infer an answer or execute a malformed action. One generic
-            # repair opportunity is budgeted and checkpointed; the bad model
-            # output itself is not copied into subsequent prompts or state.
-            if state.invalid_decision_retries < 1:
-                state.invalid_decision_retries += 1
-                state.decision_format_pending = True
-                _save(host, state, consume_decision=True)
+            # Repair one refusal in the same verified context. The invalid
+            # bytes never become a tool argument or follow-up prompt.
+            if state.request_format_repair(recovery_scope):
+                _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
                 continue
-            return _terminal(host, state, 'blocked', 'candidate_decision_invalid')
-        if state.decision_format_pending:
+            return _terminal(host, state, 'blocked', repair_failure or 'candidate_decision_invalid')
+        if state.decision_format_pending and not repairing_parse:
             state.decision_format_pending = False
             state.parse_repair_pending = False
             _save(host, state)
@@ -786,22 +801,19 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             if _deadline_elapsed(host):
                 return _terminal(host, state, 'blocked', 'candidate_deadline_exceeded')
             if not grounded:
-                if repairing_parse:
-                    return _terminal(host, state, 'blocked', repair_failure)
-                missing = False
-                if host.remaining_advertised_evidence is not None and state.unsupported_retries < 2:
+                missing = host.retry_unverified_answer
+                if host.remaining_advertised_evidence is not None:
                     try:
                         missing = host.remaining_advertised_evidence(state.actor, tuple(state.evidence_sources)) is True
                     except Exception:
                         missing = False
-                elif host.retry_unverified_answer and state.unsupported_retries == 0:
-                    missing = True
-                if missing:
-                    state.unsupported_retries += 1
+                if missing and state.note_recovery_refusal(ANSWER_NOT_VERIFIED, 'proposed answer', recovery_scope):
+                    state.unsupported_retries = min(state.unsupported_retries + 1, 2)
                     state.recovery_pending = True
-                    _save(host, state, consume_decision=True)
+                    _save(host, state, consume_decision=True, selected_decision=decision,
+                          projection_fingerprint=fingerprint)
                     continue
-                return _terminal(host, state, 'blocked', 'candidate_answer_unsupported')
+                return _terminal(host, state, 'blocked', repair_failure or 'candidate_answer_unsupported')
             if not _mark_steering_included(host, decision, fingerprint):
                 return _terminal(host, state, 'blocked', 'candidate_steering_unavailable')
             return _terminal(host, state, 'completed', response=text, selected_decision=decision,
@@ -809,6 +821,15 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         if kind != 'tool' or not isinstance(decision.get('tool_id'), str) or not isinstance(decision.get('arguments'), dict):
             return _terminal(host, state, 'blocked', 'candidate_decision_invalid')
         tool_id, args = decision['tool_id'], deepcopy(decision['arguments'])
+        registry = getattr(host.context, 'tools', None)
+        descriptor = registry.get(tool_id) if registry is not None else None
+        from .owner_tool_outcome import can_record_tool_outcome, is_tool_outcome
+
+        if repairing_parse and not (descriptor is not None and descriptor.tool_id == tool_id
+                                    and can_record_tool_outcome(descriptor)):
+            if state.note_recovery_refusal(PARSE_REPAIR_EFFECT_WITHHELD, 'proposed tool', recovery_scope):
+                _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
+            return _terminal(host, state, 'blocked', repair_failure)
         from .owner_deferred_work import DEFER_TOOL_ID
         if tool_id == DEFER_TOOL_ID:
             if host.defer_work is None or _cancelled(host) or _deadline_elapsed(host):
@@ -852,16 +873,21 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             except Exception:
                 return _terminal(host, state, 'blocked', 'candidate_retry_policy_unavailable')
             if defer:
-                if state.retry_feedback_pending:
+                if _cancelled(host):
+                    return _terminal(host, state, 'cancelled', 'cancelled')
+                if not state.evidence_sources or not _is_fresh(host, state, fingerprint, compact_limit):
+                    return _terminal(host, state, 'blocked', 'candidate_retry_policy_unavailable')
+                scope = hashlib.sha256(state.evidence_sources[-1].encode()).hexdigest()
+                key = proposal_key(decision, scope_key=scope)
+                if state.retry_feedback_pending or key in state.action_rejections:
                     return _terminal(host, state, 'blocked', 'candidate_retry_deferred')
-                state.retry_feedback_pending = True
-                _save(host, state, consume_decision=True)
+                state.action_rejections[key] = {'tool': tool_id, 'reason': READ_RETRY_UNCHANGED, 'scope_key': scope}
+                _save(host, state, consume_decision=True, selected_decision=decision,
+                      projection_fingerprint=fingerprint)
                 continue
         if state.retry_feedback_pending:
             state.retry_feedback_pending = False
             _save(host, state)
-        registry = getattr(host.context, 'tools', None)
-        descriptor = registry.get(tool_id) if registry is not None else None
         from .owner_knowledge_snapshot import OWNER_KNOWLEDGE_TOOL_ID
         if (tool_id == OWNER_KNOWLEDGE_TOOL_ID and
                 (host.atomic_checkpoint is None or args != {} or descriptor is None
@@ -884,7 +910,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 return _terminal(host, state, 'blocked', unavailable)
             action_key = proposal_key(decision)
             if action_key in state.action_rejections:
-                _save(host, state, consume_decision=True)
+                if not state.note_recovery_refusal(DUPLICATE_PROPOSAL_WITHHELD, tool_id, recovery_scope):
+                    return _terminal(host, state, 'blocked', 'candidate_action_proposal_unchanged')
+                _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
                 continue
             try:
                 if not _mark_steering_included(host, decision, fingerprint):
@@ -895,12 +923,18 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     continue
                 return committed
             except MissingPrerequisite as exc:
-                if (_cancelled(host) or not _is_fresh(host, state, fingerprint, compact_limit)
-                        or exc.code not in FEEDBACK or state.prerequisite_retries >= 2):
-                    return _terminal(host, state, 'blocked', 'candidate_prerequisite_unavailable')
+                if _cancelled(host):
+                    return _terminal(host, state, 'cancelled', 'cancelled')
+                if not _is_fresh(host, state, fingerprint, compact_limit):
+                    return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+                if not state.note_recovery_refusal(exc.code, tool_id, recovery_scope):
+                    blocker = ('candidate_schedule_time_unavailable' if
+                               tool_id == 'native.scheduled_task' and exc.code == 'owner_schedule_time'
+                               else 'candidate_prerequisite_unavailable')
+                    return _terminal(host, state, 'blocked', blocker)
                 state.prerequisite_feedback = exc.code
-                state.prerequisite_retries += 1
-                _save(host, state, consume_decision=True)
+                state.prerequisite_retries = min(state.prerequisite_retries + 1, 2)
+                _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
                 continue
             except ActionRejected as exc:
                 if _cancelled(host):
@@ -951,7 +985,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
             rejected = {'tool': tool_id, 'reason': refusal}
             scope_key = ''
-            if (refusal == PENDING_RESULT_OUTSTANDING and prior is not None and study_inputs is not None
+            if (refusal == PENDING_RESULT_OUTSTANDING and study_inputs is not None and prior is not None
                     and study_inputs.same_scope(state)):
                 scope_key = state.study_assessment.get('scope_key', state.study_assessment.get('condition_key'))
                 rejected.update(reason=READ_ALREADY_PENDING, scope_key=scope_key)
@@ -978,10 +1012,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             if (not scoped_disposition or _deadline_elapsed(host)
                     or not _is_fresh(host, state, fingerprint, compact_limit)):
                 return _terminal(host, state, 'blocked', 'candidate_read_denied')
-            action_key = proposal_key(decision)
-            if scoped_mcp_write and action_key in state.action_rejections:
+            if not state.note_recovery_refusal(READ_NOT_DISPATCHED, tool_id, recovery_scope):
                 return _terminal(host, state, 'blocked', 'candidate_read_denied')
-            state.action_rejections.setdefault(action_key, {'tool': tool_id, 'reason': READ_NOT_DISPATCHED})
             _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
             continue
         if _cancelled(host):
@@ -1250,7 +1282,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 host.atomic_checkpoint.settle_read(expected_version=host.atomic_checkpoint.version,
                     reservation_id=action_id, tool_id=tool_id, arguments=args, evidence_ref=ref, observation=payload, **extra)
         state.evidence_sources.append(ref)
-        if (state.prerequisite_feedback == 'owner_clock' and tool_id == 'native.owner_clock'
+        if (state.prerequisite_feedback in {'owner_clock', 'owner_schedule_time'} and tool_id == 'native.owner_clock'
                 or state.prerequisite_feedback == 'owner_schedules' and tool_id == 'native.owner_schedules'):
             state.prerequisite_feedback = ''
         # Reading one source does not establish that the prior answer was

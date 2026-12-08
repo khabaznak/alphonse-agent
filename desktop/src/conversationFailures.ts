@@ -1,6 +1,27 @@
 /** Locally observed terminal failures; these never authorize a retry or change daemon state. */
 export type FailureRecovery = { reply: string; language: string; activity?: { label: string; detail: string } };
 export type ConversationFailureRecord = { messageId: string; failureCode: string; dismissed: boolean; recovery?: FailureRecovery };
+const scheduleFailureCodes = {
+  supplied_time_unusable: "prerequisite_unavailable",
+  time_unresolved: "prerequisite_unavailable",
+  reply_time_unresolved: "unsupported_operation",
+  reply_question_consumed: "unsupported_operation",
+  reply_question_stale: "source_changed",
+} as const;
+
+export type ScheduleFailure = keyof typeof scheduleFailureCodes;
+export type ScheduleNotice = { reason: ScheduleFailure; replyTo?: string };
+
+export function decodeScheduleNotice(code: unknown, reason: unknown, replyTo?: unknown): ScheduleNotice | undefined {
+  if (typeof reason !== "string" || !Object.hasOwn(scheduleFailureCodes, reason)) return;
+  const failure = reason as ScheduleFailure;
+  if (code !== scheduleFailureCodes[failure]) return;
+  if (failure === "reply_time_unresolved" && typeof replyTo === "string" && /^[0-9a-f]{32}$/.test(replyTo)) {
+    return { reason: failure, replyTo };
+  }
+  return { reason: failure };
+}
+
 const storageKey = (user: string) => `alphonse.desktop.conversationFailures.${encodeURIComponent(user)}`;
 
 function boundedText(value: unknown, max: number): value is string {
