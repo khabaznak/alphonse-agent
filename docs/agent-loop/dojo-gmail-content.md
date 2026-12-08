@@ -722,3 +722,46 @@ Chromium replayed the delivered cards at 1120×760 and 420×760 with mock Tauri
 IPC. Keyboard and pointer selection focused the exact cited source, and history
 restored one private card per request. The focused regression suite passed
 202 Python tests.
+
+## Managed Gmail restart at a page boundary
+
+The restart control uses a synthetic Inbox and the authenticated Desktop
+IPC entry point. It stops the first daemon after Gmail returns one page and
+before the next page dispatch. The second daemon runs against the same
+disposable owner database with a distinct worker claim. Both the mailbox
+transport and the reasoning model are fixtures.
+
+The checkpoint stores the exact authorized query and date window, key
+account and grant revisions, accepted page previews, coverage counters, and
+the opaque continuation in a private journal. It retains the original
+reserved action and work budget. A graceful shutdown can hand off a settled
+page when no subsequent provider call has started. An interrupted provider
+call or targeted owner Stop cannot enter that lane. Restart uses fresh
+Google approval when required. A changed scope prevents further reads and
+withholds the old private data.
+
+The successful exercise should record one initial search, one search using
+the exact continuation, and one minimized-body pair per eligible message.
+Neither the cursor nor the old approval ID appears in the model prompt,
+Desktop report, or history. A new provider rate limit or declined approval
+retains the accepted previews and leaves the remaining scope unverified.
+When the original acquisition deadline expires during shutdown, the same
+live grant can support a private report from accepted previews without
+another provider call. The in-flight control records its attempted next
+page and verifies zero new provider calls after restart. A verified Stop,
+changed access, or an interrupted provider call leaves a distinct
+content-free notice on the original request in checked Desktop history.
+Each notice leaves the remaining Gmail results unverified. Changed access
+can offer Gmail Settings when the affected connection is still enabled for
+this owner. The action opens the Gmail account settings even if Google
+provider setup is required for new consent. Opening settings never starts a
+new review.
+
+The private journal can retain up to 8 MiB of preview evidence. A page
+that exceeds that storage allowance can still be reviewed by the active
+worker. Its provider visit cannot be replayed from an older journal state.
+
+```sh
+.venv/bin/python -m pytest --basetemp=/tmp/alphonse-324 \
+  tests/test_owner_gmail_acquisition_restart.py tests/test_owner_gmail_approval.py
+```

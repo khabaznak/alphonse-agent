@@ -31,7 +31,7 @@ _WINDOW_BODY_BYTES = 192 * 1024
 _WINDOW_PREVIEW_CHARS = 1024
 _BODY_SIZE_LIMITS = {'gmail_bytes_budget', 'gmail_response_budget', 'gmail_mime_budget'}
 _BODY_READ_STOPS = {
-    'gmail_deadline', 'gmail_throttled_or_unavailable', 'gmail_transport_unavailable',
+    'gmail_deadline', 'gmail_provider_rate_limit', 'gmail_throttled_or_unavailable', 'gmail_transport_unavailable',
     'gmail_provider_approval_required', 'gmail_provider_approval_denied',
     'gmail_provider_approval_expired', 'gmail_provider_approval_unsupported',
     'gmail_body_request_unavailable', 'gmail_response_invalid', 'gmail_read_denied',
@@ -45,11 +45,24 @@ _ID = re.compile(r'^[A-Za-z0-9_-]{1,4096}$')
 _MIME_TYPE = re.compile(r'[a-zA-Z0-9.+_-]+/[a-zA-Z0-9.+_-]+')
 
 
+@dataclass(frozen=True, repr=False)
+class GmailWindowProgress:
+    records: tuple[SourceRecord, ...]
+    seen: frozenset[str]
+    followed_tokens: frozenset[str]
+    next_page: str
+    query_marker: str
+    covered: bool
+
+
 @dataclass(frozen=True)
 class GmailReadContext(ReadContext):
     approval: GmailApprovalSession | None = None
     window_review: bool = False
     on_batch_progress: Callable[[int, int], object] | None = None
+    window_progress: GmailWindowProgress | None = None
+    before_window_io: Callable[[], object] | None = None
+    save_window_progress: Callable[[GmailWindowProgress, GmailSearchDiagnostics], object] | None = None
 
 
 GmailBodyReader = Callable[[SourceRecord], tuple[SourceRecord | None, str | None]]
@@ -83,7 +96,7 @@ class GmailSearchDiagnostics:
     def record_stop(self, exc):
         if exc.code in (
             'gmail_deadline', 'gmail_bytes_budget', 'gmail_response_invalid', 'gmail_response_budget',
-            'gmail_throttled_or_unavailable', 'gmail_transport_unavailable', 'gmail_mime_budget',
+            'gmail_provider_rate_limit', 'gmail_throttled_or_unavailable', 'gmail_transport_unavailable', 'gmail_mime_budget',
             'gmail_read_denied', 'gmail_reauth_required', 'gmail_provider_approval_required',
             'gmail_provider_approval_denied', 'gmail_provider_approval_expired', 'gmail_provider_approval_unsupported',
             'gmail_label_search_unsupported', 'gmail_label_search_unavailable',
@@ -288,7 +301,9 @@ class GmailAdapter:
                 raise CheckStopped('blocked', 'gmail_reauth_required') from None
             if exc.status == 403:
                 raise CheckStopped('blocked', 'gmail_read_denied') from None
-            if exc.status == 429 or exc.status >= 500:
+            if exc.status == 429:
+                raise CheckStopped('partial', 'gmail_provider_rate_limit') from None
+            if exc.status >= 500:
                 raise CheckStopped('partial', 'gmail_throttled_or_unavailable') from None
             raise
         if type(size) is not int or size < 0 or not isinstance(value, dict):
@@ -803,6 +818,13 @@ class GmailAdapter:
         state = {'size': min(context.limits.items, GMAIL_LABEL_SEARCH_MAX)}
         seen, followed_tokens, records = set(), set(), []
         complete, covered = False, True
+        saved = context.window_progress if window_review else None
+        if saved is not None:
+            records.extend(saved.records)
+            seen.update(saved.seen)
+            followed_tokens.update(saved.followed_tokens)
+            state.update(page=saved.next_page, query_marker=saved.query_marker)
+            covered = saved.covered
         # Managed owner reviews advance until Gmail runs out of pages or a
         # verified interruption occurs. Each page still has a transport
         # allowance, and every call is subject to the request deadline.
@@ -810,6 +832,9 @@ class GmailAdapter:
         for _ in page_numbers:
             page_budget = [context.limits.bytes] if window_review else budget
             try:
+                if window_review and context.before_window_io is not None:
+                    self._authorize(context, GMAIL_CONTENT_OPERATION)
+                    context.before_window_io()
                 batch, continuation, page_covered, marker = self._mcp_page(
                     context, resource, query, window, page_budget, operation=GMAIL_CONTENT_OPERATION,
                     state=state, diagnostics=diagnostics, seen=seen, followed_tokens=followed_tokens,
@@ -829,6 +854,13 @@ class GmailAdapter:
                     counts['bytes_read'] = counts['discovery_bytes_read']
             records.extend(batch)
             covered = covered and page_covered
+            if (window_review and context.save_window_progress is not None and continuation
+                    and not diagnostics.stopped_reason and not any(gaps[name] for name in (
+                        'pagination_interrupted', 'item_budget', 'candidate_budget', 'preview_discovery_incomplete'))):
+                self._authorize(context, GMAIL_CONTENT_OPERATION, check_deadline=False)
+                context.save_window_progress(GmailWindowProgress(
+                    tuple(records), frozenset(seen), frozenset(followed_tokens | {continuation}),
+                    continuation, marker, covered), diagnostics)
             if window_review and context.on_batch_progress is not None:
                 self._authorize(context, GMAIL_CONTENT_OPERATION, check_deadline=False)
                 try:

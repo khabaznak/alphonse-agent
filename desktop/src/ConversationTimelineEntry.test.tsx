@@ -391,3 +391,26 @@ it.each([
   expect(html).not.toContain("private");
   expect(html).not.toContain("<button");
 });
+
+it.each([
+  ["gmail_review_access_changed", "en", "Gmail access changed before I could finish the review.", "The remaining Gmail results are unverified."],
+  ["gmail_review_stopped", "en", "I stopped the Gmail review as requested.", "The remaining Gmail results are unverified."],
+  ["gmail_review_interrupted", "en", "The Gmail read was interrupted before I could verify its result.", "The remaining Gmail results are unverified."],
+  ["gmail_review_access_changed", "es", "El acceso a Gmail cambió antes de que pudiera terminar la revisión.", "Los resultados restantes de Gmail siguen sin verificarse."],
+  ["gmail_review_stopped", "es", "Detuve la revisión de Gmail como pediste.", "Los resultados restantes de Gmail siguen sin verificarse."],
+  ["gmail_review_interrupted", "es", "La lectura de Gmail se interrumpió antes de que pudiera verificar el resultado.", "Los resultados restantes de Gmail siguen sin verificarse."],
+])("shows the exact durable Gmail disposition %s in %s without earlier findings", (interruption, locale, reason, coverage) => {
+  const report = decodePartialReport({ kind: "partial", interruption, scope_unverified: true,
+    rows: [{ source: "web", status: "confirmed", hostname: "example.test", excerpt: "Old private preview" }],
+    open_checks: 1, open_criteria: [{ hostname: "example.test", status: "unattempted" }],
+    next_action: "open_gmail_settings", unresolved_action: true })!;
+  expect(report.rows).toEqual([]);
+  expect(report.open_criteria).toEqual([]);
+  const html = renderToStaticMarkup(<ConversationPartialReport report={report} locale={locale}
+    onOpenGmail={() => {}} onOpenIntegrations={() => {}} />);
+  expect(html).toContain(reason);
+  expect(html).toContain(coverage);
+  expect(html).not.toContain("Old private preview");
+  expect(html).not.toContain("example.test");
+  expect(html.includes("<button")).toBe(interruption === "gmail_review_access_changed");
+});

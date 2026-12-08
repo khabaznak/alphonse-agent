@@ -51,7 +51,8 @@ class _PrivateReadUnavailable(OwnerRecoveryUnavailable):
 
 
 def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: CoreLoopContext, *, expected_version: int,
-                                    allow_completed: bool = False, withheld_private_reads: set[str] | None = None):
+                                    allow_completed: bool = False, withheld_private_reads: set[str] | None = None,
+                                    managed_gmail_acquisition=None):
     """Load a quiescent checkpoint and re-read each actor-bound source.
 
     The two claim-bound loads bracket source I/O, but cannot prevent source or
@@ -71,9 +72,14 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
         if (withheld_private_reads is not None and (not allow_completed
                 or checkpoint.scheduled_origin or checkpoint.telegram_origin or withheld_private_reads)):
             raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+        managed_gmail = False
+        if managed_gmail_acquisition is not None:
+            if managed_gmail_acquisition.checkpoint is not checkpoint or allow_completed:
+                raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+            managed_gmail = bool(managed_gmail_acquisition.resume_arguments())
         if (type(allow_completed) is not bool
                 or state.status not in ({'running', 'completed', 'waiting_user'} if allow_completed else {'running'})
-                or state.inflight or (unresolved_delivery_usage(saved.budget) if allow_completed
+                or (state.inflight and not managed_gmail) or (unresolved_delivery_usage(saved.budget) if allow_completed
                                       else saved.budget.usage()['unknown_usage'])):
             raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
         # A reservation is an estimate; only actual aggregate work usage can

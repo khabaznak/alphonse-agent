@@ -77,7 +77,8 @@ class ScriptedProvider:
 
 
 @contextmanager
-def calendar_worker(f, root, wire, provider, *, model='fixture', socket=False, configure_runtime=None):
+def calendar_worker(f, root, wire, provider, *, model='fixture', socket=False, configure_runtime=None,
+                    daemon_id='calendar-dojo'):
     path = Path(f.accounts.users.db_path)
     with (TemporaryDirectory(prefix='calendar-ipc-', dir='/private/tmp') as socket_dir,
           patch.dict(os.environ, {'ALPHONSE_V2_DB_PATH': str(path)}),
@@ -95,7 +96,7 @@ def calendar_worker(f, root, wire, provider, *, model='fixture', socket=False, c
         runtime.owner_calendar_service = OwnerCalendarService(f.accounts, lambda _: f.service, transport=wire)
         if configure_runtime is not None:
             configure_runtime(runtime)
-        daemon = V2Daemon(runtime, daemon_id='calendar-dojo', experimental_owner_only=True)
+        daemon = V2Daemon(runtime, daemon_id=daemon_id, experimental_owner_only=True)
         if socket:
             daemon.ipc = V2DaemonServer(daemon, socket_path=Path(socket_dir) / 'owner.sock', experimental_owner_ingress=True)
         else:

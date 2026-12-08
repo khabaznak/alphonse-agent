@@ -23,7 +23,7 @@ from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 from alphonse.agent_v2.core.inference.models import ModelResponseParseError
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.tools.registry import ToolDefinition
-from alphonse.agent_v2.integrations.acquisition import ReadLimits
+from alphonse.agent_v2.integrations.acquisition import ReadLimits, SourcePage
 from alphonse.agent_v2.integrations.content import normalize_mime
 from alphonse.agent_v2.integrations.gmail import (
     GMAIL_LABEL_SEARCH_MAX, GMAIL_LABEL_SEARCH_MAX_PAGES, GMAIL_OMISSION_REASONS,
@@ -80,6 +80,8 @@ _READ_FAILURES = {
     'gmail_bytes_budget': _GMAIL_DATA_LIMIT,
     'gmail_response_budget': _GMAIL_DATA_LIMIT,
     'gmail_response_invalid': 'Alphonse couldn’t read a response from Gmail. A fresh search may help.',
+    'gmail_provider_rate_limit': ('Gmail reported a rate or quota limit. '
+                                 'Any remaining matches in this date range are unverified.'),
     'gmail_throttled_or_unavailable': _GMAIL_TEMPORARILY_UNAVAILABLE,
     'gmail_transport_unavailable': _GMAIL_TEMPORARILY_UNAVAILABLE,
     'gmail_mime_budget': 'A message exceeded the review limit. The same search may hit that limit again.',
@@ -366,12 +368,14 @@ class OwnerGmailSearchService:
             return current
         return binding
 
-    def observe(self, actor, arguments, *, guard, approval_until=None, message_id=None, review_batch=None):
+    def observe(self, actor, arguments, *, guard, approval_until=None, interactive_review=False,
+                message_id=None, review_batch=None, acquisition=None):
         diagnostics = GmailSearchDiagnostics()
         result = {}
         try:
             result = self._observe(actor, arguments, guard=guard, diagnostics=diagnostics,
-                                   approval_until=approval_until, message_id=message_id, review_batch=review_batch)
+                                   approval_until=approval_until, interactive_review=interactive_review or approval_until is not None,
+                                   message_id=message_id, review_batch=review_batch, acquisition=acquisition)
             return result
         finally:
             if message_id is not None:
@@ -393,7 +397,8 @@ class OwnerGmailSearchService:
                 'timings_ms': dict(diagnostics.timings_ms),
             })
 
-    def _observe(self, actor, arguments, *, guard, diagnostics, approval_until, message_id, review_batch):
+    def _observe(self, actor, arguments, *, guard, diagnostics, approval_until, interactive_review,
+                 message_id, review_batch, acquisition):
         query, days, label = gmail_search_arguments(arguments)
         started = datetime.now(timezone.utc)
         since = started - timedelta(days=days)
@@ -420,6 +425,19 @@ class OwnerGmailSearchService:
             if self.binding(actor, label)[0] != binding:
                 raise CheckStopped('blocked', 'owner_gmail_search_authority_changed')
 
+        managed_review = isinstance(self.adapter.transport, GmailTransport)
+        acquisition = acquisition if managed_review and interactive_review and approval_until is None else None
+        resumed_window = acquisition.restore_window(arguments, binding, diagnostics) if acquisition else None
+        window_progress = None
+        if resumed_window is not None:
+            since, started, deadline, window_progress = resumed_window
+            progress(diagnostics.counts['pages_checked'], len(window_progress.records))
+            if deadline <= datetime.now(timezone.utc):
+                diagnostics.record_stop(CheckStopped('partial', 'gmail_deadline'))
+                page = SourcePage(window_progress.records, complete=False, coverage_complete=False)
+                return self._review_page(page, arguments, days=days, started=started, since=since,
+                    binding=binding, check=check, diagnostics=diagnostics, review_batch=review_batch,
+                    body_reader=None, include_window=True)
         preflight_started = monotonic()
         try:
             binding = self._ready_binding(actor, label, binding, guard=guard)
@@ -442,18 +460,24 @@ class OwnerGmailSearchService:
         handle = AccountHandle(binding['connection_id'], '', binding['grant_id'], binding['connection_revision'],
                                binding['grant_revision'], 'google', GMAIL_CONTENT_OPERATION,
                                (binding.get('resource', 'INBOX'),), (actor,))
-        # Credential preflight and Gmail responses have separate timing. The
-        # owner claim still caps the total time, including approval pauses.
-        read_started = datetime.now(timezone.utc) if approval_until is not None else started
-        deadline = read_started + timedelta(seconds=GMAIL_INTERACTIVE_REVIEW_SECONDS
-                                             if approval_until is not None else GMAIL_SEARCH_SECONDS)
+        # Bound this acquisition from its own start. Claim renewal,
+        # owner cancellation and scope changes independently guard each read.
+        if resumed_window is None:
+            read_started = datetime.now(timezone.utc) if interactive_review else started
+            deadline = read_started + timedelta(seconds=GMAIL_INTERACTIVE_REVIEW_SECONDS
+                                                 if interactive_review else GMAIL_SEARCH_SECONDS)
+            if acquisition is not None:
+                acquisition.open(arguments, binding, since, started, deadline)
         approval = (GmailApprovalSession(self.approvals, actor, check, deadline, stop_at=approval_until)
-                    if approval_until is not None else None)
-        managed_review = isinstance(self.adapter.transport, GmailTransport)
+                    if interactive_review else None)
         context = GmailReadContext(session, handle, deadline,
                                    ReadLimits(GMAIL_LABEL_SEARCH_MAX_PAGES, GMAIL_LABEL_SEARCH_MAX, MAX_SEARCH_BYTES),
                                    guard=check, approval=approval, window_review=managed_review,
-                                   on_batch_progress=progress if message_id is not None else None)
+                                   on_batch_progress=progress if message_id is not None else None,
+                                   window_progress=window_progress,
+                                   before_window_io=(lambda: acquisition.before_io(arguments)) if acquisition else None,
+                                   save_window_progress=(lambda saved, stats: acquisition.save_page(arguments, saved, stats))
+                                   if acquisition else None)
         body_reader = None
 
         def register_body_reader(reader):
@@ -488,6 +512,17 @@ class OwnerGmailSearchService:
                 if exc.args == ('account_credentials_unavailable',) else 'gmail_read_failed')
             check()
             return {'status': 'unavailable', 'reason': 'read_unavailable'}
+        return self._review_page(page, arguments, days=days, started=started, since=since, binding=binding,
+            check=check, diagnostics=diagnostics, review_batch=review_batch, body_reader=body_reader,
+            include_window=message_id is not None and managed_review)
+
+    @staticmethod
+    def _review_page(page, arguments, *, days, started, since, binding, check, diagnostics, review_batch,
+                     body_reader, include_window):
+        # A provider rate limit ends this acquisition. The verified previews
+        # still support a bounded private summary without another Gmail read.
+        if diagnostics.stopped_reason == 'gmail_provider_rate_limit':
+            body_reader = None
         messages, batch_coverage, depth = _gmail_review_messages(page.records, check=check, diagnostics=diagnostics,
             arguments=arguments, review_batch=review_batch, body_reader=body_reader)
         check()
@@ -500,7 +535,7 @@ class OwnerGmailSearchService:
                 'authority': binding, 'arguments_sha256': _arguments_digest(arguments),
                 **({'batch_review': batch_coverage} if batch_coverage is not None else {}),
                 **({'depth_review': depth} if depth is not None else {}),
-                **({'window_start_at': since.isoformat()} if message_id is not None and managed_review else {}),
+                **({'window_start_at': since.isoformat()} if include_window else {}),
                 **_search_coverage(diagnostics, complete=complete)}
 
 
@@ -567,9 +602,12 @@ def execute_owner_gmail_search(arguments, *, context):
 
     guard()
     approval_until = getattr(context, 'owner_gmail_approval_until', None)
+    interactive = getattr(context, 'owner_gmail_interactive_review', False) or approval_until is not None
     return context.owner_gmail_search_service.observe(actor, arguments, guard=guard,
-        approval_until=approval_until, message_id=context.task.message_id if approval_until is not None else None,
-        review_batch=getattr(context, 'owner_gmail_batch_review', None) if approval_until is not None else None)
+        approval_until=approval_until, interactive_review=interactive,
+        message_id=context.task.message_id if interactive else None,
+        review_batch=getattr(context, 'owner_gmail_batch_review', None) if interactive else None,
+        acquisition=getattr(context, 'owner_gmail_acquisition', None) if interactive else None)
 
 
 def count_with_inbox_content_grant(actor, unit, *, context, otherwise):
@@ -589,8 +627,9 @@ def count_with_inbox_content_grant(actor, unit, *, context, otherwise):
                            binding['grant_revision'], 'google', GMAIL_CONTENT_OPERATION, ('INBOX',), (actor,))
     deadline = datetime.now(timezone.utc) + timedelta(seconds=20)
     approval_until = getattr(context, 'owner_gmail_approval_until', None)
+    interactive = getattr(context, 'owner_gmail_interactive_review', False) or approval_until is not None
     approval = (GmailApprovalSession(service.approvals, actor, guard, deadline, stop_at=approval_until)
-                if approval_until is not None else None)
+                if interactive else None)
     read = GmailReadContext(AccountSession(actor), handle, deadline, ReadLimits(1, 1, 16384), guard=guard,
                            approval=approval)
     try:
@@ -1139,7 +1178,7 @@ def review_gmail_batch(chooser, atomic, *, arguments, messages, guard, deadline,
     final_input = 65536
     final_output = 16384
     remaining = budget.remaining_work()
-    if datetime.now(timezone.utc) >= deadline:
+    if deadline is not None and datetime.now(timezone.utc) >= deadline:
         return None, 'gmail_summary_deadline'
     if ((remaining['model_calls'] is not None and remaining['model_calls'] <= 1)
             or (remaining['input_tokens'] is not None and remaining['input_tokens'] < amounts['input_tokens'] + final_input)
@@ -1160,9 +1199,9 @@ def review_gmail_batch(chooser, atomic, *, arguments, messages, guard, deadline,
                         'clipped excerpt or a Gmail preview as a full body. If more text could change a material '
                         'finding, request that source in "deepen", an array of unique source numbers. Check titles '
                         'and senders for promising notices, even if their opening is routine or inconclusive. '
-                        'Request deeper reading for those sources without asking the user. Select short exact '
-                        'quotes directly from fully visible bodies. Use "deepen":[] if further text is unlikely '
-                        'to change the answer. ')
+                        'Select exact quotes from any visible excerpt that supports a finding, including a Gmail '
+                        'preview. Keep that supported evidence even when you also request deeper reading for '
+                        'missing details. Use "deepen":[] if further text is unlikely to change the answer. ')
     projection = json.dumps({
         'request': str(atomic.task.goal or ''), 'owner_corrections': corrections,
         'instruction': ('This is one batch in the same Gmail review. ' + instructions +
@@ -1171,7 +1210,8 @@ def review_gmail_batch(chooser, atomic, *, arguments, messages, guard, deadline,
                         f'key "sources", an array of up to {GMAIL_SUMMARY_BATCH_SOURCES} supporting selections. '
                         'Each selection is {"source": number, "quote": "an exact, contiguous passage from the excerpt"}. '
                         'Keep quotes short and preserve exact text, including punctuation and line breaks. You may '
-                        'use just the source number for a short, fully visible excerpt. Use [] if none support a finding.'),
+                        'use just the source number for a short, fully visible excerpt. Use [] if none support a finding. '
+                        'Return only the sources key and, when appropriate, the deepen key.'),
         **evidence,
     }, ensure_ascii=False)
     try:
@@ -1246,8 +1286,9 @@ def gmail_search_prompt(payload, *, refinement_arguments=None):
                            'the title, action text, and summary. A location or time zone mentioned by a sender does not '
                            'determine the reply language. Refer to the numbered sources and scope findings to the chosen '
                            'date range. When message_columns is present, each messages row follows those columns. '
-                           'A preview_only source is a Gmail preview. Say when a preview leaves an '
-                           'important detail uncertain. If necessary, report whether the reviewed evidence leaves a '
+                           'A preview_only source is a Gmail preview. Report concrete facts or actions stated '
+                           'in that preview and cite it. Identify which additional material details the preview '
+                           'leaves uncertain. If necessary, report whether the reviewed evidence leaves a '
                            'real question for the user. Use the verified status for any unfinished review. Ask about '
                            'looking further back only when it could materially help. When a material detail could not '
                            'be checked, name the affected email and explain which detail is missing in the summary. '
