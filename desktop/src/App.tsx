@@ -18,7 +18,7 @@ import { SkillMascot, SkillAppearanceSettings, SkillAppearancePreview, MascotIma
 import { BASE_CONTEXT, type AppearanceContext, type SkillAppearance } from "./skillAppearances";
 import { HouseholdWorkspace } from "./HouseholdWorkspace";
 import { ConversationTimelineEntry } from "./ConversationTimelineEntry";
-import { decodePartialReport, readConversationFailures, saveConversationFailures, type ConversationFailureRecord } from "./conversationFailures";
+import { decodePartialReport, decodeScheduleNotice, readConversationFailures, saveConversationFailures, type ConversationFailureRecord } from "./conversationFailures";
 import { ConversationActivity } from "./ConversationActivity";
 import { WorkOverview } from "./WorkOverview";
 import { ProjectActivityDialog } from "./ProjectActivityDialog";
@@ -35,7 +35,7 @@ import remarkGfm from "remark-gfm";
 import { daemonRequest, ensureDaemon, playAlertSound, showInFinder, stopDaemon } from "./api";
 import { TrustedLocalBashSettings } from "./TrustedLocalBashSettings";
 import { ModelSettingsSection } from "./ModelSettingsSection";
-import { legacyNotificationReviewMessage, FailedReferenceUnavailableError, OwnerConversation, OwnerRequestFailed, ownerAcceptedAt, ownerActionLimitCopy, ownerBusyFor, ownerUnavailableMessage, parseOwnerActionLimit, type OwnerCapability } from "./ownerConversation";
+import { legacyNotificationReviewMessage, FailedReferenceUnavailableError, OwnerConversation, OwnerQuestionUnavailableError, OwnerRequestFailed, ownerAcceptedAt, ownerActionLimitCopy, ownerBusyFor, ownerUnavailableMessage, parseOwnerActionLimit, type OwnerCapability } from "./ownerConversation";
 import { abandonOwnerRequest, decodeOwnerDeferral, listOwnerRecovery, sameOwnerDeferral, stopOwnerReadback, type OwnerDeferral, type OwnerRecoveryItem } from "./ownerRecovery";
 import { focusConversationRequest, focusOwnerRecovery, OwnerRecovery } from "./OwnerRecoveryPanel";
 import { ownerReadbackCopy } from "./ownerReadbackCopy";
@@ -55,7 +55,7 @@ import { OwnerQuestionSelector } from "./OwnerQuestionSelector";
 import { dismissOwnerQuestion, listOwnerQuestions, type OwnerQuestion } from "./ownerQuestions";
 import { SKILL_NAME_MAX_LENGTH, SKILL_DESCRIPTION_MAX_LENGTH, skillTextLength, limitSkillText } from "./skillFormat";
 import { DESKTOP_COMMANDS, matchingCommands } from "./commands";
-import { desktopHistoryMessages, mergeFreshConversationHistory, type HistoryResponse } from "./conversationHistory";
+import { desktopHistoryMessages, mergeFreshConversationHistory, refreshCheckedConversationHistory, type HistoryResponse } from "./conversationHistory";
 import { projectTaskProgress } from "./taskProgress";
 import { buildConversationTimeline } from "./conversationTimeline";
 import { useConversationScroll } from "./useConversationScroll";
@@ -85,6 +85,7 @@ type PollResponse = {
   deliveries: Array<{ outbox_message_id: string; attempt_count?: number; message: string; task_id?: string; project_id: string; created_at: string; conversation_sequence: number; conversation_id?: string; conversation_created_at?: string }>;
   questions: Question[];
   conversation_has_unseen_messages?: boolean;
+  conversation_deletion_revision?: string;
   active_owner_readback_message_id?: unknown;
   active_owner_waiting_message_id?: unknown;
   legacy_notification_review?: { owner_scoped: number; ambiguous: number; unassigned: number } | null;
@@ -114,6 +115,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const daemonId = useRef("");
   const delivered = useRef(new Set<string>());
   const conversationHistoryRequestRef = useRef(0);
+  const conversationDeletionRevision = useRef("");
   const conversationHistoryLoadingRef = useRef(0);
   const messagesDuringHistoryRefresh = useRef<ChatMessage[] | null>(null);
   const messagesDuringConversationReloadRef = useRef(new Map<number, ChatMessage[]>());
@@ -268,6 +270,22 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       return { user, items };
     });
   };
+  const showOwnerRequestFailure = (cause: OwnerRequestFailed) => {
+    updateOwnerFailures((current) => {
+      const other = current.filter((item) => item.messageId !== cause.messageId);
+      return cause.scheduleNotice ? other : [...other, { messageId: cause.messageId,
+        failureCode: cause.failureCode || "", dismissed: false, recovery: cause.recovery }];
+    });
+    if (cause.scheduleNotice) void refreshOwnerQuestions();
+    if (cause.partialReport || cause.scheduleNotice) {
+      setMessages((current) => current.map((message) => message.id === cause.messageId
+        ? { ...message, failure_code: cause.failureCode, failure_recovery: cause.partialReport,
+          schedule_failure: cause.scheduleNotice?.reason, schedule_reply_to: cause.scheduleNotice?.replyTo } : message));
+      setConversationHasUnseenMessages(true);
+    }
+    ownerConversationNotice.current = "";
+    setError("");
+  };
   const retryOwnerAcknowledgement = async () => {
     if (!ownerConversation || ownerAcknowledgementRetrying) return;
     const current = ownerConversation;
@@ -279,14 +297,19 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       if (confirmed) {
         ownerConversationNotice.current = "";
         setError("");
+        setConversationHasUnseenMessages(true);
         void refreshOwnerQuestions();
       }
     } catch (cause) {
       if (ownerConversationRef.current !== current) return;
-      const message = cause instanceof Error ? cause.message : "Saving the answer could not be confirmed.";
-      ownerConversationNotice.current = message;
-      setError(message);
       setOwnerConversationBusy(current.hasPending());
+      if (cause instanceof OwnerRequestFailed) {
+        showOwnerRequestFailure(cause);
+      } else {
+        const message = cause instanceof Error ? cause.message : "Saving the answer could not be confirmed.";
+        ownerConversationNotice.current = message;
+        setError(message);
+      }
     } finally {
       setOwnerAcknowledgementRetrying(false);
     }
@@ -526,6 +549,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     if (!isCurrent()) return;
     if (polledMember.current !== user) {
       polledMember.current = user;
+      conversationDeletionRevision.current = "";
       sequence.current = 0;
       uiSequence.current = 0;
       daemonId.current = "";
@@ -609,7 +633,11 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         const projectName = contextProjects.find((item) => item.project_id === question.project_id)?.name || "";
         if (desktopNotifications.questions) void desktopNotifierRef.current.notify(notificationForQuestion(question, projectName), desktopNotifications);
       });
-      setConversationHasUnseenMessages((mustRefreshRecovery && isAdmin) || Boolean(response.conversation_has_unseen_messages));
+      const revision = response.conversation_deletion_revision;
+      const conversationDeleted = typeof revision === "string" && revision !== conversationDeletionRevision.current;
+      if (conversationDeleted) conversationDeletionRevision.current = revision;
+      setConversationHasUnseenMessages((current) => current || conversationDeleted
+        || (mustRefreshRecovery && isAdmin) || Boolean(response.conversation_has_unseen_messages));
       const polledAt = Date.now();
       const historyMemberChanged = historyMemberRef.current !== user;
       historyMemberRef.current = user;
@@ -714,7 +742,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             // Preserve the last list and continue pickup/acknowledgement of existing work.
           }
           if (!isCurrent()) return;
-          const acknowledgementRecovered = await ownerConversation.poll((messageId, answer, kind, committedEffect, privateReply, privateSurface, outlookInbox, mcpDraft, actionRecovery) => {
+          const acknowledgementRecovered = await ownerConversation.poll((messageId, answer, kind, committedEffect, privateReply, privateSurface, outlookInbox, mcpDraft, actionRecovery, privateCardCompanion) => {
             // Pickup belongs to the conversation owner. appendMessage checks
             // the currently displayed day if the view changed during pickup.
             if (ownerConversationRef.current !== ownerConversation) return;
@@ -730,6 +758,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
               private_reply_owner: privateReply ? user : undefined,
               private_reply_plain_text: privateReply === "gmail" || privateReply === "outlook" || privateReply === "mcp" || undefined,
               private_reply_surface: privateSurface,
+              private_card_companion: privateCardCompanion,
               private_outlook_inbox: outlookInbox,
               private_mcp_setup_draft: mcpDraft,
             });
@@ -759,20 +788,16 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           });
           if (ownerConversationRef.current !== ownerConversation) return;
           setOwnerConversationBusy(ownerConversation.hasPending());
-          if (acknowledgementRecovered) { ownerConversationNotice.current = ""; setError(""); }
+          if (acknowledgementRecovered) {
+            ownerConversationNotice.current = "";
+            setError("");
+            setConversationHasUnseenMessages(true);
+          }
         } catch (cause) {
           if (ownerConversationRef.current !== ownerConversation) return;
           setOwnerConversationBusy(ownerConversation.hasPending());
           if (cause instanceof OwnerRequestFailed) {
-            updateOwnerFailures((current) => [...current.filter((item) => item.messageId !== cause.messageId),
-              { messageId: cause.messageId, failureCode: cause.failureCode || "", dismissed: false, recovery: cause.recovery }]);
-            if (cause.partialReport) {
-              setMessages((current) => current.map((message) => message.id === cause.messageId
-                ? { ...message, failure_code: cause.failureCode, failure_recovery: cause.partialReport } : message));
-              setConversationHasUnseenMessages(true);
-            }
-            ownerConversationNotice.current = "";
-            setError("");
+            showOwnerRequestFailure(cause);
           } else {
             ownerConversationNotice.current = cause instanceof Error ? cause.message : "Owner conversation needs attention.";
             setError(ownerConversationNotice.current);
@@ -930,6 +955,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   useEffect(() => {
     if (!user) return;
     const request = ++conversationHistoryRequestRef.current;
+    const deletionRevision = conversationDeletionRevision.current;
     conversationHistoryLoadingRef.current = request;
     messagesDuringConversationReloadRef.current.set(request, []);
     setMessages([]);
@@ -937,22 +963,36 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       .then(async (history) => {
         if (conversationHistoryRequestRef.current !== request) return;
         const pending = messagesDuringConversationReloadRef.current.get(request) || [];
-        const refreshed = mergeFreshConversationHistory(desktopHistoryMessages(history, isAdmin ? user : ""), pending);
+        const refreshed = mergeFreshConversationHistory(desktopHistoryMessages(history, isAdmin ? user : ""), pending,
+          history.private_cards_checked === true);
         setMessages(refreshed);
-        if (history.private_cards_checked === true) setWorkLogHistoryRevision((revision) => revision + 1);
         conversationHistoryLoadingRef.current = 0;
         messagesDuringConversationReloadRef.current.delete(request);
         await daemonRequest("desktop_mark_conversation_seen", { user, local_date: conversationDay });
-        if (conversationHistoryRequestRef.current === request) setConversationHasUnseenMessages(false);
+        if (conversationHistoryRequestRef.current !== request) return;
+        if (history.private_cards_checked === true) setWorkLogHistoryRevision((revision) => revision + 1);
+        setConversationHasUnseenMessages(conversationDeletionRevision.current !== deletionRevision);
       })
       .catch((cause: unknown) => { if (conversationHistoryRequestRef.current === request) setError(cause instanceof Error ? cause.message : "Conversation history could not be loaded"); })
       .finally(() => { if (conversationHistoryRequestRef.current === request) { conversationHistoryLoadingRef.current = 0; messagesDuringConversationReloadRef.current.delete(request); } });
   }, [conversationDay, user, isAdmin]);
 
   useEffect(() => {
+    if (connected && isAdmin && user) setConversationHasUnseenMessages(true);
+    if (!connected) setMessages((current) => {
+      const hasProtectedFailure = (message: ChatMessage) =>
+        decodePartialReport(message.failure_recovery) || decodeScheduleNotice(message.failure_code, message.schedule_failure);
+      return current.some(hasProtectedFailure) ? current.map((message) => hasProtectedFailure(message)
+        ? { ...message, failure_recovery: decodePartialReport(message.failure_recovery) ? undefined : message.failure_recovery,
+          schedule_failure: undefined, schedule_reply_to: undefined } : message) : current;
+    });
+  }, [connected, isAdmin, user]);
+
+  useEffect(() => {
     if (!connected || !user || !conversationHasUnseenMessages || messagesDuringHistoryRefresh.current
         || conversationHistoryLoadingRef.current) return;
     const request = conversationHistoryRequestRef.current;
+    const deletionRevision = conversationDeletionRevision.current;
     const pending: ChatMessage[] = [];
     messagesDuringHistoryRefresh.current = pending;
     void daemonRequest<HistoryResponse>("desktop_conversation_history", { user, local_date: conversationDay, limit: 500, include_private_cards: isAdmin })
@@ -960,15 +1000,15 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         if (conversationHistoryRequestRef.current !== request) return;
         setMessages((current) => {
           const messages = desktopHistoryMessages(history, isAdmin ? user : "");
-          // A checked history is authoritative for earlier private cards. Retain
-          // reply pickups raced by this refresh and local non-card timeline entries.
-          return mergeFreshConversationHistory(messages, history.private_cards_checked === true
-            ? [...current.filter((message) => !message.private_reply_surface && !message.private_mcp_setup_draft), ...pending]
-            : current);
+          return history.private_cards_checked === true
+            ? refreshCheckedConversationHistory(messages, current, pending)
+            : mergeFreshConversationHistory(messages, current);
         });
-        if (history.private_cards_checked === true) setWorkLogHistoryRevision((revision) => revision + 1);
         await daemonRequest("desktop_mark_conversation_seen", { user, local_date: conversationDay });
-        if (conversationHistoryRequestRef.current === request) setConversationHasUnseenMessages(false);
+        if (conversationHistoryRequestRef.current !== request) return;
+        messagesDuringHistoryRefresh.current = null;
+        if (history.private_cards_checked === true) setWorkLogHistoryRevision((revision) => revision + 1);
+        setConversationHasUnseenMessages(conversationDeletionRevision.current !== deletionRevision);
       })
       .catch((cause: unknown) => { if (conversationHistoryRequestRef.current === request) setError(cause instanceof Error ? cause.message : "Conversation history could not be refreshed"); })
       .finally(() => {
@@ -1053,7 +1093,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         }
         if (composerProject) throw new Error("Project conversations are not available in this owner conversation path.");
         if (ownerReplyTarget && (ownerQuestionScope !== user || !ownerQuestions.some((item) => item.message_id === ownerReplyTarget))) {
-          throw new Error("The selected question is no longer available. Choose it again before sending.");
+          throw new OwnerQuestionUnavailableError();
         }
         if (!ownerDraftsLoaded) throw new Error("Saved message drafts could not be checked. Your draft was not sent.");
         if (ownerDrafts.some((draft) => draft.resolution === "unresolved") || (mode !== "queue" && uncertainFollowup.current?.user === user)) {
@@ -1111,7 +1151,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         conversationDayRef.current = acceptedDay;
         setConversationDay(acceptedDay);
         appendMessage({ id: queued.message_id, role: "user", content: messagePrompt,
-          created_at: acceptedAt, project_id: "" });
+          created_at: acceptedAt, project_id: "", source: "desktop" });
         setActivity("doing");
         await Promise.all([poll(), ownerReplyTarget ? refreshOwnerQuestions() : undefined]);
         return;
@@ -1126,6 +1166,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         window.requestAnimationFrame(() => failedReferenceRemoveRef.current?.focus());
         return;
       }
+      if (cause instanceof OwnerQuestionUnavailableError) void refreshOwnerQuestions();
       if (ownerConversation) {
         setOwnerConversationBusy(ownerConversation.hasPending());
         ownerConversationNotice.current = message;
@@ -1282,7 +1323,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         const parkedWork = liveParked ? { ...liveParked,
           can_abandon: sameOwnerDeferral(liveParked, verifiedParked) && verifiedParked?.can_abandon === true,
         } : verifiedParked;
-        return <ConversationTimelineEntry parkedWork={parkedWork} checkingAction={checkingAction} waitingForSource={item.message.id === waitingConversationMessageId} key={item.key} message={item.message} questions={questions} user={user} timezone={timezone} onDone={poll} projectName={contextProjects.find((projectItem) => projectItem.project_id === item.message.project_id)?.name || ""} memoize={diagnosticBehavior.memoizesMessages} renderMarkdown={!diagnosticBehavior.plainTextMessages} failures={ownerFailures} showFailureRecovery={isAdmin} showPartialReport={isAdmin && connected} workLogRequest={isAdmin && connected ? daemonRequest : undefined} workLogHistoryRevision={workLogHistoryRevision} onActiveLogUpdate={followActiveLog} active={ownerConversationWorking && item.message.id === activeConversationMessageId} onDraftQuestion={isAdmin ? (id, content, createdAt) => { setOwnerReplyTarget(""); setFailedReferenceError(""); setFailedReference({ owner: user, id, quote: quotedRequestText(content), createdAt }); setPrompt((current) => draftQuestionAboutRequest(current, content)); window.requestAnimationFrame(() => textareaRef.current?.focus()); } : undefined} onReviewRecovery={isAdmin && (parkedWork || checkingAction || ownerRecoveryItems.some((entry) => entry.message_id === item.message.id)) ? (id) => { recoveryReturnMessageId.current = id; setOwnerRecoverySnapshot({user, items: []}); setOwnerRecoveryCheck({user, state: "loading"}); setOwnerRecoveryNotice("Checking request status…"); setOwnerRecoveryFocus(id); openWork({ kind: "recovery" }); void refreshOwnerRecovery(); } : undefined} onOpenModelSettings={isAdmin ? () => { setSettingsTab("model"); navigate("settings"); } : undefined} onOpenOutlookSettings={isAdmin ? () => { setOutlookSettingsRequested(true); setSettingsTab("integrations"); navigate("settings", "outlook-settings"); } : undefined} onOpenGmailSettings={isAdmin ? () => { gmailReturnMessageId.current = item.message.id; setGmailSettingsOwner(user); setOutlookSettingsRequested(false); setMcpSetupRequest(undefined); setIntegrationsOverviewRevision(revision => revision + 1); setSettingsTab("integrations"); navigate("settings", "gmail-settings"); } : undefined} mcpConnectionStatus={mcpConnectionSnapshot.owner === user ? mcpConnectionSnapshot.servers.find((server) => server.endpoint === item.message.private_mcp_setup_draft?.endpoint)?.status : undefined} onManageMcp={isAdmin ? () => { setMcpSetupRequest(undefined); setOutlookSettingsRequested(false); setIntegrationsOverviewRevision((revision) => revision + 1); setSettingsTab("integrations"); navigate("settings"); } : undefined} onOpenMcpSetup={isAdmin ? (draft) => { mcpReturnMessageId.current = item.message.id; setMcpSetupRequest({ endpoint: draft.endpoint, displayName: draft.display_name, requestId: crypto.randomUUID(), owner: user }); setSettingsTab("integrations"); navigate("settings"); } : undefined} onFailureDismissedChange={(messageId, dismissed) => updateOwnerFailures((current) => current.map((entry) => entry.messageId === messageId ? { ...entry, dismissed } : entry))} />;
+        return <ConversationTimelineEntry parkedWork={parkedWork} checkingAction={checkingAction} waitingForSource={item.message.id === waitingConversationMessageId} key={item.key} message={item.message} questions={questions} user={user} timezone={timezone} onDone={poll} projectName={contextProjects.find((projectItem) => projectItem.project_id === item.message.project_id)?.name || ""} memoize={diagnosticBehavior.memoizesMessages} renderMarkdown={!diagnosticBehavior.plainTextMessages} failures={ownerFailures} showFailureRecovery={isAdmin} showPartialReport={isAdmin && connected} availableOwnerQuestions={isAdmin && ownerQuestionScope === user && !ownerConversationBusy ? ownerQuestions : undefined} onReplyToScheduleQuestion={(id) => { setOwnerReplyTarget(id); setFailedReference(null); textareaRef.current?.focus(); }} onReviewSchedules={isAdmin ? () => openWork({ kind: "manage-schedules", id: "" }) : undefined} workLogRequest={isAdmin && connected ? daemonRequest : undefined} workLogHistoryRevision={workLogHistoryRevision} onActiveLogUpdate={followActiveLog} active={ownerConversationWorking && item.message.id === activeConversationMessageId} onDraftQuestion={isAdmin ? (id, content, createdAt) => { setOwnerReplyTarget(""); setFailedReferenceError(""); setFailedReference({ owner: user, id, quote: quotedRequestText(content), createdAt }); setPrompt((current) => draftQuestionAboutRequest(current, content)); window.requestAnimationFrame(() => textareaRef.current?.focus()); } : undefined} onReviewRecovery={isAdmin && (parkedWork || checkingAction || ownerRecoveryItems.some((entry) => entry.message_id === item.message.id)) ? (id) => { recoveryReturnMessageId.current = id; setOwnerRecoverySnapshot({user, items: []}); setOwnerRecoveryCheck({user, state: "loading"}); setOwnerRecoveryNotice("Checking request status…"); setOwnerRecoveryFocus(id); openWork({ kind: "recovery" }); void refreshOwnerRecovery(); } : undefined} onOpenModelSettings={isAdmin ? () => { setSettingsTab("model"); navigate("settings"); } : undefined} onOpenOutlookSettings={isAdmin ? () => { setOutlookSettingsRequested(true); setSettingsTab("integrations"); navigate("settings", "outlook-settings"); } : undefined} onOpenGmailSettings={isAdmin ? () => { gmailReturnMessageId.current = item.message.id; setGmailSettingsOwner(user); setOutlookSettingsRequested(false); setMcpSetupRequest(undefined); setIntegrationsOverviewRevision(revision => revision + 1); setSettingsTab("integrations"); navigate("settings", "gmail-settings"); } : undefined} mcpConnectionStatus={mcpConnectionSnapshot.owner === user ? mcpConnectionSnapshot.servers.find((server) => server.endpoint === item.message.private_mcp_setup_draft?.endpoint)?.status : undefined} onManageMcp={isAdmin ? () => { setMcpSetupRequest(undefined); setOutlookSettingsRequested(false); setIntegrationsOverviewRevision((revision) => revision + 1); setSettingsTab("integrations"); navigate("settings"); } : undefined} onOpenMcpSetup={isAdmin ? (draft) => { mcpReturnMessageId.current = item.message.id; setMcpSetupRequest({ endpoint: draft.endpoint, displayName: draft.display_name, requestId: crypto.randomUUID(), owner: user }); setSettingsTab("integrations"); navigate("settings"); } : undefined} onFailureDismissedChange={(messageId, dismissed) => updateOwnerFailures((current) => current.map((entry) => entry.messageId === messageId ? { ...entry, dismissed } : entry))} />;
       }
       if (item.kind === "calendar-receipt") {
         return <CalendarApprovalCard key={item.key} receipt={item.receipt} timezone={timezone} latest={calendarHistory.latest} onFocused={calendarApprovalFocused} />;
@@ -1290,7 +1331,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       const archivedSurface = archivedProgress[item.taskId];
       const surface = archivedSurface || surfaces[`task-progress:${item.taskId}`];
       return surface ? <TaskProgressBubble key={item.key} surface={surface} archived={Boolean(archivedSurface)} connected={connected} timezone={timezone} /> : null;
-    }), [archivedProgress, calendarApprovalFocused, calendarHistory.receipts, calendarHistory.latest, clientId, connected, contextProjects, conversationDay, diagnosticBehavior.memoizesMessages, diagnosticBehavior.plainTextMessages, mcpConnectionSnapshot, messages, ownerConversation, ownerFailures, ownerLiveDeferrals, ownerRecoveryCheck, ownerRecoveryItems, ownerConversationWorking, activeConversationMessageId, waitingConversationMessageId, activeOwnerReadbackMessageId, isAdmin, poll, refreshOwnerRecovery, followActiveLog, progressTaskIds, questionTaskIds, questions, surfaces, timelineRenderVersion, timezone, user, workLogHistoryRevision]);
+    }), [archivedProgress, calendarApprovalFocused, calendarHistory.receipts, calendarHistory.latest, clientId, connected, contextProjects, conversationDay, diagnosticBehavior.memoizesMessages, diagnosticBehavior.plainTextMessages, mcpConnectionSnapshot, messages, ownerConversation, ownerConversationBusy, ownerQuestions, ownerQuestionScope, ownerFailures, ownerLiveDeferrals, ownerRecoveryCheck, ownerRecoveryItems, ownerConversationWorking, activeConversationMessageId, waitingConversationMessageId, activeOwnerReadbackMessageId, isAdmin, poll, refreshOwnerRecovery, followActiveLog, progressTaskIds, questionTaskIds, questions, surfaces, timelineRenderVersion, timezone, user, workLogHistoryRevision]);
 
   useEffect(() => {
     if (workspace !== "work" || !ownerRecoveryFocus) return;

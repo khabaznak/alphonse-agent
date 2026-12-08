@@ -7,7 +7,7 @@ import json
 import re
 
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
-from .prerequisite import STUDY_READ_REFUSALS
+from .prerequisite import RECOVERY_REFUSALS, STUDY_READ_REFUSALS
 
 REVISE_CHECKS_TOOL_ID = 'native.owner_revise_progress_checks'
 ASSESSMENTS = ('advancing', 'waiting', 'stagnant', 'unknown')
@@ -203,6 +203,7 @@ class StudyInputs:
     condition_key: str
     scope_key: str
     targets: tuple[StudyTarget, ...]
+    recovery_scope: str = ''
 
     @classmethod
     def from_projection(cls, state, projection, *, resumed_work, pending_observation, observation_identity,
@@ -232,7 +233,7 @@ class StudyInputs:
         latest = state.evidence_sources[-1] if state.evidence_sources else None
         pending = frozenset(ref for ref in digests if pending_observation(ref))
         refusals = sorted({(item['tool'], item['reason']) for item in state.action_rejections.values()
-                           if item['reason'] not in STUDY_READ_REFUSALS})
+                           if item['reason'] not in STUDY_READ_REFUSALS | RECOVERY_REFUSALS})
         targets = project_targets(tuple(digests)) if project_targets is not None else ()
         if (not isinstance(targets, tuple) or not all(isinstance(target, StudyTarget) for target in targets)
                 or len({target.id for target in targets}) != len(targets)):
@@ -243,7 +244,10 @@ class StudyInputs:
         condition_key = _digest([goal, refusals, resumed_work] + ([target_conditions] if targets else []))
         key = _digest([condition_key, sorted(seen),
                        sorted({facts[ref] for ref in pending}), repeated, projection.manifest['coverage']])
-        return cls(key, digests, frozenset(novel), pending, repeated, condition_key, scope_key, targets)
+        # Formatting retries and refused wording cannot make new evidence.
+        # A new citation for the same fact leaves the recovery scope intact.
+        recovery_scope = _digest([scope_key, sorted(seen), sorted({facts[ref] for ref in pending})])
+        return cls(key, digests, frozenset(novel), pending, repeated, condition_key, scope_key, targets, recovery_scope)
 
     def prior_assessment(self, state):
         saved = state.study_assessment

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 import re
 import sqlite3
 
@@ -25,15 +26,107 @@ def is_tool_outcome(observation: object) -> bool:
             and observation['reason'] in _TOOL_OUTCOME_REASONS.get(observation['status'], ()))
 
 
-def status_only_read_field(tool_id: str) -> str | None:
-    """Identify reads whose protected content stays outside the planner projection."""
+def owner_history_read_binding(tool):
+    from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID
+
+    return tool in {READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID}
+
+
+def owner_history_source_ids(actor, binding):
+    """Return exact source IDs from the sealed, bounded owner observation."""
+    from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID
+
+    if (not isinstance(binding, dict)
+            or set(binding) - {'conversation_window', 'conversation_source_ids', 'conversation_source_views'}
+                != {'actor', 'tool_id', 'arguments', 'observation_sha256'}
+            or binding['actor'] != actor or not owner_history_read_binding(binding['tool_id'])
+            or not isinstance(binding['arguments'], dict)
+            or not isinstance(binding['observation_sha256'], str)
+            or not re.fullmatch(r'[0-9a-f]{64}', binding['observation_sha256'])):
+        return ()
+    direct = binding['tool_id'] == READ_MEMORY_SOURCE_TOOL_ID
+    anchor = binding['arguments'].get('source_id') if direct else None
+    window = binding.get('conversation_window')
+    if window is not None:
+        if (not isinstance(window, dict) or set(window) != {'scope', 'start', 'end', 'total'}
+                or window['scope'] != ('message' if direct else 'search_matches')
+                or any(type(window[key]) is not int for key in ('start', 'end', 'total'))
+                or not 0 <= window['start'] <= window['end'] <= window['total']
+                or window['start'] != binding['arguments'].get('offset', 0)):
+            return ()
+    known_ids = binding.get('conversation_source_ids')
+    if known_ids is None:
+        if not direct:
+            return ()
+        known_ids = [anchor]
+    elif (window is None or not isinstance(known_ids, list)
+          or (direct and (not known_ids or known_ids[0] != anchor or len(known_ids) > 11))
+          or (not direct and (len(known_ids) != window['end'] - window['start'] or len(known_ids) > 30))):
+        return ()
+    if any(not isinstance(source, str) or not source.startswith('conversation:')
+           or not 13 < len(source) <= 256 for source in known_ids):
+        return ()
+    event_ids = tuple(source.removeprefix('conversation:') for source in known_ids)
+    views = binding.get('conversation_source_views', {})
+    if (not isinstance(views, dict) or not views.keys() <= set(event_ids)
+            or any(not isinstance(view, dict) or set(view) != {'kind', 'sha256'}
+                   or view['kind'] not in ('conversation', 'gmail') or not isinstance(view['sha256'], str)
+                   or not re.fullmatch(r'[0-9a-f]{64}', view['sha256']) for view in views.values())):
+        return ()
+    return event_ids
+
+
+def owner_history_read_deleted(conn, actor, binding):
+    # Only an exact owner tombstone proves deletion.
+    event_ids = owner_history_source_ids(actor, binding)
+    if not event_ids:
+        return False
+    row = conn.execute('''SELECT 1 FROM v2_conversation_tombstones t
+        WHERE t.owner_user_id=? AND t.event_id IN (SELECT value FROM json_each(?))
+          AND NOT EXISTS (SELECT 1 FROM v2_conversation_events e WHERE e.event_id=t.event_id)
+        LIMIT 1''', (actor, json.dumps(event_ids))).fetchone()
+    return row is not None
+
+
+def withdrawable_read_field(tool_id: str) -> str | None:
+    """Identify private reads with independently recheckable grants."""
     from .owner_calendar import OWNER_CALENDAR_TOOL_ID
     from .owner_outlook import OWNER_OUTLOOK_TOOL_ID
+    from .owner_gmail import OWNER_GMAIL_TOOL_ID
+    from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
+    from .owner_mcp import READ_TOOL
 
     return {
         OWNER_CALENDAR_TOOL_ID: 'calendar_observation',
         OWNER_OUTLOOK_TOOL_ID: 'outlook_observation',
+        OWNER_GMAIL_TOOL_ID: 'gmail_observation',
+        OWNER_GMAIL_SEARCH_TOOL_ID: 'gmail_search_observation',
+        READ_TOOL: 'mcp_observation',
     }.get(tool_id)
+
+
+def withdrawable_read_receipt(tool, arguments, payload):
+    from .owner_gmail import OWNER_GMAIL_TOOL_ID, saved_gmail_count_receipt
+    from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, saved_gmail_search_receipt
+    from . import owner_mcp
+
+    if not isinstance(arguments, dict) or not isinstance(payload, dict):
+        return False
+    if tool == OWNER_GMAIL_TOOL_ID:
+        return saved_gmail_count_receipt(arguments, payload)
+    if tool == OWNER_GMAIL_SEARCH_TOOL_ID:
+        return saved_gmail_search_receipt(arguments, payload)
+    if tool == owner_mcp.READ_TOOL:
+        from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
+
+        try:
+            ToolInvocationService._validate(owner_mcp._TOOL_SCHEMA, arguments)
+        except (TypeError, ValueError):
+            return False
+        return ((payload.get('status') == 'complete' or (owner_mcp.is_lookup_result(payload)
+                     and payload.get('coverage') != 'unavailable'))
+                and owner_mcp.valid_tool_result(tool, payload, arguments=arguments))
+    return withdrawable_read_field(tool) is not None and payload.get('status') in {'complete', 'partial'}
 
 
 def can_record_tool_outcome(descriptor: ToolDescriptor | None) -> bool:
@@ -107,8 +200,28 @@ def valid_calendar_outcome_scope(tool_id, value):
     return tool_id == OWNER_CALENDAR_TOOL_ID and isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) is not None
 
 
+def withdrawn_read_source(binding):
+    """Return the fixed source family of a previously verified read."""
+    tool_id = binding.get('tool_id')
+    previous = binding.get('withheld_observation_sha256')
+    if (not isinstance(tool_id, str) or not isinstance(previous, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', previous)
+            or previous == binding.get('observation_sha256')):
+        return None
+    if owner_history_read_binding(tool_id):
+        return 'conversation'
+    field = withdrawable_read_field(tool_id)
+    return field.partition('_')[0] if field else None
+
+
 def scoped_read_source(conn, actor, binding):
     """Return a fixed label, generic evidence, or the loss of an attested source."""
+    from .owner_atomic_checkpoint import observation_digest
+
+    outcome = binding.get('tool_outcome')
+    if (binding.get('actor') == actor and is_tool_outcome(outcome) and outcome['status'] == 'withheld'
+            and binding.get('observation_sha256') == observation_digest(outcome)):
+        return withdrawn_read_source(binding) or 'evidence'
     scope = binding.get('source_scope_sha256')
     if scope is None:
         return 'evidence'

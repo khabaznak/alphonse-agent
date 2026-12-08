@@ -81,3 +81,32 @@ scratch rerun also exercised the unchanged six activation assertions.
 The independent provider-quota controls used structured simulated errors. No
 live vendor quota was induced. The live advancing fixture uses a synthetic
 metering seed. Desktop acknowledgement verifies the local client response.
+
+## Managed Gmail batch compatibility
+
+The broader #322 integration discovered that the managed Gmail batch reader
+still treated both token dimensions as finite. On main at `81e9a7ef`, an
+authorized seven-page review lost its private result before a batch was
+settled. [PR #336](https://github.com/khabaznak/alphonse-agent/pull/336) applies
+the existing admission checks to each finite dimension while retaining the
+separate allowance for the final reply. It does not change source authority,
+rendering, approval scope or retries.
+
+The Tester independently reproduced the earlier failure over authenticated
+owner IPC and gave **PASS (10/10)** on `01aca55f`. The exact candidate restored
+the authorized private card and acknowledged history. A one-token shortfall
+in either finite dimension blocked the batch with no additional reservation.
+Forged approvals, repeated approval and wrong-owner checked history were
+denied. The review recorded 63 passes and one pre-existing expected failure.
+
+The Sensei gave **PASS** on the same product. With the initial Inbox selector
+seeded in English, live `gpt-6-luna` selected the exact authorized quote and
+reported 11:30, a plain apron, and no stated timezone in the acknowledged
+private reply. Two live calls reported 34,486 input and 133 output tokens.
+The four threshold controls verified unlimited and exact finite acceptance,
+and a truthful partial one token short in either dimension. The configured
+model’s first trial added unsupported fields, which the existing private
+batch parser rejected and represented as an incomplete assessment. The live
+receipt SHA-256 is
+`8b6f121ceddf80c87b025c57b0a8e04339ab2f40e2c2571334aa725e63329acc`.
+Gmail responses and approvals were disposable fixtures.

@@ -1330,6 +1330,7 @@ class V2Daemon:
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import (
             owner_question_has_reply, owner_question_is_dismissed, resolve_owner_question,
         )
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_origin import consumed_schedule_question_locked
         from alphonse.agent_v2.monitor import list_monitor_questions_locked
         if not self.experimental_owner_only:
             raise ValueError('owner_question_context_unavailable')
@@ -1355,7 +1356,8 @@ class V2Daemon:
                         _, question, digest = resolve_owner_question(conn, actor, row['task_id'])
                     except ValueError:
                         continue
-                    if owner_question_is_dismissed(conn, actor, row['task_id'], digest):
+                    if (owner_question_is_dismissed(conn, actor, row['task_id'], digest)
+                            or consumed_schedule_question_locked(conn, actor, row['task_id'])):
                         continue
                     result.append({'message_id': row['task_id'], 'question': question,
                                    'waiting_for_reply': not owner_question_has_reply(conn, actor, row['task_id'], digest)})
@@ -1586,15 +1588,20 @@ class V2Daemon:
             with self._owner_status_lock:
                 if self._owner_statuses.get(message_id) == 'failed':
                     result['failure_code'] = self._owner_failure_codes.get(message_id, 'needs_attention')
-        if status in {'pending', 'failed', 'unavailable'}:
+        if status in {'pending', 'failed', 'unavailable', 'started_unconfirmed'}:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
             recovery = stored_owner_failure_recoveries(self.runtime.queue, message_id=message_id,
-                                                       include_partial=True).get(message_id)
+                                                       include_partial=True,
+                                                       include_schedule_refusal=True).get(message_id)
             if recovery is not None and (status == 'unavailable'
                     or result.get('failure_code') == recovery['failure_code']
-                    or status == 'pending' and recovery['failure_recovery'].get('kind') == 'partial'):
-                result.update(recovery, status='failed')
-            if status != 'pending' and self._unconfirmed_owner_mcp_action(message_id):
+                    or status == 'pending' and (
+                        'schedule_failure' in recovery or recovery.get('failure_recovery', {}).get('kind') == 'partial')
+                    or status == 'started_unconfirmed' and recovery.get('delivery_status') == status):
+                result.update(recovery, status=recovery.get('delivery_status', 'failed'))
+            if status not in {'pending', 'started_unconfirmed'} and self._unconfirmed_owner_mcp_action(message_id):
+                result.pop('schedule_failure', None)
+                result.pop('schedule_reply_to', None)
                 result.update(status='failed', failure_code='action_unconfirmed')
         return result
 
@@ -3165,7 +3172,16 @@ class V2Daemon:
                 with self._owner_status_lock:
                     if self._owner_statuses.get(message_id) != 'ready':
                         raise ValueError('owner_desktop_pickup_unavailable')
-            result = pair[0].take_desktop_draft(pair[1])
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerDesktopSourcesWithheld
+
+            try:
+                result = pair[0].take_desktop_draft(pair[1])
+            except OwnerDesktopSourcesWithheld:
+                self._owner_checkpoints.pop(message_id, None)
+                with self._owner_status_lock:
+                    self._owner_statuses[message_id] = 'failed'
+                    self._owner_failure_codes[message_id] = 'source_changed'
+                raise
             if hasattr(self, '_owner_status_lock'):
                 with self._owner_status_lock:
                     self._owner_statuses[message_id] = 'started_unconfirmed'
@@ -3182,7 +3198,13 @@ class V2Daemon:
                 if verify_finalized_owner_ack(self.runtime.queue, message_id, token):
                     return
                 raise ValueError('owner_desktop_ack_unavailable')
-            pair[0].acknowledge_desktop_draft(pair[1], token)
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerDesktopSourcesWithheld
+
+            try:
+                pair[0].acknowledge_desktop_draft(pair[1], token)
+            except OwnerDesktopSourcesWithheld:
+                self._owner_checkpoints.pop(message_id, None)
+                raise
             del self._owner_checkpoints[message_id]
             if hasattr(self, '_owner_status_lock'):
                 with self._owner_status_lock:
@@ -3358,11 +3380,16 @@ class V2Daemon:
                 self.runtime.queue, owner=normalized_user, events=timeline, timezone_name=zone.key)
             unconfirmed_history = self._unconfirmed_owner_mcp_actions(history_events=timeline)
         recoveries = {}
+        redactions = {}
         if self.experimental_owner_only:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_private_history import redactions_for_desktop_history
+
+            redactions = redactions_for_desktop_history(self.runtime.queue, owner=normalized_user, events=timeline)
             recoveries = stored_owner_failure_recoveries(self.runtime.queue, actor=normalized_user,
                 start=start.isoformat(), end=end.isoformat(),
                 include_partial=include_verified_private_cards and user == normalized_user,
+                include_schedule_refusal=include_verified_private_cards and user == normalized_user,
                 mcp_service=(getattr(self.runtime, 'mcp_management', None)
                              if include_verified_private_cards and user == normalized_user else None))
         messages: dict[str, dict[str, Any]] = {}
@@ -3390,7 +3417,7 @@ class V2Daemon:
             messages[message_id] = {
                 "id": message_id,
                 "role": event.role,
-                "content": event.content,
+                "content": redactions.get(event.event_id, event.content),
                 "source": event.source,
                 "created_at": event.created_at,
                 "project_id": event.project_id,
@@ -3399,6 +3426,8 @@ class V2Daemon:
             if event.role == 'user' and event.source == 'desktop' and message_id in recoveries:
                 messages[message_id].update(recoveries[message_id])
             if unconfirmed_history.get(message_id) == event.event_id:
+                messages[message_id].pop('schedule_failure', None)
+                messages[message_id].pop('schedule_reply_to', None)
                 messages[message_id]['failure_code'] = 'action_unconfirmed'
             if event.event_id in private_cards:
                 messages[message_id]['private_card'] = private_cards[event.event_id]

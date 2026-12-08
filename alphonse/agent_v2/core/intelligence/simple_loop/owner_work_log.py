@@ -24,7 +24,7 @@ from .owner_tool_outcome import (denied_read_sources, device_state_guidance, is_
                                  valid_calendar_outcome_scope, valid_pending_correlation)
 from .study import valid_study_checkpoint
 from .candidate_decision_policy import ACTIVITY_INTENTS
-from .prerequisite import QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL, QUESTION_REFUSALS
+from .prerequisite import RECOVERY_REFUSALS, QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL, QUESTION_REFUSALS
 
 _LABELS = {
     'native.search_memory': 'Searched conversation history',
@@ -251,7 +251,10 @@ def _activity(conn, actor: str, refs: list, observations: dict, pending: object,
             source = scoped_read_source(conn, actor, item)
             if source == 'withheld':
                 scoped = 'withheld'
-            if tool == 'native.owner_calendar_agenda' and source != 'calendar':
+            if scoped == 'withheld':
+                kind = {'calendar': 'calendar', 'gmail': 'gmail', 'outlook': 'outlook',
+                        'mcp': 'approved_integration', 'conversation': 'conversation_source'}.get(source, 'other')
+            elif tool == 'native.owner_calendar_agenda' and source != 'calendar':
                 kind = 'other'
             outcome = _SCOPED_OUTCOMES[scoped][0]
             if scoped == 'unconfirmed':
@@ -326,7 +329,10 @@ def _events(conn, actor: str, refs: list, observations: dict, pending: object) -
             source = scoped_read_source(conn, actor, item)
             if source == 'withheld':
                 scoped = 'withheld'
-            if tool == 'native.owner_calendar_agenda' or scoped in {'denied', 'withheld'}:
+            if scoped == 'withheld':
+                label = {'calendar': 'Google Calendar check', 'gmail': 'Gmail check', 'outlook': 'Outlook / Hotmail check',
+                         'mcp': 'Approved integration check', 'conversation': 'Conversation source'}.get(source, 'Tool action')
+            elif tool == 'native.owner_calendar_agenda' or scoped == 'denied':
                 label = 'Google Calendar check' if source == 'calendar' else 'Tool action'
             elif tool == 'native.web_fetch':
                 label = 'Web source check'
@@ -450,12 +456,19 @@ def owner_work_log(queue, message_id: str, *, mcp_service=None) -> dict:
             question_reasons = {reason for item in rejections.values()
                 if isinstance(item, dict) and item.get('tool') == QUESTION_PROPOSAL
                 and isinstance(reason := item.get('reason'), str) and reason in QUESTION_REFUSALS}
+            recovery_refusals = sorted({reason for item in rejections.values()
+                if isinstance(item, dict) and isinstance(reason := item.get('reason'), str)
+                and (reason in RECOVERY_REFUSALS or (
+                    item.get('tool') == 'native.scheduled_task' and reason in {
+                        'owner_schedule_reply_time_unresolved', 'owner_schedule_clarification_already_used',
+                    }))})
             if state.get('blocker') == QUESTION_AUTHORITY_CHANGED:
                 question_reasons.add(QUESTION_AUTHORITY_CHANGED)
             return {'status': status, 'failure_code': failure, 'events': events, 'activity': activity,
                     **({'action_recovery': guidance} if guidance else {}),
                     **({'model_parse_stages': parse_stages} if parse_stages else {}),
                     **({'question_withheld_reasons': sorted(question_reasons)} if question_reasons else {}),
+                    **({'recovery_refusals': recovery_refusals} if recovery_refusals else {}),
                     'notice': 'This log shows recorded tool observations; it may not include every activity.'}
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ValueError('owner_work_log_unavailable') from None

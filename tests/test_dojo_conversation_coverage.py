@@ -176,10 +176,10 @@ def test_utf8_middle_omitted_after_successful_raw_read(f, socket_root, monkeypat
 
         original_prepare = RouterCandidateChooser.prepare
 
-        def reject_envelope(self, projection, output_limit):
+        def reject_envelope(self, projection, output_limit, **options):
             if len(raw_ranges) == 3:
                 raise ValueError('candidate_router_input_exceeds_reservation')
-            return original_prepare(self, projection, output_limit)
+            return original_prepare(self, projection, output_limit, **options)
 
         monkeypatch.setattr(RouterCandidateChooser, 'prepare', reject_envelope)
 

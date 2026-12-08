@@ -70,6 +70,56 @@ to check restart recovery, question retirement after new evidence, and
 conversation responsiveness during a background check. The earlier baseline
 exercises an acknowledged question outside a monitor.
 
+## Private source access changes before delivery
+
+In the [Desktop source-boundary fixtures](../../tests/test_owner_source_boundary.py),
+the owner asks for enabled integrations and Google Calendar events. The fixture
+records an enabled status integration and a disposable Calendar event. Revoke
+only the Calendar grant after the draft is ready, between the first source check
+and pickup, or after pickup but before acknowledgement. Repeat across a daemon
+restart. The original turn should report that earlier evidence is unavailable
+and still show the independently verified integration. The discarded draft and
+private event must be absent from the work log, partial report, and reloaded
+history. A pickup whose acknowledgement was rejected stays unconfirmed. The
+fixture counts one provider read and verifies that the checkpoint retains the
+same budget and that no assistant message was written.
+
+The [Outlook fixtures](../../tests/test_owner_outlook.py) exercise the same
+pickup and acknowledgement boundaries for a disposable Inbox count. Separate
+controls revoke the owner, supersede the claim, or corrupt the draft seal. Those
+controls must fail closed without publishing a partial from the rejected draft.
+
+The same fixtures exercise Gmail count revocation, a Gmail receipt that ages
+between pickup checks, and private MCP read grant withdrawal. A rejected
+acknowledgement must never display the private result or repeat the read.
+A directly read Conversation source may be withheld when the same database
+records an exact owner-bound deletion tombstone. A foreign tombstone, a
+changed search result without a direct source proof, and an invalid checkpoint
+are not evidence of scoped withdrawal. Public Web snapshots have no comparable
+account grant to withdraw. Retained Web evidence remains subject to its
+existing validity and registry checks and is never re-fetched for pickup.
+
+The acknowledged Gmail-count exercise also reloads Conversation after revoking
+the original grant. The exact finalized count is hidden by a fixed message,
+the saved transcript remains intact, and an independently recorded reply
+remains available. Confirming the same acknowledgement token again does not
+re-run acquisition or change what the current grant permits.
+
+- [Decision 005](../decisions.md#decision-005--user-directed-effort-and-accountable-limits) governs effort. Source revalidation adds no task limit and the
+  checkpoint keeps its existing usage and effect receipts.
+- [Decision 006](../decisions.md#decision-006--failure-categories-and-handling) governs the classification. A current source check can invalidate a
+  saved observation without changing the status of an independent check.
+- [Decision 007](../decisions.md#decision-007--tool-execution-and-study) governs
+  receipts. The claim, cancellation, and source checks fence pickup and
+  acknowledgement. A rejected acknowledgement does not settle delivery.
+- [Decision 008](../decisions.md#decision-008--planner-study-and-execution) governs
+  the original draft. The host discards prose whose evidentiary basis changed
+  and projects only authorized recorded findings without another model call.
+
+These fixtures exercise authenticated local Desktop IPC, fake Calendar, Outlook, Gmail, and MCP transports, and scripted model decisions. They verify the harness
+boundary. They do not establish model judgment, behavior for other source
+types, or the result of a live-provider test.
+
 ## Messages while work is active
 
 The [enqueue and steer exercises](dojo-enqueue-and-steer.md) use disposable data

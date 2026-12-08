@@ -22,8 +22,9 @@ from alphonse.agent_v2.core.messages.experimental_claim_checkpoint import _claim
 from .candidate_decision_policy import OWNER_REPLY_LANGUAGE_KEY, reply_language_tag
 from .owner_mcp_reply import unresolved_delivery_usage, valid_write_reply
 from .owner_tool_outcome import (accepts_pending_read, calendar_outcome_scope, device_state_guidance, is_tool_outcome,
-                                 status_only_read_field, supports_execution_outcome, valid_calendar_outcome_scope,
-                                 valid_pending_correlation)
+                                 owner_history_read_binding, supports_execution_outcome,
+                                 valid_calendar_outcome_scope, valid_pending_correlation, withdrawable_read_field,
+                                 withdrawable_read_receipt)
 from .owner_conversation_coverage import MODEL_VIEW_KEY, valid_projection_gaps
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_available, inventory_locked
 from .single_loop_checkpoint import Checkpoint, CheckpointConflict, ExperimentalCheckpointStore, STATE_KEY, SCHEMA_VERSION
@@ -37,6 +38,11 @@ from .owner_budget import (
 _GMAIL_BATCH_MODEL = 'owner_gmail_batch_model'
 _MCP_WRITE_DECISION = 'owner_mcp_write_decision'
 _CALENDAR_OUTCOME_SCOPE = 'owner_calendar_outcome_scope'
+
+
+class OwnerDesktopSourcesWithheld(CheckpointConflict):
+    def __init__(self):
+        super().__init__('owner_desktop_sources_withheld')
 
 
 def observation_digest(observation: dict) -> str:
@@ -59,10 +65,9 @@ def valid_tool_outcome_binding(binding: object, actor: str, context: Any) -> boo
     keys = {'actor', 'tool_id', 'arguments', 'observation_sha256', 'tool_outcome'}
     if outcome['status'] == 'withheld':
         keys.add('withheld_observation_sha256')
-        previous_digest = binding.get('withheld_observation_sha256')
-        if (status_only_read_field(tool_id) is None or not isinstance(previous_digest, str)
-                or not re.fullmatch(r'[0-9a-f]{64}', previous_digest)
-                or previous_digest == binding.get('observation_sha256')):
+        from .owner_tool_outcome import withdrawn_read_source
+
+        if withdrawn_read_source(binding) is None:
             return False
     if 'source_scope_sha256' in binding:
         keys.add('source_scope_sha256')
@@ -87,9 +92,14 @@ def _decision_digest(decision: Any) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+_DECISION_BINDING_KEYS = frozenset({'reservation_id', 'claim_digest', 'decision_sha256', 'projection_sha256'})
+
+
 def _matches_decision(marker: Any, receipt: Any, decision: Any, fingerprint: str) -> bool:
-    return bool(isinstance(marker, dict) and set(marker) == {
-        'reservation_id', 'claim_digest', 'decision_sha256', 'projection_sha256'}
+    return bool(isinstance(marker, dict)
+        and set(marker) in (_DECISION_BINDING_KEYS, _DECISION_BINDING_KEYS | {'recovery_scope'})
+        and ('recovery_scope' not in marker or (isinstance(marker['recovery_scope'], str)
+                                                and re.fullmatch(r'[0-9a-f]{64}', marker['recovery_scope'])))
         and marker['claim_digest'] == _claim_digest(receipt)
         and isinstance(fingerprint, str) and re.fullmatch(r'[0-9a-f]{64}', fingerprint)
         and marker['projection_sha256'] == fingerprint
@@ -450,6 +460,76 @@ class OwnerAtomicCheckpoint:
             result = self.store._write(conn, row, raw, state, budget)
         self.version = result.version
 
+    def _withhold_desktop_draft(self, conn, row, raw, state, budget, refs, context, *, picked_up):
+        from .owner_partial_report import PARTIAL_REPORT_KEY, withheld_desktop_report
+
+        metadata = raw['metadata']
+        selected = metadata['owner_read_selected_draft']
+        claim_digest = _claim_digest(self.receipt)
+        if (self.scheduled_origin or self.telegram_origin or state.inflight
+                or budget.usage()['in_flight'] or unresolved_delivery_usage(budget)
+                or context.cancellation_checker() is not False
+                or getattr(context, '_owner_authority_required', False) is not False
+                or PARTIAL_REPORT_KEY in metadata or 'owner_read_pending_action' in metadata
+                or 'owner_read_pending_decision' in metadata
+                or selected.get('claim_digest') != claim_digest
+                or selected.get('evidence_refs') != state.evidence_sources):
+            raise CheckpointConflict('owner_desktop_pickup_unavailable')
+        if not picked_up and metadata.get('owner_read_ready_handoff') != {
+                'schema_version': 1, 'claim_digest': claim_digest, 'selected_sha256': _decision_digest(selected)}:
+            raise CheckpointConflict('owner_desktop_pickup_unavailable')
+        bindings = metadata['owner_read_observations']
+        if set(bindings) != set(state.evidence_sources) or not refs <= bindings.keys():
+            raise CheckpointConflict('owner_desktop_pickup_unavailable')
+        for ref in refs:
+            self._withdraw_read_locked(conn, state.actor, bindings[ref], context)
+        del metadata['owner_read_selected_draft']
+        metadata.pop('owner_read_ready_handoff', None)
+        state.status = 'blocked'
+        state.blocker = 'candidate_evidence_changed_or_revoked'
+        state.response = ''
+        metadata[PARTIAL_REPORT_KEY] = withheld_desktop_report(bindings)
+        return self.store._write(conn, row, raw, state, budget)
+
+    def _withdraw_read_locked(self, conn, actor, binding, context):
+        tool = binding.get('tool_id')
+        field = withdrawable_read_field(tool)
+        if not self._active_read_outcome_context(context, tool) or binding.get('actor') != actor:
+            raise CheckpointConflict('owner_atomic_withhold_unavailable')
+        if field is None:
+            if not self._history_read_withdrawn_locked(conn, actor, binding, context):
+                raise CheckpointConflict('owner_atomic_withhold_unavailable')
+            binding.pop('conversation_window', None)
+            binding.pop('conversation_source_ids', None)
+            binding.pop('conversation_source_views', None)
+        else:
+            payload = binding.get(field)
+            if (set(binding) != {'actor', 'tool_id', 'arguments', 'observation_sha256', field}
+                    or not withdrawable_read_receipt(tool, binding['arguments'], payload)
+                    or binding['observation_sha256'] != observation_digest(payload)):
+                raise CheckpointConflict('owner_atomic_withhold_unavailable')
+            del binding[field]
+        outcome = {'status': 'withheld', 'reason': 'evidence_unavailable'}
+        binding.update(withheld_observation_sha256=binding['observation_sha256'],
+                       observation_sha256=observation_digest(outcome), tool_outcome=outcome)
+
+    def _history_read_withdrawn_locked(self, conn, actor, binding, context):
+        from alphonse.agent_v2.conversations import SQLiteConversationStore
+        from .owner_private_history import owner_history_bindings_unavailable
+
+        conversation = context.conversation_store
+        return (type(conversation) is SQLiteConversationStore
+                and os.path.samefile(self.queue.db_path, conversation.db_path)
+                and owner_history_bindings_unavailable(conn, actor, (binding,)))
+
+    def history_read_withdrawn(self, ref, context, *, expected_version):
+        with self._transaction() as conn:
+            _, raw, state, _ = self._load(conn, expected_version)
+            if context.cancellation_checker() is not False or ref not in state.evidence_sources:
+                return False
+            return self._history_read_withdrawn_locked(conn, state.actor, raw['metadata']['owner_read_observations'][ref],
+                                                     context)
+
     def take_desktop_draft(self, context: Any) -> dict:
         """Start one owner-only pickup after revalidating its sources.
 
@@ -464,7 +544,9 @@ class OwnerAtomicCheckpoint:
         if not context_authority_active(context):
             raise CheckpointConflict('owner_desktop_pickup_unavailable')
         expected_version = self.version
-        restore_owner_read_observations(self, context, expected_version=expected_version, allow_completed=True)
+        withheld = set()
+        restore_owner_read_observations(self, context, expected_version=expected_version, allow_completed=True,
+                                        withheld_private_reads=withheld if not self.scheduled_origin else None)
         acknowledgement_token = secrets.token_hex(16)
         with self._transaction() as conn:
             row, raw, state, budget = self._load(conn, expected_version)
@@ -514,15 +596,13 @@ class OwnerAtomicCheckpoint:
                     or not isinstance(observations, dict) or set(observations) != set(state.evidence_sources)
                     or selected.get('evidence_bindings_sha256') != _decision_digest(observations)):
                 raise CheckpointConflict('owner_desktop_pickup_unavailable')
-            from .owner_gmail import OWNER_GMAIL_TOOL_ID, valid_owner_gmail_locked
-            from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, outlook_inbox_result, valid_owner_outlook_locked
-            from .owner_calendar import OWNER_CALENDAR_TOOL_ID, valid_owner_calendar_locked
+            from .owner_gmail import OWNER_GMAIL_TOOL_ID
+            from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, outlook_inbox_result
+            from .owner_calendar import OWNER_CALENDAR_TOOL_ID
             from .owner_calendar_edit import (OWNER_CALENDAR_EDIT_TOOL_ID, calendar_edit_response,
                                                valid_calendar_edit_observation)
-            from .owner_gmail_search import (
-                OWNER_GMAIL_SEARCH_TOOL_ID, valid_owner_gmail_search_locked,
-            )
-            from .owner_private_history import render_private_card
+            from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
+            from .owner_private_history import private_card_companion, render_private_card
             from . import owner_mcp
             from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, valid_reminder_locked
             from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID, valid_schedule_locked
@@ -547,21 +627,20 @@ class OwnerAtomicCheckpoint:
                             conn, self.task, binding.get('knowledge_snapshot_digest'),
                             cancellation_checker=context.cancellation_checker, clock=self.clock))):
                     raise CheckpointConflict('owner_knowledge_binding_unavailable')
-                if (binding.get('tool_id') == OWNER_GMAIL_TOOL_ID
-                        and (state.status != 'completed' or not valid_owner_gmail_locked(conn, self.task.user,
-                                binding.get('gmail_observation'), context=context,
-                                desktop_pickup=not self.scheduled_origin))):
-                    raise CheckpointConflict('owner_gmail_authority_unavailable')
-                if (binding.get('tool_id') == OWNER_OUTLOOK_TOOL_ID
-                        and (self.scheduled_origin or state.status != 'completed' or not valid_owner_outlook_locked(
-                            conn, self.task.user, binding.get('arguments'), binding.get('outlook_observation'),
-                            context=context))):
-                    raise CheckpointConflict('owner_outlook_authority_unavailable')
-                if (binding.get('tool_id') == OWNER_CALENDAR_TOOL_ID
-                        and (state.status != 'completed' or not valid_owner_calendar_locked(
-                            conn, self.task.user, binding.get('arguments'), binding.get('calendar_observation'),
-                            context=context))):
-                    raise CheckpointConflict('owner_calendar_authority_unavailable')
+                if (not self.scheduled_origin and owner_history_read_binding(binding.get('tool_id'))
+                        and self._history_read_withdrawn_locked(conn, state.actor, binding, context)):
+                    withheld.add(ref)
+                if withdrawable_read_field(binding.get('tool_id')) is not None:
+                    if state.status != 'completed' or (self.scheduled_origin
+                            and binding['tool_id'] not in {OWNER_GMAIL_TOOL_ID, OWNER_CALENDAR_TOOL_ID}):
+                        raise CheckpointConflict('owner_desktop_pickup_unavailable')
+                    if not self._private_read_valid_locked(conn, state.actor, binding, context,
+                            historical=ref in historical_refs, presented_at=delivery_as_of):
+                        if self.scheduled_origin:
+                            raise CheckpointConflict('owner_desktop_pickup_unavailable')
+                        withheld.add(ref)
+                    elif ref in withheld:
+                        raise CheckpointConflict('owner_desktop_pickup_unavailable')
                 if binding.get('tool_id') == OWNER_CALENDAR_EDIT_TOOL_ID:
                     proposal = binding.get('calendar_edit_observation')
                     if (self.scheduled_origin or state.status != 'completed' or context.owner_calendar_edit_service is None
@@ -572,19 +651,14 @@ class OwnerAtomicCheckpoint:
                     tool_id = binding['tool_id']
                     observation = binding.get('mcp_observation')
                     if (self.scheduled_origin or state.status != 'completed'
-                            or not owner_mcp.valid_binding_locked(conn, tool_id, binding.get('arguments'),
-                                                                 observation, self.task, context)
+                            or tool_id != owner_mcp.READ_TOOL and not owner_mcp.valid_binding_locked(
+                                conn, tool_id, binding.get('arguments'), observation, self.task, context)
                             or tool_id == owner_mcp.SETUP_TOOL and state.response != owner_mcp.SETUP_MESSAGE
                             or tool_id == owner_mcp.WRITE_TOOL and not owner_mcp.is_lookup_result(observation)
                                and not valid_write_reply(state.response, observation, selected, budget)
                             or tool_id == owner_mcp.READ_TOOL and observation['status'] == 'unavailable'
                             and (state.status != 'completed' or state.response != owner_mcp.read_unavailable_response(observation))):
                         raise CheckpointConflict('owner_mcp_evidence_unavailable')
-                if (binding.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID
-                        and (state.status != 'completed' or not valid_owner_gmail_search_locked(
-                            conn, self.task.user, binding.get('arguments'), binding.get('gmail_search_observation'),
-                            context=context, historical=ref in historical_refs, presented_at=delivery_as_of))):
-                    raise CheckpointConflict('owner_gmail_search_authority_unavailable')
                 if binding.get('tool_id') == OWNER_REMINDER_CREATE_TOOL_ID:
                     if (binding.get('arguments') == {} and binding.get('reminder_rejection') == REMINDER_REJECTION
                             and binding.get('observation_sha256') == observation_digest(REMINDER_REJECTION)):
@@ -597,63 +671,97 @@ class OwnerAtomicCheckpoint:
                                  else valid_schedule_locked)(conn, self.task.user, binding.get('arguments'),
                                                               binding.get('schedule_observation'), task=self.task)):
                     raise CheckpointConflict('owner_schedule_unavailable')
-            metadata['owner_read_desktop_pickup_started'] = {
-                'schema_version': 1, 'claim_digest': _claim_digest(self.receipt),
-                'answer_sha256': selected['answer_sha256'], 'channel': 'desktop',
-                'acknowledgement_sha256': hashlib.sha256(acknowledgement_token.encode('ascii')).hexdigest(),
-                'status': 'started_unconfirmed',
-            }
-            metadata.pop('owner_read_ready_handoff', None)
-            result = self.store._write(conn, row, raw, state, budget)
-            from .owner_clock import display_response
-            report_sources = owner_mcp.report_sources(observations, selected)
-            source_bindings = {ref: binding for ref, binding in report_sources.items() if 'tool_outcome' not in binding}
-            timezone_provider = context.user_timezone_provider
-            timezone_name = (timezone_provider(self.task.user)
-                if callable(timezone_provider) and any(binding.get('tool_id') in {
-                    OWNER_OUTLOOK_TOOL_ID, OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_CALENDAR_TOOL_ID,
-                } for binding in source_bindings.values()) else None)
-            response = {'message_id': self.task.message_id,
-                        'message': display_response(state.response, report_sources, private_desktop=True,
-                                                    timezone_name=timezone_name,
-                                                    preserve_mixed_report=selected.get('preserve_mixed_report') is True),
-                        'kind': selected['kind'],
-                        'delivery_status': 'started_unconfirmed', 'acknowledgement_token': acknowledgement_token}
-            if selected['kind'] == 'answer':
-                guidance = device_state_guidance(conn, state.actor, observations, getattr(context, 'owner_mcp_service', None))
-                if guidance:
-                    response['action_recovery'] = guidance
-            card = render_private_card(self.task.message_id, state.response, source_bindings, timezone_name)
-            if card is not None:
-                provider, envelopes = card
-                response['private_' + provider] = True
-                response['private_a2ui'] = envelopes
-            for binding in source_bindings.values():
-                if binding.get('tool_id') == owner_mcp.SETUP_TOOL:
-                    response['mcp_setup_draft'] = owner_mcp.setup_card(binding['mcp_observation'])
-                if (binding.get('tool_id') == owner_mcp.READ_TOOL
-                        or binding.get('tool_id') == owner_mcp.WRITE_TOOL
-                           and ('output' in binding['mcp_observation'] or owner_mcp.is_lookup_result(binding['mcp_observation']))):
-                    response['private_mcp_read'] = True
-                if binding.get('tool_id') == OWNER_OUTLOOK_TOOL_ID:
-                    outlook = binding['outlook_observation']
-                    response['outlook_inbox_status'] = outlook.get('reason', outlook['status'])
-                    if outlook['status'] == 'complete':
-                        response['outlook_inbox_result'] = outlook_inbox_result(outlook,
-                            locale_hint=state.response, timezone_name=timezone_name)
-                if (binding.get('tool_id') == SCHEDULED_TASK_TOOL_ID
-                        and binding.get('arguments', {}).get('operation') == 'cancel'):
-                    effect = binding['schedule_observation']
-                    response['committed_effect'] = {'kind': 'scheduled_task_cancelled', 'schedule_id': effect['id'],
-                        'name': effect['observed_schedule']['name'],
-                        'execution_may_have_started': effect['execution_may_have_started']}
+            if withheld:
+                result = self._withhold_desktop_draft(conn, row, raw, state, budget, withheld, context, picked_up=False)
+            else:
+                metadata['owner_read_desktop_pickup_started'] = {
+                    'schema_version': 1, 'claim_digest': _claim_digest(self.receipt),
+                    'answer_sha256': selected['answer_sha256'], 'channel': 'desktop',
+                    'acknowledgement_sha256': hashlib.sha256(acknowledgement_token.encode('ascii')).hexdigest(),
+                    'status': 'started_unconfirmed',
+                }
+                metadata.pop('owner_read_ready_handoff', None)
+                result = self.store._write(conn, row, raw, state, budget)
+                from .owner_clock import display_response
+                report_sources = owner_mcp.report_sources(observations, selected)
+                source_bindings = {ref: binding for ref, binding in report_sources.items() if 'tool_outcome' not in binding}
+                timezone_provider = context.user_timezone_provider
+                timezone_name = (timezone_provider(self.task.user)
+                    if callable(timezone_provider) and any(binding.get('tool_id') in {
+                        OWNER_OUTLOOK_TOOL_ID, OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_CALENDAR_TOOL_ID,
+                    } for binding in source_bindings.values()) else None)
+                response = {'message_id': self.task.message_id,
+                            'message': display_response(state.response, report_sources, private_desktop=True,
+                                                        timezone_name=timezone_name,
+                                                        preserve_mixed_report=selected.get('preserve_mixed_report') is True),
+                            'kind': selected['kind'],
+                            'delivery_status': 'started_unconfirmed', 'acknowledgement_token': acknowledgement_token}
+                if selected['kind'] == 'answer':
+                    guidance = device_state_guidance(conn, state.actor, observations, getattr(context, 'owner_mcp_service', None))
+                    if guidance:
+                        response['action_recovery'] = guidance
+                card = render_private_card(self.task.message_id, state.response, source_bindings, timezone_name)
+                if card is not None:
+                    provider, envelopes = card
+                    response['private_' + provider] = True
+                    response['private_a2ui'] = envelopes
+                    companion = private_card_companion(source_bindings)
+                    if companion is not None:
+                        response['private_card_companion'] = companion
+                for binding in source_bindings.values():
+                    if owner_history_read_binding(binding.get('tool_id')):
+                        response['private_history_read'] = True
+                    if binding.get('tool_id') == OWNER_GMAIL_TOOL_ID and binding['gmail_observation']['status'] == 'complete':
+                        response['private_gmail_count'] = True
+                    if binding.get('tool_id') == owner_mcp.SETUP_TOOL:
+                        response['mcp_setup_draft'] = owner_mcp.setup_card(binding['mcp_observation'])
+                    if (binding.get('tool_id') == owner_mcp.READ_TOOL
+                            or binding.get('tool_id') == owner_mcp.WRITE_TOOL
+                               and ('output' in binding['mcp_observation'] or owner_mcp.is_lookup_result(binding['mcp_observation']))):
+                        response['private_mcp_read'] = True
+                    if binding.get('tool_id') == OWNER_OUTLOOK_TOOL_ID:
+                        outlook = binding['outlook_observation']
+                        response['outlook_inbox_status'] = outlook.get('reason', outlook['status'])
+                        if outlook['status'] == 'complete':
+                            response['outlook_inbox_result'] = outlook_inbox_result(outlook,
+                                locale_hint=state.response, timezone_name=timezone_name)
+                    if (binding.get('tool_id') == SCHEDULED_TASK_TOOL_ID
+                            and binding.get('arguments', {}).get('operation') == 'cancel'):
+                        effect = binding['schedule_observation']
+                        response['committed_effect'] = {'kind': 'scheduled_task_cancelled', 'schedule_id': effect['id'],
+                            'name': effect['observed_schedule']['name'],
+                            'execution_may_have_started': effect['execution_may_have_started']}
         self.version = result.version
         # The protected claim and local checkpoint live in separate stores.
         # If revocation races pickup, retain the started marker as uncertain
         # and withhold the response; never automatically replay it.
         if not context_authority_active(context):
             raise CheckpointConflict('owner_desktop_pickup_unavailable')
+        if withheld:
+            raise OwnerDesktopSourcesWithheld()
         return response
+
+    def _private_read_valid_locked(self, conn, actor, binding, context, *, historical=False, presented_at=None):
+        from .owner_calendar import OWNER_CALENDAR_TOOL_ID, valid_owner_calendar_locked
+        from .owner_gmail import OWNER_GMAIL_TOOL_ID, valid_owner_gmail_locked
+        from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, valid_owner_gmail_search_locked
+        from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, valid_owner_outlook_locked
+        from . import owner_mcp
+
+        tool = binding['tool_id']
+        arguments = binding.get('arguments')
+        payload = binding.get(withdrawable_read_field(tool))
+        if tool == OWNER_GMAIL_TOOL_ID:
+            return valid_owner_gmail_locked(conn, actor, payload, context=context,
+                                          desktop_pickup=not self.scheduled_origin)
+        if tool == OWNER_GMAIL_SEARCH_TOOL_ID:
+            return valid_owner_gmail_search_locked(conn, actor, arguments, payload, context=context,
+                                                   historical=historical, presented_at=presented_at)
+        if tool == owner_mcp.READ_TOOL:
+            return owner_mcp.valid_binding_locked(conn, tool, arguments, payload, self.task, context)
+        validate = {OWNER_CALENDAR_TOOL_ID: valid_owner_calendar_locked,
+                    OWNER_OUTLOOK_TOOL_ID: valid_owner_outlook_locked}[tool]
+        return validate(conn, actor, arguments, payload, context=context)
 
     def acknowledge_desktop_draft(self, context: Any, token: str) -> None:
         """Record a client acknowledgement and conversation in one transaction.
@@ -676,12 +784,19 @@ class OwnerAtomicCheckpoint:
             raise ValueError('owner_desktop_history_unavailable') from None
         if verify_finalized_owner_ack(self.queue, self.task.message_id, token):
             return
+        from .owner_authority_bridge import context_authority_active
+        if not context_authority_active(context):
+            raise CheckpointConflict('owner_desktop_ack_unavailable')
         result = None
+        withheld = set()
+
         def finish_claim(conn):
             # This finalizer runs under the same write lock, after the claim,
             # owner, exact ingress and immutable queue row were rechecked.
             if result is None or context.cancellation_checker() is not False:
                 raise CheckpointConflict('owner_desktop_ack_unavailable')
+            if withheld:
+                return  # Keep the uncertain pickup and its claim; no history or replay.
             _, raw, state, budget = self._load(conn, result.version)
             marker = raw['metadata'].get('owner_read_desktop_pickup_started')
             has_outbox = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_outbox'").fetchone()
@@ -721,43 +836,59 @@ class OwnerAtomicCheckpoint:
                 return
             from . import owner_mcp
 
-            for binding in raw['metadata']['owner_read_observations'].values():
+            from datetime import datetime
+            deferred = raw['metadata'].get('owner_deferred_resume')
+            historical_refs = frozenset(deferred['evidence_refs']) if deferred else frozenset()
+            presented_at = datetime.fromisoformat(deferred['delivery_as_of']) if deferred and 'delivery_as_of' in deferred else None
+            for ref, binding in raw['metadata']['owner_read_observations'].items():
+                if (owner_history_read_binding(binding.get('tool_id'))
+                        and self._history_read_withdrawn_locked(conn, state.actor, binding, context)):
+                    withheld.add(ref)
+                if (withdrawable_read_field(binding.get('tool_id')) is not None and 'tool_outcome' not in binding
+                        and not self._private_read_valid_locked(conn, state.actor, binding, context,
+                            historical=ref in historical_refs, presented_at=presented_at)):
+                    withheld.add(ref)
                 mcp = binding.get('mcp_observation')
                 if (isinstance(mcp, dict) and 'reconciliation_read_tool' in mcp
                         and not owner_mcp.valid_binding_locked(conn, binding['tool_id'], binding['arguments'],
                                                               mcp, self.task, context)):
                     raise CheckpointConflict('owner_mcp_evidence_unavailable')
-            origin = conn.execute('''SELECT history_version,history_event_id FROM v2_trusted_owner_ingress
-                WHERE message_id=? AND owner_id=?''', (self.task.message_id, self.task.user)).fetchone()
-            if origin is None:
-                raise CheckpointConflict('owner_desktop_history_unavailable')
-            if origin['history_version'] == 1:
-                # The claim transaction checks the version-bound event and its
-                # full payload before and after this block. Never recreate it.
-                incoming = conn.execute('SELECT 1 FROM v2_conversation_events WHERE event_id=?',
-                                        (origin['history_event_id'],)).fetchone()
-            elif origin['history_version'] == 0 and origin['history_event_id'] == '':
-                # Requests created before history-at-ingress retain their old
-                # acknowledgement behavior. Their origin uses the legacy digest.
-                incoming = conversation.record(owner_user_id=self.task.user, role='user',
-                    content=self.task.goal, source='desktop', source_message_id=f'inbound:{self.task.message_id}',
-                    connection=conn)
+            if withheld:
+                result = self._withhold_desktop_draft(conn, row, raw, state, budget, withheld, context, picked_up=True)
             else:
-                raise CheckpointConflict('owner_desktop_history_unavailable')
-            from .owner_clock import display_response
-            from .owner_mcp import report_sources
-            outgoing = conversation.record(owner_user_id=self.task.user, role='assistant',
-                content=display_response(state.response, report_sources(raw['metadata']['owner_read_observations'], selected),
-                                         preserve_mixed_report=selected.get('preserve_mixed_report') is True),
-                source='desktop', source_message_id=f'outbound:owner:{self.task.message_id}',
-                connection=conn)
-            if incoming is None or outgoing is None:
-                raise CheckpointConflict('owner_desktop_history_unavailable')
-            from .owner_question_retirement import retire_questions_after_gmail_ack
-            retire_questions_after_gmail_ack(conn, self.task, context, state, raw['metadata']['owner_read_observations'])
-            marker['status'] = 'client_acknowledged'
-            result = self.store._write(conn, row, raw, state, budget)
+                origin = conn.execute('''SELECT history_version,history_event_id FROM v2_trusted_owner_ingress
+                    WHERE message_id=? AND owner_id=?''', (self.task.message_id, self.task.user)).fetchone()
+                if origin is None:
+                    raise CheckpointConflict('owner_desktop_history_unavailable')
+                if origin['history_version'] == 1:
+                    # The claim transaction checks the version-bound event and its
+                    # full payload before and after this block. Never recreate it.
+                    incoming = conn.execute('SELECT 1 FROM v2_conversation_events WHERE event_id=?',
+                                            (origin['history_event_id'],)).fetchone()
+                elif origin['history_version'] == 0 and origin['history_event_id'] == '':
+                    # Requests created before history-at-ingress retain their old
+                    # acknowledgement behavior. Their origin uses the legacy digest.
+                    incoming = conversation.record(owner_user_id=self.task.user, role='user',
+                        content=self.task.goal, source='desktop', source_message_id=f'inbound:{self.task.message_id}',
+                        connection=conn)
+                else:
+                    raise CheckpointConflict('owner_desktop_history_unavailable')
+                from .owner_clock import display_response
+                from .owner_mcp import report_sources
+                outgoing = conversation.record(owner_user_id=self.task.user, role='assistant',
+                    content=display_response(state.response, report_sources(raw['metadata']['owner_read_observations'], selected),
+                                             preserve_mixed_report=selected.get('preserve_mixed_report') is True),
+                    source='desktop', source_message_id=f'outbound:owner:{self.task.message_id}',
+                    connection=conn)
+                if incoming is None or outgoing is None:
+                    raise CheckpointConflict('owner_desktop_history_unavailable')
+                from .owner_question_retirement import retire_questions_after_gmail_ack
+                retire_questions_after_gmail_ack(conn, self.task, context, state, raw['metadata']['owner_read_observations'])
+                marker['status'] = 'client_acknowledged'
+                result = self.store._write(conn, row, raw, state, budget)
         self.version = result.version
+        if withheld:
+            raise OwnerDesktopSourcesWithheld()
 
     def finalize_scheduled_result(self, context: Any) -> None:
         """Record a scheduled response; never claim goal success or delivery.
@@ -820,7 +951,7 @@ class OwnerAtomicCheckpoint:
                 raise CheckpointConflict('owner_schedule_result_unavailable')
             # Recheck Gmail's DB-backed account/grant at the exact publication
             # transaction, after the separate source-refresh check above.
-            from .owner_gmail import OWNER_GMAIL_TOOL_ID, valid_owner_gmail_locked
+            from .owner_gmail import OWNER_GMAIL_TOOL_ID
             for binding in bindings.values():
                 if 'tool_outcome' in binding:
                     if not valid_tool_outcome_binding(binding, state.actor, context):
@@ -902,29 +1033,45 @@ class OwnerAtomicCheckpoint:
                         or state.study_assessment['assessment'] != assessment):
                     raise CheckpointConflict('owner_atomic_study_update_unbound')
             if state.action_rejections != previous.action_rejections:
-                from .prerequisite import QUESTION_PROPOSAL, QUESTION_REFUSALS, READ_NOT_DISPATCHED, STUDY_READ_REFUSALS, proposal_key
+                from .prerequisite import (DUPLICATE_PROPOSAL_WITHHELD, PARSE_REPAIR_EFFECT_WITHHELD,
+                                           QUESTION_PROPOSAL, QUESTION_REFUSALS, READ_NOT_DISPATCHED, READ_RETRY_UNCHANGED,
+                                           RECOVERY_REFUSALS, STUDY_READ_REFUSALS, proposal_key,
+                                           recovery_key, recovery_subject)
                 if (not consume_decision or state.status != 'running' or state.inflight
-                        or not isinstance(selected_decision, dict) or selected_decision.get('kind') not in ('tool', 'question')
+                        or not isinstance(selected_decision, dict)
                         or not _matches_decision(marker, self.receipt, selected_decision, projection_fingerprint)):
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
-                question = selected_decision['kind'] == 'question'
-                proposal = QUESTION_PROPOSAL if question else selected_decision['tool_id']
                 added = state.action_rejections.keys() - previous.action_rejections.keys()
                 if len(added) != 1:
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
                 key, = added
                 rejected = state.action_rejections[key]
                 scope_key = rejected.get('scope_key', '')
-                prior_scope = previous.study_assessment.get('scope_key', previous.study_assessment.get('condition_key'))
-                if ('source_scope_sha256' in rejected or rejected['tool'] != proposal
-                        or (rejected['reason'] in QUESTION_REFUSALS) != question
-                        or (rejected['reason'] in STUDY_READ_REFUSALS and (not scope_key or scope_key != prior_scope))
-                        or key != proposal_key(selected_decision, reason=rejected['reason'] if question else '',
-                                               scope_key=scope_key)
-                        or state.action_rejections != {**previous.action_rejections, key: rejected}):
+                reason = rejected['reason']
+                if reason in RECOVERY_REFUSALS or (reason == READ_NOT_DISPATCHED and scope_key):
+                    subject = recovery_subject(selected_decision, reason)
+                    valid = (subject == rejected['tool'] and scope_key == marker.get('recovery_scope')
+                             and key == recovery_key(reason, subject, scope_key))
+                    if reason == DUPLICATE_PROPOSAL_WITHHELD:
+                        valid = valid and proposal_key(selected_decision) in previous.action_rejections
+                    if reason == PARSE_REPAIR_EFFECT_WITHHELD:
+                        valid = valid and previous.parse_repair_pending
+                else:
+                    kind = selected_decision.get('kind')
+                    question = kind == 'question'
+                    proposal = QUESTION_PROPOSAL if question else selected_decision.get('tool_id')
+                    prior_scope = previous.study_assessment.get('scope_key', previous.study_assessment.get('condition_key'))
+                    latest = previous.evidence_sources[-1] if previous.evidence_sources else None
+                    valid = (kind in ('tool', 'question') and rejected['tool'] == proposal
+                             and (reason in QUESTION_REFUSALS) == question
+                             and (reason not in STUDY_READ_REFUSALS or bool(scope_key and scope_key == prior_scope))
+                             and (reason != READ_RETRY_UNCHANGED
+                                  or latest is not None and scope_key == hashlib.sha256(latest.encode()).hexdigest())
+                             and key == proposal_key(selected_decision, reason=reason if question else '', scope_key=scope_key))
+                if ('source_scope_sha256' in rejected or not valid or state.action_rejections != {**previous.action_rejections, key: rejected}):
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
                 if rejected['reason'] == READ_NOT_DISPATCHED and not self.scheduled_origin and not self.telegram_origin:
-                    scope = calendar_outcome_scope(conn, state.actor, proposal)
+                    scope = calendar_outcome_scope(conn, state.actor, rejected['tool'])
                     if scope:
                         rejected['source_scope_sha256'] = scope
             if state.status in {'completed', 'waiting_user'}:
@@ -1076,7 +1223,9 @@ class OwnerAtomicCheckpoint:
                     del raw['metadata']['owner_read_pending_decision']
                     from .owner_mcp import WRITE_TOOL
                     if tool_id == WRITE_TOOL:
-                        raw['metadata'][_MCP_WRITE_DECISION] = pending_decision
+                        raw['metadata'][_MCP_WRITE_DECISION] = {
+                            key: pending_decision[key] for key in _DECISION_BINDING_KEYS
+                        }
                 if kind == 'model' and conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_steering'").fetchone():
                     steer_rows = conn.execute('''SELECT id,content,content_digest FROM v2_owner_steering
                         WHERE message_id=? AND owner_id=? ORDER BY sequence''', (self.task.message_id, self.task.user)).fetchall()
@@ -1116,7 +1265,8 @@ class OwnerAtomicCheckpoint:
                             'claim_digest': _claim_digest(self.receipt),
                             'decision_sha256': _decision_digest(selected_decision),
                             'projection_sha256': projection_fingerprint, 'intent': intent,
-                            'usage': deepcopy(usage), 'selection': deepcopy(pending_decision),
+                            'usage': deepcopy(usage),
+                            'selection': {key: pending_decision[key] for key in _DECISION_BINDING_KEYS},
                         }
                 result = self.store._write(conn, row, raw, state, budget)
         if result is not None:
@@ -1129,7 +1279,7 @@ class OwnerAtomicCheckpoint:
     def settle_model(self, *, expected_version: int, reservation_id: str, outcome: str,
                      input_tokens: int | None, output_tokens: int | None, decision: Any = None,
                      projection_fingerprint: str = '', parse_stage: str | None = None,
-                     reviewed_decision: dict | None = None) -> Checkpoint:
+                     reviewed_decision: dict | None = None, recovery_scope: str = '') -> Checkpoint:
         if outcome not in {'success', 'failure', 'timeout'}:
             raise ValueError('owner_atomic_outcome_invalid')
         decision_digest = _decision_digest(decision)
@@ -1186,15 +1336,20 @@ class OwnerAtomicCheckpoint:
                 raw['metadata'].setdefault(OWNER_REPLY_LANGUAGE_KEY, {
                     'tag': language, 'reservation_id': reservation_id, 'goal_sha256': _decision_digest(raw['goal']),
                 })
-            retry_parse = parse_stage is not None and state.request_parse_repair(budget)
+            if recovery_scope and not (isinstance(recovery_scope, str) and re.fullmatch(r'[0-9a-f]{64}', recovery_scope)):
+                raise ValueError('owner_atomic_recovery_scope_invalid')
+            if parse_stage is not None and recovery_scope and not stale:
+                state.request_parse_repair(budget, recovery_scope)
             if stale:
                 raw['metadata'].pop('owner_read_pending_decision', None)
                 raw['metadata'].pop('owner_steering_pending_projection', None)
-            elif not retry_parse and reviewed_decision is None:
+            elif parse_stage is None and reviewed_decision is None:
                 raw['metadata']['owner_read_pending_decision'] = {
                     'reservation_id': reservation_id, 'claim_digest': _claim_digest(self.receipt),
                     'decision_sha256': decision_digest, 'projection_sha256': projection_fingerprint,
                 }
+                if recovery_scope:
+                    raw['metadata']['owner_read_pending_decision']['recovery_scope'] = recovery_scope
                 if projection_marker is not None:
                     raw['metadata']['owner_steering_pending_projection'] = projection_marker
             result = self.store._write(conn, row, raw, state, budget)
@@ -1346,17 +1501,9 @@ class OwnerAtomicCheckpoint:
                 and supports_execution_outcome(tool_id, status, context))
 
     def withhold_read_observation(self, *, evidence_ref: str, tool_id: str, arguments: dict,
-                                  observation: dict, context: Any) -> Checkpoint:
-        """Replace an unavailable status-only source between decisions under its owner claim."""
-        from .owner_calendar import OWNER_CALENDAR_TOOL_ID, valid_owner_calendar_locked
-        from .owner_outlook import valid_owner_outlook_locked
-
-        field = status_only_read_field(tool_id)
-        if (field is None or self.scheduled_origin or self.telegram_origin or not isinstance(arguments, dict)
-                or not isinstance(observation, dict) or observation.get('status') not in ('complete', 'partial')
-                or not isinstance(evidence_ref, str) or not evidence_ref.strip()):
+                                  observation: dict | None, context: Any) -> Checkpoint:
+        if self.scheduled_origin or self.telegram_origin:
             raise CheckpointConflict('owner_atomic_withhold_unavailable')
-        digest = observation_digest(observation)
         with self._transaction() as conn:
             row, raw, state, budget = self._load(conn, self.version)
             metadata = raw['metadata']
@@ -1365,22 +1512,16 @@ class OwnerAtomicCheckpoint:
             if (state.status != 'running' or state.inflight or evidence_ref not in state.evidence_sources
                     or 'owner_read_selected_draft' in metadata or 'owner_read_pending_decision' in metadata
                     or 'owner_read_pending_action' in metadata or _GMAIL_BATCH_MODEL in metadata
-                    or not self._active_read_outcome_context(context, tool_id)
-                    or not isinstance(previous, dict) or set(previous) != {
-                        'actor', 'tool_id', 'arguments', 'observation_sha256', field}
-                    or previous['actor'] != state.actor or previous['tool_id'] != tool_id
-                    or _decision_digest(previous['arguments']) != _decision_digest(arguments)
-                    or previous['observation_sha256'] != digest or observation_digest(previous[field]) != digest):
+                    or not isinstance(previous, dict) or previous.get('tool_id') != tool_id
+                    or _decision_digest(previous.get('arguments')) != _decision_digest(arguments)):
                 raise CheckpointConflict('owner_atomic_withhold_unavailable')
-            revalidate = valid_owner_calendar_locked if tool_id == OWNER_CALENDAR_TOOL_ID else valid_owner_outlook_locked
-            if revalidate(conn, state.actor, arguments, observation, context=context):
-                raise CheckpointConflict('owner_atomic_withhold_still_available')
-            if context.cancellation_checker() is not False:
-                raise CheckpointConflict('owner_atomic_withhold_unavailable')
-            outcome = {'status': 'withheld', 'reason': 'evidence_unavailable'}
-            del previous[field]
-            previous.update(observation_sha256=observation_digest(outcome), tool_outcome=outcome,
-                            withheld_observation_sha256=digest)
+            if not owner_history_read_binding(tool_id):
+                if withdrawable_read_field(tool_id) is None:
+                    raise CheckpointConflict('owner_atomic_withhold_unavailable')
+                if (previous.get('observation_sha256') != observation_digest(observation)
+                        or self._private_read_valid_locked(conn, state.actor, previous, context)):
+                    raise CheckpointConflict('owner_atomic_withhold_still_available')
+            self._withdraw_read_locked(conn, state.actor, previous, context)
             result = self.store._write(conn, row, raw, state, budget)
         self.version = result.version
         return result
@@ -1486,10 +1627,15 @@ class OwnerAtomicCheckpoint:
                 if pending_correlation is not None:
                     observations[evidence_ref]['pending_correlation'] = pending_correlation
             else:
-                from .owner_conversation_coverage import conversation_window
+                from .owner_conversation_coverage import conversation_source_ids, conversation_window
                 window = conversation_window(state.actor, tool_id, arguments, observation)
                 if window is not None:
                     observations[evidence_ref]['conversation_window'] = window
+                    observations[evidence_ref]['conversation_source_ids'] = conversation_source_ids(tool_id, observation)
+                    from .owner_private_history import checked_conversation_source_views
+                    source_views = checked_conversation_source_views(conn, state.actor, tool_id, observation)
+                    if source_views:
+                        observations[evidence_ref]['conversation_source_views'] = source_views
                 if tool_id == INVENTORY_TOOL_ID:
                     observations[evidence_ref]['inventory_observation'] = deepcopy(observation)
                 if tool_id == OWNER_KNOWLEDGE_TOOL_ID:
@@ -2021,7 +2167,8 @@ class OwnerAtomicCheckpoint:
         self.version = result.version
         return state, ref, effect
 
-    def commit_owner_schedule(self, *, context, decision, projection_fingerprint, now_ms):
+    def commit_owner_schedule(self, *, context, decision, projection_fingerprint, now_ms,
+                              reviewed_clarification=None, confirmation_language=None):
         """Commit one owner-origin schedule, provenance and response together.
 
         This method is dormant until a trusted scheduled execution path exists.
@@ -2031,8 +2178,10 @@ class OwnerAtomicCheckpoint:
         from .owner_clock import OWNER_CLOCK_TOOL_ID, execute_owner_clock, valid_clock_observation
         from .prerequisite import ActionRejected, MissingPrerequisite
         from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
-        from .owner_schedule_create import (SCHEDULED_TASK_TOOL_ID, format_reminder_confirmation,
+        from .owner_schedule_create import (SCHEDULED_TASK_TOOL_ID, format_linked_schedule_confirmation,
+            format_reminder_confirmation, owner_schedule_timezone_locked, schedule_clock_is_fresh,
             telegram_reminder_arguments, validate_schedule_request, valid_schedule_locked)
+        from .owner_schedule_clarification import schedule_clarification
         from .owner_schedule_origin import create_schedule_origin_locked
 
         if (context.messages is not self.queue or context.claim_receipt is not self.receipt
@@ -2049,14 +2198,21 @@ class OwnerAtomicCheckpoint:
                     or not _matches_decision(marker, self.receipt, decision, projection_fingerprint)
                     or not isinstance(observations, dict) or set(observations) != set(state.evidence_sources)):
                 raise CheckpointConflict('owner_schedule_unavailable')
-            clocks = [item for item in observations.values() if item.get('tool_id') == OWNER_CLOCK_TOOL_ID]
+            exchange = None
+            if self.task.metadata.get('owner_clarification') is not None:
+                candidate = schedule_clarification(conn, self.task, args)
+                if candidate != reviewed_clarification or confirmation_language not in ('en', 'es'):
+                    raise ActionRejected('owner_schedule_clarification_unverified')
+                exchange = candidate.exchange
+            work = self.task.goal if exchange is None else exchange.prior_user_message
+            clock = next((observations[ref].get('clock_observation') for ref in reversed(state.evidence_sources)
+                          if observations[ref].get('tool_id') == OWNER_CLOCK_TOOL_ID), None)
             execution = context.tool_execution_context(self.task)
-            zone_row = conn.execute('SELECT timezone FROM v2_user_timezones WHERE user_id=?', (self.task.user,)).fetchone()
-            setting = conn.execute("SELECT value FROM v2_user_settings WHERE key='timezone'").fetchone()
-            zone = str((zone_row[0] if zone_row and zone_row[0] else None) or (setting[0] if setting else None) or 'UTC')
-            if (not clocks or not valid_clock_observation(self.task.user, {},
-                    clocks[-1].get('clock_observation'), context=execution)
-                    or zone != clocks[-1]['clock_observation']['timezone']):
+            zone = owner_schedule_timezone_locked(conn, self.task.user)
+            clock_verified = valid_clock_observation(self.task.user, {}, clock, context=execution)
+            now = datetime.now(timezone.utc)
+            if (not clock_verified or zone != clock['timezone']
+                    or not schedule_clock_is_fresh(clock['observed_at_utc'], now=now)):
                 # The host owns this read-only prerequisite. It is recorded
                 # as evidence, budgeted, and committed with the effect; no
                 # model-chosen action or owner permission is fabricated.
@@ -2064,7 +2220,10 @@ class OwnerAtomicCheckpoint:
                 budget.reserve(clock_reservation, kind='tool', amounts={'actions': 1, 'model_calls': 0,
                     'input_tokens': 0, 'output_tokens': 0}, now_ms=now_ms)
                 clock = execute_owner_clock({}, context=execution)
-                if (zone != clock.get('timezone') or not valid_clock_observation(self.task.user, {}, clock, context=execution)
+                clock_verified = valid_clock_observation(self.task.user, {}, clock, context=execution)
+                now = datetime.now(timezone.utc)
+                if (not clock_verified or zone != clock['timezone']
+                        or not schedule_clock_is_fresh(clock['observed_at_utc'], now=now)
                         or context.is_cancelled() is not False):
                     raise CheckpointConflict('owner_schedule_clock_required')
                 clock_ref = 'owner-clock:' + secrets.token_hex(16)
@@ -2072,11 +2231,8 @@ class OwnerAtomicCheckpoint:
                     'arguments': {}, 'observation_sha256': observation_digest(clock), 'clock_observation': deepcopy(clock)}
                 state.evidence_sources.append(clock_ref)
                 budget.settle(clock_reservation, outcome='success')
-                clocks = [observations[clock_ref]]
-            now = datetime.now(timezone.utc)
             try:
-                due = validate_schedule_request(self.task, args, zone,
-                    observed_at=clocks[-1]['clock_observation']['observed_at_utc'], now=now)
+                due = validate_schedule_request(self.task, args, zone, observed_at=clock['observed_at_utc'], now=now)
             except ValueError as exc:
                 if str(exc) == 'owner_schedule_time_invalid':
                     raise MissingPrerequisite('owner_schedule_time') from None
@@ -2090,15 +2246,17 @@ class OwnerAtomicCheckpoint:
             budget.reserve(reservation, kind='tool', amounts={'actions': 1, 'model_calls': 0,
                 'input_tokens': 0, 'output_tokens': 0}, now_ms=now_ms)
             effect = context.owner_schedule_store.create_task(owner_user_id=self.task.user,
-                name=self.task.goal[:100], prompt=self.task.goal, schedule_kind='once', run_at=due,
+                name=work[:100], prompt=work, schedule_kind='once', run_at=due,
                 timezone_name=zone, idempotency_key='owner-schedule:' + self.task.message_id,
                 job_kind=OWNER_TELEGRAM_REMINDER if reminder else 'prompt',
                 payload={'message': reminder['message']} if reminder else None,
                 delivery_mode='direct' if reminder else 'pdca', now=now, connection=conn)
-            create_schedule_origin_locked(conn, self.task, effect)
-            observation = {'id': effect.scheduled_task_id, 'run_at': due, 'prompt': self.task.goal}
+            create_schedule_origin_locked(conn, self.task, effect, exchange=exchange)
+            observation = {'id': effect.scheduled_task_id, 'run_at': due, 'prompt': work}
             if reminder:
                 observation['reminder'] = reminder['message']
+            elif exchange is not None:
+                observation['clarification_language'] = confirmation_language
             if context.is_cancelled() is not False or not valid_schedule_locked(conn, state.actor, args, observation, task=self.task):
                 raise CheckpointConflict('owner_schedule_unavailable')
             ref = 'owner-schedule:' + effect.scheduled_task_id
@@ -2110,6 +2268,8 @@ class OwnerAtomicCheckpoint:
             state.status = 'completed'
             if reminder:
                 state.response = format_reminder_confirmation(reminder, due, zone)
+            elif exchange is not None:
+                state.response = format_linked_schedule_confirmation(work, due, zone, confirmation_language)
             else:
                 state.response = f"Task scheduled for {datetime.fromisoformat(due).astimezone(ZoneInfo(zone)).isoformat()} ({zone})."
             budget.settle(reservation, outcome='success')

@@ -19,8 +19,11 @@ FEEDBACK = {
                    'Use the available clock tool, then reconsider the request and the action.',
     'owner_schedules': 'The previous action was not executed because a current schedule list is required. '
                        'Use owner_schedules to identify the intended task; ask if it is ambiguous.',
-    'owner_schedule_time': 'The previous action was not executed because its scheduled time was invalid or not in the future. '
-                           'Use the clock and supply an actual ISO datetime with an explicit offset, or ask if the requested time is unclear.',
+    'owner_schedule_time': 'The previous action was not executed because its proposed time was invalid or not in the future. '
+                           'Check the date and time in the owner request and authorized context. If they establish the requested '
+                           'time, correct the proposal using the clock if needed and an ISO datetime with an explicit offset. '
+                           'If an essential date or time is missing, ask a focused question for that detail in the owner’s language. '
+                           'Do not invent a time or ask the owner to repeat a time already established.',
 }
 
 
@@ -35,9 +38,23 @@ EFFECT_RECONCILIATION_REQUIRED = 'effect_reconciliation_required'
 PENDING_RESULT_OUTSTANDING = 'pending_result_outstanding'
 READ_ALREADY_PENDING = 'read_already_pending'
 READ_SCOPE_CHECKED = 'read_scope_already_checked'
+READ_RETRY_UNCHANGED = 'read_retry_unchanged'
 STUDY_READ_REFUSALS = frozenset({READ_ALREADY_PENDING, READ_SCOPE_CHECKED})
+DECISION_FORMAT_INVALID = 'decision_format_invalid'
+ANSWER_NOT_VERIFIED = 'answer_not_verified'
+PARSE_REPAIR_EFFECT_WITHHELD = 'parse_repair_effect_withheld'
+DUPLICATE_PROPOSAL_WITHHELD = 'duplicate_proposal_withheld'
+RECOVERY_REFUSALS = frozenset({DECISION_FORMAT_INVALID, ANSWER_NOT_VERIFIED,
+                              PARSE_REPAIR_EFFECT_WITHHELD, DUPLICATE_PROPOSAL_WITHHELD, *FEEDBACK})
 
 REJECTION_FEEDBACK = {
+    **FEEDBACK,
+    DECISION_FORMAT_INVALID: 'The next decision could not be read or validated. Its contents were not used.',
+    ANSWER_NOT_VERIFIED: 'The proposed answer did not pass grounding checks and was not delivered.',
+    PARSE_REPAIR_EFFECT_WITHHELD: 'The proposed action was withheld because repair can only check evidence.',
+    DUPLICATE_PROPOSAL_WITHHELD: 'The same already refused action was not executed. Correct it or pursue a different route.',
+    READ_RETRY_UNCHANGED: 'The failed read still has the same arguments and conditions. The immediate '
+                          'repeat was not dispatched. Use a different authorized source or explain the gap.',
     PENDING_RESULT_OUTSTANDING: 'That source is still handling an equivalent request. No new operation was started. '
                                 'Use independent evidence or report the pending result.',
     EFFECT_RECONCILIATION_REQUIRED: 'A recorded action may have changed external state. The proposed action '
@@ -71,6 +88,13 @@ REJECTION_FEEDBACK = {
                                     'to check the outcome, then continue with the remaining work.',
     'owner_reminder_time_expired': 'The reminder became due before it could be saved. '
                                    'Check what time the owner wanted and ask if a different time is needed.',
+    'owner_schedule_reply_time_unresolved': 'No task was scheduled. The exact earlier task still needs a timing '
+                                            'detail. If the owner needs to supply it, use an answer to explain the '
+                                            'missing detail and point back to the original question for the reply.',
+    'owner_schedule_clarification_unverified': 'No task was scheduled. The targeted reply did not establish a '
+                                               'time for the exact earlier task. Recheck the owner’s intent.',
+    'owner_schedule_clarification_already_used': 'This specific scheduling clarification already has a saved task. '
+                                                 'No second task was created.',
     'owner_schedule_request_invalid': 'The scheduled action did not match the current request. '
                                       'Check the requested action and quote the current request exactly.',
     'owner_defer_invalid': 'The work was not parked. Keep the authorized condition and requested check time. '
@@ -97,6 +121,23 @@ class ActionRejected(Exception):
             raise ValueError('unknown_action_rejection')
         self.code = code
         super().__init__(code)
+
+
+def recovery_key(reason: str, subject: str, scope: str) -> str:
+    return hashlib.sha256(json.dumps([reason, subject, scope]).encode('utf-8')).hexdigest()
+
+
+def recovery_subject(decision: dict, reason: str) -> str | None:
+    kind = decision.get('kind')
+    if reason == DECISION_FORMAT_INVALID and kind not in ('tool', 'answer', 'question'):
+        return 'model decision'
+    if reason == ANSWER_NOT_VERIFIED and kind == 'answer':
+        return 'proposed answer'
+    if reason == PARSE_REPAIR_EFFECT_WITHHELD and kind == 'tool':
+        return 'proposed tool'
+    if reason in (*FEEDBACK, READ_NOT_DISPATCHED, DUPLICATE_PROPOSAL_WITHHELD) and kind == 'tool':
+        return decision.get('tool_id')
+    return None
 
 
 def proposal_key(decision: dict, *, reason: str = '', scope_key: str = '') -> str:

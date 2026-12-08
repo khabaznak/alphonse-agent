@@ -78,19 +78,21 @@ class ScriptedSummary:
                                usage={'input_tokens': 100, 'output_tokens': 45})
 
 
-@pytest.mark.parametrize('case', ['refined_match', 'duplicate', 'ungranted', 'partial', 'exhausted', 'revoked', 'widen'])
+@pytest.mark.parametrize('case', ['refined_match', 'fourth_match', 'duplicate', 'ungranted', 'partial', 'all_empty', 'revoked', 'widen'])
 def test_empty_search_refinement_is_scoped_and_summary_stays_tool_free(f, tmp_path, case):
     seed_mail(f)
     grant_content(f, grant_id='workshop-label', resource='Label_42', label_name='Family/Workshop')
     grant_content(f, grant_id='revoked-label', resource='Label_99', label_name='Hidden label')
     f.accounts.revoke_grant(f.owner, grant_id='revoked-label', expected_revision=1)
 
-    match = case in {'refined_match', 'revoked'}
-    responses = {'partial': [{'nextPageToken': 'hidden'}], 'exhausted': [{}, {}, {}]}
+    match = case in {'refined_match', 'fourth_match', 'revoked'}
+    responses = {'partial': [{'nextPageToken': 'hidden'}], 'all_empty': [{}, {}, {}]}
     if match:
         mail = inbox_fixture().responses[-1]
         mail['labelIds'] = ['Label_42']
-        responses[case] = [{}, {'messages': [{'id': mail['id']}]}, mail]
+        earlier_empty = 3 if case == 'fourth_match' else 1
+        responses[case] = ([{} for _ in range(earlier_empty)]
+                           + [{'messages': [{'id': mail['id']}]}, mail])
     wire = Wire(*responses.get(case, [{}]))
 
     class Model:
@@ -111,8 +113,10 @@ def test_empty_search_refinement_is_scoped_and_summary_stays_tool_free(f, tmp_pa
                     args['lookback_days'] = 3
             elif call == 1 and case != 'partial':
                 args = followup.get(case, {'query': 'workshop', 'label': 'Family/Workshop'})
-            elif call == 2 and case == 'exhausted':
+            elif call == 2 and case in {'all_empty', 'fourth_match'}:
                 args = {'query': 'pottery', 'label': 'Label_42'}
+            elif call == 3 and case == 'fourth_match':
+                args = {'query': 'ceramics class notice', 'label': 'Label_42'}
             else:
                 args = None
             action = ({'kind': 'tool', 'tool_id': OWNER_GMAIL_SEARCH_TOOL_ID, 'arguments': args, 'text': None}
@@ -127,8 +131,11 @@ def test_empty_search_refinement_is_scoped_and_summary_stays_tool_free(f, tmp_pa
         mid = queue.enqueue_trusted_local_owner(prompt=GOAL, peer_uid=os.getuid())
         assert worker_status(lambda: daemon.owner_message_status(mid)) == 'ready'
         list_calls = [attrs['params']['labelIds'] for path, attrs in wire.calls if path == 'messages']
-        assert list_calls == (['INBOX', 'Label_42'] if match else
-                              ['INBOX', 'Label_42', 'Label_42'] if case == 'exhausted' else ['INBOX'])
+        expected_scopes = ['INBOX']
+        if match or case == 'all_empty':
+            label_searches = {'fourth_match': 3, 'all_empty': 2}.get(case, 1)
+            expected_scopes.extend(['Label_42'] * label_searches)
+        assert list_calls == expected_scopes
         assert 'Family/Workshop' in provider.prompts[0]
         assert 'Hidden label' not in '\n'.join(provider.prompts)
         assert 'native.owner_gmail_unread' not in provider.prompts[1]
@@ -138,8 +145,11 @@ def test_empty_search_refinement_is_scoped_and_summary_stays_tool_free(f, tmp_pa
             assert '"match_count": 0' in provider.prompts[1] and '"query": "pottery workshop"' in provider.prompts[1]
         assert (BODY in provider.prompts[-1]) == match
         assert all(BODY not in prompt for prompt in provider.prompts[:-1])
-        if case not in {'duplicate', 'ungranted', 'widen'}:
+        if match or case == 'partial':
             assert OWNER_GMAIL_SEARCH_TOOL_ID not in provider.prompts[-1]
+        if case == 'fourth_match':
+            assert OWNER_GMAIL_SEARCH_TOOL_ID in provider.prompts[3]
+            assert '"query": "pottery"' in provider.prompts[3]
         if case == 'revoked':
             f.accounts.revoke_grant(f.owner, grant_id='workshop-label', expected_revision=1)
             with pytest.raises((OwnerRecoveryUnavailable, ValueError, RuntimeError)):
@@ -149,7 +159,7 @@ def test_empty_search_refinement_is_scoped_and_summary_stays_tool_free(f, tmp_pa
         components = draft['private_a2ui'][1]['updateComponents']['components']
         assert (SUBJECT in draft['message']) == match
         assert any(item.get('text') == f'[1] {SUBJECT}' for item in components) == match
-        if case == 'exhausted':
+        if case == 'all_empty':
             assert len(provider.prompts) == 4
             assert any(item.get('text') == 'Also searched Gmail Inbox · Past 90 days.' for item in components)
         if case == 'partial':
