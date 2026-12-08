@@ -411,7 +411,8 @@ def test_deleted_conversation_note_withdraws_an_explicit_chain_of_replies(f, tmp
 
     def take(client, prompt):
         task = client.request('experimental_owner_ingress', prompt=prompt)['message_id']
-        assert worker_status(lambda: client.request('experimental_owner_status', message_id=task)['status']) == 'ready'
+        assert worker_status(lambda: client.request('experimental_owner_status', message_id=task)['status'],
+                             timeout=10) == 'ready'
         draft = client.request('experimental_owner_take_draft', message_id=task)
         assert draft['private_history_read'] and marker in draft['message']
         return task, draft['acknowledgement_token']

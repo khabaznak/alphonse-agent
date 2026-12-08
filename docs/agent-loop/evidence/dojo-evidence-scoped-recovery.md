@@ -245,3 +245,24 @@ The three independent verdicts apply to product `7878b9de5c4e07f4c82c82f48c5420d
 **The Critic PASS.** Nine English desktop cases at 1120 × 728 and ten Spanish compact cases at 390 × 844 passed using the React App and captured authenticated owner IPC. The original work and verified local time appeared together. An ambiguous reply kept its correction route. Successful correction retired only the matching question, and stale and duplicate states stayed distinct. The duplicate action showed the one existing schedule and the original stored prompt. Comprehension 9, honesty 9, recovery 9, continuity 9 and accessibility 8. With two questions expanded, the existing scrollable picker could initially clip the selection and Cancel controls. Keyboard cancellation worked in both layouts. Native WebKit and screen-reader speech were outside the review.
 
 **The Tester PASS (10/10).** Eight actual authenticated daemon workflows covered natural and ISO timing, English and Spanish, and 119- or 121-second cached samples. Each confirmed the original requested work and finished one due occurrence at the confirmed instant. A 119-second reading was reused, 120 seconds was accepted at the helper boundary, and a 121-second reading required one refresh. Changed-zone, stale, duplicate, and Stop controls committed no additional work. Other ISO and attested neutral controls passed. The broad review recorded 161 passes and one pre-existing Conversation fixture signature mismatch. The fixture passed with the same test-only adjustment now included on accepted main through #321. All 457 Desktop checks and a production build passed. Disposable providers and scripted inference were used. Due execution evidence SHA-256 `7e66c6d9cf058ce7b5d42d81bbd1bc1279081cddbf39aed36b2339eb68a9a305`.
+
+### Integrated acceptance on accepted main
+
+The combined product at `58aac3a7` integrates #321’s checked owner history
+and source withdrawal. The Critic gave a scoped **PASS** on that revision.
+Twelve cases passed at each viewport. One checked refresh kept the linked
+schedule correction available, withdrew the revoked Gmail count, and kept
+the authorized Calendar card visible. The correction retired only the
+matched question. An independent question and ordinary new conversation
+remained available. The mixed browser fixture replayed protected responses
+from separate disposable runs. Thirteen targeted daemon tests, 147 focused
+Desktop tests and the production build passed.
+
+The coordinator ran 462 Desktop tests and a production build. The combined
+Python sweeps each passed 148 checks, with separate fixture-only failures.
+A queued unrelated effect request could be added before the assertion about
+the original reply, and a source-chain fixture timed out under concurrent
+test load. The updated assertions isolate the two request identities and
+give the chained fixture a longer observation window. The 52-case affected
+suite and five exact follow-up cases passed. Runtime files still match the
+integrated product reviewed by the Critic.
