@@ -683,7 +683,7 @@ class V2Daemon:
                 return
 
     def _owner_task_context(self, receipt, *, cancellation_checker, effect_commit, gmail_approval_until=None,
-                            separate_conversation=False):
+                            gmail_interactive_review=False, separate_conversation=False):
         from alphonse.agent_v2.core.core import CoreLoopContext
 
         if separate_conversation:
@@ -715,6 +715,7 @@ class V2Daemon:
             owner_calendar_edit_service=self.runtime.integration_management.calendar_edits,
             owner_gmail_search_service=self.runtime.owner_gmail_search_service,
             owner_monitor=getattr(self, 'monitor', None),
+            owner_gmail_interactive_review=gmail_interactive_review,
             owner_gmail_approval_until=gmail_approval_until,
             owner_mcp_service=self.runtime.mcp_management,
             owner_integration_db_path=getattr(getattr(self.runtime, 'integration_store', None), 'db_path', None),
@@ -894,6 +895,7 @@ class V2Daemon:
     def _owner_process_loop(self) -> None:
         from alphonse.agent_v2.core.messages.queue import MessageSelector
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_deferred_work import due_deferred_work, wake_deferred_work
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_acquisition import recover_gmail_acquisition
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_claim_continuity import (
             OWNER_WORKER_LEASE, recover_quiescent_owner_claim,
         )
@@ -910,6 +912,7 @@ class V2Daemon:
                 recovered_claim_version = None
                 deferred_resume = None
                 recovered_active = False
+                gmail_resume = False
                 held = None
                 if getattr(self, '_continuation_experimental_enabled', False):
                     with queue._connect() as conn:
@@ -980,6 +983,13 @@ class V2Daemon:
                         message_id = deferred_id
                         break
                 if acquired is None and processor.atomic_checkpoints is not None:
+                    recovered = recover_gmail_acquisition(
+                        queue, processor.atomic_checkpoints, lease_owner=self.daemon_id, clock=self._owner_claim_clock)
+                    if recovered is not None:
+                        acquired, recovered_claim_version = recovered
+                        message_id = acquired.claim_receipt.message_id
+                        gmail_resume = True
+                if acquired is None and processor.atomic_checkpoints is not None:
                     recovered = recover_quiescent_owner_claim(
                         queue, processor.atomic_checkpoints, lease_owner=self.daemon_id, clock=self._owner_claim_clock)
                     if recovered is not None:
@@ -1044,7 +1054,7 @@ class V2Daemon:
                     continue
                 self._run_owner_turn(acquired, message_id=message_id, continuation_config=continuation_config,
                     continuation_version=continuation_version, recovered_claim_version=recovered_claim_version,
-                    deferred_resume=deferred_resume, recovered_active=recovered_active)
+                    deferred_resume=deferred_resume, recovered_active=recovered_active, gmail_resume=gmail_resume)
             except Exception:
                 if message_id:
                     with self._owner_status_lock:
@@ -1055,7 +1065,7 @@ class V2Daemon:
 
     def _run_owner_turn(self, acquired, *, message_id, continuation_config,
                         continuation_version=None, recovered_claim_version=None,
-                        deferred_resume=None, recovered_active=False, secondary=False):
+                        deferred_resume=None, recovered_active=False, secondary=False, gmail_resume=False):
         from .core.core import ProcessingStatus
         from .core.intelligence.task_state import TaskState
         from .core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
@@ -1068,11 +1078,8 @@ class V2Daemon:
         worker_claim = None
         scheduled_occurrence = False
         try:
-            # Gmail retains its existing review deadline.
-            gmail_approval_until = datetime.now(timezone.utc) + timedelta(seconds=145)
-            if deferred_resume is not None and 'work_deadline_ms' in deferred_resume:
-                gmail_approval_until = min(gmail_approval_until, datetime.fromtimestamp(
-                    deferred_resume['work_deadline_ms'] / 1000, tz=timezone.utc))
+            gmail_approval_until = (datetime.fromtimestamp(deferred_resume['work_deadline_ms'] / 1000, tz=timezone.utc)
+                                    if deferred_resume is not None and 'work_deadline_ms' in deferred_resume else None)
             with self._owner_status_lock:
                 self._owner_statuses[message_id] = 'pending'
                 self._owner_failure_codes.pop(message_id, None)
@@ -1103,6 +1110,7 @@ class V2Daemon:
                 return cancellation.is_set()
             context = self._owner_task_context(acquired.claim_receipt,
                 gmail_approval_until=gmail_approval_until if not scheduled_occurrence else None,
+                gmail_interactive_review=local_origin and not separate and not scheduled_occurrence,
                 cancellation_checker=lambda check=is_cancelled, lost=claim_lost: check() or lost.is_set(),
                 effect_commit=lambda commit, *, terminal=True, target=message_id: (
                     coordinator.commit_if_active(target, commit) if terminal
@@ -1112,6 +1120,9 @@ class V2Daemon:
             if local_origin and not separate and not scheduled_occurrence:
                 context.owner_read_wait = lambda: self._yield_owner_read(task, context.is_cancelled)
             context.owner_deferred_resume = deferred_resume
+            context.owner_gmail_acquisition_resume = gmail_resume
+            context.owner_gmail_shutdown_requested = lambda: (
+                self._stop.is_set() and not coordinator.is_cancelled(message_id) and not claim_lost.is_set())
             if continuation_config is not None and not separate:
                 context.owner_continuation_config = continuation_config
             if continuation_version is not None and deferred_resume is None and not separate:
@@ -1590,10 +1601,12 @@ class V2Daemon:
                     result['failure_code'] = self._owner_failure_codes.get(message_id, 'needs_attention')
         if status in {'pending', 'failed', 'unavailable', 'started_unconfirmed'}:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_acquisition import GMAIL_REVIEW_DISPOSITIONS
             recovery = stored_owner_failure_recoveries(self.runtime.queue, message_id=message_id,
                                                        include_partial=True,
                                                        include_schedule_refusal=True).get(message_id)
             if recovery is not None and (status == 'unavailable'
+                    or recovery['failure_code'] in GMAIL_REVIEW_DISPOSITIONS
                     or result.get('failure_code') == recovery['failure_code']
                     or status == 'pending' and (
                         'schedule_failure' in recovery or recovery.get('failure_recovery', {}).get('kind') == 'partial')
@@ -2083,6 +2096,9 @@ class V2Daemon:
                                 checkpoint.receipt, checkpoint.task, clock=checkpoint.clock) as conn:
                             persist_continuation_cancellation(self.runtime.queue, active.message_id, active.user_id,
                                                               connection=conn)
+                            from .core.intelligence.simple_loop.owner_gmail_acquisition import record_gmail_stop_locked
+
+                            record_gmail_stop_locked(conn, checkpoint)
             except Exception:
                 audit_id = self.kill_switch_audit.record(actor_user_id=actor, source=source_value, active=active, status='cancel_unconfirmed')
                 return {"authorized": True, "status": "cancel_unconfirmed", "active_task": {

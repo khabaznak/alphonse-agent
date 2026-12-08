@@ -1,5 +1,5 @@
 import type { PartialReport, PartialReportRow } from "./conversationFailures";
-import { ownerActionLimitCopy, ownerEffortLimitCopy } from "./ownerConversation";
+import { ownerActionLimitCopy, ownerEffortLimitCopy, ownerGmailReviewDispositionCopy } from "./ownerConversation";
 
 const words = {
   en: {
@@ -56,6 +56,7 @@ const words = {
     integrationNote: "You can review the connection in Settings → Integrations.",
     gmailSettings: "Open Gmail settings",
     gmailNote: "Review Gmail access or reconnect the account in Settings → Integrations → Gmail.",
+    gmailAccessNote: "Review which Gmail access is enabled in Settings.",
   },
   es: {
     heading: "Lo que pude verificar",
@@ -111,6 +112,7 @@ const words = {
     integrationNote: "Puedes revisar la conexión en Ajustes → Integraciones.",
     gmailSettings: "Abrir ajustes de Gmail",
     gmailNote: "Revisa el acceso a Gmail o vuelve a conectar la cuenta en Ajustes → Integraciones → Gmail.",
+    gmailAccessNote: "Revisa en Ajustes qué acceso a Gmail está habilitado.",
   },
 };
 
@@ -160,23 +162,25 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
   const number = new Intl.NumberFormat(language);
   const list = new Intl.ListFormat(language);
   const otherChecks = report.open_checks - report.open_criteria.length;
+  const gmailDisposition = ownerGmailReviewDispositionCopy(report.interruption, language);
   const gmailAction = report.next_action === "open_gmail_settings" && onOpenGmail;
-  const openSettings = gmailAction || (report.next_action && onOpenIntegrations);
+  const openSettings = gmailAction || (!gmailDisposition && report.next_action && onOpenIntegrations);
   const actionLimit = report.interruption === "action_limit" ? ownerActionLimitCopy(language) : undefined;
   const conversationGap = report.rows.some(row => row.source === "conversation");
-  const reason = conversationGap && report.interruption === "source_changed" ? copy.conversationSourceChanged
+  const reason = gmailDisposition?.message ?? (conversationGap && report.interruption === "source_changed" ? copy.conversationSourceChanged
     : conversationGap && report.interruption === "input_reservation_limit" ? copy.conversationInputLimit
     : report.interruption === "model_unavailable" || report.interruption === "model_timeout" ? copy.model
     : report.interruption === "time_limit" ? copy.time
     : report.interruption === "source_changed" ? copy.sourceChanged
-    : actionLimit?.reached ?? ownerEffortLimitCopy(report.interruption, language)?.message ?? copy.interrupted;
+    : actionLimit?.reached ?? ownerEffortLimitCopy(report.interruption, language)?.message ?? copy.interrupted);
   const heading = report.scope_unverified && !report.rows.length ? copy.stopped : copy.heading;
   return <article className="message assistant conversation-message conversation-failure-recovery conversation-partial-report" aria-label={heading} lang={language}>
     <div className="conversation-failure-speaker" aria-hidden="true">Alphonse</div>
     <div className="message-markdown" dir="auto">
       <p><strong>{heading}</strong></p>
       <p>{reason}</p>
-      {report.scope_unverified && !report.rows.length && <p>{copy.noFindings}</p>}
+      {gmailDisposition ? <p>{gmailDisposition.remaining}</p>
+        : report.scope_unverified && !report.rows.length && <p>{copy.noFindings}</p>}
       {report.rows.length > 0 && <ul>{report.rows.map((row, index) => <li key={index}>{describeRow(row, copy, number)}</li>)}</ul>}
       {report.open_criteria.length > 0 && <>
         <p><strong>{copy.openNamed}</strong></p>
@@ -196,7 +200,7 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
       {actionLimit && report.open_checks > 0 && <p>{actionLimit.continueChecks}</p>}
     </div>
     {openSettings && <>
-      <p>{gmailAction ? copy.gmailNote : copy.integrationNote}</p>
+      <p>{gmailDisposition ? copy.gmailAccessNote : gmailAction ? copy.gmailNote : copy.integrationNote}</p>
       <div className="conversation-failure-actions"><button id={recoveryButtonId} type="button" onClick={openSettings}>
         {gmailAction ? copy.gmailSettings : copy.integrations}
       </button></div>

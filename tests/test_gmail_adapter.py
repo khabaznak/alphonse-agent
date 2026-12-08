@@ -629,6 +629,7 @@ def test_mcp_owner_follows_empty_and_nonempty_pages_under_one_budget(setup, omis
     ('page_cap', 'page_budget', 1),
     ('item_cap', 'item_budget', 1),
     ('failure', 'pagination_interrupted', 1),
+    ('quota', 'pagination_interrupted', 1),
     ('cycle', 'pagination_interrupted', 3),
 ])
 def test_mcp_owner_preserves_verified_mail_at_bounded_pagination_stops(setup, case, expected_gap, expected_pages):
@@ -637,6 +638,7 @@ def test_mcp_owner_preserves_verified_mail_at_bounded_pagination_stops(setup, ca
         'page_cap': [],
         'item_cap': [],
         'failure': [GoogleMcpError(503, 'unavailable')],
+        'quota': [GoogleMcpError(429, 'unavailable')],
         'cycle': [mcp_inbox_page(match, nextPageToken='third'), {'nextPageToken': 'second'}],
     }
     wire = McpWire(mcp_inbox_page(match, nextPageToken='second'), match,
@@ -652,6 +654,9 @@ def test_mcp_owner_preserves_verified_mail_at_bounded_pagination_stops(setup, ca
     assert [tool for tool, _ in wire.calls].count('get_message') == 2
     if case == 'failure':
         assert diagnostics.stopped_reason == 'gmail_throttled_or_unavailable'
+    if case == 'quota':
+        assert diagnostics.stopped_reason == 'gmail_provider_rate_limit'
+        assert [tool for tool, _ in wire.calls].count('search_threads') == 2
 
 
 def test_mcp_owner_fences_prior_page_if_cancelled_during_later_page(setup):

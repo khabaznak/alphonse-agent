@@ -10,7 +10,7 @@ from alphonse.agent_v2.core.messages.claim_fence import (
 from alphonse.agent_v2.core.messages.experimental_claim_checkpoint import _claim_digest
 from alphonse.agent_v2.core.messages.sqlite_queue import _row_to_message
 
-from .owner_continuation_detached import _identity
+from .owner_continuation_detached import _identity, _trusted_claim_identity
 from .candidate_decision_policy import OWNER_REPLY_LANGUAGE_KEY
 from .owner_conversation_coverage import MODEL_VIEW_KEY
 from .owner_deferred_work import RESUMED_KEY, _quiescent
@@ -78,13 +78,15 @@ def renew_owner_worker_claim(checkpoint):
         initialized = True
 
 
-def _expired_checkpoint(queue, store, conn, message_id, now):
+def _expired_checkpoint(queue, store, conn, message_id, now, *, allow_live=False, inspect_cancelled=False):
+    """Verify a predecessor claim. A committed handoff may precede lease expiry."""
     prior = conn.execute('SELECT * FROM v2_inbound_messages WHERE message_id=? AND status=?',
                          (message_id, 'processing')).fetchone()
     if prior is None or not queue.experimental_claim_fencing:
         return None
     expires = _time(datetime.fromisoformat(prior['lease_expires_at']))
-    if expires > now or expires <= _time(datetime.fromisoformat(prior['processing_at'])):
+    processing_at = _time(datetime.fromisoformat(prior['processing_at']))
+    if (not allow_live and expires > now) or expires <= processing_at or now < processing_at:
         return None
     row = store._row(conn, message_id)
     if row is None:
@@ -92,7 +94,8 @@ def _expired_checkpoint(queue, store, conn, message_id, now):
     old = _row_to_message(prior, include_claim=True)
     task = TaskState.from_message(old.message, message_id=message_id)
     task.task_id = message_id
-    _identity(conn, old.claim_receipt, task)
+    authenticate = _trusted_claim_identity if inspect_cancelled else _identity
+    authenticate(conn, old.claim_receipt, task)
     raw = store._validate_identity(row, message_id, task.user, row['version'])
     if (raw.get('goal') != task.goal or raw.get('message_id') != message_id
             or any(raw['metadata'].get(key) != value or type(raw['metadata'].get(key)) is not type(value)

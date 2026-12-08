@@ -189,6 +189,45 @@ def configure_review(fixture, mailbox, monkeypatch):
     return configure
 
 
+def test_desktop_gmail_starts_authorized_read_after_former_owner_window(f, tmp_path, monkeypatch):
+    from alphonse.agent_v2.core.intelligence.simple_loop import owner_gmail_search
+
+    class ReviewClock(datetime):
+        offset = timedelta()
+
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + cls.offset
+
+    class DelayedPlanningModel(EvidenceModel):
+        def generate_json(self, request):
+            if not self.prompts:
+                # Advance the acquisition clock while the request is still
+                # in Planner, before the first Gmail adapter call.
+                ReviewClock.offset = timedelta(seconds=146)
+            return super().generate_json(request)
+
+    mailbox = ReviewMailbox(2)
+    model = DelayedPlanningModel()
+    configure = configure_review(f, mailbox, monkeypatch)
+    monkeypatch.setattr(owner_gmail_search, 'datetime', ReviewClock)
+
+    def configure_runtime(runtime):
+        configure(runtime)
+        runtime.owner_gmail_search_service.adapter.clock = lambda: ReviewClock.now(timezone.utc)
+
+    with calendar_worker(f, tmp_path, None, model, socket=True, configure_runtime=configure_runtime) as (_, _, _, client):
+        mid = start_review(f, client)
+        assert worker_status(lambda: client.request('experimental_owner_status', message_id=mid)['status']) == 'ready'
+        draft = client.request('experimental_owner_take_draft', message_id=mid)
+        assert draft['private_gmail'] is True and ACTION in draft['message']
+        assert draft['delivery_status'] == 'started_unconfirmed'
+        assert client.request('experimental_owner_ack_draft', message_id=mid,
+            acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+    assert [tool for tool, _ in mailbox.calls].count('search_threads') == 1
+    assert model.scans and model.deeper
+
+
 @pytest.mark.parametrize(('size', 'notice_position', 'body_error'), [
     (2, 0, None), (27, 0, None), (27, 24, None), (27, 24, 503), (27, 24, 403),
 ])

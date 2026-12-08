@@ -83,10 +83,13 @@ class GmailApprovalSession:
         self._waited = 0.0
 
     def deadline(self) -> datetime:
-        return min(self._deadline + timedelta(seconds=self._waited), self._stop_at)
+        deadline = self._deadline + timedelta(seconds=self._waited)
+        return min(deadline, self._stop_at) if self._stop_at is not None else deadline
 
     def ask(self, tool, choices):
-        remaining = min(60 - self._waited, (self._stop_at - datetime.now(timezone.utc)).total_seconds())
+        remaining = 60 - self._waited
+        if self._stop_at is not None:
+            remaining = min(remaining, (self._stop_at - datetime.now(timezone.utc)).total_seconds())
         start = monotonic()
         try:
             return self._broker.ask(self._actor, tool, choices, guard=self._guard, wait_seconds=remaining)

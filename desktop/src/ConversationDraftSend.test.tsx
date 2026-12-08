@@ -600,6 +600,49 @@ describe("confirmed conversation sends", () => {
       element.remove();
     }
   });
+  it("opens checked Gmail recovery settings when new Google consent is unavailable", async () => {
+    const messageId = "f".repeat(32);
+    service.history.mockResolvedValue({ private_cards_checked: true, messages: [{
+      id: messageId, role: "user", source: "desktop", content: "Review Gmail Inbox",
+      failure_recovery: { kind: "partial", interruption: "gmail_review_access_changed",
+        scope_unverified: true, rows: [], open_checks: 0, open_criteria: [],
+        unresolved_action: false, next_action: "open_gmail_settings" },
+    }] });
+    service.optionalManagement.mockResolvedValue({ actor_user_id: "fixture", owner_gmail_setup_only: true,
+      owner_gmail_content_setup: true, providers: [],
+      connections: [{ connection_id: "gmail", provider: "google", display_name: "Household Gmail",
+        revision: 2, status: "connected", capabilities: ["mail_read"], provider_configured: false }],
+      grants: [], bindings: [], members: [{ user_id: "fixture", display_name: "Fixture" }],
+      projects: [], skills: [], sources: [],
+    });
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      const recover = element.querySelector<HTMLButtonElement>("#partial-report-recovery-" + messageId)!;
+      expect(recover.textContent).toBe("Open Gmail settings");
+      recover.focus();
+      await act(async () => { recover.click(); await flush(); });
+      expect(document.activeElement?.textContent).toBe("Gmail");
+      const settings = element.querySelector(".workspace-panel:not([hidden])")!;
+      expect(settings.textContent).toContain("Household Gmail");
+      expect(settings.textContent).toContain("Provider setup is required before an account can be connected.");
+      expect(settings.querySelector<HTMLButtonElement>(".integration-connect-form button")?.disabled).toBe(true);
+      const close = element.querySelector<HTMLButtonElement>('button[title="Back to Alphonse"]')!;
+      await act(async () => close.click());
+      expect(document.activeElement).toBe(recover);
+      const accountActions = service.optionalManagement.mock.calls.map(([action]) => action);
+      expect(accountActions).toContain("catalog");
+      expect(accountActions).not.toContain("begin");
+      expect(accountActions).not.toContain("refresh_gmail_access");
+      expect(accountActions).not.toContain("save_grant");
+      expect(service.ingress).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
+
   it("binds the selected tool call limit to one new request and preserves invalid drafts", async () => {
     service.ingress.mockResolvedValueOnce({ message_id: "a".repeat(32) })
       .mockResolvedValueOnce({ message_id: "b".repeat(32) });

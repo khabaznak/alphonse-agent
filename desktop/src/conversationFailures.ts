@@ -142,12 +142,24 @@ function decodeOpenCriteria(value: unknown, rows: PartialReportRow[], count: num
   return verified;
 }
 
+type GmailReviewDisposition = "gmail_review_access_changed" | "gmail_review_stopped" | "gmail_review_interrupted";
+
+export function isGmailReviewDisposition(value: string): value is GmailReviewDisposition {
+  return value === "gmail_review_access_changed" || value === "gmail_review_stopped" || value === "gmail_review_interrupted";
+}
+
 export function decodePartialReport(value: unknown): PartialReport | undefined {
   if (!value || typeof value !== "object") return;
   const { kind, interruption, rows, open_checks, open_criteria, unresolved_action, next_action, scope_unverified, language } =
     value as Record<string, unknown>;
   if (kind !== "partial" || typeof interruption !== "string" || !/^[a-z_]{1,80}$/.test(interruption)
     || !Array.isArray(rows) || !naturalNumber(open_checks) || typeof unresolved_action !== "boolean") return;
+  if (isGmailReviewDisposition(interruption)) {
+    return { kind, interruption, scope_unverified: true, rows: [], open_checks: 0, open_criteria: [],
+      unresolved_action: false,
+      next_action: interruption === "gmail_review_access_changed" && next_action === "open_gmail_settings"
+        ? next_action : null };
+  }
   const tokenStop = scope_unverified === true && ["input_budget_limit", "output_budget_limit", "model_provider_quota"].includes(interruption);
   const verifiedRows = rows.map(decodePartialReportRow).filter((row): row is PartialReportRow =>
     row !== undefined && (row.source !== "web" || tokenStop));
