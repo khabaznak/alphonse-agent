@@ -1,9 +1,10 @@
 import type { ChatMessage } from "./types";
 import { decodePrivateProviderSurface } from "./a2ui";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
+import { decodeIntegrationDiagnostic } from "./integrationDiagnostic";
 import { decodeScheduleNotice } from "./conversationFailures";
 
-type HistoryMessage = ChatMessage & { private_card?: { provider?: unknown; envelopes?: unknown; draft?: unknown; companion?: unknown } };
+type HistoryMessage = Omit<ChatMessage, "integration_diagnostic"> & { integration_diagnostic?: unknown; private_card?: { provider?: unknown; envelopes?: unknown; draft?: unknown; companion?: unknown } };
 export type HistoryResponse = { messages: HistoryMessage[]; private_cards_checked?: boolean };
 
 export function decodePrivateCardCompanion(value: unknown): string | undefined {
@@ -11,7 +12,8 @@ export function decodePrivateCardCompanion(value: unknown): string | undefined {
 }
 
 export function desktopHistoryMessages(history: HistoryResponse, owner: string): ChatMessage[] {
-  return history.messages.map(({ private_card: card, schedule_failure, schedule_reply_to, action_recovery: actionRecovery, private_card_companion: _companion, ...message }) => {
+  return history.messages.map(({ private_card: card, schedule_failure, schedule_reply_to, action_recovery: actionRecovery, private_card_companion: _companion, integration_diagnostic: diagnostic, ...rawMessage }) => {
+    let message: ChatMessage = rawMessage;
     if (history.private_cards_checked === true && owner && message.role === "user"
       && message.source === "desktop" && /^[0-9a-f]{32}$/.test(message.id)) {
       const refusal = decodeScheduleNotice(message.failure_code, schedule_failure, schedule_reply_to);
@@ -21,6 +23,8 @@ export function desktopHistoryMessages(history: HistoryResponse, owner: string):
     }
     if (history.private_cards_checked !== true || !owner || message.role !== "assistant" || message.source !== "desktop"
       || !/^owner:[0-9a-f]{32}$/.test(message.id)) return message;
+    const checkedDiagnostic = decodeIntegrationDiagnostic(diagnostic);
+    if (checkedDiagnostic) message = { ...message, private_reply_owner: owner, integration_diagnostic: checkedDiagnostic };
     if (card?.provider === "mcp_setup") {
       const draft = decodeMcpSetupDraft(card.draft);
       return draft ? { ...message, private_reply_owner: owner, private_mcp_setup_draft: draft } : message;

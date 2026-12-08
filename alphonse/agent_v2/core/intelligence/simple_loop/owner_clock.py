@@ -55,6 +55,7 @@ def build_owner_clock_tool_definition():
 
 def display_response(response, bindings, *, private_desktop=False, timezone_name=None, preserve_mixed_report=False,
                      status_question=False, continued_status=False):
+    from .integration_diagnostics import model_projection
     from .owner_calendar import OWNER_CALENDAR_TOOL_ID, format_calendar_observation
     from .owner_schedules import OWNER_SCHEDULES_TOOL_ID
     from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message, render_gmail_count
@@ -88,6 +89,7 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         return '\n\n'.join([*findings, response])
     provider_reads = []
     has_private_result = False
+    authored_gmail_diagnostic = False
     if gmail:
         # A model draft can contradict a provider count. For this narrow slice,
         # deliver only the verified observation and explicitly limit its scope.
@@ -96,6 +98,9 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         if failure is None:
             has_private_result = True
             provider_reads.append(render_gmail_count(item))
+        elif not status_question and model_projection(item) is not None:
+            authored_gmail_diagnostic = True
+            provider_reads.append(response)
         else:
             provider_reads.append(failure)
     for binding in bindings.values():
@@ -133,7 +138,8 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         if status_question:
             provider_reads.append(response)
         return '\n\n'.join(provider_reads)
-    if provider_reads and (not preserve_mixed_report or has_private_result or len(observed_tools) == 1):
+    if provider_reads and (authored_gmail_diagnostic or not preserve_mixed_report
+                           or has_private_result or len(observed_tools) == 1):
         return '\n\n'.join(provider_reads)
     # A stored reminder confirmation already contains the verified local due time.
     # Older receipts retain their original rendering for provenance checks.

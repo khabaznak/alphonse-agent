@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const service = vi.hoisted(() => ({ pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopParked: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), questions: vi.fn(), timezone: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn() }));
+const service = vi.hoisted(() => ({ pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopParked: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), questions: vi.fn(), timezone: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn(), diagnosticAction: vi.fn() }));
 vi.mock("./api", () => ({
   ensureDaemon: async () => {}, playAlertSound: async () => {}, showInFinder: async () => {}, stopDaemon: async () => {},
   optionalManagement: service.optionalManagement,
@@ -24,6 +24,7 @@ vi.mock("./api", () => ({
     if (method === "experimental_owner_composer_save") return { id: params.id, status: "saved" };
     if (method === "experimental_owner_followup_add") return service.followup(params);
     if (method === "experimental_owner_steer_add") return service.steer(params);
+    if (method === "desktop_integration_diagnostic_action" || method === "desktop_integration_diagnostic_cancel") return service.diagnosticAction(method, params);
     if (method === "desktop_conversation_history") return service.history();
     if (method === "experimental_owner_work_log") return service.workLog(params.message_id);
     if (method === "owner_scheduled_results_list") return { results: [] };
@@ -38,6 +39,7 @@ vi.mock("./api", () => ({
   },
 }));
 import App from "./App";
+import { INTEGRATION_AUTHORITY_CHANGED } from "./integrationDiagnostic";
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
 function typeValue(textarea: HTMLTextAreaElement, value: string) {
@@ -59,7 +61,7 @@ describe("confirmed conversation sends", () => {
     service.followupList.mockResolvedValue({ items: [] }); service.history.mockReset(); service.history.mockResolvedValue({ messages: [] }); service.recoveryList.mockReset(); service.recoveryList.mockResolvedValue({ items: [] }); service.drafts.mockReset(); service.drafts.mockResolvedValue({ items: [] });
     service.followup.mockResolvedValue({ status: "queued" }); service.steer.mockResolvedValue({ status: "accepted" });
     service.ownerStatus.mockReset(); service.ownerStatus.mockResolvedValue({ status: "pending" });
-    service.takeDraft.mockReset(); service.optionalManagement.mockReset();
+    service.takeDraft.mockReset(); service.optionalManagement.mockReset(); service.diagnosticAction.mockReset();
     service.questions.mockReset(); service.questions.mockResolvedValue({ questions: [] });
     service.activeReadback.mockReset(); service.activeWaiting.mockReset(); service.ackDraft.mockReset(); service.stopReadback.mockReset(); service.stopParked.mockReset(); service.stopConversation.mockReset();
     service.ackDraft.mockResolvedValue({ status: "client_acknowledged" });
@@ -556,6 +558,111 @@ describe("confirmed conversation sends", () => {
       expect(report.textContent).toMatch(/Google/i);
       expect(element.textContent).not.toContain(privateReply);
       expect(service.takeDraft).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
+
+  it.each([false, true])("returns a targeted Gmail repair to its original turn and separately checks Inbox (%s)", async (spanish) => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue(spanish ? "es-MX" : "en-US");
+    const messageId = "c".repeat(32);
+    const receiptId = "a".repeat(32);
+    const maintenanceId = "b".repeat(32);
+    const attempt = new Date().toISOString();
+    const expiry = new Date(Date.now() + 300_000).toISOString();
+    const kind = spanish ? "grant_access" : "renew_access";
+    const authored = spanish ? "No pude comprobar cuántos mensajes quedan sin leer." : "I checked the account and found that its access had expired.";
+    const base = { version: 1, receipt_id: receiptId, provider: "gmail", capability: "inbox_unread", unit: "messages",
+      configured: "yes", contact: "no", attempted_at: attempt, expires_at: expiry,
+      phase: "preflight", authorization: spanish ? "missing" : "granted", disposition: spanish ? "missing_grant" : "renewal_required",
+      credential: spanish ? "current" : "expired" };
+    const maintenance = { ...base, receipt_id: maintenanceId, phase: "settings", disposition: "maintenance_confirmed",
+      authorization: "granted", credential: "current", kind, completed_at: attempt };
+    let diagnostic: Record<string, unknown> = { ...base, action: { kind, id: receiptId } };
+    let repaired = false;
+    service.history.mockImplementation(async () => ({ private_cards_checked: true, messages: [
+      { id: messageId, role: "user", source: "desktop", content: "Check Gmail Inbox.", created_at: attempt, sequence: 1 },
+      { id: "owner:" + messageId, role: "assistant", source: "desktop", content: authored, created_at: attempt, sequence: 2, integration_diagnostic: diagnostic },
+    ] }));
+    service.optionalManagement.mockImplementation(async (action, values) => {
+      if (action === "save_grant" || action === "refresh_gmail_access") {
+        expect(values).toMatchObject({ diagnostic_action_id: receiptId, connection_id: "target" });
+        repaired = true;
+        diagnostic = { ...base, maintenance, action: { kind: "recheck", id: maintenanceId, expires_at: expiry } };
+        return { status: "saved" };
+      }
+      return { actor_user_id: "fixture", owner_gmail_setup_only: true, owner_gmail_content_setup: true, owner_gmail_label_setup: true,
+        providers: [{ provider: "google", capabilities: ["mail_read"] }],
+        connections: ["other", "target"].map(id => ({ connection_id: id, provider: "google", display_name: id === "target" ? "Household Gmail" : "Other Gmail",
+          revision: 1, status: "connected", capabilities: ["mail_read"] })),
+        grants: !spanish || repaired ? [{ connection_id: "target", grant_id: "fixture-grant", grantor_user_id: "fixture", beneficiary_user_id: "fixture",
+          project_id: null, operations: [spanish ? "mail_content_read" : "mail_read"], recipient_user_ids: ["fixture"],
+          resources: ["INBOX"], expires_at: expiry, revision: 1 }] : [],
+        bindings: [], members: [{ user_id: "fixture", display_name: "Fixture" }], projects: [], skills: [], sources: [],
+      };
+    });
+    let finishRecheck!: () => void;
+    service.diagnosticAction.mockImplementation(async (_, params) => {
+      if (params.action_id === receiptId) return { status: "settings", connection_id: "target" };
+      return new Promise(resolve => {
+        finishRecheck = () => {
+          diagnostic = { ...base, maintenance, recheck_status: "complete", recheck: spanish
+            ? { ...base, receipt_id: "f".repeat(32), phase: "verification", disposition: "verified", contact: "yes", authorization: "granted", count: 0 }
+            : { ...base, receipt_id: "f".repeat(32), phase: "verification", disposition: "incomplete", contact: "yes" } };
+          resolve({ status: "complete" });
+        };
+      });
+    });
+    const element = document.body.appendChild(document.createElement("div"));
+    let root = createRoot(element);
+    const mount = async () => { await act(async () => { root.render(<App />); await flush(); }); };
+    const card = () => element.querySelector<HTMLElement>(".integration-diagnostic-card")!;
+    const visible = () => element.querySelector<HTMLElement>(".workspace-panel:not([hidden])")!;
+    const click = async (control: HTMLButtonElement) => await act(async () => { control.click(); await flush(); });
+    try {
+      await mount();
+      expect(visible().textContent).toContain(authored);
+      await click(card().querySelector("button")!);
+      expect(document.activeElement?.textContent).toBe("Household Gmail");
+      expect(visible().textContent).not.toContain("Other Gmail");
+      if (spanish) {
+        const review = [...visible().querySelectorAll("button")].find(button => button.textContent === "Revisar acceso al contenido de Recibidos")!;
+        await click(review);
+      }
+      const confirm = [...visible().querySelectorAll("button")].find(button => button.textContent === (spanish ? "Autorizar acceso al contenido de Recibidos" : "Refresh access"))!;
+      await click(confirm);
+      expect(visible().textContent).toContain(authored);
+      expect(document.activeElement).toBe(card());
+      expect(card().textContent).toContain(spanish ? "Se guardó el acceso a Recibidos" : "Gmail access refreshed");
+      expect(card().textContent).toContain(spanish ? "Conteo de Recibidos sin verificar" : "Inbox count unverified");
+      expect(service.diagnosticAction).toHaveBeenCalledTimes(1);
+      const recheck = card().querySelector<HTMLButtonElement>("button")!;
+      await act(async () => { recheck.click(); recheck.click(); await flush(); });
+      expect(service.diagnosticAction).toHaveBeenCalledTimes(2);
+      expect(card().textContent).toContain(spanish ? "Comprobando Recibidos de Gmail…" : "Checking Gmail Inbox…");
+      await act(async () => { finishRecheck(); await flush(); });
+      const expected = spanish ? "0 mensajes sin leer" : "Gmail replied with insufficient information";
+      expect(card().textContent).toContain(expected);
+      expect(card().querySelector("button")).toBeNull();
+      await act(async () => root.unmount());
+      root = createRoot(element);
+      await mount();
+      expect(visible().textContent).toContain(authored);
+      expect(card().textContent).toContain(expected);
+      expect(card().querySelector("button")).toBeNull();
+      expect(service.ingress).not.toHaveBeenCalled();
+
+      service.history.mockResolvedValue({ private_cards_checked: true, messages: [
+        { id: messageId, role: "user", source: "desktop", content: "Check Gmail Inbox.", created_at: attempt, sequence: 1 },
+        { id: "owner:" + messageId, role: "assistant", source: "desktop", content: authored, created_at: attempt, sequence: 2 },
+      ] });
+      await act(async () => {
+        window.dispatchEvent(new Event(INTEGRATION_AUTHORITY_CHANGED));
+        await flush();
+      });
+      expect(card()).toBeNull();
+      expect(visible().textContent).toContain(authored);
     } finally {
       await act(async () => root.unmount());
       element.remove();

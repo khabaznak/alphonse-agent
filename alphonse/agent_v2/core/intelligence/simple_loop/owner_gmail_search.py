@@ -30,10 +30,12 @@ from alphonse.agent_v2.integrations.gmail import (
     SCOPE, GmailAdapter, GmailHTTPError, GmailReadContext, GmailSearchDiagnostics, GmailTransport,
 )
 from alphonse.agent_v2.integrations.gmail_approval import GmailApprovalBroker, GmailApprovalSession
+from alphonse.agent_v2.integrations.gmail_unread import read_label_count
 from alphonse.agent_v2.integrations.oauth import OAuthError
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
 
-from .owner_gmail import _NoRefreshOAuth, _failure, valid_gmail_receipt_scope
+from .owner_gmail import (_NoRefreshOAuth, _preflight_observation, label_count_observation,
+                         valid_gmail_receipt_scope)
 from .owner_private_read_followup import INDEPENDENT_CHECKS, SETTINGS_CHECK_SCHEMA, settings_requested
 from .gmail_digest import GMAIL_CITATION_TEXT_LIMIT, GMAIL_DIGEST_MAX_SOURCES, GMAIL_EVIDENCE_QUOTE_BYTES, parse_gmail_digest
 from .task_budget import BudgetExhausted
@@ -614,17 +616,23 @@ def execute_owner_gmail_search(arguments, *, context):
         acquisition=getattr(context, 'owner_gmail_acquisition', None) if interactive else None)
 
 
-def count_with_inbox_content_grant(actor, unit, *, context, otherwise):
-    """Use the narrower label read only within the content grant's Desktop boundary."""
-    if not _authorized(actor, context):
+def count_with_inbox_content_grant(actor, unit, *, service, guard, context, otherwise,
+                                   expected_connection_id=None):
+    """Use the narrower label read within the content grant's Desktop boundary."""
+    guard()
+    if context is not None and not _authorized(actor, context):
         return otherwise
-    service = context.owner_gmail_search_service
     binding, failure = service.binding(actor)
     if binding is None:
-        return _failure('account_ambiguous') if failure == 'account_ambiguous' else otherwise
+        if failure == 'account_ambiguous':
+            return _preflight_observation(service.accounts, actor, unit, ambiguous=True)
+        return otherwise
+    if expected_connection_id is not None and binding['connection_id'] != expected_connection_id:
+        return _preflight_observation(service.accounts, actor, unit, first_choice_changed=True)
 
-    def guard():
-        if not _authorized(actor, context) or service.binding(actor)[0] != binding:
+    def recheck():
+        guard()
+        if (context is not None and not _authorized(actor, context)) or service.binding(actor)[0] != binding:
             raise CheckStopped('blocked', 'owner_gmail_authority_changed')
 
     handle = AccountHandle(binding['connection_id'], '', binding['grant_id'], binding['connection_revision'],
@@ -632,28 +640,14 @@ def count_with_inbox_content_grant(actor, unit, *, context, otherwise):
     deadline = datetime.now(timezone.utc) + timedelta(seconds=20)
     approval_until = getattr(context, 'owner_gmail_approval_until', None)
     interactive = getattr(context, 'owner_gmail_interactive_review', False) or approval_until is not None
-    approval = (GmailApprovalSession(service.approvals, actor, guard, deadline, stop_at=approval_until)
+    approval = (GmailApprovalSession(service.approvals, actor, recheck, deadline, stop_at=approval_until)
                 if interactive else None)
-    read = GmailReadContext(AccountSession(actor), handle, deadline, ReadLimits(1, 1, 16384), guard=guard,
+    read = GmailReadContext(AccountSession(actor), handle, deadline, ReadLimits(1, 1, 16384), guard=recheck,
                            approval=approval)
-    try:
-        label = service.adapter._get(read, 'labels/INBOX', {}, [read.limits.bytes], operation=GMAIL_CONTENT_OPERATION)
-    except OAuthError as exc:
-        guard()
-        return _failure('renewal_required' if exc.args == ('oauth_refresh_required',) else 'read_unavailable')
-    except CheckStopped as exc:
-        guard()
-        return _failure('reconnect_required' if exc.code == 'gmail_reauth_required' else 'read_unavailable')
-    except (GmailHTTPError, PermissionError, OSError):
-        guard()
-        return _failure('read_unavailable')
-    count = label.get('messagesUnread' if unit == 'messages' else 'threadsUnread')
-    if label.get('id') != 'INBOX' or type(count) is not int or count < 0:
-        return _failure('read_unavailable')
-    guard()
-    return {'schema_version': 1, 'status': 'complete', 'provider': 'gmail', 'label_id': 'INBOX', 'unit': unit,
-            'count': count, 'observed_at': datetime.now(timezone.utc).isoformat(),
-            'authority': {**binding, 'resource': 'INBOX', 'operation': GMAIL_CONTENT_OPERATION}}
+    result = read_label_count(service.adapter, read, label_id='INBOX', unit=unit, operation=GMAIL_CONTENT_OPERATION)
+    recheck()
+    return label_count_observation(service.accounts, actor,
+        {**binding, 'resource': 'INBOX', 'operation': GMAIL_CONTENT_OPERATION}, unit, result)
 
 
 def valid_content_grant_count(actor, authority, *, context):

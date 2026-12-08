@@ -261,10 +261,10 @@ class IntegrationManagement:
                 revision = values.get('expected_connection_revision')
                 if type(revision) is not int or revision < 1:
                     raise ValueError('management_values_invalid')
-            elif 'expected_connection_revision' in values:
+            elif 'expected_connection_revision' in values and channel != 'owner_diagnostic':
                 raise ValueError('management_values_invalid')
             if isinstance(operations, (list, tuple)) and GMAIL_CONTENT_OPERATION in operations:
-                if channel != 'owner_desktop':
+                if channel not in {'owner_desktop', 'owner_diagnostic'}:
                     raise PermissionError('gmail_content_grant_requires_desktop')
                 resources, name = values.get('resources'), values.get('gmail_label_name')
                 if not isinstance(resources, list) or len(resources) != 1 or not exact_gmail_label_id(resources[0]):

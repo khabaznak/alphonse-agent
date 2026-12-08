@@ -16,7 +16,11 @@ from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _binding as calendar_binding
 from .owner_calendar import _failure_message as calendar_failure
 from .owner_check_targets import owner_endpoint_check, unattempted_endpoint_proof
 from .owner_conversation_coverage import MODEL_VIEW_KEY, conversation_coverage_gaps, valid_projection_gaps
-from .owner_gmail import OWNER_GMAIL_TOOL_ID, gmail_authority_locked, owner_gmail_failure_message, valid_gmail_count_history
+from .owner_gmail import (
+    OWNER_GMAIL_TOOL_ID, gmail_authority_locked, owner_gmail_failure_message, valid_gmail_count_history,
+    valid_gmail_diagnostic_locked,
+)
+from .integration_diagnostics import model_projection as diagnostic_model_projection
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_locked
 from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, valid_outlook_count_history
 from .owner_status_followup import status_report
@@ -62,6 +66,21 @@ def _provider_row(conn, actor, binding):
     payload = _saved_payload(binding, field)
     if payload is None:
         return None
+    diagnostic = diagnostic_model_projection(payload) if source == 'gmail' else None
+    if diagnostic is not None:
+        if not valid_gmail_diagnostic_locked(conn, actor, payload):
+            return None
+        if diagnostic['disposition'] == 'verified':
+            row = {'source': source, 'status': 'confirmed', 'count': diagnostic['count'], 'unit': diagnostic['unit']}
+            return row, observation_digest(payload['authority'])
+        status = 'incomplete' if diagnostic['disposition'] == 'incomplete' else 'failed'
+        row = {'source': source, 'status': status}
+        if diagnostic['disposition'] == 'credential_busy':
+            row['reason'] = 'credential_busy'
+        # This partial report has no finalized Conversation action. Keep the
+        # verified attempt, with recovery available only from sealed actions.
+        binding = payload.get('diagnostic_binding')
+        return row, observation_digest(binding) if binding is not None else None
     authority = authorize(conn, actor)
     scope = observation_digest(authority) if authority is not None else None
     if failure(payload):
@@ -362,6 +381,9 @@ def checkpoint_partial_report(conn, raw):
                 result = _provider_row(conn, state.actor, binding)
                 if result is not None and saved['scope'] == result[1]:
                     rows.append(result[0])
+                    if (tool == OWNER_GMAIL_TOOL_ID and result[0]['status'] in {'incomplete', 'failed'}
+                            and diagnostic_model_projection(binding.get('gmail_observation')) is not None):
+                        unverified_sources.add('gmail')
                     if result[1] is not None:
                         visible_refs.add(ref)
                         scopes[ref] = result[0]['source']

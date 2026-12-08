@@ -29,11 +29,12 @@ _STATUS = {
 class GoogleMcpError(Exception):
     """A safe failure. Provider text, content, and continuation state stay private."""
 
-    def __init__(self, status: int, reason: str = 'request_failed', *, retryable: bool = False, bytes_received: int = 0):
+    def __init__(self, status: int, reason: str = 'request_failed', *, retryable: bool = False, bytes_received: int = 0, provider_contact: str = 'unknown'):
         self.status = status
         self.reason = reason
         self.retryable = retryable
         self.bytes_received = bytes_received
+        self.provider_contact = provider_contact
         super().__init__(reason)
 
 
@@ -44,9 +45,9 @@ def _error(wire, http_status, *, malformed=False):
     result = wire.get('result')
     result = result if isinstance(result, dict) else {}
     if result.get('resultType') == 'input_required':
-        return GoogleMcpError(409, 'approval_required')
+        return GoogleMcpError(409, 'approval_required', provider_contact='yes')
     if isinstance(error, dict) and error.get('code') == -32021:
-        return GoogleMcpError(409, 'approval_required')
+        return GoogleMcpError(409, 'approval_required', provider_contact='yes')
 
     meta = result.get('_meta')
     structured = meta.get('google.com/error') if isinstance(meta, dict) else None
@@ -60,7 +61,7 @@ def _error(wire, http_status, *, malformed=False):
     details = structured.get('details')
     if isinstance(details, list) and any(isinstance(item, dict) and
             item.get('reason') in ('SERVICE_DISABLED', 'accessNotConfigured') for item in details):
-        return GoogleMcpError(403, 'service_disabled')
+        return GoogleMcpError(403, 'service_disabled', provider_contact='yes')
 
     # The live Google endpoint sometimes supplies only its fixed diagnostic.
     content = result.get('content')
@@ -69,14 +70,14 @@ def _error(wire, http_status, *, malformed=False):
         if isinstance(diagnostic, str):
             diagnostic = diagnostic.casefold()
             if status == 403 and 'has not been used in project' in diagnostic and 'or it is disabled' in diagnostic:
-                return GoogleMcpError(403, 'service_disabled')
+                return GoogleMcpError(403, 'service_disabled', provider_contact='yes')
             if diagnostic.rstrip('.') in {'requested entity was not found', 'not found'}:
-                return GoogleMcpError(404, 'not_found')
+                return GoogleMcpError(404, 'not_found', provider_contact='yes')
     retryable = not malformed and status in _TRANSIENT_STATUS and (
         http_status in _TRANSIENT_STATUS
         or (http_status == 200 and (explicit_status in _TRANSIENT_STATUS or symbolic_status == 'INTERNAL')))
     return GoogleMcpError(status, 'unavailable' if status == 429 or status >= 500 else 'request_failed',
-                          retryable=retryable)
+                          retryable=retryable, provider_contact='yes')
 
 
 def _remaining(deadline):
@@ -174,10 +175,13 @@ def _request(endpoint, headers, request_id, params, deadline, budget):
         retryable = (status in (0, 200) or status in _TRANSIENT_STATUS) and not isinstance(
             exc, requests.exceptions.SSLError) and isinstance(exc, (
                 requests.exceptions.Timeout, requests.exceptions.ConnectionError, requests.exceptions.ChunkedEncodingError))
-        raise GoogleMcpError(503, 'unavailable', retryable=retryable) from None
+        raise GoogleMcpError(503, 'unavailable', retryable=retryable,
+                             provider_contact='yes' if status else 'unknown') from None
     except GoogleMcpError as exc:
+        if status:
+            exc.provider_contact = 'yes'
         if exc.retryable and status not in (0, 200) and status not in _TRANSIENT_STATUS:
-            raise GoogleMcpError(exc.status, exc.reason) from None
+            raise GoogleMcpError(exc.status, exc.reason, provider_contact=exc.provider_contact) from None
         raise
     except (ValueError, UnicodeError):
         if status >= 400:

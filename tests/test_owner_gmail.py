@@ -46,7 +46,7 @@ def f(tmp_path):
                            owner=AccountSession('owner'), other=AccountSession('other'), configs=configs)
 
 
-def start_worker(f, tmp_path, monkeypatch, wire, *, ask_question=False, unit=None):
+def start_worker(f, tmp_path, monkeypatch, wire, *, ask_question=False, unit=None, failure_reply=None):
     monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path))
     path = Path(f.accounts.users.db_path)
     monkeypatch.setenv('ALPHONSE_V2_DB_PATH', str(path))
@@ -55,11 +55,16 @@ def start_worker(f, tmp_path, monkeypatch, wire, *, ask_question=False, unit=Non
         def __init__(self): self.requests = []
         def generate_json(self, request):
             self.requests.append(request)
-            action = ({'kind': 'tool', 'tool_id': 'native.owner_gmail_unread',
-                       'arguments': {} if unit is None else {'unit': unit}, 'text': None}
-                      if len(self.requests) == 1 else
-                      {'kind': 'question' if ask_question else 'answer', 'tool_id': None, 'arguments': None,
-                       'text': 'Which mailbox?' if ask_question else 'There are 99 unread messages.'})
+            if request.metadata.get('owner_reasoning_review') == 'integration_diagnostic':
+                assert failure_reply is not None and failure_reply in request.prompt
+                action = {'supported': True}
+            elif len(self.requests) == 1:
+                action = {'kind': 'tool', 'tool_id': 'native.owner_gmail_unread',
+                          'arguments': {} if unit is None else {'unit': unit}, 'text': None}
+            else:
+                response = failure_reply or 'There are 99 unread messages.'
+                action = {'kind': 'question' if ask_question else 'answer', 'tool_id': None, 'arguments': None,
+                          'text': 'Which mailbox?' if ask_question else response}
             return InferenceResult(json_value=action, raw_response=json.dumps(action),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
     queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
@@ -265,11 +270,12 @@ def test_question_after_gmail_observation_is_not_delivered_as_count(f, tmp_path,
 def test_expired_token_does_not_call_provider(f, tmp_path, monkeypatch):
     connect(f); grant(f, 'one', 'grant'); expire(f)
     wire = Wire({'id': 'INBOX', 'messagesUnread': 4})
-    daemon, message_id, status, _ = start_worker(f, tmp_path, monkeypatch, wire)
+    daemon, message_id, status, _ = start_worker(
+        f, tmp_path, monkeypatch, wire, failure_reply='The Inbox count is unverified. Renew access for the Gmail account in Settings.')
     try:
         assert status == 'ready'
         draft = daemon.take_owner_desktop_draft(message_id)
-        assert 'reconnect' in draft['message'].lower()
+        assert 'renew access' in draft['message'].lower()
         assert not wire.calls and f.service.clients['google'].refresh_count == 0
     finally:
         daemon.stop()
@@ -278,7 +284,8 @@ def test_expired_token_does_not_call_provider(f, tmp_path, monkeypatch):
 def test_connected_account_needs_an_inbox_grant(f, tmp_path, monkeypatch):
     connect(f)
     wire = Wire({'id': 'INBOX', 'messagesUnread': 4})
-    daemon, message_id, status, _ = start_worker(f, tmp_path, monkeypatch, wire)
+    daemon, message_id, status, _ = start_worker(
+        f, tmp_path, monkeypatch, wire, failure_reply='I could not check the count. Grant Gmail Inbox access in Settings.')
     try:
         assert status == 'ready'
         draft = daemon.take_owner_desktop_draft(message_id)
@@ -291,18 +298,19 @@ def test_connected_account_needs_an_inbox_grant(f, tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('response, message', [
-    (GmailHTTPError(401), 'reconnect'),
-    (GmailHTTPError(429), 'couldn’t verify'),
-    ({'id': 'INBOX'}, 'couldn’t verify'),
+    (GmailHTTPError(401), 'I could not verify the Inbox count. Reconnect this Gmail account in Settings.'),
+    (GmailHTTPError(429), 'Gmail rate-limited the Inbox request. The unread count is still unverified.'),
+    ({'id': 'INBOX'}, 'Gmail responded without an unread count. I could not verify it.'),
 ])
 def test_gmail_read_failure_is_a_reply_without_a_count(f, tmp_path, monkeypatch, response, message):
     connect(f); grant(f, 'one', 'grant')
     wire = Wire(response)
-    daemon, message_id, status, _ = start_worker(f, tmp_path, monkeypatch, wire)
+    daemon, message_id, status, _ = start_worker(
+        f, tmp_path, monkeypatch, wire, failure_reply=message)
     try:
         assert status == 'ready'
         draft = daemon.take_owner_desktop_draft(message_id)
-        assert message in draft['message'].lower()
+        assert draft['message'] == message
         assert '99' not in draft['message'] and len(wire.calls) == 1
     finally:
         daemon.stop()
@@ -312,7 +320,8 @@ def test_ambiguous_accounts_do_not_call_provider(f, tmp_path, monkeypatch):
     connect(f, connection='one'); grant(f, 'one', 'grant-one')
     connect(f, connection='two'); grant(f, 'two', 'grant-two')
     wire = Wire({'id': 'INBOX', 'messagesUnread': 4})
-    daemon, message_id, status, _ = start_worker(f, tmp_path, monkeypatch, wire)
+    daemon, message_id, status, _ = start_worker(
+        f, tmp_path, monkeypatch, wire, failure_reply='Multiple Gmail accounts have access, so I could not verify one Inbox count.')
     try:
         assert status == 'ready'
         assert not wire.calls

@@ -217,6 +217,7 @@ class _Pending:
     verifier: str = field(repr=False)
     expires: float = 0
     attempt_id: str = ''
+    desktop_recovery: tuple | None = None
 
 
 @dataclass(repr=False)
@@ -283,7 +284,12 @@ class OAuthService:
                     credential_deletion_pending=record.credential_deletion_pending)
 
     def begin(self, session: AccountSession, *, connection_id: str, provider: str,
-              capabilities: list[str], expected_revision: int, display_name: str = 'Account'):
+              capabilities: list[str], expected_revision: int, display_name: str = 'Account',
+              _desktop_recovery=None):
+        if _desktop_recovery is not None:
+            if provider != 'google' or capabilities != ['mail_read'] or expected_revision < 1:
+                raise PermissionError('integration_diagnostic_action_unavailable')
+            _desktop_recovery[0]()
         if self.session_guard is not None and self.session_guard(session) is not True:
             raise PermissionError('oauth_session_unavailable')
         if (provider not in self.clients or not capabilities or len(set(capabilities)) != len(capabilities)
@@ -349,7 +355,8 @@ class OAuthService:
             if outlook:
                 self.outlook_attempts[attempt_id] = _OutlookAttempt(session.actor_user_id, connection_id, now + 300)
             self.pending[state] = _Pending(session.actor_user_id, connection_id, record.connection['revision'],
-                record.credential_generation, list(capabilities), scopes, verifier, now + 300, attempt_id)
+                record.credential_generation, list(capabilities), scopes, verifier, now + 300, attempt_id,
+                _desktop_recovery)
         # URL contains state/challenge only; return to the trusted setup surface,
         # never record in event history, prompts or routine logs.
         result = {'authorization_url': url, 'expires_in': 300}
@@ -492,6 +499,16 @@ class OAuthService:
             if not pending or pending.actor != session.actor_user_id:
                 raise OAuthError('oauth_state_invalid')
             self.pending.pop(state)
+        if pending.desktop_recovery is not None:
+            guard, settle = pending.desktop_recovery
+            try:
+                guard()
+                result = self._complete(session, pending, uri, query)
+            except Exception:
+                settle(False)
+                raise
+            settle(True)
+            return result
         if not pending.attempt_id:
             return self._complete(session, pending, uri, query)
         try:
@@ -563,6 +580,8 @@ class OAuthService:
                     self._persist(session, record, token, subject=subject, capabilities=pending.capabilities, scopes=granted)
                     attempt.status = 'connected'
             else:
+                if pending.desktop_recovery is not None:
+                    pending.desktop_recovery[0]()
                 self._persist(session, record, token, subject=subject, capabilities=pending.capabilities, scopes=granted)
         return self.health(session, record.integration_id)
 

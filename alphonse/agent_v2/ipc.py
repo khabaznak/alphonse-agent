@@ -476,6 +476,9 @@ class V2DaemonServer:
                 elif isinstance(request, dict) and request.get('method') in {
                         'owner_gmail_approval_list', 'owner_gmail_approval_choose'}:
                     result = self._owner_gmail_approval(connection, request)
+                elif isinstance(request, dict) and request.get('method') in {
+                        'desktop_integration_diagnostic_action', 'desktop_integration_diagnostic_cancel'}:
+                    result = self._owner_integration_diagnostic(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'experimental_owner_cancel_schedule':
                     result = self._owner_cancel_schedule(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'legacy_state_inventory':
@@ -936,6 +939,24 @@ class V2DaemonServer:
             # Do not expose database paths or checkpoint content over IPC.
             raise ValueError('owner_work_log_unavailable') from None
 
+    def _owner_integration_diagnostic(self, connection, request):
+        from alphonse.agent_v2.core.intelligence.simple_loop import owner_diagnostic_history
+
+        if (not self.experimental_owner_ingress or not self.daemon.experimental_owner_only
+                or request.get('version') != PROTOCOL_VERSION or not self._accepting_handlers):
+            raise PermissionError('integration_diagnostic_action_unavailable')
+        self._local_peer_uid(connection)
+        params = request.get('params')
+        owner = self.daemon.runtime.user_store.admin_user()
+        if (not isinstance(params, dict) or set(params) != {'user', 'action_id'}
+                or not isinstance(params['action_id'], str) or owner is None or not owner.is_active
+                or owner.role not in {'owner', 'admin'} or owner.user_id != params['user']):
+            raise PermissionError('integration_diagnostic_action_unavailable')
+        if request['method'] == 'desktop_integration_diagnostic_cancel':
+            return owner_diagnostic_history.cancel(self.daemon.runtime.queue, owner.user_id, params['action_id'])
+        return owner_diagnostic_history.run_action(self.daemon.runtime, owner.user_id, params['action_id'],
+            run_id=self.daemon.daemon_id, accepting=lambda: self._accepting_handlers)
+
     def _owner_gmail_approval(self, connection, request):
         if not self.experimental_owner_ingress or not self.daemon.experimental_owner_only:
             raise PermissionError('owner_gmail_approval_unavailable')
@@ -1166,6 +1187,15 @@ class V2DaemonServer:
         values = params.get('values', {})
         if not isinstance(action, str) or not isinstance(values, dict):
             raise ValueError('management_values_invalid')
+        if '_desktop_recovery' in values:
+            raise ValueError('management_values_invalid')
+        diagnostic_id = values.get('diagnostic_action_id')
+        if 'diagnostic_action_id' in values:
+            if (not isinstance(diagnostic_id, str) or not re.fullmatch(r'[0-9a-f]{32}', diagnostic_id)
+                    or not owner_only or not self.experimental_owner_ingress
+                    or action not in {'save_grant', 'refresh_gmail_access', 'begin'}):
+                raise PermissionError('integration_diagnostic_action_unavailable')
+            values = {key: value for key, value in values.items() if key != 'diagnostic_action_id'}
         if action in {'calendar_edit_propose', 'calendar_edit_reviews', 'calendar_edit_commit', 'calendar_edit_cancel',
                       'calendar_edit_receipts'}:
             if not owner_only:
@@ -1253,7 +1283,7 @@ class V2DaemonServer:
             if not owner_only or set(values) != {'provider', 'attempt_id'}:
                 raise PermissionError('owner_only_account_scope_unavailable')
             return getattr(oauth, action)(session, **values)
-        if owner_only and action == 'refresh_gmail_access':
+        if owner_only and action == 'refresh_gmail_access' and diagnostic_id is None:
             return oauth.refresh_gmail_access(session, **values)
         if owner_only and action == 'refresh_outlook_inbox_access':
             return oauth.refresh_outlook_inbox_access(session, **values)
@@ -1272,6 +1302,8 @@ class V2DaemonServer:
         # Callback exchange is accepted only by the loopback listener, never raw IPC.
         if action == 'complete':
             raise PermissionError('oauth_callback_transport_required')
+        if diagnostic_id is not None:
+            return self._diagnostic_maintenance(session, action, values, diagnostic_id, oauth)
         if owner_only and (action == 'list_gmail_labels' or action == 'begin' and (outlook_begin or calendar_write_begin)
                 or (action == 'save_grant' and (operations in ([GMAIL_CONTENT_OPERATION], [CALENDAR_WRITE_OPERATION]) or outlook_grant))):
             return management.request(session, action, values, channel='owner_desktop')
@@ -1298,6 +1330,39 @@ class V2DaemonServer:
             connection_ids = {item['connection_id'] for item in result['connections']}
             result['grants'] = [grant for grant in result['grants'] if grant['connection_id'] in connection_ids]
         return result
+
+    def _diagnostic_maintenance(self, session, action, values, action_id, oauth):
+        from alphonse.agent_v2.core.intelligence.simple_loop import owner_diagnostic_history as diagnostics
+
+        queue = self.daemon.runtime.queue
+        owner = session.actor_user_id
+        if (not self._accepting_handlers or not queue.experimental_claim_fencing
+                or not os.path.samefile(queue.db_path, self.daemon.runtime.integration_store.db_path)):
+            raise PermissionError('integration_diagnostic_action_unavailable')
+        diagnostics.begin_maintenance(queue, owner, action_id, action, values)
+
+        def settle(confirmed, grant_id=None):
+            diagnostics.finish_maintenance(queue, owner, action_id, confirmed=confirmed, grant_id=grant_id)
+
+        def guard():
+            if not self._accepting_handlers:
+                raise PermissionError('integration_diagnostic_action_unavailable')
+            diagnostics.guard_reconnect(queue, owner, action_id)
+
+        try:
+            if action == 'begin':
+                return oauth.begin(session, **values, _desktop_recovery=(guard, settle))
+            if action == 'refresh_gmail_access':
+                result = oauth.refresh_gmail_access(session, **values)
+                settle(result.get('access_token_status') == 'current')
+                return result
+            result = self.daemon.runtime.integration_management.request(
+                session, action, values, channel='owner_diagnostic')
+            settle(True, result['grant_id'])
+            return result
+        except Exception:
+            settle(False)
+            raise
 
     def _dispatch(self, request: Any, *, agenda_peer_verified: bool = False,
                   desktop_private_verified: bool = False, work_dashboard_peer_verified: bool = False) -> dict[str, Any]:

@@ -24,6 +24,16 @@ REPLY_INSTRUCTIONS = (
     'The reply itself is never evidence an action was performed. Judge its meaning in its '
     'original language. This review does not decide whether the user needs a follow-up.'
 )
+INTEGRATION_DIAGNOSTIC_REPLY_INSTRUCTIONS = (
+    'Verify the Inbox diagnostic assertions in this proposed reply. Require the response to use '
+    'the language of the current request and any explicit correction. An unavailable Inbox result '
+    'must be reported as unverified. Reject any numerical Inbox count, unsupported claim about '
+    'whether the provider was contacted, or cause stronger than the current diagnostic. A matching '
+    'prior Settings receipt can credit maintenance; it cannot verify the Inbox. Reject any owner '
+    'instruction to change Settings unless the current diagnostic marks a supported action and its '
+    'disposition supports that specific step. Allow an honest report of temporary or unclear results. '
+    'This review does not establish facts about separate checks.'
+)
 CONVERSATION_SCOPE_INSTRUCTIONS = (
     'Decide whether the proposed reply answers the owner’s request using the completed alternatives shown. '
     'For every open search, identify later eligible evidence that resolves the same outstanding requirement. '

@@ -1,3 +1,4 @@
+import type { IntegrationDiagnostic } from "./integrationDiagnostic";
 import type { A2uiSurface } from "./a2ui";
 
 export type ActivityEvent = {
@@ -139,4 +140,5 @@ export type ChatMessage = {
   private_card_companion?: string;
   private_outlook_inbox?: OutlookInboxOutcome;
   private_mcp_setup_draft?: McpSetupDraft;
+  integration_diagnostic?: IntegrationDiagnostic;
 };

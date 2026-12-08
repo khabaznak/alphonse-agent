@@ -129,8 +129,9 @@ class GmailSearchDiagnostics:
 
 
 class GmailHTTPError(Exception):
-    def __init__(self, status):
+    def __init__(self, status, *, provider_contact='yes'):
         self.status = status
+        self.provider_contact = provider_contact
         super().__init__('gmail_http_error')
 
 
@@ -170,7 +171,7 @@ class GmailTransport:
             if exc.reason in ('deadline', 'response_invalid'):
                 raise CheckStopped('partial', 'gmail_' + exc.reason) from None
             if exc.status in (400, 401, 403, 404, 410, 429) or exc.status >= 500:
-                raise GmailHTTPError(exc.status) from None
+                raise GmailHTTPError(exc.status, provider_contact=exc.provider_contact) from None
             raise CheckStopped('partial', 'gmail_transport_unavailable') from None
         if tool != 'list_labels':
             return value, size
@@ -272,8 +273,10 @@ class GmailAdapter:
         return oauth, authorization
 
     def _get(self, context, path, params, budget, *, operation='mail_read', on_initial_search_retry=None,
-             response_limit=None):
+             response_limit=None, count_progress=None):
         oauth, authorization = self._authorize(context, operation)
+        if count_progress is not None:
+            count_progress('credential', 'no')
         if budget[0] <= 0:
             raise CheckStopped('partial', 'gmail_bytes_budget')
         token = oauth.token(context.session, authorization=authorization)
@@ -288,15 +291,25 @@ class GmailAdapter:
                 deadline = context.approval.deadline
                 if on_initial_search_retry is not None:
                     options['on_initial_search_retry'] = on_initial_search_retry
+            if count_progress is not None:
+                count_progress('provider', 'unknown')
             value, size = self.transport.get(path, params=params, token=token,
                 deadline=deadline, max_bytes=allowance, **options)
+            if count_progress is not None:
+                count_progress('verification', 'yes')
         except GmailOversize as exc:
+            if count_progress is not None:
+                count_progress('verification', 'yes')
             if isinstance(context, GmailReadContext) and context.window_review:
                 charged = max(allowance, exc.bytes_received)
                 budget[0] -= charged
                 context.on_bytes(charged)
             raise
         except GmailHTTPError as exc:
+            if count_progress is not None:
+                count_progress('provider', exc.provider_contact)
+                if exc.provider_contact != 'yes' and exc.status >= 500:
+                    raise CheckStopped('partial', 'gmail_transport_unavailable') from None
             if exc.status == 401:
                 raise CheckStopped('blocked', 'gmail_reauth_required') from None
             if exc.status == 403:
@@ -305,6 +318,12 @@ class GmailAdapter:
                 raise CheckStopped('partial', 'gmail_provider_rate_limit') from None
             if exc.status >= 500:
                 raise CheckStopped('partial', 'gmail_throttled_or_unavailable') from None
+            raise
+        except CheckStopped as exc:
+            if count_progress is not None and exc.code in {
+                    'gmail_response_invalid', 'gmail_provider_approval_required',
+                    'gmail_provider_approval_denied', 'gmail_provider_approval_unsupported'}:
+                count_progress('verification' if exc.code == 'gmail_response_invalid' else 'provider', 'yes')
             raise
         if type(size) is not int or size < 0 or not isinstance(value, dict):
             raise CheckStopped('partial', 'gmail_response_budget')
