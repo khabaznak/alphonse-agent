@@ -50,7 +50,9 @@ class Planner:
             assert not tools and self.expected in request.prompt
             if self.case != 'standalone':
                 assert 'fixture-status' not in request.prompt
-                assert 'The host will supply the separate Settings result or limitation.' in request.prompt
+                assert 'Include only supported findings or limits of this provider read.' in request.prompt
+                assert 'Leave every other request out of the reply' in request.prompt
+                assert 'The host will supply the separate Settings result or limitation.' not in request.prompt
             action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': self.answer}
         return InferenceResult(json_value=action, raw_response=json.dumps(action),
                                usage={'input_tokens': 100, 'output_tokens': 20})

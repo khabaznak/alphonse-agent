@@ -607,9 +607,11 @@ class OwnerReadConversationProcessor:
                     # Keep prior Study copy and Settings observations out of the
                     # summary request. The full projection still fences delivery.
                     projection = (
-                        'Answer only the private provider part of the current owner request. '
-                        'The host will supply the separate Settings result or limitation. '
-                        'Leave all Settings findings and commentary out of this answer.\n'
+                        'Write the user-facing finding from the private provider observation below. '
+                        'Use the owner request and corrections to identify what to report about that observation '
+                        'and in which language. Include only supported findings or limits of this provider read. '
+                        'Leave every other request out of the reply, including statements about whether it was '
+                        'done, whose responsibility it is, or what will happen later.\n'
                         + json.dumps({'current_user_request': task.goal,
                                       'owner_corrections': atomic.steering_context()}, ensure_ascii=False)
                         + '\nPrivate provider observation:\n' + load(actor, private_ref)
