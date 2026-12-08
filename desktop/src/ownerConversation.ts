@@ -40,8 +40,8 @@ export function separateConversationCopy() {
     finished: "This request is no longer active.", stopUnconfirmed: "The stop could not be confirmed.",
   };
 }
-export function ownerActionLimitCopy() {
-  const { language } = separateConversationCopy();
+export function ownerActionLimitCopy(locale?: string) {
+  const language = locale ? (locale.split("-")[0].toLowerCase() === "es" ? "es" : "en") : separateConversationCopy().language;
   return language === "es" ? {
     language, label: "Límite de herramientas", field: "Máximo de llamadas a herramientas",
     hint: "Solo para esta solicitud. Deja el campo vacío para no fijar un límite.",
@@ -49,6 +49,7 @@ export function ownerActionLimitCopy() {
     newRequest: "El límite de herramientas solo se puede aplicar a una solicitud nueva.",
     unavailable: "No se pudo aplicar el límite de herramientas. Tu borrador se conserva.",
     reached: "Alcancé el límite de herramientas antes de terminar.",
+    continueChecks: "Para continuar, envía una nueva solicitud solo para las comprobaciones pendientes y elige un límite que las cubra.",
   } : {
     language, label: "Tool call limit", field: "Maximum tool calls",
     hint: "For this request only. Leave blank to set no limit.",
@@ -56,6 +57,7 @@ export function ownerActionLimitCopy() {
     newRequest: "A tool call limit can only be set for a new request.",
     unavailable: "The tool call limit could not be applied. Your draft is preserved.",
     reached: "I reached the tool call limit before finishing.",
+    continueChecks: "To continue, send a new request for just the remaining checks and choose a limit that covers them.",
   };
 }
 

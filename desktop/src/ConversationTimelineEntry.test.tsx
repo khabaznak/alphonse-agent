@@ -88,7 +88,9 @@ it("keeps the work log available beside a report from the final reserved call", 
     timezone="UTC" onDone={async () => {}} projectName="" memoize={false} renderMarkdown
     failures={[]} onFailureDismissedChange={() => {}} showFailureRecovery
     workLogRequest={async () => { throw new Error("static render"); }} />);
+  expect(html).toContain("I reached the tool call limit before finishing.");
   expect(html).toContain("I found the catalog entry.");
+  expect(html).toContain("send a new request for just the remaining checks");
   expect(html).toContain("Work log");
 });
 

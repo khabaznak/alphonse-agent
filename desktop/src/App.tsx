@@ -936,6 +936,14 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     if (failedReference && (failedReference.owner !== user || !prompt.includes(failedReference.quote))) setFailedReference(null);
   }, [failedReference, prompt, user]);
 
+  const changeToolActionLimit = (value: string) => {
+    setToolActionLimit(value);
+    if (parseOwnerActionLimit(value) === null) return;
+    const invalid = ownerActionLimitCopy().invalid;
+    if (ownerConversationNotice.current === invalid) ownerConversationNotice.current = "";
+    setError((current) => current === invalid ? "" : current);
+  };
+
   const submitPrompt = async (mode: ConversationSendMode | "normal" | "separate", expectedActiveMessageId?: string) => {
     const draftSnapshot = prompt;
     const limitSnapshot = toolActionLimit;
@@ -1312,7 +1320,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           <ConversationComposer prompt={prompt} task={activeConversationMessageId}
             actionLimit={ownerConversation && (!activeConversationMessageId || toolActionLimit.trim()
               || ownerConversation.canSendSeparateRequest(activeConversationMessageId))
-              ? { value: toolActionLimit, onChange: setToolActionLimit } : undefined}
+              ? { value: toolActionLimit, onChange: changeToolActionLimit } : undefined}
             waitingTask={waitingConversationMessageId !== undefined && waitingConversationMessageId === activeConversationMessageId}
             canSendSeparateRequest={connected && !ownerReplyTarget && !selectedFailure
               && ownerConversation?.canSendSeparateRequest(activeConversationMessageId)}

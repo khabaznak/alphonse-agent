@@ -1,4 +1,5 @@
 import type { PartialReport, PartialReportRow } from "./conversationFailures";
+import { ownerActionLimitCopy } from "./ownerConversation";
 
 const words = {
   en: {
@@ -102,8 +103,9 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
   const otherChecks = report.open_checks - report.open_criteria.length;
   const gmailAction = report.next_action === "open_gmail_settings" && onOpenGmail;
   const openSettings = gmailAction || (report.next_action && onOpenIntegrations);
+  const actionLimit = report.interruption === "action_limit" ? ownerActionLimitCopy(language) : undefined;
   const reason = report.interruption === "model_unavailable" || report.interruption === "model_timeout" ? copy.model
-    : report.interruption === "time_limit" ? copy.time : copy.interrupted;
+    : report.interruption === "time_limit" ? copy.time : actionLimit?.reached ?? copy.interrupted;
   return <article className="message assistant conversation-message conversation-failure-recovery conversation-partial-report" aria-label={copy.heading} lang={language}>
     <div className="conversation-failure-speaker" aria-hidden="true">Alphonse</div>
     <div className="message-markdown" dir="auto">
@@ -118,6 +120,7 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
       </>}
       {otherChecks > 0 && <p>{report.open_criteria.length ? copy.openOther : copy.open} · {number.format(otherChecks)}</p>}
       {report.unresolved_action && <p>{copy.uncertain}</p>}
+      {actionLimit && report.open_checks > 0 && <p>{actionLimit.continueChecks}</p>}
     </div>
     {openSettings && <>
       <p>{gmailAction ? copy.gmailNote : copy.integrationNote}</p>

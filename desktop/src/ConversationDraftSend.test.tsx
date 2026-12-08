@@ -198,6 +198,8 @@ describe("confirmed conversation sends", () => {
       expect(limit().getAttribute("aria-invalid")).toBe("true");
       expect(textarea.value).toBe("Use the information already here.");
       await act(async () => enterLimit("0"));
+      expect(element.textContent).not.toContain("Enter a whole number of zero or more");
+      expect(limit().getAttribute("aria-invalid")).toBe("false");
       await act(async () => { submit(); await flush(); });
       expect(service.ingress).toHaveBeenNthCalledWith(1, { prompt: "Use the information already here.", max_tool_actions: 0 });
       expect(limit().value).toBe("");

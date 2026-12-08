@@ -1,13 +1,17 @@
 import ReactMarkdown from "react-markdown";
 import type { FailureRecovery } from "./conversationFailures";
 import { ownerReadbackCopy } from "./ownerReadbackCopy";
+import { ownerActionLimitCopy } from "./ownerConversation";
 
 /** A blocked request can still provide a conversational next step. */
-export function ConversationFailureRecovery({ recovery }: { recovery: FailureRecovery }) {
+export function ConversationFailureRecovery({ recovery, actionLimitReached }: { recovery: FailureRecovery; actionLimitReached?: boolean }) {
+  const limitCopy = actionLimitReached ? ownerActionLimitCopy(recovery.language) : undefined;
   return <article className="message assistant conversation-message conversation-failure-recovery" aria-label="Alphonse" lang={recovery.language}>
     <div className="conversation-failure-speaker" aria-hidden="true">Alphonse</div>
     <div className="message-markdown" dir="auto">
+      {limitCopy && <p lang={limitCopy.language}><strong>{limitCopy.reached}</strong></p>}
       <ReactMarkdown allowedElements={["p", "ol", "ul", "li", "strong", "em", "br"]} unwrapDisallowed skipHtml>{recovery.reply}</ReactMarkdown>
+      {limitCopy && <p lang={limitCopy.language}>{limitCopy.continueChecks}</p>}
     </div>
     {recovery.activity && <details className="conversation-failure-activity" dir="auto">
       <summary>{recovery.activity.label}</summary>
