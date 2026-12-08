@@ -57,15 +57,16 @@ class BudgetLimits:
     # call reservations, token ceilings, and the single final response lane.
     total: Mapping[str, int | None]
     final_reserve: Mapping[str, int]
-    elapsed_ms: int
+    elapsed_ms: int | None
     final_reserve_ms: int
 
     def __post_init__(self) -> None:
         total = _vector(self.total, "total", uncapped_model_calls=True)
         final = _vector(self.final_reserve, "final_reserve")
-        elapsed = _integer(self.elapsed_ms, "elapsed_ms")
+        elapsed = None if self.elapsed_ms is None else _integer(self.elapsed_ms, "elapsed_ms")
         final_ms = _integer(self.final_reserve_ms, "final_reserve_ms")
-        if any(total[k] is not None and final[k] > total[k] for k in DIMENSIONS) or final_ms > elapsed:
+        if (any(total[k] is not None and final[k] > total[k] for k in DIMENSIONS)
+                or final_ms > (elapsed if elapsed is not None else 0)):
             raise ValueError("budget_final_reserve_exceeds_total")
         object.__setattr__(self, "total", MappingProxyType(total))
         object.__setattr__(self, "final_reserve", MappingProxyType(final))
@@ -194,7 +195,9 @@ class TaskBudget:
                     or excluded > _MAX_COUNTER or obj.revision < len(rows) + len(windows)
                     or any((added[key] != 0 if limit is None else not added[key] <= limit <= _MAX_COUNTER)
                            for key, limit in obj.limits.total.items())
-                    or added_elapsed > obj.limits.elapsed_ms or obj.limits.elapsed_ms > _MAX_COUNTER):
+                    or added_elapsed > _MAX_COUNTER
+                    or (obj.limits.elapsed_ms is not None
+                        and not added_elapsed <= obj.limits.elapsed_ms <= _MAX_COUNTER)):
                 raise ValueError('budget_invalid:continuation_window')
             obj._continuation_windows = deepcopy(windows)
             obj._excluded_pause_ms = excluded
@@ -226,6 +229,20 @@ class TaskBudget:
             if row["unknown_tokens"]:
                 unknown.append(key)
         return {"charged": used, "in_flight": unresolved, "unknown_usage": unknown}
+
+    def elapsed_ms(self, now_ms: int | None = None) -> int:
+        """Measure elapsed work time even when the task has no elapsed limit."""
+        observed = self.last_observed_at_ms if now_ms is None else _now(now_ms, self.last_observed_at_ms)
+        return observed - self.started_at_ms - self._excluded_pause_ms
+
+    def remaining_elapsed_ms(self, now_ms: int | None = None, *, lane: str = "work") -> int | None:
+        if lane not in {"work", "final"}:
+            raise ValueError("budget_invalid:lane")
+        elapsed = self.elapsed_ms(now_ms)
+        if self.limits.elapsed_ms is None:
+            return None
+        reserve = self.limits.final_reserve_ms if lane == "work" else 0
+        return self.limits.elapsed_ms - reserve - elapsed
 
     def within_work_limits(self) -> bool:
         """Check actual aggregate usage against work limits, retaining final reserve.
@@ -289,8 +306,8 @@ class TaskBudget:
                 self.revision += 1
             raise BudgetExhausted(reason)
 
-        elapsed_limit = self.limits.elapsed_ms - (self.limits.final_reserve_ms if lane == "work" else 0)
-        if now - self.started_at_ms - self._excluded_pause_ms >= elapsed_limit:
+        time_left = self.remaining_elapsed_ms(now, lane=lane)
+        if time_left is not None and time_left <= 0:
             exhausted("budget_elapsed_exhausted")
         if lane == "final" and any(r["lane"] == "final" and r["status"] != "released" for r in self._reservations.values()):
             exhausted("budget_final_attempt_used")
@@ -367,11 +384,12 @@ class TaskBudget:
         elapsed_cap = _integer(elapsed_increment_cap_ms, 'elapsed_increment_cap_ms')
         new_total = {key: None if total is None else total + increments[key]
                      for key, total in self.limits.total.items()}
+        new_elapsed = None if self.limits.elapsed_ms is None else self.limits.elapsed_ms + elapsed
         if (end > _MAX_COUNTER or elapsed > elapsed_cap or elapsed_cap > _MAX_COUNTER
                 or any(increments[k] > caps[k] or caps[k] > _MAX_COUNTER
                        or (increments[k] != 0 if total is None else total > _MAX_COUNTER)
                        for k, total in new_total.items())
-                or self.limits.elapsed_ms + elapsed > _MAX_COUNTER
+                or (elapsed != 0 if new_elapsed is None else new_elapsed > _MAX_COUNTER)
                 or self._excluded_pause_ms + end - begin > _MAX_COUNTER
                 or (not any(increments.values()) and elapsed == 0 and end == begin)):
             raise ValueError('budget_invalid:continuation_bounds')
@@ -380,8 +398,7 @@ class TaskBudget:
             raise ValueError('budget_continuation_usage_unresolved')
         if any(row['lane'] == 'final' and row['status'] != 'released' for row in self._reservations.values()):
             raise ValueError('budget_continuation_final_started')
-        new_limits = BudgetLimits(new_total, self.limits.final_reserve,
-                                  self.limits.elapsed_ms + elapsed, self.limits.final_reserve_ms)
+        new_limits = BudgetLimits(new_total, self.limits.final_reserve, new_elapsed, self.limits.final_reserve_ms)
         self._continuation_windows.append({'grant_id': grant_id, 'pause_started_ms': begin, 'resumed_ms': end,
                                            'increment': increments, 'elapsed_increment_ms': elapsed})
         self._excluded_pause_ms += end - begin

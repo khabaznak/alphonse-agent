@@ -492,14 +492,16 @@ class V2Daemon:
             return {'enabled': False}
 
     @staticmethod
-    def _owner_continuation_window(metric: str, interval: int, *, count_limited: bool) -> dict[str, Any]:
+    def _owner_continuation_window(metric: str, interval: int, *, count_limited: bool,
+                                   elapsed_limited: bool = True) -> dict[str, Any]:
         # Keep the exact grant terms for checkpoints from count-limited builds.
         increment = {'actions': 10, 'model_calls': 12 if count_limited else 0,
                      'input_tokens': 786432, 'output_tokens': 196608}
         if metric != 'model_calls' or count_limited:
             increment[metric] = interval
+        elapsed_increment = 165000 if elapsed_limited else 0
         return {'increment': increment, 'increment_caps': dict(increment),
-                'elapsed_increment_ms': 165000, 'elapsed_increment_cap_ms': 165000,
+                'elapsed_increment_ms': elapsed_increment, 'elapsed_increment_cap_ms': elapsed_increment,
                 'total_caps': None, 'total_elapsed_cap_ms': None}
 
     def set_owner_continuation_settings(self, value: dict[str, Any]) -> dict[str, Any]:
@@ -920,7 +922,7 @@ class V2Daemon:
                     continue
                 # Gmail retains its existing review deadline.
                 gmail_approval_until = datetime.now(timezone.utc) + timedelta(seconds=145)
-                if deferred_resume is not None:
+                if deferred_resume is not None and 'work_deadline_ms' in deferred_resume:
                     gmail_approval_until = min(gmail_approval_until, datetime.fromtimestamp(
                         deferred_resume['work_deadline_ms'] / 1000, tz=timezone.utc))
                 with self._owner_status_lock:
@@ -967,9 +969,11 @@ class V2Daemon:
                         pause = (metadata['owner_continuation_history'][-1]['pause'] if recovered_active
                                  else metadata['owner_continuation_pause'])
                     context.owner_continuation_config = {'metric': pause['metric'], 'interval': pause['interval']}
-                    saved_total = metadata['single_loop_checkpoint']['budget']['limits']['total']
+                    saved_limits = metadata['single_loop_checkpoint']['budget']['limits']
                     context.owner_continuation_budget_window = self._owner_continuation_window(
-                        pause['metric'], pause['interval'], count_limited=saved_total['model_calls'] is not None)
+                        pause['metric'], pause['interval'],
+                        count_limited=saved_limits['total']['model_calls'] is not None,
+                        elapsed_limited=saved_limits['elapsed_ms'] is not None)
                 result = None
                 scheduled_recorded = False
                 activity = None
@@ -1531,7 +1535,9 @@ class V2Daemon:
                 if question is None:
                     # State the measured fact without asserting semantic progress.
                     window = self._owner_continuation_window(
-                        pause['metric'], pause['interval'], count_limited=budget.limits.total['model_calls'] is not None)
+                        pause['metric'], pause['interval'],
+                        count_limited=budget.limits.total['model_calls'] is not None,
+                        elapsed_limited=budget.limits.elapsed_ms is not None)
                     text = render_window_question(pause, window)
                     start_question(checkpoint, expected_version=checkpoint.version, question=text,
                                    cancellation_checker=cancelled)

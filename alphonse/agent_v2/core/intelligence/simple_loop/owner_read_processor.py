@@ -25,7 +25,8 @@ from alphonse.agent_v2.users import V2UserStore
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from .router_candidate_chooser import RouterCandidateChooser
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateHost, CandidateState, run_candidate
-from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetLimits, SQLiteTaskBudgetStore, TaskBudget
+from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import SQLiteTaskBudgetStore, TaskBudget
+from .owner_budget import owner_task_budget
 from .single_loop_checkpoint import ExperimentalCheckpointStore
 from .owner_atomic_checkpoint import OwnerAtomicCheckpoint
 from .owner_read_recovery import restore_owner_read_observations
@@ -196,6 +197,9 @@ class OwnerReadConversationProcessor:
         self._allow_unprotected_host_bash_for_testing = False
         self._trusted_local_host_bash = False
         self._experimental_owner_authority = None
+
+    def _new_task_budget(self) -> TaskBudget:
+        return owner_task_budget(self.now_ms())
 
     def enable_dojo_handoff(self, service: DisposableHandoffService) -> None:
         """Attach an in-process fixture receiver without enabling a household integration."""
@@ -510,10 +514,10 @@ class OwnerReadConversationProcessor:
                                offer_study=False, force_study=False, study_inputs=None):
                 if include_study:
                     work = atomic.load(expected_version=atomic.version)[0].budget
-                    deadline = (work.started_at_ms + work.to_dict().get('excluded_pause_ms', 0)
-                                + work.limits.elapsed_ms - work.limits.final_reserve_ms)
                     remaining = {key: max(value, 0) for key, value in work.remaining_work().items() if value is not None}
-                    remaining['elapsed_ms'] = max(deadline - self.now_ms(), 0)
+                    time_left = work.remaining_elapsed_ms(self.now_ms())
+                    if time_left is not None:
+                        remaining['elapsed_ms'] = max(time_left, 0)
                     projection += ('\nRemaining allowance for work before the final reporting reserve. '
                                    'Use it to weigh the next step against what that step could establish.\n'
                                    + json.dumps(remaining, ensure_ascii=False))
@@ -659,11 +663,7 @@ class OwnerReadConversationProcessor:
                     if name and args == {'skill_id': name}:
                         args['skill_id'] = 'skill:' + name
                 return decision
-            vector = lambda a, m, i, o: {'actions': a, 'model_calls': m, 'input_tokens': i, 'output_tokens': o}
-            # Track model calls and reserve time and tokens for final reporting.
-            # The work deadline stays below the owner's 180-second claim lease.
-            budget = TaskBudget(BudgetLimits(vector(10, None, 786432, 196608),
-                vector(0, 1, 65536, 16384), 165000, 5000), started_at_ms=self.now_ms())
+            budget = self._new_task_budget()
             atomic = None
             candidate_state = CandidateState(task.task_id, actor, 'goal')
             restored_observations = {}
@@ -693,6 +693,8 @@ class OwnerReadConversationProcessor:
                         atomic, context, expected_version=version)
                     candidate_state = recovered.state
                     atomic.version = recovered.version
+                    if recovered.budget.limits.elapsed_ms is not None:
+                        atomic.retire_default_elapsed_after_restore(context.is_cancelled)
                     if getattr(context, 'owner_continuation_recover_active', False) is True:
                         with atomic._transaction() as conn:
                             _, raw, _, _ = atomic._load(conn, atomic.version)

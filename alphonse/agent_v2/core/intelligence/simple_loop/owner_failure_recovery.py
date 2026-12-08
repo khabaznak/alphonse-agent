@@ -236,9 +236,9 @@ def compose_owner_failure_recovery(atomic, *, router, authorized, cancelled, now
         if state.blocker != blocker or state.inflight or _steps(raw, state, budget) != steps:
             return None
         observed_at = now_ms()
-        excluded_pause_ms = budget.to_dict().get('excluded_pause_ms', 0)
-        remaining_ms = budget.limits.elapsed_ms - (observed_at - budget.started_at_ms - excluded_pause_ms)
-        until = monotonic() + min(_MAX_WAIT_SECONDS, remaining_ms / 1000)
+        remaining_ms = budget.remaining_elapsed_ms(observed_at, lane='final')
+        wait = _MAX_WAIT_SECONDS if remaining_ms is None else min(_MAX_WAIT_SECONDS, remaining_ms / 1000)
+        until = monotonic() + wait
         budget.reserve(reservation_id, lane='final', kind='model', amounts=_RESERVE, now_ms=observed_at)
         state.inflight = reservation_id
         reserved = atomic.store._write(conn, row, raw, state, budget)
