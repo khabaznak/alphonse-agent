@@ -22,6 +22,21 @@ export function decodeOwnerDeferral(value: unknown): OwnerDeferral | undefined {
   return { resume_at, condition, can_abandon: can_abandon === true };
 }
 
+export function sameOwnerDeferral(left: OwnerDeferral | undefined, right: OwnerDeferral | undefined): boolean {
+  return left?.resume_at === right?.resume_at && left?.condition === right?.condition;
+}
+
+export function formatOwnerDeferralTime(instant: string, timezone: string, language: string): string {
+  const options = { dateStyle: "medium", timeStyle: "short" } as const;
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat(language, { ...options, timeZone: timezone });
+  } catch {
+    formatter = new Intl.DateTimeFormat(language, { ...options, timeZone: "UTC" });
+  }
+  return `${formatter.format(new Date(instant))} (${formatter.resolvedOptions().timeZone})`;
+}
+
 export function ownerDeferralCopy() {
   const locale = typeof navigator === "undefined" ? "en" : navigator.language;
   return locale?.split("-")[0].toLowerCase() === "es" ? {

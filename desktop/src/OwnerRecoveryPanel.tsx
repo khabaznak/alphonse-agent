@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { decodeOwnerDeferral, ownerDeferralCopy, type OwnerRecoveryItem } from "./ownerRecovery";
+import { decodeOwnerDeferral, formatOwnerDeferralTime, ownerDeferralCopy, type OwnerRecoveryItem } from "./ownerRecovery";
 import type { OwnerRequest } from "./ownerConversation";
 import { ConversationWorkLog } from "./ConversationWorkLog";
 import { ownerReadbackCopy } from "./ownerReadbackCopy";
@@ -23,8 +23,8 @@ const labels: Record<string, string> = {
 
 const noStopStatuses = new Set(["action_unconfirmed", "telegram_delivery_unconfirmed", "telegram_reply_unavailable", "telegram_reconciliation_required", "effect_committed"]);
 
-function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, workLogRequest, workLogHistoryRevision }: {
-  item: OwnerRecoveryItem; ordinal: number; stopping: string; actionsEnabled: boolean; onStop: (id: string) => void; onShow: (id: string) => void; workLogRequest?: OwnerRequest; workLogHistoryRevision?: number;
+function RequestCard({ item, ordinal, stopping, actionsEnabled, timezone, onStop, onShow, workLogRequest, workLogHistoryRevision }: {
+  item: OwnerRecoveryItem; ordinal: number; stopping: string; actionsEnabled: boolean; timezone: string; onStop: (id: string) => void; onShow: (id: string) => void; workLogRequest?: OwnerRequest; workLogHistoryRevision?: number;
 }) {
   const [confirming, setConfirming] = useState(false);
   const cardRef = useRef<HTMLLIElement>(null);
@@ -82,9 +82,7 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
       <p className="owner-request-status"><strong lang={actionCopy?.language}>{status}</strong></p>
       {description && <p id={detailsId} lang={readback?.language}>{description}</p>}
       {deferral && parked && <div id={detailsId} lang={parked.language}>
-        <p><time dateTime={deferral.resume_at}>{new Date(deferral.resume_at).toLocaleString(parked.language, {
-          dateStyle: "medium", timeStyle: "short",
-        })}</time></p>
+        <p><time dateTime={deferral.resume_at}>{formatOwnerDeferralTime(deferral.resume_at, timezone, parked.language)}</time></p>
         <p><strong>{parked.condition}</strong><br /><span dir="auto">{deferral.condition}</span></p>
       </div>}
       {item.committed_effect && <p>Scheduled task: {item.committed_effect.name}.{item.committed_effect.execution_may_have_started && " The task may already have started."}</p>}
@@ -127,23 +125,26 @@ export function focusConversationRequest(messageId: string): boolean {
   return document.activeElement === target;
 }
 
-export function OwnerRecovery({ items, stopping, actionsEnabled = true, onStop, onShow, onReturnToConversation, workLogRequest, workLogHistoryRevision }: {
+export function OwnerRecovery({ items, stopping, actionsEnabled = true, timezone = "UTC", keepReturnOnEmpty, onStop, onShow, onReturnToConversation, workLogRequest, workLogHistoryRevision }: {
   items: OwnerRecoveryItem[];
   stopping: string;
   actionsEnabled?: boolean;
+  timezone?: string;
+  keepReturnOnEmpty?: boolean;
   onStop: (id: string) => void;
   onShow: (id: string) => void;
   onReturnToConversation?: () => void;
   workLogRequest?: OwnerRequest;
   workLogHistoryRevision?: number;
 }) {
-  if (!items.length) return null;
+  if (!items.length) return keepReturnOnEmpty && onReturnToConversation
+    ? <button type="button" onClick={onReturnToConversation}>Back to conversation</button> : null;
   // Surface possible effects first without changing the order within each group.
   const important = items.filter(item => item.can_cancel_active || noStopStatuses.has(item.status)
     || item.status === "started_unconfirmed" || (item.status === "ready" && !item.can_abandon));
   const deferred = items.filter(item => item.status === "deferred");
   const earlier = items.filter(item => item.status !== "deferred" && !important.includes(item));
-  const renderCard = (item: OwnerRecoveryItem) => <RequestCard key={item.message_id} item={item} ordinal={items.indexOf(item) + 1} stopping={stopping} actionsEnabled={actionsEnabled} onStop={onStop} onShow={onShow} workLogRequest={workLogRequest} workLogHistoryRevision={workLogHistoryRevision} />;
+  const renderCard = (item: OwnerRecoveryItem) => <RequestCard key={item.message_id} item={item} ordinal={items.indexOf(item) + 1} stopping={stopping} actionsEnabled={actionsEnabled} timezone={timezone} onStop={onStop} onShow={onShow} workLogRequest={workLogRequest} workLogHistoryRevision={workLogHistoryRevision} />;
   return <section aria-label="Earlier requests" className="owner-recovery">
     <h2>Earlier requests</h2>
     {onReturnToConversation && <button type="button" onClick={onReturnToConversation}>Back to conversation</button>}
