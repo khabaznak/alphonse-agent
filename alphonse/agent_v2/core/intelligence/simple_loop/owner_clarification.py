@@ -307,6 +307,24 @@ class BoundOwnerExchange:
     assistant_question: str
     owner_reply: str
     sha256: str
+    question_sha256: str
+
+
+def _owner_exchange(conn: Any, owner: str, reply_id: str, reply: str, binding: Any) -> BoundOwnerExchange:
+    if not isinstance(binding, dict) or binding.get('message_id') == reply_id:
+        raise ValueError('owner_question_context_unavailable')
+    if (conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_steering'").fetchone()
+            and conn.execute('SELECT 1 FROM v2_owner_steering WHERE message_id=? AND owner_id=? LIMIT 1',
+                             (binding.get('message_id'), owner)).fetchone()):
+        raise ValueError('owner_question_context_unavailable')
+    prior, question = load_bound_owner_question(conn, owner, binding)
+    payload = json.dumps([owner, binding['message_id'], binding['sha256'], prior,
+                          question, reply_id, reply], ensure_ascii=False,
+                         separators=(',', ':')).encode('utf-8')
+    if len(payload) > 32768:
+        raise ValueError('owner_question_context_unavailable')
+    return BoundOwnerExchange(binding['message_id'], reply_id, prior, question, reply,
+                              hashlib.sha256(payload).hexdigest(), binding['sha256'])
 
 
 def load_bound_owner_exchange(conn: Any, task: Any) -> BoundOwnerExchange:
@@ -329,16 +347,6 @@ def load_bound_owner_exchange(conn: Any, task: Any) -> BoundOwnerExchange:
                 or not isinstance(reply_id, str) or re.fullmatch(r'[0-9a-f]{32}', reply_id) is None
                 or not isinstance(metadata, dict)):
             raise ValueError('owner_question_context_unavailable')
-        binding = metadata.get('owner_clarification')
-        if not isinstance(binding, dict) or binding.get('message_id') == reply_id:
-            raise ValueError('owner_question_context_unavailable')
-        # Effect-specific confirmation currently binds one exact preceding
-        # owner utterance. A steered multi-turn intent needs its own explicit
-        # effect contract; do not silently collapse it into that older format.
-        if (conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_steering'").fetchone()
-                and conn.execute('SELECT 1 FROM v2_owner_steering WHERE message_id=? AND owner_id=? LIMIT 1',
-                                 (binding.get('message_id'), owner)).fetchone()):
-            raise ValueError('owner_question_context_unavailable')
         # Defense in depth. The enclosing claim transaction checks this
         # immutable ingress record, peer and payload digest at both ends.
         row = conn.execute('''SELECT prompt,user_id,metadata_json FROM v2_inbound_messages
@@ -346,13 +354,22 @@ def load_bound_owner_exchange(conn: Any, task: Any) -> BoundOwnerExchange:
         if (row is None or row['user_id'] != owner or row['prompt'] != reply
                 or json.loads(row['metadata_json']) != metadata):
             raise ValueError('owner_question_context_unavailable')
-        prior, question = load_bound_owner_question(conn, owner, binding)
-        payload = json.dumps([owner, binding['message_id'], binding['sha256'], prior,
-                              question, reply_id, reply], ensure_ascii=False,
-                             separators=(',', ':')).encode('utf-8')
-        if len(payload) > 32768:
+        return _owner_exchange(conn, owner, reply_id, reply, metadata.get('owner_clarification'))
+    except Exception:
+        raise ValueError('owner_question_context_unavailable') from None
+
+
+def load_finalized_owner_exchange(conn: Any, owner: str, reply_id: str) -> BoundOwnerExchange:
+    """Read the exact exchange from durable history, even after the queue row is consumed."""
+    from alphonse.agent_v2.core.messages.sqlite_queue import finalized_owner_history_matches
+
+    try:
+        row = conn.execute('''SELECT task_state_json FROM v2_task_checkpoints
+            WHERE task_id=? AND owner_id=?''', (reply_id, owner)).fetchone()
+        raw = json.loads(row['task_state_json'])
+        if (raw['message_id'] != reply_id or raw['task_id'] != reply_id
+                or not finalized_owner_history_matches(conn, reply_id, owner, raw)):
             raise ValueError('owner_question_context_unavailable')
-        return BoundOwnerExchange(binding['message_id'], reply_id, prior, question, reply,
-                                  hashlib.sha256(payload).hexdigest())
+        return _owner_exchange(conn, owner, reply_id, raw['goal'], raw['metadata'].get('owner_clarification'))
     except Exception:
         raise ValueError('owner_question_context_unavailable') from None

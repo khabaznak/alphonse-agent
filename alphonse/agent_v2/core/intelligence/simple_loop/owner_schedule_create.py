@@ -4,8 +4,10 @@ Interpretation is delegated to the model; authority comes from the fenced
 owner request. The scheduled work remains the original request verbatim.
 """
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
+import hashlib
 import json
+import re
+from zoneinfo import ZoneInfo
 
 from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
 from alphonse.agent_v2.core.tools.registry.native.scheduled_task import SCHEDULED_TASK_TOOL_ID
@@ -56,6 +58,31 @@ def format_reminder_confirmation(reminder, due, timezone_name):
     return f"{confirmation}\n\n{reminder['message']}"
 
 
+_ISO_INSTANT = re.compile(
+    r'(?<![\w:+-])[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}'
+    r'(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})(?![\w:+-])'
+)
+
+
+def explicit_schedule_instant(message):
+    """Read one complete ISO instant from owner text without interpreting its purpose."""
+    matches = list(_ISO_INSTANT.finditer(message))
+    if len(matches) == 1:
+        try:
+            return datetime.fromisoformat(matches[0].group()).astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            pass
+    return None
+
+
+def owner_schedule_timezone_locked(conn, owner):
+    zone = conn.execute('SELECT timezone FROM v2_user_timezones WHERE user_id=?', (owner,)).fetchone()
+    if zone and zone[0]:
+        return zone[0]
+    setting = conn.execute("SELECT value FROM v2_user_settings WHERE key='timezone'").fetchone()
+    return setting[0] if setting and setting[0] else 'UTC'
+
+
 def validate_schedule_request(task, arguments, timezone_name, *, observed_at, now):
     if (not isinstance(arguments, dict) or (set(arguments) - {'operation', 'reminder'}) != {'run_at', 'request_quote'}
             or arguments.get('operation', 'create') != 'create'
@@ -83,12 +110,17 @@ def valid_schedule_locked(conn, actor, arguments, observation, *, task):
         reminder = telegram_reminder_arguments(arguments)
         fields = {'id', 'run_at', 'prompt'} | ({'reminder'} if reminder else set())
         if (not isinstance(observation, dict) or set(observation) != fields
-                or observation['prompt'] != task.goal or arguments.get('request_quote') != task.goal):
+                or arguments.get('request_quote') != task.goal):
             return False
         row = verified_schedule_origin_locked(conn, observation['id'])
         if (row is None or row['request_message_id'] != task.message_id or row['owner_user_id'] != actor
-                or row['prompt'] != task.goal or row['status'] not in {'active', 'completed'}
+                or row['prompt'] != observation['prompt'] or row['status'] not in {'active', 'completed'}
                 or row['idempotency_key'] != 'owner-schedule:' + task.message_id):
+            return False
+        if isinstance(row, dict) and 'clarification_reply_sha256' in row:
+            if row['clarification_reply_sha256'] != hashlib.sha256(task.goal.encode('utf-8')).hexdigest():
+                return False
+        elif row['prompt'] != task.goal:
             return False
         schedule = json.loads(row['schedule_json'])
         if (schedule.get('kind') != 'once'

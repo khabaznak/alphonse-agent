@@ -45,12 +45,13 @@ def answer(text):
     return {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': text}
 
 
-def run_fixture(root, monkeypatch, *, goal, plan, earlier_messages=(), sources=PROOF, inspect=None):
+def run_fixture(root, monkeypatch, *, goal, plan, earlier_messages=(), sources=PROOF, inspect=None,
+                owner_timezone='UTC'):
     db = root / 'owner.sqlite'
     users = V2UserStore(db)
     users.set_workspace_root(root / 'workspace')
     owner = users.onboard(display_name='Fictional pantry owner', users_root=root / 'users')
-    users.set_timezone('UTC', owner.user_id)
+    users.set_timezone(owner_timezone, owner.user_id)
     queue = SQLiteMessageQueue(db, experimental_claim_fencing=True)
     conversation = SQLiteConversationStore(db)
     for index, message in enumerate(earlier_messages):

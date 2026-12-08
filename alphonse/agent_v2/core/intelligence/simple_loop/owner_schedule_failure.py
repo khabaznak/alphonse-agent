@@ -1,19 +1,12 @@
 """Project a fenced schedule refusal with independently checked no-effect evidence."""
 from datetime import datetime, timedelta
-import re
 
-from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID
+from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID, explicit_schedule_instant
 from .single_loop_candidate import CandidateState
 from .single_loop_checkpoint import STATE_KEY
 from .task_budget import TaskBudget
 
 SCHEDULE_FAILURE_KEY = 'owner_schedule_failure'
-# Recognize complete ISO instants as data. Natural-language dates and references
-# belong to Planner and cannot be classified as missing by this check.
-_ISO_INSTANT = re.compile(
-    r'(?<![\w:+-])[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}'
-    r'(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})(?![\w:+-])'
-)
 
 
 def _failure_reason(conn, raw, state, budget):
@@ -38,13 +31,12 @@ def _failure_reason(conn, raw, state, budget):
             (state.actor, 'owner-schedule:' + state.task_id)).fetchone() is not None:
         return None
     submitted = datetime.fromisoformat(origin['created_at'])
-    instants = list(_ISO_INSTANT.finditer(raw['goal']))
-    if len(instants) == 1 and submitted.utcoffset() is not None:
+    due = explicit_schedule_instant(raw['goal'])
+    if due is not None and submitted.utcoffset() is not None:
         try:
-            due = datetime.fromisoformat(instants[0].group())
             if submitted < due <= submitted + timedelta(days=366):
                 return 'supplied_time_unusable'
-        except (ValueError, OverflowError):
+        except OverflowError:
             pass
     return 'time_unresolved'
 

@@ -2026,7 +2026,8 @@ class OwnerAtomicCheckpoint:
         self.version = result.version
         return state, ref, effect
 
-    def commit_owner_schedule(self, *, context, decision, projection_fingerprint, now_ms):
+    def commit_owner_schedule(self, *, context, decision, projection_fingerprint, now_ms,
+                              reviewed_clarification=None):
         """Commit one owner-origin schedule, provenance and response together.
 
         This method is dormant until a trusted scheduled execution path exists.
@@ -2037,7 +2038,8 @@ class OwnerAtomicCheckpoint:
         from .prerequisite import ActionRejected, MissingPrerequisite
         from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
         from .owner_schedule_create import (SCHEDULED_TASK_TOOL_ID, format_reminder_confirmation,
-            telegram_reminder_arguments, validate_schedule_request, valid_schedule_locked)
+            owner_schedule_timezone_locked, telegram_reminder_arguments, validate_schedule_request, valid_schedule_locked)
+        from .owner_schedule_clarification import schedule_clarification
         from .owner_schedule_origin import create_schedule_origin_locked
 
         if (context.messages is not self.queue or context.claim_receipt is not self.receipt
@@ -2054,11 +2056,16 @@ class OwnerAtomicCheckpoint:
                     or not _matches_decision(marker, self.receipt, decision, projection_fingerprint)
                     or not isinstance(observations, dict) or set(observations) != set(state.evidence_sources)):
                 raise CheckpointConflict('owner_schedule_unavailable')
+            exchange = None
+            if self.task.metadata.get('owner_clarification') is not None:
+                candidate = schedule_clarification(conn, self.task, args)
+                if candidate != reviewed_clarification:
+                    raise ActionRejected('owner_schedule_clarification_unverified')
+                exchange = candidate.exchange
+            work = self.task.goal if exchange is None else exchange.prior_user_message
             clocks = [item for item in observations.values() if item.get('tool_id') == OWNER_CLOCK_TOOL_ID]
             execution = context.tool_execution_context(self.task)
-            zone_row = conn.execute('SELECT timezone FROM v2_user_timezones WHERE user_id=?', (self.task.user,)).fetchone()
-            setting = conn.execute("SELECT value FROM v2_user_settings WHERE key='timezone'").fetchone()
-            zone = str((zone_row[0] if zone_row and zone_row[0] else None) or (setting[0] if setting else None) or 'UTC')
+            zone = owner_schedule_timezone_locked(conn, self.task.user)
             if (not clocks or not valid_clock_observation(self.task.user, {},
                     clocks[-1].get('clock_observation'), context=execution)
                     or zone != clocks[-1]['clock_observation']['timezone']):
@@ -2095,13 +2102,13 @@ class OwnerAtomicCheckpoint:
             budget.reserve(reservation, kind='tool', amounts={'actions': 1, 'model_calls': 0,
                 'input_tokens': 0, 'output_tokens': 0}, now_ms=now_ms)
             effect = context.owner_schedule_store.create_task(owner_user_id=self.task.user,
-                name=self.task.goal[:100], prompt=self.task.goal, schedule_kind='once', run_at=due,
+                name=work[:100], prompt=work, schedule_kind='once', run_at=due,
                 timezone_name=zone, idempotency_key='owner-schedule:' + self.task.message_id,
                 job_kind=OWNER_TELEGRAM_REMINDER if reminder else 'prompt',
                 payload={'message': reminder['message']} if reminder else None,
                 delivery_mode='direct' if reminder else 'pdca', now=now, connection=conn)
-            create_schedule_origin_locked(conn, self.task, effect)
-            observation = {'id': effect.scheduled_task_id, 'run_at': due, 'prompt': self.task.goal}
+            create_schedule_origin_locked(conn, self.task, effect, exchange=exchange)
+            observation = {'id': effect.scheduled_task_id, 'run_at': due, 'prompt': work}
             if reminder:
                 observation['reminder'] = reminder['message']
             if context.is_cancelled() is not False or not valid_schedule_locked(conn, state.actor, args, observation, task=self.task):

@@ -104,6 +104,40 @@ run passed 243 of 249 tests. The same six cases in
 Those fixture providers reject the extra Planner decision after a denied
 source, before the existing recovery composer runs.
 
+## Scheduling after a targeted timing reply
+
+The independent exercise at `6eaef00a` found one saved row in each locale
+with the corrected UTC time, but the due occurrence for a short targeted reply
+contained only the new timing phrase. The new fixture answers the exact
+acknowledged scheduling question from the normal owner IPC in English and
+Spanish. It covers a time-only reply and a full restatement in each language.
+The real due transaction verifies that the staged request is the original task
+verbatim and publishes the corrected canonical UTC instant. The test rolls
+back the occurrence before any work or provider runs. The existing owner
+cancel endpoint prevents later staging in the cancel control.
+
+On the linked turn, the host checks the exact original task, acknowledgement
+and current reply. When the reply contains a single explicit ISO instant, the
+host compares it directly with the proposed time. For natural relative timing,
+the established reasoning path uses the original reply’s receipt time and the
+owner’s checked timezone. It reviews the exact task, question and proposed
+instant in one metered call before a claim-fenced commit. A question can be the
+Planner’s first decision.
+The schedule binds its payload and due time to the verified exchange. A second
+reply to the same question and a second staging attempt cannot create another
+task or occurrence. No linked effect is admitted after a different proposed
+instant, changed task, generic question, an ambiguous repeated local hour,
+a changed review timezone, stale question, or Stop during review.
+If the acknowledged question or its durable binding changes, due staging
+fails closed.
+
+The fixture uses explicit offsets, clear relative replies in both languages,
+and a scripted provider. For each accepted linked turn it records two charged
+actions, the clock check and the schedule commit, and two model calls with 200
+input and 40 output tokens. The notice and the due-stage check make no model
+calls. The exercised relative timing is a next-day morning time in UTC and
+America/Mexico_City.
+
 ## Decisions 005–008
 
 - **005.** Scoped recovery keeps the real call, token, action, and time
