@@ -170,6 +170,24 @@ def power_target(arguments):
     return _normalized_name(name), _normalized_name(area), {_normalized_name(domain) for domain in domains}
 
 
+def exact_power_lookup(observation, name):
+    """A partial or ambiguous snapshot cannot establish a target for control."""
+    if not valid_entity_evidence(observation) or observation['coverage'] != 'complete':
+        return None
+    name = _normalized_name(name)
+    matches = []
+    for row in observation['entities']:
+        aliases = [row.get('entity_id', ''), row.get('names', '')] + row.get('names', '').split(', ')
+        match = next((alias for alias in aliases if _normalized_name(alias) == name), None)
+        if match is not None:
+            matches.append((match, row))
+    if len(matches) == 1:
+        match, row = matches[0]
+        if row.get('domain') and row.get('state') in ('on', 'off'):
+            return match
+    return None
+
+
 def observe_power_state(result, target, *, query=''):
     """Match against the full snapshot. Persist only the named target's power state."""
     rows = _decode(result)

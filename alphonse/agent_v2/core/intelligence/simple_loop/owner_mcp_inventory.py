@@ -35,16 +35,16 @@ def compound_write_reply(bindings):
     inventory = inventory_followup(bindings)
     if write is None or inventory is None:
         return None
+    return owner_mcp.write_response(write['mcp_observation']) + '\n\n' + settings_reply(inventory)
+
+
+def settings_reply(inventory):
     if is_tool_outcome(inventory.get('tool_outcome')):
-        settings = 'I couldn’t verify which integrations are enabled in Settings.'
-    else:
-        payload = inventory['inventory_observation']
-        counts = Counter()
-        for item in payload['integrations']:
-            counts[item['provider']] += item['connection_count']
-        if counts:
-            summary = ', '.join(f'{provider} ({count})' for provider, count in sorted(counts.items()))
-            settings = f'Enabled integrations in Settings: {summary}.'
-        else:
-            settings = 'No integrations were enabled in Settings.'
-    return owner_mcp.write_response(write['mcp_observation']) + '\n\n' + settings
+        return 'I couldn’t verify which integrations are enabled in Settings.'
+    counts = Counter()
+    for item in inventory['inventory_observation']['integrations']:
+        counts[item['provider']] += item['connection_count']
+    if not counts:
+        return 'No integrations were enabled in Settings.'
+    summary = ', '.join(f'{provider} ({count})' for provider, count in sorted(counts.items()))
+    return f'Enabled integrations in Settings: {summary}.'
