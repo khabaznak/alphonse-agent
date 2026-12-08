@@ -120,10 +120,11 @@ def withdrawable_read_receipt(tool, arguments, payload):
         from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
 
         try:
-            ToolInvocationService._validate(owner_mcp._TOOL_SCHEMA, arguments)
+            ToolInvocationService._validate(owner_mcp._READ_SCHEMA, arguments)
         except (TypeError, ValueError):
             return False
-        return ((payload.get('status') == 'complete' or (owner_mcp.is_lookup_result(payload)
+        return (owner_mcp._valid_argument_keys(arguments)
+                and (payload.get('status') == 'complete' or (owner_mcp.is_lookup_result(payload)
                      and payload.get('coverage') != 'unavailable'))
                 and owner_mcp.valid_tool_result(tool, payload, arguments=arguments))
     return withdrawable_read_field(tool) is not None and payload.get('status') in {'complete', 'partial'}
@@ -265,9 +266,10 @@ def device_state_guidance(conn, actor, bindings, mcp_service):
 
 
 def denied_read_sources(conn, actor, rejections):
-    from .prerequisite import READ_NOT_DISPATCHED
+    from .prerequisite import READ_DISPATCH_REFUSALS
 
     return {scoped_read_source(conn, actor,
                                {'tool_id': item.get('tool'), 'source_scope_sha256': item.get('source_scope_sha256')})
             for item in rejections.values()
-            if isinstance(item, dict) and item.get('reason') == READ_NOT_DISPATCHED}
+            if isinstance(item, dict) and isinstance(item.get('reason'), str)
+            and item['reason'] in READ_DISPATCH_REFUSALS}

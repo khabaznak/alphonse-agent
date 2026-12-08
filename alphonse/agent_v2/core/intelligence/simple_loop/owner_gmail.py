@@ -15,6 +15,7 @@ from alphonse.agent_v2.integrations.gmail import ALL_MAIL, SCOPE
 from alphonse.agent_v2.integrations.gmail_unread import GmailUnreadService
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
 from .owner_direct_claim import verify_owner_execution_claim
+from .owner_status_followup import CHECK_SCHEMA, GMAIL_INBOX, INDEPENDENT_CHECKS, independent_checks
 
 OWNER_GMAIL_TOOL_ID = 'native.owner_gmail_unread'
 _FAILURE_MESSAGES = {
@@ -30,6 +31,7 @@ _FAILURE_MESSAGES = {
                          'access in Settings → Integrations and try again.'),
 }
 _SCHEMA = {'type': 'object', 'properties': {
+    INDEPENDENT_CHECKS: CHECK_SCHEMA,
     'unit': {'type': 'string', 'enum': ['messages', 'threads'], 'default': 'messages',
              'description': 'Count unread messages by default; use threads only when asked about conversations or threads.'},
 }, 'additionalProperties': False}
@@ -37,9 +39,10 @@ _SCHEMA = {'type': 'object', 'properties': {
 
 def owner_gmail_unit(arguments: Any) -> str:
     """Validate the count unit without accepting model-supplied authority."""
-    if (not isinstance(arguments, dict) or set(arguments) - {'unit'}
+    if (not isinstance(arguments, dict) or set(arguments) - {'unit', INDEPENDENT_CHECKS}
             or arguments.get('unit', 'messages') not in ('messages', 'threads')):
         raise ValueError('owner_gmail_arguments_invalid')
+    independent_checks(arguments, source=GMAIL_INBOX)
     return arguments.get('unit', 'messages')
 
 
@@ -133,7 +136,9 @@ def execute_owner_gmail(arguments: dict[str, Any], *, context: Any) -> dict[str,
     actor = str(getattr(getattr(context, 'task', None), 'user', '') or '')
     service = getattr(context, 'owner_gmail_service', None)
     unit = owner_gmail_unit(arguments)
-    if not isinstance(service, OwnerGmailService) or not _authorized(actor, context):
+    if (not isinstance(service, OwnerGmailService) or not _authorized(actor, context)
+            or INDEPENDENT_CHECKS in arguments and not context.messages.verify_trusted_local_owner_claim(
+                context.claim_receipt, context.task)):
         raise PermissionError('owner_gmail_unavailable')
     # Refuse before provider I/O if pickup cannot later fence this exact
     # account authority within the same claim-bound database transaction.

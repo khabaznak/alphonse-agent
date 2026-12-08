@@ -280,7 +280,9 @@ describe("explicit owner conversation transport", () => {
   });
 
   it.each(["complete", "refresh_required"])("acknowledges the owner-only Outlook result with its %s status", async (outlookStatus) => {
-    const result = { count: 0, observed_at: "2026-11-26T17:00:00Z", timezone: "America/Mexico_City", locale: "es-MX" };
+    const result = { count: 0, observed_at: "2026-11-26T17:00:00Z", timezone: "America/Mexico_City", locale: "es-MX",
+      independent_findings: { gmail: { status: "complete", count: 4, unit: "messages", observed_at: "2026-11-26T17:00:00Z" },
+        settings: { status: "complete", integrations: [{ provider: "microsoft", count: 1 }] } } };
     const request = vi.fn(async (method: string) => {
       if (method === "experimental_owner_status") return { processing_ready: true, status: "ready" };
       if (method === "experimental_owner_ingress") return { message_id: id };
@@ -300,12 +302,37 @@ describe("explicit owner conversation transport", () => {
     expect(request).toHaveBeenLastCalledWith("experimental_owner_ack_draft", { message_id: id, acknowledgement_token: token });
   });
 
-  it("rejects a malformed Outlook count receipt instead of displaying unverified fallback prose", async () => {
+  it("acknowledges a scoped Outlook question before exposing the findings and question", async () => {
+    const question = "Which dates should I check in Google Calendar?";
+    const result = { count: 9, observed_at: "2026-11-26T17:00:00Z", timezone: "UTC", question };
+    let acknowledged = false;
+    const request = vi.fn(async (method: string) => {
+      if (method === "experimental_owner_status") return { processing_ready: true, status: "ready" };
+      if (method === "experimental_owner_ingress") return { message_id: id };
+      if (method === "experimental_owner_take_draft") return {
+        message_id: id, message: question, kind: "question", status_question: true, outlook_inbox_status: "complete",
+        outlook_inbox_result: result, acknowledgement_token: token, delivery_status: "started_unconfirmed",
+      };
+      acknowledged = true;
+      return { status: "client_acknowledged" };
+    });
+    const conversation = new OwnerConversation(request as OwnerRequest);
+    await conversation.send("Check my Outlook Inbox and ask which Calendar dates to use.");
+    const shown = vi.fn(() => expect(acknowledged).toBe(true));
+    await conversation.poll(shown);
+    expect(shown).toHaveBeenCalledExactlyOnceWith(id, question, "question", undefined, "outlook", undefined,
+      { status: "complete", result });
+    expect(request).toHaveBeenLastCalledWith("experimental_owner_ack_draft", { message_id: id, acknowledgement_token: token });
+  });
+
+  it.each([{ count: -1 }, { count: 6, independent_findings: { settings: { status: "complete",
+    integrations: [{ provider: "<unverified>", count: 1 }] } } }])(
+    "rejects malformed Outlook counts or independent findings instead of displaying fallback prose", async (receipt) => {
     const request = vi.fn(async (method: string) => {
       if (method === "experimental_owner_status") return { processing_ready: true, status: "ready" };
       if (method === "experimental_owner_ingress") return { message_id: id };
       return { message_id: id, message: "999 unread", kind: "answer", outlook_inbox_status: "complete",
-        outlook_inbox_result: { count: -1, observed_at: "2026-11-26T17:00:00Z", timezone: "UTC" },
+        outlook_inbox_result: { ...receipt, observed_at: "2026-11-26T17:00:00Z", timezone: "UTC" },
         acknowledgement_token: token, delivery_status: "started_unconfirmed" };
     });
     const conversation = new OwnerConversation(request as OwnerRequest);

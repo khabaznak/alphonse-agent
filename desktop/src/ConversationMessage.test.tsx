@@ -65,6 +65,23 @@ describe("conversation content", () => {
     expect(html).toContain("26 nov. 2026");
     expect(html).not.toContain("Fallback copy");
   });
+  it("shows the independently verified Gmail and Settings findings below the Outlook result", () => {
+    const html = render({ id: "mixed-inbox", role: "assistant", content: "Untrusted fallback", private_reply_owner: "owner",
+      private_outlook_inbox: { status: "complete", result: {
+        count: 9, observed_at: "2026-11-26T17:00:00Z", timezone: "America/Mexico_City",
+        question: "Which dates should I check in Google Calendar?",
+        independent_findings: {
+          gmail: { status: "complete", count: 4, unit: "messages", observed_at: "2026-11-26T17:00:00Z" },
+          settings: { status: "complete", integrations: [{ provider: "google", count: 1 }] },
+        },
+      } } });
+    expect(html).toContain('<dd><bdi>9</bdi></dd>');
+    expect(html).toContain("Gmail Inbox has 4 unread messages.");
+    expect(html).toContain("Enabled integrations in Settings: google (1).");
+    expect(html).toContain("Which dates should I check in Google Calendar?");
+    expect(html).not.toContain("Untrusted fallback");
+  });
+
   it("renders the private result and visible literal sources only for the owning reply", () => {
     const message: ChatMessage = { id: "mail", role: "assistant", content: "fallback", private_reply_owner: "owner",
       private_reply_surface: { surfaceId: "private-gmail:mail", catalogId: "alphonse.desktop.catalog.v2", dataModel: {}, components: {

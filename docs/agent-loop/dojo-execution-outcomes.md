@@ -181,3 +181,39 @@ The coordinator also verified 144 integrated backend checks, 443 Desktop
 tests, and the production build. An earlier broad worker repeat found an
 intermittent legacy Desktop queue fixture failure that passed in isolated
 candidate and predecessor runs.
+
+
+## Confirmed Home Assistant action with an independent Settings check
+
+Use [the disposable owner IPC fixture](../../tests/test_owner_mcp_conversation.py)
+to ask Alphonse to turn on the synthetic porch light and list enabled
+integrations. The independently observed results are one Home Assistant write,
+one approved readback reporting the requested state, and one Settings
+inventory containing the simulated MCP connection and the independent status
+integration. The owner receives both findings on the originating turn.
+Inventory establishes configuration scope and provides no endpoint health
+evidence.
+
+At baseline revision `75c103a2`, the same scripted first action dispatched
+the write and checked the device state. The assistant offered a ready reply
+after one model decision and no inventory dispatch. The candidate allows
+Planner to declare the independent Settings check in the decision it binds
+to the write. After the confirmed readback, Planner can perform the remaining
+authorized inventory check. The host renders the verified device state and
+Settings facts from the two persisted observations. A standalone power request
+retains its canonical reply and its single model decision.
+
+The controls cover an inventory read taken first, ready draft recovery on
+daemon restart, Stop after the confirmed effect and before inventory dispatch,
+an unapproved server, scope loss or Settings changes before acknowledgement,
+repeated acknowledgement, and another actor's attempt to access private
+Conversation history. No action is retried. Stopping the turn does not undo
+the completed fixture change.
+
+[Decisions 005–008](../decisions.md#decision-005--user-directed-effort-and-accountable-limits)
+apply through the existing effort allowance, scope-specific outcome reporting,
+claim-fenced dispatch and receipt checks, and Planner's independent follow-up
+decision. The simulated Home Assistant transport and scripted Planner exercise
+harness behavior through authenticated local Desktop IPC. Autonomous scope
+recognition and the broader Gmail, Outlook, clarification, and partial
+provider-result cases need separate qualification.

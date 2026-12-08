@@ -7,12 +7,15 @@ from typing import Any
 
 from alphonse.agent_v2.core.inference.models import InferencePurpose, InferenceRequest
 
+from .owner_mcp_inventory import ENABLED_INTEGRATIONS, POST_WRITE_CHECK
+
 OWNER_REPLY_LANGUAGE_KEY = 'owner_reply_language'
 
 ACTIVITY_INTENTS = frozenset({'find_information', 'check_state', 'make_change', 'other'})
 
 
 def action_schema(*, fixture_sources: tuple[str, ...] | None = None, include_activity_intent: bool = False,
+                  include_mcp_inventory_check: bool = False,
                   include_reply_language: bool = False) -> dict[str, Any]:
     """Build the shared wire schema with an optional fixture source constraint."""
     arguments: dict[str, Any] = {'type': ['object', 'null']}
@@ -31,6 +34,8 @@ def action_schema(*, fixture_sources: tuple[str, ...] | None = None, include_act
     if include_activity_intent:
         properties['activity_intent'] = {'type': ['string', 'null'],
                                          'enum': ['find_information', 'check_state', 'make_change', 'other', None]}
+    if include_mcp_inventory_check:
+        properties[POST_WRITE_CHECK] = {'type': ['string', 'null'], 'enum': [ENABLED_INTEGRATIONS, None]}
     return {'type': 'object', 'properties': properties, 'required': list(properties), 'additionalProperties': False}
 
 
@@ -75,6 +80,13 @@ def make_request(*, projection: str, catalog: list[dict[str, Any]], cancellation
         action_fields += (
             'Include activity_intent as the intended purpose of a tool action: '
             'find_information, check_state, make_change, or other. Use null when unsure and for other actions. '
+        )
+    if POST_WRITE_CHECK in output_schema.get('properties', {}):
+        action_fields += (
+            'When choosing native.owner_mcp_write for a Home Assistant power change, set post_write_check to '
+            'enabled_integrations only if the owner also requested an independent list or check of which integrations '
+            'are enabled in Settings. Use null for a standalone change and all other decisions. '
+            'This continuation flag authorizes no effect or source. '
         )
     instructions = (
         'You are choosing one action for Alphonse, not executing the action in Codex. '
@@ -213,14 +225,22 @@ def make_request(*, projection: str, catalog: list[dict[str, Any]], cancellation
         project_id=project_id, model_profile=model_profile, metadata=metadata or {})
 
 
-def normalize_action(value: dict[str, Any], allowed_tool_ids: frozenset[str]) -> dict[str, Any]:
+def normalize_action(value: dict[str, Any], allowed_tool_ids: frozenset[str], *,
+                     include_mcp_inventory_check: bool = False) -> dict[str, Any]:
     """Reject malformed actions; host invocation validates tool arguments and authority."""
     decision = dict(value)
     decision.pop('usage', None)  # Never trust model-authored accounting.
     # Accept the original four-field protocol for existing providers and
     # fixtures; versioned intent is optional and can only be an enum or null.
+    if POST_WRITE_CHECK in decision and not include_mcp_inventory_check:
+        return {'kind': 'invalid'}
+    followup = decision.pop(POST_WRITE_CHECK, None)
     base = {'kind', 'tool_id', 'arguments', 'text'}
-    valid = set(decision) in (base, base | {'activity_intent'})
+    valid = (set(decision) in (base, base | {'activity_intent'})
+             and (followup is None or include_mcp_inventory_check and followup == ENABLED_INTEGRATIONS
+                  and decision.get('tool_id') == 'native.owner_mcp_write' and decision.get('kind') == 'tool'))
+    if followup is not None:
+        decision[POST_WRITE_CHECK] = followup
     intent = decision.get('activity_intent')
     valid = valid and (intent is None or (isinstance(intent, str) and intent in ACTIVITY_INTENTS))
     kind = decision.get('kind')

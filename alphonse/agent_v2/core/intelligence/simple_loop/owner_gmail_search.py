@@ -34,6 +34,7 @@ from alphonse.agent_v2.integrations.oauth import OAuthError
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
 
 from .owner_gmail import _NoRefreshOAuth, _failure, valid_gmail_receipt_scope
+from .owner_private_read_followup import INDEPENDENT_CHECKS, SETTINGS_CHECK_SCHEMA, settings_requested
 from .gmail_digest import GMAIL_CITATION_TEXT_LIMIT, GMAIL_DIGEST_MAX_SOURCES, GMAIL_EVIDENCE_QUOTE_BYTES, parse_gmail_digest
 from .task_budget import BudgetExhausted
 
@@ -57,6 +58,7 @@ _REPLY_LANGUAGE_PATTERN = r'[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}'
 _SUMMARY_INCOMPLETE = ('Alphonse could read more matching emails than it could assess for this summary. '
                        'A fresh review may help if the interruption was temporary.')
 _SCHEMA = {'type': 'object', 'properties': {
+    INDEPENDENT_CHECKS: SETTINGS_CHECK_SCHEMA,
     'query': {'type': 'string', 'maxLength': MAX_QUERY,
               'description': 'Gmail search expression using relevant terms, from:, subject:, or date filters. '
                              'Use an empty string when the user asks to review recent mail in the selected label.'},
@@ -149,7 +151,9 @@ _BLOCKED_GUIDANCE_VERSION = 'gmail_blocked_guidance_version'
 
 
 def gmail_search_arguments(arguments):
-    if not isinstance(arguments, dict) or set(arguments) - {'query', 'lookback_days', 'label', 'reply_language'}:
+    if (not isinstance(arguments, dict) or set(arguments) - {
+            'query', 'lookback_days', 'label', 'reply_language', INDEPENDENT_CHECKS}
+            or INDEPENDENT_CHECKS in arguments and not settings_requested(arguments)):
         raise ValueError('owner_gmail_search_arguments_invalid')
     query, days = arguments.get('query'), arguments.get('lookback_days', DEFAULT_LOOKBACK_DAYS)
     language = arguments.get('reply_language')
@@ -741,7 +745,7 @@ def _valid_payload(arguments, payload, *, presented_at=None):
     if 'arguments_sha256' in payload:
         if payload['arguments_sha256'] != _arguments_digest(arguments):
             return False
-    elif 'label' in arguments:
+    elif 'label' in arguments or INDEPENDENT_CHECKS in arguments:
         return False  # Only original implicit Inbox observations predate the argument digest.
     observed = _utc_timestamp(payload['observed_at'])
     if (observed > presented_at if presented_at is not None

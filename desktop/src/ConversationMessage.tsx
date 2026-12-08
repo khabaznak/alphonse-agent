@@ -30,6 +30,16 @@ function OutlookInboxCount({ result }: { result: OutlookInboxResult }) {
     <p className="outlook-inbox-source">Outlook / Hotmail · Inbox</p>
     <dl><dt>Unread messages</dt><dd><bdi lang={result.locale}>{count}</bdi></dd></dl>
     <p>Checked <time dateTime={result.observed_at} lang={result.locale} dir="auto">{checkedAt}</time></p>
+    {result.independent_findings?.gmail && (result.independent_findings.gmail.status === "complete"
+      ? <p>Gmail Inbox has {new Intl.NumberFormat(result.locale).format(result.independent_findings.gmail.count)} unread {result.independent_findings.gmail.unit}.</p>
+      : <p>The Gmail Inbox unread count could not be verified.</p>)}
+    {result.independent_findings?.settings && (result.independent_findings.settings.status === "complete"
+      ? (result.independent_findings.settings.integrations.length
+        ? <p>Enabled integrations in Settings: {result.independent_findings.settings.integrations
+          .map(({ provider, count }) => `${provider} (${count})`).join(", ")}.</p>
+        : <p>No integrations were enabled in Settings.</p>)
+      : <p>Enabled integrations in Settings could not be verified.</p>)}
+    {result.question && <p dir="auto">{result.question}</p>}
   </section>;
 }
 

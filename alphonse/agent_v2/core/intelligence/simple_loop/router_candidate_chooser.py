@@ -21,6 +21,7 @@ from .candidate_decision_policy import (
 )
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_mcp import WRITE_TOOL
+from .owner_mcp_inventory import POST_WRITE_CHECK
 
 
 class RouterCandidateChooser:
@@ -115,7 +116,8 @@ class RouterCandidateChooser:
         try:
             progress = (validate_source_progress(self.observation_progress())
                         if self.observation_progress is not None else None)
-            schema = (action_schema(include_activity_intent=bool(self._catalog), include_reply_language=True)
+            schema = (action_schema(include_activity_intent=bool(self._catalog), include_reply_language=True,
+                                    include_mcp_inventory_check=POST_WRITE_CHECK in self._output_schema.get('properties', {}))
                       if reply_language_sink is not None else deepcopy(self._output_schema))
             request = make_request(projection=projection, catalog=self._catalog, output_schema=schema,
                 cancellation_checker=self.cancellation_checker,
@@ -174,7 +176,8 @@ class RouterCandidateChooser:
             raise ValueError('candidate_router_output_exceeds_reservation')
         selected = dict(result.json_value)
         language = reply_language_tag(selected.pop('reply_language', None)) if reply_language_sink is not None else None
-        decision = normalize_action(selected, self._tool_ids)
+        decision = normalize_action(selected, self._tool_ids,
+            include_mcp_inventory_check=POST_WRITE_CHECK in self._output_schema.get('properties', {}))
         if language is not None and decision['kind'] != 'invalid':
             reply_language_sink(language)
         decision['usage'] = {key: usage.get(key) if type(usage.get(key)) is int and usage[key] >= 0 else None

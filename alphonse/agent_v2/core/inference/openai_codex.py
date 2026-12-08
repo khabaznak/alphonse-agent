@@ -85,8 +85,10 @@ class OpenAICodexProvider:
             # Structured output requires closed objects, but host tool arguments
             # vary by tool. Encode only this wire field; host validation still
             # checks the decoded object against the selected native tool schema.
-            action_schemas = tuple(action_schema(include_activity_intent=intent, include_reply_language=language)
-                                   for intent in (False, True) for language in (False, True))
+            action_schemas = tuple(action_schema(include_activity_intent=intent, include_reply_language=language,
+                                                  include_mcp_inventory_check=inventory)
+                                   for intent in (False, True) for language in (False, True)
+                                   for inventory in (False, True))
             if request.output_schema in action_schemas:
                 schema = {**request.output_schema, 'properties': {**request.output_schema['properties'],
                           'arguments': {'type': ['string', 'null']}}}

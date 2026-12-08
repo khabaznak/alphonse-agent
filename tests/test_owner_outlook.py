@@ -353,6 +353,215 @@ def test_private_pickup_uses_typed_facts_and_treats_model_language_as_presentati
     assert all(not re.search(rf'(?<![\w-]){COUNT}(?![\w-])', request.prompt) for request in model.requests)
 
 
+@pytest.mark.parametrize('case', ['outlook_no_grant', 'outlook_denied', 'gmail_first', 'stop',
+    'revoke_outlook_before_pickup', 'revoke_outlook_after_pickup', 'revoke_gmail_after_pickup',
+    'question', 'question_outlook_denied', 'question_refused'])
+def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from threading import Event
+
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail import OWNER_GMAIL_TOOL_ID, OwnerGmailService
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory import INVENTORY_TOOL_ID
+    from test_gmail_adapter import Wire
+    from test_gmail_unread import grant
+
+    connect(f)
+    grant(f, 'one', 'gmail-grant')
+    connect_inbox(f, 'outlook')
+    if case != 'outlook_no_grant':
+        grant_inbox(f, 'outlook')
+    gmail_wire = Wire({'id': 'INBOX', 'messagesUnread': 4})
+    outlook_denied = case in {'outlook_denied', 'question_outlook_denied'}
+    expected_question = case in {'question', 'question_outlook_denied'}
+    outlook_wire = Transport(response({'error': {'message': PRIVATE_MARKER}}, 403)
+                             if outlook_denied else graph_inbox())
+    gmail_first = case in {'gmail_first', 'revoke_outlook_before_pickup', 'revoke_outlook_after_pickup'}
+    withdrawn = 'gmail' if case == 'revoke_gmail_after_pickup' else 'outlook'
+    surviving = 'outlook' if withdrawn == 'gmail' else 'gmail'
+    grants = {'gmail': 'gmail-grant', 'outlook': 'grant-outlook'}
+    question = 'Which dates should I check in Google Calendar?'
+    dates = 'July 12 through July 17. Please confirm the dates and wait before checking.'
+    date_acknowledgement = 'I have July 12 through July 17.'
+    reads = [OWNER_GMAIL_TOOL_ID, OWNER_OUTLOOK_TOOL_ID] if gmail_first else [OWNER_OUTLOOK_TOOL_ID, OWNER_GMAIL_TOOL_ID]
+    order = ([reads[0], INVENTORY_TOOL_ID, reads[1]] if case == 'question_outlook_denied'
+             else reads + [INVENTORY_TOOL_ID])
+    after_first, release = Event(), Event()
+
+    class Planner:
+        supports_image_input = False
+
+        def __init__(self):
+            self.catalogs = []
+            self.question_reviews = 0
+
+        def generate_json(self, request):
+            if dates in request.prompt:
+                assert 'Gmail INBOX unread messages: 4' not in request.prompt
+                assert question in request.prompt
+                if request.metadata.get('owner_reasoning_review') == 'answer':
+                    decision = {'supported': True}
+                else:
+                    decision = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': date_acknowledgement}
+                return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
+            if request.metadata.get('owner_reasoning_review') == 'question':
+                self.question_reviews += 1
+                assert question in request.prompt and str(COUNT) not in request.prompt
+                decision = {'supported': expected_question}
+                return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
+            catalog_text = request.prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0]
+            catalog = json.loads(catalog_text)
+            available = {row['tool_id'] for row in catalog}
+            step = len(self.catalogs)
+            self.catalogs.append(available)
+            assert not any(value in request.prompt for value in
+                           (PRIVATE_MARKER, 'grant-outlook', 'gmail-grant', '"count": 4', str(COUNT)))
+            if step:
+                assert available == set(order[step:])
+                assert all('independent_checks' not in entry['argument_schema'].get('properties', {})
+                           for entry in catalog)
+            if step == len(order):
+                assert 'Revisit the entire current owner request' in request.prompt
+                assert 'return kind="question" and put the specific question in text' in request.prompt
+            if case == 'stop' and step == 1:
+                after_first.set()
+                assert release.wait(10)
+            if step < len(order):
+                args = {}
+                if step == 0:
+                    args['independent_checks'] = ['outlook_inbox' if gmail_first else 'gmail_inbox', 'enabled_integrations']
+                action = {'kind': 'tool', 'tool_id': order[step], 'arguments': args, 'text': None}
+            elif step == len(order) and case.startswith('question'):
+                action = {'kind': 'question', 'tool_id': None, 'arguments': None, 'text': question}
+            else:
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Unverified fallback.'}
+            return InferenceResult(json_value=action, raw_response=json.dumps(action),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    def configure(runtime):
+        runtime.owner_gmail_service = OwnerGmailService(f.accounts, lambda _: f.service, transport=gmail_wire)
+        runtime.owner_outlook_service = outlook_service(f, outlook_wire)
+
+    planner = Planner()
+    settings = 'Enabled integrations in Settings: google (1), microsoft (1).'
+    with TemporaryDirectory(prefix='mail323-', dir='/private/tmp') as root:
+        root = Path(root)
+        with calendar_worker(f, root, outlook_wire, planner, socket=True, configure_runtime=configure) as (_, _, _, client):
+            first, second = ('Gmail', 'Outlook') if gmail_first else ('Outlook', 'Gmail')
+            goal = f'Check the unread Inbox count in {first} first, then {second}. Also list enabled Settings integrations.'
+            if case.startswith('question'):
+                goal += ' Then check my Google Calendar. Ask which dates before checking Calendar.'
+            task = client.request('experimental_owner_ingress', prompt=goal)['message_id']
+            if case == 'stop':
+                assert after_first.wait(5)
+                assert client.request('experimental_owner_stop_conversation', message_id=task)['status'] == 'cancel_requested'
+                release.set()
+            status = worker_status(lambda: client.request('experimental_owner_status', message_id=task)['status'])
+            if case == 'stop':
+                assert status == 'failed'
+                with pytest.raises(RuntimeError, match='unavailable'):
+                    client.request('experimental_owner_take_draft', message_id=task)
+                assert len(outlook_wire.calls) == 1 and not gmail_wire.calls
+                return
+            assert status == 'ready'
+            if case.startswith('revoke_'):
+                before_pickup = case == 'revoke_outlook_before_pickup'
+                if not before_pickup:
+                    picked = client.request('experimental_owner_take_draft', message_id=task)
+                    assert picked['outlook_inbox_result']['count'] == COUNT and picked['private_gmail_count'] is True
+                f.accounts.revoke_grant(f.owner, grant_id=grants[withdrawn], expected_revision=1)
+                failure = (client.request('experimental_owner_take_draft', message_id=task) if before_pickup else
+                           client.request('experimental_owner_ack_draft', message_id=task,
+                                          acknowledgement_token=picked['acknowledgement_token']))
+                assert failure['status'] == ('failed' if before_pickup else 'started_unconfirmed')
+                assert failure['failure_code'] == 'source_changed'
+                assert {'message', 'acknowledgement_token', 'outlook_inbox_result'}.isdisjoint(failure)
+                report = failure['failure_recovery']
+                rows = report['rows']
+                assert {'source': withdrawn, 'status': 'withheld'} in rows
+                assert {'source': surviving, 'status': 'confirmed', 'unit': 'messages',
+                        'count': COUNT if surviving == 'outlook' else 4} in rows
+                assert any(row['source'] == 'inventory' and row['status'] == 'configured' for row in rows)
+                assert PRIVATE_MARKER not in repr(failure)
+                history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
+                [turn] = [row for row in history['messages'] if row['id'] == task]
+                assert turn['failure_recovery'] == report
+                assert not any(row['id'] == 'owner:' + task for row in history['messages'])
+                f.accounts.revoke_grant(f.owner, grant_id=grants[surviving], expected_revision=1)
+                updated = client.request('experimental_owner_status', message_id=task)['failure_recovery']['rows']
+                assert {'source': surviving, 'status': 'withheld'} in updated
+                assert not any(row['source'] == surviving and 'count' in row for row in updated)
+                assert len(gmail_wire.calls) == len(outlook_wire.calls) == 1
+                return
+            draft = client.request('experimental_owner_take_draft', message_id=task)
+            assert settings in draft['message'] and 'Gmail INBOX unread messages: 4' in draft['message']
+            assert 'Unverified fallback' not in draft['message'] and PRIVATE_MARKER not in json.dumps(draft)
+            assert len(gmail_wire.calls) == 1 and len(outlook_wire.calls) == int(case != 'outlook_no_grant')
+            assert planner.question_reviews == int(case.startswith('question'))
+            assert draft['kind'] == ('question' if expected_question else 'answer')
+            if expected_question:
+                assert draft['status_question'] is True and draft['private_gmail_count'] is True
+                assert draft['message'].endswith(question)
+                if not outlook_denied:
+                    assert draft['outlook_inbox_result']['question'] == question
+                assert client.request('experimental_owner_questions')['questions'] == []
+            else:
+                assert 'status_question' not in draft and question not in draft['message']
+            if outlook_denied or case == 'outlook_no_grant':
+                if expected_question:
+                    assert 'outlook_inbox_status' not in draft
+                else:
+                    assert draft['outlook_inbox_status'] == ('inbox_access_required' if case == 'outlook_no_grant'
+                                                             else 'provider_denied')
+                if outlook_denied:
+                    assert 'Microsoft denied the Outlook Inbox check' in draft['message']
+                assert 'outlook_inbox_result' not in draft and str(COUNT) not in draft['message']
+            else:
+                typed = draft['outlook_inbox_result']
+                assert typed['count'] == COUNT
+                gmail = typed['independent_findings']['gmail']
+                assert (gmail['status'], gmail['count'], gmail['unit']) == ('complete', 4, 'messages')
+                assert datetime.fromisoformat(gmail['observed_at']).utcoffset() is not None
+                assert typed['independent_findings']['settings'] == {'status': 'complete', 'integrations': [
+                    {'provider': 'google', 'count': 1}, {'provider': 'microsoft', 'count': 1}]}
+            assert client.request('experimental_owner_ack_draft', message_id=task, acknowledgement_token=
+                                  draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+            if expected_question:
+                assert client.request('experimental_owner_questions')['questions'] == [
+                    {'message_id': task, 'question': question, 'waiting_for_reply': True}]
+            with pytest.raises(RuntimeError, match='desktop_private_history_unavailable'):
+                client.request('desktop_conversation_history', user='other', include_private_cards=True)
+        with calendar_worker(f, root, outlook_wire, planner, socket=True, configure_runtime=configure) as (_, _, _, client):
+            history = client.request('desktop_conversation_history', user='owner')['messages']
+            answer, = [row['content'] for row in history if row['id'] == 'owner:' + task]
+            assert settings in answer and 'Gmail INBOX unread messages: 4' in answer
+            assert str(COUNT) not in answer and PRIVATE_MARKER not in answer
+            assert (question in answer) == expected_question
+            if expected_question:
+                assert client.request('experimental_owner_questions')['questions'] == [
+                    {'message_id': task, 'question': question, 'waiting_for_reply': True}]
+            if case == 'question_outlook_denied':
+                f.accounts.revoke_grant(f.owner, grant_id=grants['gmail'], expected_revision=1)
+                checked = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
+                [prior] = [row['content'] for row in checked['messages'] if row['id'] == 'owner:' + task]
+                assert 'The earlier Gmail Inbox count is unavailable.' in prior
+                assert 'Gmail INBOX unread messages: 4' not in prior and PRIVATE_MARKER not in prior
+                assert settings in prior and prior.endswith(question)
+                assert client.request('experimental_owner_questions')['questions'] == [
+                    {'message_id': task, 'question': question, 'waiting_for_reply': True}]
+
+                linked = client.request('experimental_owner_ingress', prompt=dates, reply_to_message_id=task)['message_id']
+                assert worker_status(lambda: client.request('experimental_owner_status', message_id=linked)['status']) == 'ready'
+                reply = client.request('experimental_owner_take_draft', message_id=linked)
+                assert reply['message'] == date_acknowledgement
+                assert client.request('experimental_owner_ack_draft', message_id=linked,
+                                      acknowledgement_token=reply['acknowledgement_token'])['status'] == 'client_acknowledged'
+                assert client.request('experimental_owner_questions')['questions'] == [
+                    {'message_id': task, 'question': question, 'waiting_for_reply': False}]
+            assert len(gmail_wire.calls) == 1 and len(outlook_wire.calls) == int(case != 'outlook_no_grant')
+
 
 @pytest.mark.parametrize('after_pickup', [False, True])
 def test_outlook_revocation_withholds_result_and_history_through_desktop_ipc(f, tmp_path, after_pickup):

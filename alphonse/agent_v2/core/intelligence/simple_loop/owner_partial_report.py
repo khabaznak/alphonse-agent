@@ -1,6 +1,7 @@
 """Durable, inference-free reporting from settled Desktop owner observations."""
 
 from collections import Counter
+from datetime import datetime, timezone
 import hmac
 import json
 import re
@@ -15,10 +16,12 @@ from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _binding as calendar_binding
 from .owner_calendar import _failure_message as calendar_failure
 from .owner_check_targets import owner_endpoint_check, unattempted_endpoint_proof
 from .owner_conversation_coverage import MODEL_VIEW_KEY, conversation_coverage_gaps, valid_projection_gaps
-from .owner_gmail import OWNER_GMAIL_TOOL_ID, gmail_authority_locked, owner_gmail_failure_message
+from .owner_gmail import OWNER_GMAIL_TOOL_ID, gmail_authority_locked, owner_gmail_failure_message, valid_gmail_count_history
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_locked
+from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, valid_outlook_count_history
+from .owner_status_followup import status_report
 from .owner_tool_outcome import denied_read_sources, is_tool_outcome, scoped_read_source
-from .prerequisite import READ_NOT_DISPATCHED
+from .prerequisite import READ_DISPATCH_REFUSALS
 from .single_loop_candidate import CandidateState
 from .single_loop_checkpoint import STATE_KEY
 
@@ -174,12 +177,35 @@ def _report_evidence(conn, raw, state, *, web_refs=()):
     return evidence
 
 
-def withheld_desktop_report(bindings):
-    # The selected prose may depend on the withdrawn source. Preserve only
-    # independently revalidated configuration and content-free receipts.
+_INDEPENDENT_INBOXES = {
+    OWNER_GMAIL_TOOL_ID: ('gmail', 'gmail_observation', valid_gmail_count_history),
+    OWNER_OUTLOOK_TOOL_ID: ('outlook', 'outlook_observation', valid_outlook_count_history),
+}
+
+
+def _independent_inbox_row(conn, actor, binding, *, presented_at):
+    source, field, verified = _INDEPENDENT_INBOXES[binding['tool_id']]
+    payload = _saved_payload(binding, field)
+    if (payload is None or payload.get('status') != 'complete'
+            or not verified(conn, actor, binding['arguments'], payload, presented_at=presented_at)):
+        return None
+    return {'source': source, 'status': 'confirmed',
+            'count': payload['count'], 'unit': payload.get('unit', 'messages')}
+
+
+def withheld_desktop_report(conn, actor, bindings):
+    # The selected prose may depend on the withdrawn source. Reuse only
+    # separately checked facts and content-free outcomes.
     evidence = {ref: {'digest': observation_digest(binding)} for ref, binding in bindings.items()
                 if (binding['tool_id'] == INVENTORY_TOOL_ID
                     or is_tool_outcome(_saved_payload(binding, 'tool_outcome')))}
+    if status_report(bindings) is not None:
+        presented_at = datetime.now(timezone.utc)
+        for ref, binding in bindings.items():
+            if ref not in evidence and binding['tool_id'] in _INDEPENDENT_INBOXES:
+                row = _independent_inbox_row(conn, actor, binding, presented_at=presented_at)
+                if row is not None:
+                    evidence[ref] = {'digest': observation_digest(binding), 'inbox_as_of': presented_at.isoformat()}
     return {'schema_version': 1, 'evidence': evidence, 'withheld': False}
 
 
@@ -196,7 +222,7 @@ def prepare_owner_partial_report(atomic, *, authorized, cancelled, authorized_we
         token_stop = state.blocker if authorized_web_refs is not None and state.blocker in TOKEN_STOP_BLOCKERS else None
         evidence = _report_evidence(conn, raw, state, web_refs=web_refs if token_stop else ())
         endpoint = unattempted_endpoint_proof(raw, state)
-        denied = any(entry['reason'] == READ_NOT_DISPATCHED for entry in state.action_rejections.values())
+        denied = any(entry['reason'] in READ_DISPATCH_REFUSALS for entry in state.action_rejections.values())
         if not token_stop and not evidence and not denied and (endpoint is None or not _open_checks(
                 state, set(), {}, owner_endpoint_check(raw['goal']))[1]):
             return None
@@ -303,6 +329,16 @@ def checkpoint_partial_report(conn, raw):
                     rows.append(row)
                     if row['status'] == 'confirmed':
                         visible_refs.add(ref)
+            elif 'inbox_as_of' in saved and tool in _INDEPENDENT_INBOXES:
+                row = _independent_inbox_row(conn, state.actor, binding,
+                                             presented_at=datetime.fromisoformat(saved['inbox_as_of']))
+                if row is None:
+                    source = _INDEPENDENT_INBOXES[tool][0]
+                    rows.append({'source': source, 'status': 'withheld'})
+                    unverified_sources.add(source)
+                else:
+                    rows.append(row)
+                    visible_refs.add(ref)
             elif is_tool_outcome(outcome):
                 status = outcome['status']
                 source = scoped_read_source(conn, state.actor, binding)

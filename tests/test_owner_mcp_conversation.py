@@ -1183,3 +1183,302 @@ def test_unconfirmed_mcp_effect_keeps_independent_work_and_refuses_repeat(owner_
     assert 'action_recovery' not in original_turn(restarted)
     assert 'action_recovery' not in owner_work_log(queue, message_id, mcp_service=management)
     assert home.calls == [(WRITE, WRITE_ARGUMENTS)]
+
+
+@pytest.mark.parametrize('case', ['compound', 'solo', 'inventory_first', 'restart', 'stop', 'write_denied',
+                                  'revoked_before_ack', 'settings_changed_before_ack'])
+def test_confirmed_mcp_effect_keeps_authorized_inventory_open_over_ipc(owner_worker, case):
+    from tempfile import TemporaryDirectory
+    from threading import Event
+
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory import INVENTORY_TOOL_ID
+    from test_owner_calendar import worker_status
+
+    class CompoundHome(HomeFixture):
+        def request(self, method, url, **options):
+            payload = json.loads(options['body'])
+            if payload['method'] == 'tools/call' and payload['params']['name'] == self.context_tool_name:
+                self.sensor = json.dumps({'success': True, 'result': [
+                    {'names': 'Synthetic porch light', 'domain': 'light', 'state': 'on' if self.lamp_on else 'off'},
+                ]})
+            return super().request(method, url, **options)
+
+    home = CompoundHome()
+    home.legacy = True
+    planning_after_write, release = Event(), Event()
+    draft_text = 'Unsupported model text claiming every integration is healthy.'
+
+    class Planner:
+        supports_image_input = False
+
+        def __init__(self):
+            self.requests = []
+            self.arguments = {}
+
+        def generate_json(self, request):
+            self.requests.append(request)
+            call = len(self.requests)
+            if call == 1 and case == 'inventory_first':
+                action = {'kind': 'tool', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {}, 'text': None}
+            elif call == (2 if case == 'inventory_first' else 1):
+                action = {'kind': 'tool', 'tool_id': owner_mcp.WRITE_TOOL,
+                          'arguments': self.arguments, 'text': None}
+                # On the prior revision this same first action reproduces the
+                # observed early closure, with no continuation field offered.
+                if case != 'solo' and 'post_write_check' in request.output_schema['properties']:
+                    action['post_write_check'] = 'enabled_integrations'
+            elif case == 'write_denied':
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'The light command did not run.'}
+            elif call == 2:
+                assert 'Home Assistant reports the device is on.' in request.prompt
+                assert home.lamp_on and home.calls == [(WRITE, WRITE_ARGUMENTS), (HOME_CONTEXT_TOOL, {})]
+                catalog = request.prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0]
+                assert [entry['tool_id'] for entry in json.loads(catalog)] == [INVENTORY_TOOL_ID]
+                planning_after_write.set()
+                if case == 'stop':
+                    assert release.wait(10)
+                action = {'kind': 'tool', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {}, 'text': None}
+            else:
+                assert call == 3 and '"provider": "fixture-status"' in request.prompt
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': draft_text}
+            return InferenceResult(json_value=action, raw_response=json.dumps(action),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    planner = Planner()
+
+    def service(runtime):
+        return McpManagement(runtime.integration_store, runtime.user_store, http=home, callback_factory=CallbackFixture)
+
+    with TemporaryDirectory(prefix='a323-', dir='/private/tmp') as socket_dir:
+        daemon, queue = owner_worker(planner, service, socket_path=Path(socket_dir) / 'one.sock')
+        try:
+            actor = daemon.runtime.user_store.admin_user().user_id
+            management = daemon.runtime.mcp_management
+            daemon.runtime.integration_store.upsert(integration_id='fixture-status', provider_key='fixture-status',
+                display_name='Status fixture', config={}, secrets={}, enabled=True)
+            setup = management.prepare(actor, endpoint=ENDPOINT, bearer_token=home.access_token)
+            server = management.commit(actor, draft_id=setup['id'], tool_names=[WRITE, HOME_CONTEXT_TOOL])
+            planner.arguments = {'server_id': server['id'] if case != 'write_denied' else 'unapproved-server',
+                                 'revision': server['revision'], 'tool_name': WRITE, 'arguments': WRITE_ARGUMENTS}
+            client = V2DaemonClient(daemon.ipc.socket_path)
+            prompt = 'Turn on the synthetic porch light.'
+            if case != 'solo':
+                prompt += ' Also, list the enabled integrations in Settings.'
+            task = client.request('experimental_owner_ingress', prompt=prompt)['message_id']
+            if case == 'stop':
+                assert planning_after_write.wait(7)
+                stopped = client.request('experimental_owner_stop_conversation', message_id=task)
+                assert stopped['status'] == 'cancel_requested'
+                release.set()
+            status = worker_status(lambda: client.request('experimental_owner_status', message_id=task)['status'])
+            expected_calls = [(WRITE, WRITE_ARGUMENTS), (HOME_CONTEXT_TOOL, {})]
+            with queue._connect() as conn:
+                saved, = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?',
+                                      (task,)).fetchone()
+            observations = json.loads(saved)['metadata']['owner_read_observations']
+            tools = [item['tool_id'] for item in observations.values()]
+            if case in {'write_denied', 'stop'}:
+                assert status == ('failed' if case == 'stop' else 'ready')
+                assert tools == ([owner_mcp.WRITE_TOOL] if case == 'stop' else [])
+                assert home.calls == (expected_calls if case == 'stop' else [])
+                assert home.lamp_on is (case == 'stop')
+                if case == 'stop':
+                    with pytest.raises(RuntimeError, match='unavailable'):
+                        client.request('experimental_owner_take_draft', message_id=task)
+                return
+            assert status == 'ready', (client.request('experimental_owner_status', message_id=task),
+                                       len(planner.requests))
+            assert home.lamp_on and home.calls == expected_calls
+            assert tools.count(owner_mcp.WRITE_TOOL) == 1
+            assert tools.count(INVENTORY_TOOL_ID) == int(case != 'solo')
+            if case == 'restart':
+                daemon.stop()
+                daemon, _ = owner_worker(planner, service, socket_path=Path(socket_dir) / 'two.sock',
+                                         daemon_id='compound-restarted')
+                client = V2DaemonClient(daemon.ipc.socket_path)
+                assert client.request('experimental_owner_status', message_id=task)['status'] == 'ready'
+            draft = client.request('experimental_owner_take_draft', message_id=task)
+            assert 'Home Assistant reports the device is on.' in draft['message']
+            assert draft_text not in draft['message'] and 'private_mcp_read' not in draft
+            if case == 'solo':
+                assert len(planner.requests) == 1
+                assert draft['message'] == 'Home Assistant reports the device is on.'
+            else:
+                assert len(planner.requests) == 3
+                assert 'Enabled integrations in Settings: fixture-status (1), mcp (1).' in draft['message']
+            if case in {'revoked_before_ack', 'settings_changed_before_ack'}:
+                if case == 'revoked_before_ack':
+                    management.change(actor, 'pause', server_id=server['id'], revision=server['revision'])
+                else:
+                    daemon.runtime.integration_store.set_enabled('fixture-status', False)
+                with pytest.raises(RuntimeError, match='owner_mcp_inventory_unavailable'):
+                    client.request('experimental_owner_ack_draft', message_id=task,
+                                   acknowledgement_token=draft['acknowledgement_token'])
+                history = client.request('desktop_conversation_history', user=actor, include_private_cards=True)
+                assert not any(row['id'] == f'owner:{task}' for row in history['messages'])
+                return
+            for _ in range(2):
+                ack = client.request('experimental_owner_ack_draft', message_id=task,
+                                     acknowledgement_token=draft['acknowledgement_token'])
+                assert ack['status'] == 'client_acknowledged'
+            history = client.request('desktop_conversation_history', user=actor, include_private_cards=True)
+            assert [row['content'] for row in history['messages'] if row['id'] == f'owner:{task}'] == [draft['message']]
+            with pytest.raises(RuntimeError, match='desktop_private_history_unavailable'):
+                client.request('desktop_conversation_history', user='another-owner', include_private_cards=True)
+            assert home.calls == expected_calls
+        finally:
+            release.set()
+            daemon.stop()
+
+
+@pytest.mark.parametrize('case', [
+    'legacy', 'read_only', 'unscoped', 'wrong_tool', 'malformed', 'ambiguous', 'partial', 'no_match', 'unavailable',
+    'retarget', 'stop', 'revoked',
+])
+def test_scoped_home_assistant_lookup_keeps_one_power_action_over_ipc(owner_worker, case):
+    from tempfile import TemporaryDirectory
+    from threading import Event
+
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory import INVENTORY_TOOL_ID
+    from test_owner_calendar import worker_status
+
+    class Home(HomeFixture):
+        def request(self, method, url, **options):
+            rpc = json.loads(options['body'])
+            if rpc['method'] == 'tools/call' and rpc['params']['name'] == self.context_tool_name:
+                rows = [{'names': WRITE_ARGUMENTS['name'], 'domain': 'light', 'state': 'on' if self.lamp_on else 'off'}]
+                if not self.lamp_on:
+                    rows.append({'names': 'Unrelated synthetic sensor', 'domain': 'sensor', 'state': '40'})
+                    if case == 'ambiguous':
+                        rows.append({'names': WRITE_ARGUMENTS['name'], 'domain': 'switch', 'state': 'off'})
+                    if case == 'partial':
+                        rows.append({})
+                    if case == 'no_match':
+                        rows.pop(0)
+                self.sensor = json.dumps({'success': case != 'unavailable', 'result': rows})
+            return super().request(method, url, **options)
+
+    home = Home()
+    home.legacy = True
+    home.changed = case != 'read_only'
+    lookup_tool = owner_mcp.WRITE_TOOL if home.changed else owner_mcp.READ_TOOL
+    after_lookup, release = Event(), Event()
+
+    class Planner:
+        supports_image_input = False
+
+        def __init__(self):
+            self.requests = []
+            self.args = {}
+
+        def generate_json(self, request):
+            self.requests.append(request)
+            catalog = request.prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0]
+            call = len(self.requests)
+            if call == 1:
+                tool, args = INVENTORY_TOOL_ID, {}
+            elif call == 2:
+                tool = lookup_tool
+                args = {**self.args, 'tool_name': home.context_tool_name, 'arguments': {},
+                        'query': WRITE_ARGUMENTS['name'].lower()}
+                if case != 'unscoped':
+                    args['power_followup_tool'] = 'unapproved__HassTurnOn' if case == 'wrong_tool' else WRITE
+                if case == 'malformed':
+                    args['query'] = []
+            elif call == 3 and case in {'legacy', 'read_only', 'retarget', 'stop', 'revoked'}:
+                after_lookup.set()
+                if case in {'stop', 'revoked'}:
+                    assert release.wait(10)
+                assert [row['tool_id'] for row in json.loads(catalog)] == [owner_mcp.WRITE_TOOL]
+                assert 'post_write_check' in request.output_schema['properties']
+                assert 'Unrelated synthetic sensor' not in request.prompt
+                tool, args = owner_mcp.WRITE_TOOL, self.args
+                if case == 'retarget':
+                    args = {**args, 'arguments': {'name': 'Unrelated synthetic sensor'}}
+            else:
+                if case == 'retarget':
+                    assert [row['tool_id'] for row in json.loads(catalog)] == [owner_mcp.WRITE_TOOL]
+                elif case not in {'wrong_tool', 'malformed'}:
+                    assert json.loads(catalog) == []
+                decision = {
+                    'kind': 'answer', 'tool_id': None, 'arguments': None,
+                    'text': ('The porch light is off.' if case == 'unscoped'
+                             else 'Unsupported model claim that every device was turned on.'),
+                }
+                return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
+            decision = {'kind': 'tool', 'tool_id': tool, 'arguments': args, 'text': None}
+            if call == 3:
+                decision['post_write_check'] = 'enabled_integrations'
+            return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    planner = Planner()
+
+    def service(runtime):
+        return McpManagement(runtime.integration_store, runtime.user_store, http=home, callback_factory=CallbackFixture)
+
+    with TemporaryDirectory(prefix='sc323-', dir='/private/tmp') as socket_dir:
+        socket = Path(socket_dir) / 'o.sock'
+        daemon, queue = owner_worker(planner, service, socket_path=socket)
+        try:
+            actor = daemon.runtime.user_store.admin_user().user_id
+            management = daemon.runtime.mcp_management
+            setup = management.prepare(actor, endpoint=ENDPOINT, bearer_token=home.access_token)
+            server = management.commit(actor, draft_id=setup['id'], tool_names=[WRITE, home.context_tool_name])
+            planner.args = {'server_id': server['id'], 'revision': server['revision'], 'tool_name': WRITE,
+                            'arguments': WRITE_ARGUMENTS}
+            client = V2DaemonClient(socket)
+            prompt = ('Check the state of the synthetic porch light.' if case == 'unscoped'
+                      else 'Identify and turn on the synthetic porch light once.')
+            task = client.request('experimental_owner_ingress',
+                                  prompt=prompt + ' Also, list enabled integrations in Settings.')['message_id']
+            if case in {'stop', 'revoked'}:
+                assert after_lookup.wait(7)
+                if case == 'stop':
+                    assert client.request('experimental_owner_stop_conversation', message_id=task)['status'] == 'cancel_requested'
+                else:
+                    management.change(actor, 'pause', server_id=server['id'], revision=server['revision'])
+                release.set()
+            status = worker_status(lambda: client.request('experimental_owner_status', message_id=task)['status'])
+            lookup = (home.context_tool_name, {})
+            if case in {'legacy', 'read_only'}:
+                assert home.lamp_on and home.calls == [lookup, (WRITE, WRITE_ARGUMENTS), lookup]
+                assert status == 'ready'
+                pickup = client.request('experimental_owner_take_draft', message_id=task)
+                assert pickup['message'] == ('Home Assistant reports the device is on.\n\n'
+                                             'Enabled integrations in Settings: mcp (1).')
+                assert 'private_mcp_read' not in pickup
+                assert client.request('experimental_owner_ack_draft', message_id=task, acknowledgement_token=
+                                      pickup['acknowledgement_token'])['status'] == 'client_acknowledged'
+                daemon.stop()
+                daemon, _ = owner_worker(planner, service, socket_path=socket, daemon_id='scoped-restart')
+                history = V2DaemonClient(socket).request('desktop_conversation_history', user=actor)['messages']
+                assert [row['content'] for row in history if row['id'] == 'owner:' + task] == [pickup['message']]
+                assert home.calls == [lookup, (WRITE, WRITE_ARGUMENTS), lookup]
+                return
+            assert not home.lamp_on
+            assert home.calls == ([] if case in {'wrong_tool', 'malformed'} else [lookup])
+            if case in {'stop', 'revoked'}:
+                assert status == 'failed'
+                with pytest.raises(RuntimeError, match='unavailable'):
+                    client.request('experimental_owner_take_draft', message_id=task)
+                history = client.request('desktop_conversation_history', user=actor)['messages']
+                assert all(row['id'] != 'owner:' + task for row in history)
+            elif case in {'ambiguous', 'partial', 'no_match', 'unavailable', 'retarget'}:
+                assert status == 'ready', client.request('experimental_owner_status', message_id=task)
+                pickup = client.request('experimental_owner_take_draft', message_id=task)
+                assert pickup['message'] == ('I couldn’t verify a Home Assistant power change for the requested device.\n\n'
+                                             'Enabled integrations in Settings: mcp (1).')
+                assert 'private_mcp_read' not in pickup
+                assert client.request('experimental_owner_ack_draft', message_id=task, acknowledgement_token=
+                                      pickup['acknowledgement_token'])['status'] == 'client_acknowledged'
+                history = client.request('desktop_conversation_history', user=actor)['messages']
+                assert [row['content'] for row in history if row['id'] == 'owner:' + task] == [pickup['message']]
+            elif case == 'unscoped':
+                assert status == 'ready'
+                pickup = client.request('experimental_owner_take_draft', message_id=task)
+                assert pickup['private_mcp_read'] is True
+        finally:
+            release.set()
+            daemon.stop()

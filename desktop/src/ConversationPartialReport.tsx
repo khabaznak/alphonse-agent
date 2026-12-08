@@ -141,7 +141,7 @@ function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.
     return <><strong>{provider}</strong> · {number.format(row.count)} {row.count === 1 ? copy.configuredOne : copy.configured}</>;
   }
   if (row.status === "empty") return copy.empty;
-  const source = row.source === "calendar" ? copy.calendar : row.source === "gmail" ? copy.gmail : undefined;
+  const source = row.source === "evidence" || row.source === "inventory" ? undefined : copy[row.source];
   const detail = row.status === "failed" && row.reason === "credential_busy" ? copy.busy
     : row.status === "failed" && row.reason === "renewal_required" ? copy.renewal
     : row.status === "failed" && row.reason === "reconnect_required" ? copy.reconnect
