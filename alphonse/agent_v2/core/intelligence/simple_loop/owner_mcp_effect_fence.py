@@ -6,7 +6,7 @@ from hashlib import sha256
 from alphonse.agent_v2.integrations.mcp_management import McpManagement
 
 from . import owner_mcp
-from .owner_atomic_checkpoint import _decision_digest, _finalized_owner_reply, observation_digest
+from .owner_atomic_checkpoint import _decision_digest, observation_digest
 from .owner_tool_outcome import is_tool_outcome
 from .single_loop_checkpoint import CheckpointConflict
 
@@ -16,7 +16,6 @@ class UnreconciledMcpEffect(PermissionError):
 
 
 _TABLE = 'v2_owner_mcp_effect_fences'
-_MIGRATIONS = 'v2_owner_mcp_effect_migrations'
 
 
 def _exists(conn, table=_TABLE):
@@ -35,9 +34,6 @@ def _install(conn):
         power_selector TEXT,
         resolution TEXT CHECK(resolution IN ('acknowledged','on','off')),
         reconciled_by TEXT
-    ) STRICT""")
-    conn.execute("""CREATE TABLE IF NOT EXISTS v2_owner_mcp_effect_migrations (
-        owner_id TEXT PRIMARY KEY REFERENCES v2_users(user_id) ON DELETE CASCADE
     ) STRICT""")
     conn.execute("""CREATE INDEX IF NOT EXISTS idx_owner_mcp_unresolved_effect
         ON v2_owner_mcp_effect_fences(owner_id, server_id, endpoint_sha256) WHERE resolution IS NULL""")
@@ -71,50 +67,50 @@ def _legacy_effect_arguments(binding, actor):
     return None
 
 
+def _import_legacy_effect(conn, actor, task_id, reservation_id, arguments):
+    server_id = arguments['server_id']
+    endpoint = conn.execute('SELECT endpoint FROM v2_mcp_servers WHERE owner=? AND server_id=?',
+                            (actor, server_id)).fetchone()
+    if endpoint is not None:
+        conn.execute("""INSERT INTO v2_owner_mcp_effect_fences
+            (reservation_id, owner_id, server_id, endpoint_sha256, message_id, arguments_sha256, power_selector)
+            VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(reservation_id) DO NOTHING""",
+            (reservation_id, actor, server_id, sha256(endpoint['endpoint'].encode()).hexdigest(),
+             task_id, _decision_digest(arguments), _power_selector(arguments)))
+
+
 def migrate_legacy_effects(conn, actor):
-    """Import finalized, owner-bound older outcomes before opening another operation."""
-    if not _exists(conn, _MIGRATIONS):
+    """Inspect unmatched checkpoints, including turns whose delivery is still changing."""
+    from .owner_mcp_legacy_evidence import legacy_effect_evidence
+
+    if not _exists(conn):
         _install(conn)
-    if conn.execute('SELECT 1 FROM v2_owner_mcp_effect_migrations WHERE owner_id=?', (actor,)).fetchone():
+    if not _exists(conn, 'v2_trusted_owner_ingress'):
         return
-    candidates = ()
-    if _exists(conn, 'v2_trusted_owner_ingress'):
-        candidates = conn.execute("""SELECT c.task_id FROM v2_task_checkpoints c
-            JOIN v2_trusted_owner_ingress o ON o.message_id=c.task_id AND o.owner_id=c.owner_id
-            WHERE c.owner_id=? AND c.task_state_json LIKE '%native.owner_mcp_write%'
-            AND c.task_state_json LIKE '%"client_acknowledged"%'""", (actor,))
+    conn.execute("""CREATE INDEX IF NOT EXISTS idx_owner_mcp_effect_message
+        ON v2_owner_mcp_effect_fences(owner_id, message_id)""")
+    candidates = conn.execute("""SELECT c.task_id,c.owner_id,c.status,c.version,c.task_state_json
+        FROM v2_task_checkpoints c JOIN v2_trusted_owner_ingress o
+            ON o.message_id=c.task_id AND o.owner_id=c.owner_id
+        WHERE c.owner_id=? AND c.task_state_json LIKE '%"native.owner_mcp_write"%'
+        AND (c.task_state_json LIKE '%"unconfirmed"%' OR c.task_state_json LIKE '%"verification"%'
+             OR c.task_state_json LIKE '%"owner_mcp_write_decision"%')
+        AND NOT EXISTS (
+            SELECT 1 FROM v2_owner_mcp_effect_fences f WHERE f.owner_id=c.owner_id AND f.message_id=c.task_id
+        )""", (actor,))
     for row in candidates:
-        task_id = row['task_id']
         try:
-            finalized = _finalized_owner_reply(conn, task_id, owner=actor)
-            if finalized is None:
-                continue
-            state, bindings = finalized
-            if set(state.evidence_sources) != bindings.keys():
-                continue
-            for ref, binding in bindings.items():
+            observations, pending = legacy_effect_evidence(conn, row, actor)
+            if pending is not None:
+                reservation_id, arguments = pending
+                _import_legacy_effect(conn, actor, row['task_id'], reservation_id, arguments)
+            for reservation_id, binding in observations:
                 arguments = _legacy_effect_arguments(binding, actor)
-                if arguments is None:
-                    continue
-                digest = _decision_digest(arguments)
-                server_id = arguments['server_id']
-                endpoint = conn.execute('SELECT endpoint FROM v2_mcp_servers WHERE owner=? AND server_id=?',
-                                        (actor, server_id)).fetchone()
-                if endpoint is None:
-                    continue
-                # The finalized receipt binds this exact action even when the
-                # original dispatch reservation has left the inbound queue.
-                legacy_id = 'legacy-' + _decision_digest([task_id, ref])
-                conn.execute("""INSERT INTO v2_owner_mcp_effect_fences
-                    (reservation_id, owner_id, server_id, endpoint_sha256, message_id, arguments_sha256, power_selector)
-                    SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
-                        SELECT 1 FROM v2_owner_mcp_effect_fences WHERE owner_id=? AND message_id=? AND arguments_sha256=?
-                    )""", (legacy_id, actor, server_id, sha256(endpoint['endpoint'].encode()).hexdigest(), task_id,
-                           digest, _power_selector(arguments), actor, task_id, digest))
-        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
-            # Only sealed, validated evidence can seed an actor-owned fence.
+                if arguments is not None:
+                    _import_legacy_effect(conn, actor, row['task_id'], reservation_id, arguments)
+        except (AttributeError, CheckpointConflict, IndexError, KeyError, TypeError, ValueError):
+            # An unverified record cannot give this worker data or authority.
             continue
-    conn.execute('INSERT INTO v2_owner_mcp_effect_migrations VALUES (?)', (actor,))
 
 
 def managed_write(service, arguments):
@@ -188,7 +184,7 @@ def _readback_endpoint(conn, service, actor, arguments):
     return _endpoint(conn, service, actor, arguments, read_only=True)
 
 
-def readback_target(conn, service, actor, arguments):
+def readback_target(conn, service, actor, arguments, *, now, lease_owner):
     """Bind a read to an existing attempt before asking the provider for state."""
     endpoint = _readback_endpoint(conn, service, actor, arguments)
     if not endpoint:
@@ -200,11 +196,13 @@ def readback_target(conn, service, actor, arguments):
         WHERE f.owner_id=? AND f.server_id=? AND f.endpoint_sha256=?
         AND f.resolution IS NULL AND f.power_selector IS NOT NULL
         AND NOT EXISTS (
-            SELECT 1 FROM v2_task_checkpoints c
-            WHERE c.task_id=f.message_id AND c.owner_id=f.owner_id AND c.status='running'
+            SELECT 1 FROM v2_task_checkpoints c JOIN v2_inbound_messages q
+                ON q.message_id=c.task_id AND q.user_id=c.owner_id
+            WHERE c.task_id=f.message_id AND c.owner_id=f.owner_id AND q.status='processing'
             AND json_extract(c.task_state_json, '$.metadata.single_loop_checkpoint.state.inflight')=f.reservation_id
+            AND (q.lease_owner=? OR q.lease_expires_at>?)
         ) ORDER BY f.rowid LIMIT 1""",
-        (actor, arguments['server_id'], endpoint)).fetchone()
+        (actor, arguments['server_id'], endpoint, lease_owner, now)).fetchone()
     return pending['reservation_id'] if pending is not None else None
 
 

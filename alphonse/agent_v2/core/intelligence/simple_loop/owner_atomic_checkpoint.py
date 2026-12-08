@@ -1218,6 +1218,7 @@ class OwnerAtomicCheckpoint:
 
     def mcp_readback_target(self, *, reservation_id, arguments, context):
         """Select a still-open effect under this exact granted read reservation."""
+        from alphonse.agent_v2.core.messages.claim_fence import _time
         from .owner_mcp import READ_TOOL
         from .owner_mcp_effect_fence import readback_target
 
@@ -1231,7 +1232,8 @@ class OwnerAtomicCheckpoint:
                     or raw['metadata'].get('owner_read_pending_action') != expected
                     or context.is_cancelled() is not False):
                 raise CheckpointConflict('owner_mcp_readback_authority_unavailable')
-            return readback_target(conn, context.owner_mcp_service, state.actor, arguments)
+            return readback_target(conn, context.owner_mcp_service, state.actor, arguments,
+                                   now=_time(self.clock()).isoformat(), lease_owner=self.receipt.lease_owner)
 
     def settle_read(self, *, expected_version: int, reservation_id: str, tool_id: str,
                     arguments: dict, evidence_ref: str, observation: dict,

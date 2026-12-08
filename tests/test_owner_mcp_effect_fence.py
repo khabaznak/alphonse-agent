@@ -58,10 +58,13 @@ class ScriptedPlanner:
                                usage={'input_tokens': 100, 'output_tokens': 20})
 
 
-@pytest.mark.parametrize(('locale', 'prior_format'), [
-    ('en', 'fenced'), ('es', 'fenced'), ('en', 'typed'), ('en', 'receipt'),
+@pytest.mark.parametrize(('locale', 'prior_format', 'prior_delivery'), [
+    ('en', 'fenced', 'acknowledged'), ('es', 'fenced', 'acknowledged'),
+    ('en', 'typed', 'acknowledged'), ('en', 'receipt', 'acknowledged'),
+    ('en', 'receipt', 'ready'), ('en', 'receipt', 'started'), ('es', 'typed', 'ready'),
 ])
-def test_owner_replay_needs_current_readback_even_after_ack_and_restart(owner_worker, monkeypatch, locale, prior_format):
+def test_owner_replay_needs_current_readback_after_restart(
+        owner_worker, monkeypatch, locale, prior_format, prior_delivery):
     first_prompt, repeat_prompt, alias_prompt, uncertain, read_prompt, read_answer = {
         'en': ('Turn on the synthetic porch light.', 'Repeat my earlier command for the same light.',
                'Turn on the light by the porch again.', 'I cannot confirm the effect of the earlier command.',
@@ -104,7 +107,8 @@ def test_owner_replay_needs_current_readback_even_after_ack_and_restart(owner_wo
                 arguments['query'] = query
             return local_tool, arguments
 
-        def submit(prompt, server, tool, remote_arguments, answer=uncertain, *, query=None, followup=None):
+        def submit(prompt, server, tool, remote_arguments, answer=uncertain, *, query=None, followup=None,
+                   delivery='acknowledged'):
             model.steps = [step(server, tool, remote_arguments, query=query)]
             if followup:
                 model.steps.append(followup)
@@ -113,9 +117,12 @@ def test_owner_replay_needs_current_readback_even_after_ack_and_restart(owner_wo
             status = worker_status(lambda: client.request(
                 'experimental_owner_status', message_id=message_id)['status'])
             assert status == 'ready', client.request('experimental_owner_status', message_id=message_id)
+            if delivery == 'ready':
+                return message_id, None
             draft = client.request('experimental_owner_take_draft', message_id=message_id)
-            assert client.request('experimental_owner_ack_draft', message_id=message_id,
-                                  acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+            if delivery == 'acknowledged':
+                assert client.request('experimental_owner_ack_draft', message_id=message_id,
+                                      acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
             return message_id, draft
 
         def pending():
@@ -129,8 +136,10 @@ def test_owner_replay_needs_current_readback_even_after_ack_and_restart(owner_wo
             with monkeypatch.context() as rollout:
                 if prior_format != 'fenced':
                     rollout.setattr(owner_mcp_effect_fence, 'managed_write', lambda *_: False)
-                original, draft = submit(first_prompt, server, WRITE, WRITE_ARGUMENTS)
-            if prior_format == 'receipt':
+                original, draft = submit(first_prompt, server, WRITE, WRITE_ARGUMENTS, delivery=prior_delivery)
+            if draft is None:
+                assert prior_delivery == 'ready'
+            elif prior_format == 'receipt':
                 assert 'check' in draft['message'].lower()
             else:
                 assert draft['message'] == uncertain and draft['action_recovery'] == 'check_device_state'
@@ -138,6 +147,30 @@ def test_owner_replay_needs_current_readback_even_after_ack_and_restart(owner_wo
             if prior_format != 'fenced':
                 with queue._connect() as connection:
                     assert not owner_mcp_effect_fence._exists(connection)
+
+            if prior_delivery == 'ready':
+                # Neither another local peer nor a changed selected digest
+                # can seed a fence. The genuine receipt remains migratable.
+                actor = daemon.runtime.user_store.admin_user().user_id
+                with queue._connect() as connection:
+                    peer, = connection.execute('SELECT peer_uid FROM v2_trusted_owner_ingress WHERE message_id=?',
+                                               (original,)).fetchone()
+                    connection.execute('UPDATE v2_trusted_owner_ingress SET peer_uid=? WHERE message_id=?',
+                                       (peer + 1, original))
+                    owner_mcp_effect_fence.migrate_legacy_effects(connection, actor)
+                    assert not connection.execute('SELECT 1 FROM v2_owner_mcp_effect_fences').fetchone()
+                    connection.execute('UPDATE v2_trusted_owner_ingress SET peer_uid=? WHERE message_id=?',
+                                       (peer, original))
+                    saved, = connection.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?',
+                                               (original,)).fetchone()
+                    changed = json.loads(saved)
+                    changed['metadata']['owner_read_selected_draft']['evidence_bindings_sha256'] = '0' * 64
+                    connection.execute('UPDATE v2_task_checkpoints SET task_state_json=? WHERE task_id=?',
+                                       (json.dumps(changed), original))
+                    owner_mcp_effect_fence.migrate_legacy_effects(connection, actor)
+                    assert not connection.execute('SELECT 1 FROM v2_owner_mcp_effect_fences').fetchone()
+                    connection.execute('UPDATE v2_task_checkpoints SET task_state_json=? WHERE task_id=?',
+                                       (saved, original))
 
             daemon.stop()
             daemon, queue = owner_worker(model, configure, socket_path=path, daemon_id='effect-fence-restarted')
