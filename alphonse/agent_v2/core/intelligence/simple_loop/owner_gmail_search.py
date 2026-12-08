@@ -1142,8 +1142,8 @@ def review_gmail_batch(chooser, atomic, *, arguments, messages, guard, deadline,
     if datetime.now(timezone.utc) >= deadline:
         return None, 'gmail_summary_deadline'
     if ((remaining['model_calls'] is not None and remaining['model_calls'] <= 1)
-            or remaining['input_tokens'] < amounts['input_tokens'] + final_input
-            or remaining['output_tokens'] < amounts['output_tokens'] + final_output):
+            or (remaining['input_tokens'] is not None and remaining['input_tokens'] < amounts['input_tokens'] + final_input)
+            or (remaining['output_tokens'] is not None and remaining['output_tokens'] < amounts['output_tokens'] + final_output)):
         return None, 'gmail_summary_budget'
     corrections = atomic.steering_context()
     evidence = _gmail_model_evidence(messages, compact=not deep)
