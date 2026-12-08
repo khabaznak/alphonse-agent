@@ -367,12 +367,14 @@ class OwnerGmailSearchService:
             return current
         return binding
 
-    def observe(self, actor, arguments, *, guard, approval_until=None, message_id=None, review_batch=None):
+    def observe(self, actor, arguments, *, guard, approval_until=None, interactive_review=False,
+                message_id=None, review_batch=None):
         diagnostics = GmailSearchDiagnostics()
         result = {}
         try:
             result = self._observe(actor, arguments, guard=guard, diagnostics=diagnostics,
-                                   approval_until=approval_until, message_id=message_id, review_batch=review_batch)
+                                   approval_until=approval_until, interactive_review=interactive_review or approval_until is not None,
+                                   message_id=message_id, review_batch=review_batch)
             return result
         finally:
             if message_id is not None:
@@ -394,7 +396,8 @@ class OwnerGmailSearchService:
                 'timings_ms': dict(diagnostics.timings_ms),
             })
 
-    def _observe(self, actor, arguments, *, guard, diagnostics, approval_until, message_id, review_batch):
+    def _observe(self, actor, arguments, *, guard, diagnostics, approval_until, interactive_review,
+                 message_id, review_batch):
         query, days, label = gmail_search_arguments(arguments)
         started = datetime.now(timezone.utc)
         since = started - timedelta(days=days)
@@ -443,13 +446,13 @@ class OwnerGmailSearchService:
         handle = AccountHandle(binding['connection_id'], '', binding['grant_id'], binding['connection_revision'],
                                binding['grant_revision'], 'google', GMAIL_CONTENT_OPERATION,
                                (binding.get('resource', 'INBOX'),), (actor,))
-        # Credential preflight and Gmail responses have separate timing. The
-        # owner claim still caps the total time, including approval pauses.
-        read_started = datetime.now(timezone.utc) if approval_until is not None else started
+        # Bound this acquisition from its own start. Claim renewal,
+        # owner cancellation and scope changes independently guard each read.
+        read_started = datetime.now(timezone.utc) if interactive_review else started
         deadline = read_started + timedelta(seconds=GMAIL_INTERACTIVE_REVIEW_SECONDS
-                                             if approval_until is not None else GMAIL_SEARCH_SECONDS)
+                                             if interactive_review else GMAIL_SEARCH_SECONDS)
         approval = (GmailApprovalSession(self.approvals, actor, check, deadline, stop_at=approval_until)
-                    if approval_until is not None else None)
+                    if interactive_review else None)
         managed_review = isinstance(self.adapter.transport, GmailTransport)
         context = GmailReadContext(session, handle, deadline,
                                    ReadLimits(GMAIL_LABEL_SEARCH_MAX_PAGES, GMAIL_LABEL_SEARCH_MAX, MAX_SEARCH_BYTES),
@@ -567,9 +570,11 @@ def execute_owner_gmail_search(arguments, *, context):
 
     guard()
     approval_until = getattr(context, 'owner_gmail_approval_until', None)
+    interactive = getattr(context, 'owner_gmail_interactive_review', False) or approval_until is not None
     return context.owner_gmail_search_service.observe(actor, arguments, guard=guard,
-        approval_until=approval_until, message_id=context.task.message_id if approval_until is not None else None,
-        review_batch=getattr(context, 'owner_gmail_batch_review', None) if approval_until is not None else None)
+        approval_until=approval_until, interactive_review=interactive,
+        message_id=context.task.message_id if interactive else None,
+        review_batch=getattr(context, 'owner_gmail_batch_review', None) if interactive else None)
 
 
 def count_with_inbox_content_grant(actor, unit, *, context, otherwise):
@@ -589,8 +594,9 @@ def count_with_inbox_content_grant(actor, unit, *, context, otherwise):
                            binding['grant_revision'], 'google', GMAIL_CONTENT_OPERATION, ('INBOX',), (actor,))
     deadline = datetime.now(timezone.utc) + timedelta(seconds=20)
     approval_until = getattr(context, 'owner_gmail_approval_until', None)
+    interactive = getattr(context, 'owner_gmail_interactive_review', False) or approval_until is not None
     approval = (GmailApprovalSession(service.approvals, actor, guard, deadline, stop_at=approval_until)
-                if approval_until is not None else None)
+                if interactive else None)
     read = GmailReadContext(AccountSession(actor), handle, deadline, ReadLimits(1, 1, 16384), guard=guard,
                            approval=approval)
     try:
@@ -1119,11 +1125,11 @@ def review_gmail_batch(chooser, atomic, *, arguments, messages, guard, deadline,
     final_input = 65536
     final_output = 16384
     remaining = budget.remaining_work()
-    if datetime.now(timezone.utc) >= deadline:
+    if deadline is not None and datetime.now(timezone.utc) >= deadline:
         return None, 'gmail_summary_deadline'
     if ((remaining['model_calls'] is not None and remaining['model_calls'] <= 1)
-            or remaining['input_tokens'] < amounts['input_tokens'] + final_input
-            or remaining['output_tokens'] < amounts['output_tokens'] + final_output):
+            or (remaining['input_tokens'] is not None and remaining['input_tokens'] < amounts['input_tokens'] + final_input)
+            or (remaining['output_tokens'] is not None and remaining['output_tokens'] < amounts['output_tokens'] + final_output)):
         return None, 'gmail_summary_budget'
     corrections = atomic.steering_context()
     evidence = _gmail_model_evidence(messages, compact=not deep)

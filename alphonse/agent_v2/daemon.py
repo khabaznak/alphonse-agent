@@ -679,7 +679,7 @@ class V2Daemon:
                 return
 
     def _owner_task_context(self, receipt, *, cancellation_checker, effect_commit, gmail_approval_until=None,
-                            separate_conversation=False):
+                            gmail_interactive_review=False, separate_conversation=False):
         from alphonse.agent_v2.core.core import CoreLoopContext
 
         if separate_conversation:
@@ -711,6 +711,7 @@ class V2Daemon:
             owner_calendar_edit_service=self.runtime.integration_management.calendar_edits,
             owner_gmail_search_service=self.runtime.owner_gmail_search_service,
             owner_monitor=getattr(self, 'monitor', None),
+            owner_gmail_interactive_review=gmail_interactive_review,
             owner_gmail_approval_until=gmail_approval_until,
             owner_mcp_service=self.runtime.mcp_management,
             owner_integration_db_path=getattr(getattr(self.runtime, 'integration_store', None), 'db_path', None),
@@ -1064,11 +1065,8 @@ class V2Daemon:
         worker_claim = None
         scheduled_occurrence = False
         try:
-            # Gmail retains its existing review deadline.
-            gmail_approval_until = datetime.now(timezone.utc) + timedelta(seconds=145)
-            if deferred_resume is not None and 'work_deadline_ms' in deferred_resume:
-                gmail_approval_until = min(gmail_approval_until, datetime.fromtimestamp(
-                    deferred_resume['work_deadline_ms'] / 1000, tz=timezone.utc))
+            gmail_approval_until = (datetime.fromtimestamp(deferred_resume['work_deadline_ms'] / 1000, tz=timezone.utc)
+                                    if deferred_resume is not None and 'work_deadline_ms' in deferred_resume else None)
             with self._owner_status_lock:
                 self._owner_statuses[message_id] = 'pending'
                 self._owner_failure_codes.pop(message_id, None)
@@ -1099,6 +1097,7 @@ class V2Daemon:
                 return cancellation.is_set()
             context = self._owner_task_context(acquired.claim_receipt,
                 gmail_approval_until=gmail_approval_until if not scheduled_occurrence else None,
+                gmail_interactive_review=local_origin and not separate and not scheduled_occurrence,
                 cancellation_checker=lambda check=is_cancelled, lost=claim_lost: check() or lost.is_set(),
                 effect_commit=lambda commit, *, terminal=True, target=message_id: (
                     coordinator.commit_if_active(target, commit) if terminal

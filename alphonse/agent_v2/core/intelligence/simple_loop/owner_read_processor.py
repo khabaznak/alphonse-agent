@@ -1875,7 +1875,8 @@ class OwnerReadConversationProcessor:
             return True
 
         host_context = context
-        if gmail_search_enabled and atomic is not None and context.owner_gmail_approval_until is not None:
+        if gmail_search_enabled and atomic is not None and (
+                context.owner_gmail_interactive_review or context.owner_gmail_approval_until is not None):
             def review_batch(arguments, messages, guard, *, deep=False):
                 return review_gmail_batch(mail_summary_chooser, atomic, arguments=arguments, messages=messages,
                     guard=guard, deadline=context.owner_gmail_approval_until, now_ms=self.now_ms, deep=deep)

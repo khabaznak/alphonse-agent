@@ -215,6 +215,7 @@ class ToolExecutionContext:
     owner_calendar_service: Any | None = None
     owner_calendar_edit_service: Any | None = None
     owner_gmail_search_service: Any | None = None
+    owner_gmail_interactive_review: bool = False
     owner_gmail_approval_until: datetime | None = None
     owner_gmail_batch_review: Callable[..., Any] | None = None
     owner_mcp_service: Any | None = None
@@ -263,6 +264,7 @@ class CoreLoopContext:
     owner_calendar_edit_service: Any | None = None
     owner_gmail_search_service: Any | None = None
     owner_monitor: Any | None = None
+    owner_gmail_interactive_review: bool = False
     owner_gmail_approval_until: datetime | None = None
     owner_gmail_batch_review: Callable[..., Any] | None = None
     owner_mcp_service: Any | None = None
@@ -348,6 +350,7 @@ class CoreLoopContext:
             owner_calendar_service=self.owner_calendar_service,
             owner_calendar_edit_service=self.owner_calendar_edit_service,
             owner_gmail_search_service=self.owner_gmail_search_service,
+            owner_gmail_interactive_review=self.owner_gmail_interactive_review,
             owner_gmail_approval_until=self.owner_gmail_approval_until,
             owner_gmail_batch_review=self.owner_gmail_batch_review,
             owner_mcp_service=self.owner_mcp_service,
