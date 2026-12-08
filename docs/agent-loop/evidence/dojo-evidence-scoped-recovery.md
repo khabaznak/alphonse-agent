@@ -170,6 +170,32 @@ alongside the receipt’s `es` format. Independent browser review and configured
 model behavior are separate acceptance checks. The seven inherited source-
 failure fixture errors in the wider run also reproduce at `11f5af10`.
 
+## Clock eligibility at linked schedule commit
+
+At `c1c8b6f2`, a live Mexico City timing reply reached the correct scope
+review and proposed the correct instant. Its earlier optional clock reading
+was still valid under the general five-minute clock policy but too old for
+the schedule's 120-second check. The schedule commit reused that receipt
+and rejected the proposed time instead of taking a current reading.
+
+Cache selection and schedule validation now use the same 120-second
+eligibility check at commit. A stale cached reading leads to one verified
+host clock read inside the existing owner claim transaction. The binding
+still fixes the reviewed work, owner zone, and absolute scheduled instant.
+A failed refresh aborts the transaction. A cancellation or a change to
+the reviewed scope still prevents the commit.
+
+The scripted IPC regression asks a real acknowledged Spanish timing
+question and submits a targeted natural-time reply. A recent
+sample is reused. A 121-second-old sample is refreshed once, and the
+original task is saved once at the approved instant. Stale and wrong-zone
+replacements produce no schedule or confirmation. The successful refresh
+settles three model calls at 300 input and 60 output tokens, the earlier
+optional reading, one fresh prerequisite reading, and the schedule write.
+The extra clock read uses the existing tool budget and adds no inference
+call. The fixture uses an instrumented host clock, so an independent live
+model run remains a separate acceptance check.
+
 ## Decisions 005–008
 
 - **005.** Scoped recovery keeps the real call, token, action, and time

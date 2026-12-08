@@ -2055,8 +2055,8 @@ class OwnerAtomicCheckpoint:
         from .prerequisite import ActionRejected, MissingPrerequisite
         from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
         from .owner_schedule_create import (SCHEDULED_TASK_TOOL_ID, format_linked_schedule_confirmation,
-            format_reminder_confirmation, owner_schedule_timezone_locked, telegram_reminder_arguments,
-            validate_schedule_request, valid_schedule_locked)
+            format_reminder_confirmation, owner_schedule_timezone_locked, schedule_clock_is_fresh,
+            telegram_reminder_arguments, validate_schedule_request, valid_schedule_locked)
         from .owner_schedule_clarification import schedule_clarification
         from .owner_schedule_origin import create_schedule_origin_locked
 
@@ -2081,12 +2081,14 @@ class OwnerAtomicCheckpoint:
                     raise ActionRejected('owner_schedule_clarification_unverified')
                 exchange = candidate.exchange
             work = self.task.goal if exchange is None else exchange.prior_user_message
-            clocks = [item for item in observations.values() if item.get('tool_id') == OWNER_CLOCK_TOOL_ID]
+            clock = next((observations[ref].get('clock_observation') for ref in reversed(state.evidence_sources)
+                          if observations[ref].get('tool_id') == OWNER_CLOCK_TOOL_ID), None)
             execution = context.tool_execution_context(self.task)
             zone = owner_schedule_timezone_locked(conn, self.task.user)
-            if (not clocks or not valid_clock_observation(self.task.user, {},
-                    clocks[-1].get('clock_observation'), context=execution)
-                    or zone != clocks[-1]['clock_observation']['timezone']):
+            clock_verified = valid_clock_observation(self.task.user, {}, clock, context=execution)
+            now = datetime.now(timezone.utc)
+            if (not clock_verified or zone != clock['timezone']
+                    or not schedule_clock_is_fresh(clock['observed_at_utc'], now=now)):
                 # The host owns this read-only prerequisite. It is recorded
                 # as evidence, budgeted, and committed with the effect; no
                 # model-chosen action or owner permission is fabricated.
@@ -2094,7 +2096,10 @@ class OwnerAtomicCheckpoint:
                 budget.reserve(clock_reservation, kind='tool', amounts={'actions': 1, 'model_calls': 0,
                     'input_tokens': 0, 'output_tokens': 0}, now_ms=now_ms)
                 clock = execute_owner_clock({}, context=execution)
-                if (zone != clock.get('timezone') or not valid_clock_observation(self.task.user, {}, clock, context=execution)
+                clock_verified = valid_clock_observation(self.task.user, {}, clock, context=execution)
+                now = datetime.now(timezone.utc)
+                if (not clock_verified or zone != clock['timezone']
+                        or not schedule_clock_is_fresh(clock['observed_at_utc'], now=now)
                         or context.is_cancelled() is not False):
                     raise CheckpointConflict('owner_schedule_clock_required')
                 clock_ref = 'owner-clock:' + secrets.token_hex(16)
@@ -2102,11 +2107,8 @@ class OwnerAtomicCheckpoint:
                     'arguments': {}, 'observation_sha256': observation_digest(clock), 'clock_observation': deepcopy(clock)}
                 state.evidence_sources.append(clock_ref)
                 budget.settle(clock_reservation, outcome='success')
-                clocks = [observations[clock_ref]]
-            now = datetime.now(timezone.utc)
             try:
-                due = validate_schedule_request(self.task, args, zone,
-                    observed_at=clocks[-1]['clock_observation']['observed_at_utc'], now=now)
+                due = validate_schedule_request(self.task, args, zone, observed_at=clock['observed_at_utc'], now=now)
             except ValueError as exc:
                 if str(exc) == 'owner_schedule_time_invalid':
                     raise MissingPrerequisite('owner_schedule_time') from None

@@ -36,6 +36,79 @@ def supplied_time():
         timezone(timedelta(hours=-6))).replace(microsecond=0)
 
 
+@pytest.mark.parametrize('age, replacement', [
+    (60, None), (121, 'fresh'), (121, 'stale'), (121, 'wrong_zone'),
+], ids=['reuse-fresh-cache', 'refresh-121-seconds', 'reject-stale-refresh', 'reject-wrong-zone'])
+def test_linked_schedule_commit_uses_an_eligible_clock(tmp_path, monkeypatch, age, replacement):
+    from alphonse.agent_v2.core.intelligence.simple_loop import owner_clock
+
+    owner_zone = ZoneInfo('America/Mexico_City')
+    words = PHRASES['es']
+    due = (datetime.now(owner_zone) + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    utc_due = due.astimezone(timezone.utc).isoformat()
+    reply = words['natural']
+    samples = []
+    execute = owner_clock.execute_owner_clock
+
+    def fixture_clock(arguments, *, context):
+        observation = execute(arguments, context=context)
+        if not samples or replacement == 'stale':
+            instant = datetime.fromisoformat(observation['observed_at_utc']) - timedelta(seconds=age)
+            observation.update(observed_at_utc=instant.isoformat(), local_time=instant.astimezone(owner_zone).isoformat())
+        elif replacement == 'wrong_zone':
+            observation.update(timezone='UTC', local_time=observation['observed_at_utc'])
+        samples.append(observation)
+        return observation
+
+    monkeypatch.setattr(owner_clock, 'execute_owner_clock', fixture_clock)
+    plan = [
+        {'kind': 'question', 'tool_id': None, 'arguments': None, 'text': words['question']},
+        {'supported': True},
+        tool(owner_clock.OWNER_CLOCK_TOOL_ID),
+        tool(SCHEDULE_TOOL, request_quote=reply, run_at=utc_due),
+        {'status': 'confirmed', 'language': 'es'},
+    ]
+
+    def inspect(client, daemon, owner, message, raw):
+        reply_id = client.request('experimental_owner_ingress', prompt=reply, reply_to_message_id=message)['message_id']
+        ready = _wait(client, reply_id, 10)
+        checkpoint = checkpoint_for(daemon, reply_id)
+        budget = TaskBudget.from_dict(checkpoint['budget'])
+        with daemon.runtime.queue._connect() as conn:
+            snapshot, = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?',
+                                     (reply_id,)).fetchone()
+        saved = json.loads(snapshot)['metadata']['owner_read_observations']
+        clock_receipts = [saved[ref]['clock_observation'] for ref in checkpoint['state']['evidence_sources']
+                          if saved[ref]['tool_id'] == owner_clock.OWNER_CLOCK_TOOL_ID]
+        assert len(samples) == (1 if replacement is None else 2)
+        rows = daemon.runtime.owner_schedule_store.list_tasks(owner_user_id=owner)
+        if replacement in {'stale', 'wrong_zone'}:
+            assert ready['status'] == 'failed'
+            assert clock_receipts == samples[:1]
+            assert budget.usage()['charged']['actions'] == 1
+            assert not rows
+            return
+        assert ready['status'] == 'ready', ready
+        assert clock_receipts == samples
+        assert budget.usage()['charged'] == {
+            'actions': len(samples) + 1, 'model_calls': 3, 'input_tokens': 300, 'output_tokens': 60,
+        }
+        record, = rows
+        assert record.prompt == words['goal'] and record.next_run_at == utc_due
+        draft = client.request('experimental_owner_take_draft', message_id=reply_id)
+        assert 'Programé esta tarea' in draft['message'] and '09:00 (America/Mexico_City)' in draft['message']
+        assert client.request('experimental_owner_ack_draft', message_id=reply_id,
+                              acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+
+    _, _, draft, ack, calls, dispatches, _, schedules = run_fixture(
+        tmp_path, monkeypatch, goal=words['goal'], plan=plan, inspect=inspect, owner_timezone=owner_zone.key)
+    assert draft['kind'] == 'question' and ack == 'client_acknowledged'
+    assert len(calls) == len(plan) and not dispatches
+    reviewed = json.loads(calls[-1].split('\n\n')[-1])
+    assert reviewed['proposed_run_at'] == utc_due and reviewed['owner_timezone'] == owner_zone.key
+    assert len(schedules) == (replacement in {None, 'fresh'})
+
+
 @pytest.mark.parametrize('locale', ['en', 'es'])
 @pytest.mark.parametrize('reply_mode', ['full', 'short', 'natural'])
 def test_reviewed_question_plus_targeted_time_preserves_executable_task(tmp_path, monkeypatch, locale, reply_mode):

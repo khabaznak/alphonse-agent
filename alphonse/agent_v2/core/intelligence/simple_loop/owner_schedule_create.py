@@ -96,6 +96,20 @@ def owner_schedule_timezone_locked(conn, owner):
     return setting[0] if setting and setting[0] else 'UTC'
 
 
+SCHEDULE_CLOCK_MAX_AGE = timedelta(seconds=120)
+
+
+def schedule_clock_is_fresh(observed_at, *, now):
+    """A schedule uses an aware clock sample no more than two minutes old."""
+    try:
+        clock = datetime.fromisoformat(observed_at)
+        if clock.utcoffset() is None or now.utcoffset() is None:
+            return False
+        return timedelta(0) <= now - clock <= SCHEDULE_CLOCK_MAX_AGE
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def validate_schedule_request(task, arguments, timezone_name, *, observed_at, now):
     if (not isinstance(arguments, dict) or (set(arguments) - {'operation', 'reminder'}) != {'run_at', 'request_quote'}
             or arguments.get('operation', 'create') != 'create'
@@ -105,12 +119,10 @@ def validate_schedule_request(task, arguments, timezone_name, *, observed_at, no
     try:
         zone = ZoneInfo(timezone_name)
         due = datetime.fromisoformat(arguments['run_at'])
-        clock = datetime.fromisoformat(observed_at)
-        if due.tzinfo is None or clock.tzinfo is None or now.tzinfo is None:
+        if due.utcoffset() is None or not schedule_clock_is_fresh(observed_at, now=now):
             raise ValueError
         due.astimezone(zone)  # Resolve the owner's zone; preserve the explicit instant.
-        if (not now < due <= now + timedelta(days=366)
-                or abs((now - clock.astimezone(timezone.utc)).total_seconds()) > 120):
+        if not now < due <= now + timedelta(days=366):
             raise ValueError
         return due.astimezone(timezone.utc).isoformat()
     except (ValueError, TypeError, OverflowError):

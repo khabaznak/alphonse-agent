@@ -7,7 +7,9 @@ import time
 import pytest
 
 from alphonse.agent_v2.core.scheduled_tasks import ScheduledTaskStore
-from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_create import validate_schedule_request
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_create import (
+    schedule_clock_is_fresh, validate_schedule_request,
+)
 from alphonse.agent_v2.database import connect_database
 
 
@@ -60,6 +62,20 @@ def test_schedule_request_preserves_scope_and_rejects_invalid_times():
     with pytest.raises(ValueError):
         validate_schedule_request(task, {**args, 'run_at': (now - timedelta(seconds=1)).isoformat()}, 'UTC',
                                   observed_at=now.isoformat(), now=now)
+
+
+@pytest.mark.parametrize('age, eligible', [(119, True), (120, True), (121, False), (-1, False)])
+def test_schedule_validation_uses_the_same_clock_eligibility_as_commit(age, eligible):
+    now = datetime(2026, 12, 8, 0, 0, tzinfo=timezone.utc)
+    observed_at = (now - timedelta(seconds=age)).isoformat()
+    task = SimpleNamespace(goal='Check the pantry in five minutes.')
+    args = {'request_quote': task.goal, 'run_at': (now + timedelta(minutes=5)).isoformat()}
+    assert schedule_clock_is_fresh(observed_at, now=now) is eligible
+    if eligible:
+        assert validate_schedule_request(task, args, 'UTC', observed_at=observed_at, now=now) == args['run_at']
+    else:
+        with pytest.raises(ValueError, match='owner_schedule_time_invalid'):
+            validate_schedule_request(task, args, 'UTC', observed_at=observed_at, now=now)
 
 
 def test_owner_runtime_retains_injected_legacy_schedule_store(tmp_path):
