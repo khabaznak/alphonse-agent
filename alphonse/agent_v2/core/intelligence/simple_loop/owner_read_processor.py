@@ -526,6 +526,13 @@ class OwnerReadConversationProcessor:
                 mail_refinement_chooser = RouterCandidateChooser(router=context.inference, task=task,
                     tools=(refinement_descriptor,), max_input_tokens=65536, cancellation_checker=context.is_cancelled)
 
+            known_reply_language = None
+
+            def note_reply_language(language):
+                nonlocal known_reply_language
+                known_reply_language = language
+                atomic.note_opening_reply_language(language)
+
             def prepare_choice(projection: str, max_output_tokens: int, *, include_study=False,
                                offer_study=False, force_study=False, study_inputs=None):
                 if user_action_limit is not None:
@@ -602,6 +609,15 @@ class OwnerReadConversationProcessor:
                         request = {'current_user_request': str(task.goal or '')}
                         if language:
                             request['reply_language'] = language
+                        if selected is mail_summary_chooser and private_gmail_search_result(mail):
+                            from .owner_question_retirement import (
+                                GMAIL_QUESTION_RESOLUTION_INSTRUCTIONS, pending_questions_for_gmail_review,
+                            )
+                            with atomic._transaction() as conn:
+                                pending = pending_questions_for_gmail_review(conn, actor, task.message_id)
+                            if pending:
+                                request['pending_owner_questions'] = pending
+                                request['question_resolution_instructions'] = GMAIL_QUESTION_RESOLUTION_INSTRUCTIONS
                         projection += ('\nWrite all prose of the reply in the language identified by reply_language '
                                        'below. This language was selected from the owner’s request before viewing Gmail. '
                                        'If the tag is absent, use the language of the current user request below. '
@@ -633,7 +649,10 @@ class OwnerReadConversationProcessor:
                         additions += (DEFER_DESCRIPTOR,)
                     if additions:
                         selected = coordinator_chooser(descriptors + additions)
-                generate = selected.prepare(projection, max_output_tokens)
+                language_sink = (note_reply_language if token_limits and atomic is not None
+                                 and known_reply_language is None and not observations
+                                 and not scheduled_origin and not telegram_origin else None)
+                generate = selected.prepare(projection, max_output_tokens, reply_language_sink=language_sink)
                 return lambda: finish_decision(generate())
 
             def chooser(projection: str, max_output_tokens: int) -> dict:
@@ -690,6 +709,8 @@ class OwnerReadConversationProcessor:
                 return decision
             budget = self._new_task_budget()
             host_action_limit = budget.limits.total['actions']
+            token_limits = {key: budget.limits.total[key] for key in ('input_tokens', 'output_tokens')
+                            if budget.limits.total[key] is not None}
             user_action_limit = explicit_owner_action_limit(task.metadata)
             if user_action_limit is not None:
                 budget = apply_owner_action_limit(budget, user_action_limit)
@@ -716,7 +737,8 @@ class OwnerReadConversationProcessor:
                 if gmail_resume and (gmail_acquisition is None or version is None):
                     raise ValueError('gmail_acquisition_resume_unavailable')
                 if version is None:
-                    atomic.initialize(candidate_state, budget, host_action_limit=host_action_limit)
+                    atomic.initialize(candidate_state, budget, host_action_limit=host_action_limit,
+                                      token_limits=token_limits)
                 else:
                     atomic.version = version
                     if getattr(context, 'owner_continuation_resume', False) is True:
@@ -733,8 +755,8 @@ class OwnerReadConversationProcessor:
                         managed_gmail_acquisition=gmail_acquisition if gmail_resume else None)
                     candidate_state = recovered.state
                     atomic.version = recovered.version
-                    if (not gmail_resume and user_action_limit is None
-                            and recovered.budget.limits.total['actions'] is not None):
+                    if not gmail_resume and any(recovered.budget.limits.total[key] is not None
+                                               for key in ('actions', 'input_tokens', 'output_tokens')):
                         atomic.retire_default_budget_after_restore(context.is_cancelled)
                     if getattr(context, 'owner_continuation_recover_active', False) is True:
                         with atomic._transaction() as conn:
@@ -2049,26 +2071,53 @@ class OwnerReadConversationProcessor:
             if atomic is not None:
                 from .owner_authority_bridge import context_authority_active
                 from .owner_failure_recovery import LIMIT_REASONS, compose_owner_failure_recovery
-                from .owner_partial_report import prepare_owner_partial_report
+                from .owner_partial_report import TOKEN_STOP_BLOCKERS, prepare_owner_partial_report
 
                 def authorized_recovery():
                     return self._authorized(task, context) and context_authority_active(context)
 
+                publish = None
+                bounded_copy = None
                 try:
                     publish = prepare_owner_partial_report(
                         atomic, authorized=authorized_recovery, cancelled=context.is_cancelled)
                     at_limit = result.blocker in LIMIT_REASONS
                     if publish is None and (result.blocker == 'candidate_read_denied' or
                                             (at_limit and not private_provider_observed())):
-                        publish = compose_owner_failure_recovery(
+                        bounded_copy = compose_owner_failure_recovery(
                             atomic, router=context.inference, cancelled=context.is_cancelled, now_ms=self.now_ms,
                             authorized=lambda: authorized_recovery() and (
                                 not at_limit or all(access(actor, ref) for ref in result.evidence_sources)),
                             read_evidence=lambda ref, limit: observation_excerpt(load(actor, ref), limit))
-                    context._owner_failure_recovery_publish = publish
                 except Exception:
                     # Failure reporting cannot replace the interruption itself.
                     pass
+                if result.blocker in TOKEN_STOP_BLOCKERS:
+                    def authorized_web_refs():
+                        return {ref for ref in result.evidence_sources
+                                if observations.get(ref, (None,))[0] in WEB_TOOL_IDS and access(actor, ref)}
+
+                    try:
+                        token_report = prepare_owner_partial_report(
+                            atomic, authorized=authorized_recovery, cancelled=context.is_cancelled,
+                            authorized_web_refs=authorized_web_refs)
+                        if token_report is not None:
+                            publish = token_report
+                    except Exception:
+                        pass
+                if bounded_copy is not None:
+                    fallback = publish
+
+                    def publish_with_fallback():
+                        version = atomic.version
+                        try:
+                            bounded_copy()
+                        finally:
+                            if fallback is not None and atomic.version == version:
+                                fallback()
+
+                    publish = publish_with_fallback
+                context._owner_failure_recovery_publish = publish
             return self._failure(task, result.blocker or 'owner_read_blocked')
         if result.status == 'waiting_user' and any(tool == OWNER_GMAIL_TOOL_ID for tool, _, _ in observations.values()):
             # A clarification is not a count answer. Do not replace its text

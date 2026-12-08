@@ -118,6 +118,36 @@ exercises the real daemon, owner IPC, mailbox authorization, and durable
 checkpoint. It does not assess live Gmail, live model choice of recheck
 cadence, or human receipt.
 
+### Live Desktop feedback and question retirement
+
+The #322 Desktop follow-up starts from `b2b9f81d` and includes the managed
+Gmail token compatibility fix in #336. A checked deferred status displays
+the condition and next check beside its original Conversation turn. The
+recovery list independently controls whether the review can offer Stop.
+Resuming clears the old parked status and a later deferral supplies its
+own condition and wake time. Conversation and Work display the same time
+in the owner’s configured timezone and name that zone.
+
+The real owner IPC and Gmail fixture suite passed 40 tests. The 107
+focused Desktop tests and production build passed. Chromium replayed
+captured owner IPC through the regular composer and recovery panel
+with English at 1120 × 728 and Spanish at 390 × 844. All eight cases
+passed at each viewport. With the browser in America/Mexico_City and the
+owner in UTC, both deferrals appeared live and the first next check showed
+December 8 at 04:27 UTC in both views. The matching refund question stayed
+available until the verified Gmail acknowledgement and disappeared within
+the 600 ms post-acknowledgement observation. Different, older, and
+unattested refund receipts left their questions selectable, including
+after replacement. A confirmed Stop focused its outcome while leaving
+the neighboring request alone. Back returned to the corresponding
+Conversation control when it remained available.
+
+The replay used scripted inference, disposable mail, and captured daemon
+receipts. Desktop made a checked recovery-list read on parked-state changes
+and a checked question-list read after acknowledgement. It issued no extra
+provider call or retry. Configured models, real Gmail, native WebKit, and
+assistive speech are outside these checks.
+
 ## Study progress and unchanged results
 
 The disposable pantry catalog exercise submits a normal owner Conversation

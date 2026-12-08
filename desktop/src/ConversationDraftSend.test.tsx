@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const service = vi.hoisted(() => ({ pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopParked: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn() }));
+const service = vi.hoisted(() => ({ pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopParked: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), questions: vi.fn(), timezone: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn() }));
 vi.mock("./api", () => ({
   ensureDaemon: async () => {}, playAlertSound: async () => {}, showInFinder: async () => {}, stopDaemon: async () => {},
   optionalManagement: service.optionalManagement,
@@ -17,7 +17,7 @@ vi.mock("./api", () => ({
     if (method === "experimental_owner_stop_readback") return service.stopReadback(params);
     if (method === "experimental_owner_abandon") return service.stopParked(params);
     if (method === "experimental_owner_stop_conversation") return service.stopConversation(params);
-    if (method === "experimental_owner_questions") return { questions: [] };
+    if (method === "experimental_owner_questions") return service.questions();
     if (method === "experimental_owner_followup_list") return service.followupList();
     if (method === "experimental_owner_recovery_list") return service.recoveryList();
     if (method === "experimental_owner_composer_list") return service.drafts();
@@ -29,7 +29,7 @@ vi.mock("./api", () => ({
     if (method === "owner_scheduled_results_list") return { results: [] };
     if (method === "owner_reminder_list") return { reminders: [] };
     if (method === "owner_reminder_take") return { reminder: null };
-    if (method === "timezone_settings") return { timezone: "UTC" };
+    if (method === "timezone_settings") return service.timezone();
     if (method === "manageable_projects") return { projects: [] };
     if (method === "work_dashboard") return { members: [], projects: [], work_items: [], project_summaries: {}, schedules: [], events: [], truncated: false, unavailable: [] };
     if (method === "agenda") return { items: [], timezone: "UTC", truncated: false, unavailable_sources: [] };
@@ -54,6 +54,8 @@ describe("confirmed conversation sends", () => {
     HTMLElement.prototype.scrollTo = vi.fn();
     service.ingress.mockReset(); service.followup.mockReset(); service.steer.mockReset(); service.followupList.mockReset();
     service.pollState.mockReset(); service.workLog.mockReset();
+    service.questions.mockReset(); service.questions.mockResolvedValue({ questions: [] });
+    service.timezone.mockReset(); service.timezone.mockResolvedValue({ timezone: "UTC" });
     service.followupList.mockResolvedValue({ items: [] }); service.history.mockReset(); service.history.mockResolvedValue({ messages: [] }); service.recoveryList.mockReset(); service.recoveryList.mockResolvedValue({ items: [] }); service.drafts.mockReset(); service.drafts.mockResolvedValue({ items: [] });
     service.followup.mockResolvedValue({ status: "queued" }); service.steer.mockResolvedValue({ status: "accepted" });
     service.ownerStatus.mockReset(); service.ownerStatus.mockResolvedValue({ status: "pending" });
@@ -63,9 +65,10 @@ describe("confirmed conversation sends", () => {
   });
   afterEach(() => vi.restoreAllMocks());
   it.each([
-    ["en-US", "Waiting until the next check", "Review or stop request", "Stop this request?"],
-    ["es-MX", "En espera hasta la próxima comprobación", "Revisar o detener la solicitud", "¿Detener esta solicitud?"],
-  ])("restores parked work on its original turn and stops only that request in %s", async (locale, title, review, confirm) => {
+    ["en-US", "Waiting until the next check", "Review or stop request", "Stop this request?", true],
+    ["es-MX", "En espera hasta la próxima comprobación", "Revisar o detener la solicitud", "¿Detener esta solicitud?", true],
+    ["en-US", "Waiting until the next check", "Review request", "", false],
+  ])("restores the allowed parked request actions in %s (%s, %s)", async (locale, title, review, confirm, canAbandon) => {
     vi.spyOn(navigator, "language", "get").mockReturnValue(locale);
     const id = "9".repeat(32);
     const other = "8".repeat(32);
@@ -75,41 +78,169 @@ describe("confirmed conversation sends", () => {
       { id, role: "user", source: "desktop", created_at, content: "Check the status endpoint later." },
       { id: other, role: "user", source: "desktop", created_at, content: "What is in my calendar?" },
     ] });
+    const unrelated = locale === "es-MX" ? [{
+      message_id: other, status: "deferred", can_abandon: true, prompt: "What is in my calendar?",
+      resume_at: "2099-01-02T10:00:00Z", condition: "Wait for the calendar provider.",
+    }] : [];
     service.recoveryList.mockResolvedValue({ items: [{
-      message_id: id, status: "deferred", can_abandon: true, prompt: "Check the status endpoint later.",
+      message_id: id, status: "deferred", can_abandon: canAbandon, prompt: "Check the status endpoint later.",
       resume_at, condition: "Wait for the service to be ready.",
-    }] });
+    }, ...unrelated] });
     service.stopParked.mockImplementation(async () => {
-      service.recoveryList.mockResolvedValue({ items: [] });
+      service.recoveryList.mockResolvedValue({ items: unrelated });
       return { status: "abandoned", delivery_status: "no_pickup_recorded" };
     });
     const element = document.body.appendChild(document.createElement("div"));
     const root = createRoot(element);
     try {
       await act(async () => { root.render(<App />); await flush(); });
-      const alert = [...element.querySelectorAll("section")].find((node) => node.getAttribute("aria-label") === title);
+      const goToRecovery = element.querySelector<HTMLButtonElement>("#owner-recovery-trigger-" + id);
+      const alert = goToRecovery?.closest("section");
+      expect(alert?.getAttribute("aria-label")).toBe(title);
       expect(alert?.textContent).toContain("Wait for the service to be ready.");
       expect(alert?.querySelector("time")?.dateTime).toBe(resume_at);
-      const goToRecovery = element.querySelector<HTMLButtonElement>("#owner-recovery-trigger-" + id);
+      expect(alert?.querySelector("time")?.textContent).toContain("(UTC)");
       expect(goToRecovery?.textContent).toBe(review);
-      expect(element.querySelector("#owner-recovery-trigger-" + other)).toBeNull();
+      expect(Boolean(element.querySelector("#owner-recovery-trigger-" + other))).toBe(Boolean(unrelated.length));
       await act(async () => { goToRecovery?.click(); await flush(); });
       await act(async () => { await flush(); });
       const exactCard = element.querySelector("#owner-recovery-" + id);
       expect(document.activeElement).toBe(exactCard);
+      expect(exactCard?.querySelector("time")?.textContent).toBe(alert?.querySelector("time")?.textContent);
       const stop = exactCard?.querySelector<HTMLButtonElement>("button");
+      if (!canAbandon) {
+        expect(stop).toBeNull();
+        expect(service.stopParked).not.toHaveBeenCalled();
+        return;
+      }
       await act(async () => { stop?.click(); await flush(); });
       const heading = [...(exactCard?.querySelectorAll("h4") ?? [])].find((node) => node.textContent === confirm);
       expect(document.activeElement).toBe(heading);
       expect(service.stopParked).not.toHaveBeenCalled();
       await act(async () => { heading?.parentElement?.querySelector("button")?.click(); await flush(); });
       expect(service.stopParked).toHaveBeenCalledExactlyOnceWith({ message_id: id });
+      expect(element.querySelector("#owner-recovery-" + id)).toBeNull();
+      expect(Boolean(element.querySelector("#owner-recovery-" + other))).toBe(Boolean(unrelated.length));
+      expect(document.activeElement?.getAttribute("role")).toBe("status");
+      expect(document.activeElement?.textContent).toContain("Request stopped.");
+      const back = [...element.querySelectorAll("button")].find((button) => button.textContent === "Back to conversation");
+      expect(back).toBeDefined();
+      await act(async () => { back?.click(); await flush(); });
+      expect(document.activeElement).toBe(element.querySelector("#conversation-timeline"));
       expect(service.ingress).not.toHaveBeenCalled();
     } finally {
       await act(async () => root.unmount());
       element.remove();
     }
   });
+  it.each([
+    ["en-US", "UTC", "Waiting until the next check", "Review request", "Review or stop request"],
+    ["es-MX", "Asia/Tokyo", "En espera hasta la próxima comprobación", "Revisar la solicitud", "Revisar o detener la solicitud"],
+  ])("shows both live parks on the original turn in %s using the owner zone", async (locale, timezone, title, reviewOnly, reviewOrStop) => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue(locale);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const id = "a".repeat(32);
+    const prompt = "Check for the workshop confirmation.";
+    const first = { status: "deferred", resume_at: "2099-01-02T04:27:53Z", condition: "Wait for the workshop confirmation." };
+    const second = { status: "deferred", resume_at: "2099-01-02T10:30:00Z", condition: "Wait for the final confirmation." };
+    const checked = (state: typeof first) => ({ items: [{ ...state, message_id: id, prompt, can_abandon: true }] });
+    service.timezone.mockResolvedValue({ timezone });
+    service.ingress.mockResolvedValue({ message_id: id });
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    const card = () => element.querySelector<HTMLElement>(`section[aria-label="${title}"]`);
+    const review = () => element.querySelector<HTMLButtonElement>("#owner-recovery-trigger-" + id);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      let release!: (value: unknown) => void;
+      service.recoveryList.mockImplementation(() => new Promise(resolve => { release = resolve; }));
+      service.ownerStatus.mockResolvedValue(first);
+      const countBeforeSend = service.recoveryList.mock.calls.length;
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      await act(async () => typeValue(textarea, prompt));
+      await act(async () => { textarea.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
+      expect(service.recoveryList.mock.calls.length).toBeGreaterThan(countBeforeSend);
+      expect(card()?.textContent).toContain(first.condition);
+      expect(card()?.querySelector("time")?.dateTime).toBe(first.resume_at);
+      expect(card()?.querySelector("time")?.textContent).toContain(`(${timezone})`);
+      expect(review()?.textContent).toBe(reviewOnly);
+      await act(async () => { release(checked(first)); await flush(); });
+      expect(review()?.textContent).toBe(reviewOrStop);
+
+      service.ownerStatus.mockResolvedValue({ status: "pending" });
+      service.recoveryList.mockResolvedValue({ items: [] });
+      await act(async () => { await vi.advanceTimersByTimeAsync(800); await flush(); });
+      expect(card()).toBeNull();
+
+      service.ownerStatus.mockResolvedValue(second);
+      service.recoveryList.mockResolvedValue(checked(second));
+      await act(async () => { await vi.advanceTimersByTimeAsync(800); await flush(); });
+      expect(element.querySelectorAll(`section[aria-label="${title}"]`)).toHaveLength(1);
+      expect(card()?.textContent).toContain(second.condition);
+      expect(card()?.querySelector("time")?.dateTime).toBe(second.resume_at);
+      const localized = new Intl.DateTimeFormat(locale.split("-")[0], {
+        timeZone: timezone, dateStyle: "medium", timeStyle: "short",
+      }).format(new Date(second.resume_at));
+      expect(card()?.querySelector("time")?.textContent).toBe(`${localized} (${timezone})`);
+      await act(async () => { review()?.click(); await flush(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); await flush(); });
+      const work = element.querySelector("#owner-recovery-" + id);
+      expect(document.activeElement).toBe(work);
+      expect(work?.querySelector("time")?.textContent).toBe(`${localized} (${timezone})`);
+      const back = [...element.querySelectorAll("button")].find((button) => button.textContent === "Back to conversation");
+      await act(async () => { back?.click(); await flush(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(50); await flush(); });
+      expect(document.activeElement).toBe(review());
+      expect(service.ingress).toHaveBeenCalledExactlyOnceWith({ prompt });
+      expect(service.stopParked).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      vi.useRealTimers();
+      element.remove();
+    }
+  });
+
+  it.each(["en-US", "es-MX"])("refreshes the eligible questions immediately after Gmail ACK in %s", async (locale) => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue(locale);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const id = "5".repeat(32);
+    const older = { message_id: "6".repeat(32), question: "Which refund address should I use?", waiting_for_reply: true };
+    const unrelated = { message_id: "7".repeat(32), question: "Which pantry should I check?", waiting_for_reply: true };
+    let finish!: (value: unknown) => void;
+    service.questions.mockResolvedValue({ questions: [older, unrelated] });
+    service.ingress.mockResolvedValue({ message_id: id });
+    service.ownerStatus.mockResolvedValue({ status: "ready" });
+    service.takeDraft.mockResolvedValue({ message_id: id, kind: "answer", message: "The newer refund email supplies the address.",
+      private_gmail: true, delivery_status: "started_unconfirmed", acknowledgement_token: "fixture-token" });
+    service.ackDraft.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    const hasOption = (text: string) => [...element.querySelectorAll("button")].some(button => button.textContent?.includes(text));
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      expect(hasOption(older.question)).toBe(true);
+      expect(hasOption(unrelated.question)).toBe(true);
+      const originalReads = service.questions.mock.calls.length;
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      await act(async () => typeValue(textarea, "Check whether the refund question still matters."));
+      await act(async () => { textarea.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
+      expect(service.ackDraft).toHaveBeenCalledExactlyOnceWith({ message_id: id, acknowledgement_token: "fixture-token" });
+      expect(hasOption(older.question)).toBe(true);
+      expect(service.questions.mock.calls.length).toBe(originalReads);
+      service.questions.mockResolvedValue({ questions: [unrelated] });
+      await act(async () => { finish({ status: "client_acknowledged" }); await flush(); });
+      expect(service.questions.mock.calls.length).toBe(originalReads + 1);
+      expect(hasOption(older.question)).toBe(false);
+      expect(hasOption(unrelated.question)).toBe(true);
+      expect(service.ingress).toHaveBeenCalledTimes(1);
+      expect(service.takeDraft).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => root.unmount());
+      vi.useRealTimers();
+      element.remove();
+    }
+  });
+
   it("keeps a pending Calendar approval above the current draft without moving focus", async () => {
     let reveal!: (value: unknown) => void;
     service.optionalManagement.mockImplementation((action: string) => action === "calendar_edit_reviews"

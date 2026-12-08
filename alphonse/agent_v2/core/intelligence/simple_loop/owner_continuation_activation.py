@@ -77,10 +77,12 @@ def activate_held_same_claim(checkpoint, *, expected_version, context, cancellat
                 or type(handoff.get('prepared_at_ms')) is not int
                 or not started <= grant['issued_at_ms'] <= handoff['prepared_at_ms'] <= now_ms < grant['expires_at_ms']):
             raise CheckpointConflict('owner_continuation_activation_unavailable')
-        from .owner_budget import owner_action_ceiling
+        from .owner_budget import host_token_limits, owner_action_ceiling
 
-        hard_action_cap = owner_action_ceiling(checkpoint.task.metadata, md)
-        may_extend_metric = budget.limits.total[metric] is not None and (metric != 'actions' or hard_action_cap is None)
+        hard_limits = set(host_token_limits(md))
+        if owner_action_ceiling(checkpoint.task.metadata, md) is not None:
+            hard_limits.add('actions')
+        may_extend_metric = budget.limits.total[metric] is not None and metric not in hard_limits
         increment_at_checkpoint = interval if may_extend_metric else 0
         increments = {key: increment_at_checkpoint if key == metric else 0 for key in DIMENSIONS}
         caps = increments
@@ -107,7 +109,7 @@ def activate_held_same_claim(checkpoint, *, expected_version, context, cancellat
                             or budget.limits.total[k] is None
                             or budget.limits.total[k] + increments[k] > totals[k])) for k in DIMENSIONS)
                     or increments[metric] != increment_at_checkpoint
-                    or (hard_action_cap is not None and increments['actions'] != 0)
+                    or any(increments[key] != 0 for key in hard_limits)
                     or type(elapsed_increment) is not int or elapsed_increment < 0
                     or (total_elapsed is not None and (type(total_elapsed) is not int or total_elapsed < 0
                         or budget.limits.elapsed_ms is None

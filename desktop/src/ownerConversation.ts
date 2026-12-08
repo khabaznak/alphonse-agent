@@ -3,7 +3,7 @@ import type { CommittedEffect, McpSetupDraft, OutlookInboxOutcome, OutlookInboxR
 import { decodePrivateProviderSurface, type A2uiSurface } from "./a2ui";
 import { decodeFailureRecovery, decodePartialReport, type FailureRecovery, type PartialReport } from "./conversationFailures";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
-import { decodeOwnerDeferral } from "./ownerRecovery";
+import { decodeOwnerDeferral, sameOwnerDeferral, type OwnerDeferral } from "./ownerRecovery";
 export type OwnerRequest = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
 
 type Pending = {
@@ -13,6 +13,7 @@ type Pending = {
   background?: boolean;
   foregroundYielded?: boolean;
   foregroundWaiting?: boolean;
+  deferral?: OwnerDeferral;
   acknowledgementToken?: string;
   acknowledgementInFlight?: boolean;
   acknowledgementRetryAttempted?: boolean;
@@ -59,6 +60,20 @@ export function ownerActionLimitCopy(locale?: string) {
     reached: "I reached the tool call limit before finishing.",
     continueChecks: "To continue, send a new request for just the remaining checks and choose a limit that covers them.",
   };
+}
+
+export function ownerEffortLimitCopy(code?: string, locale?: string) {
+  const language = locale ? (locale.split("-")[0].toLowerCase() === "es" ? "es" : "en") : separateConversationCopy().language;
+  const messages: Record<string, string> = language === "es" ? {
+    model_provider_quota: "El proveedor del modelo informó que se alcanzó su cuota de uso.",
+    input_budget_limit: "La siguiente consulta superaba el presupuesto de entrada configurado para esta solicitud.",
+    output_budget_limit: "La siguiente respuesta superaba el presupuesto de salida configurado para esta solicitud.",
+  } : {
+    model_provider_quota: "The model provider reported that its usage quota was reached.",
+    input_budget_limit: "The next model call would exceed the input budget configured for this request.",
+    output_budget_limit: "The next model call would exceed the output budget configured for this request.",
+  };
+  return code && Object.prototype.hasOwnProperty.call(messages, code) ? { language, message: messages[code] } : undefined;
 }
 
 export function parseOwnerActionLimit(input: string): number | undefined | null {
@@ -143,8 +158,6 @@ export function ownerFailureMessage(code?: string): string {
     usage_unconfirmed: "Model usage could not be verified.",
     usage_limit_exceeded: "The model exceeded the request's usage limit.",
     model_call_limit: "The next model call could not be reserved within this request's limit.",
-    input_budget_limit: "The next model input could not be reserved within this request's budget.",
-    output_budget_limit: "The next model output could not be reserved within this request's budget.",
     source_unavailable: "A needed source was unavailable or access was denied.",
     source_changed: "A source changed or access was revoked during the request.",
     action_unconfirmed: "An action may have happened. Check the relevant device or service before trying again.",
@@ -155,7 +168,9 @@ export function ownerFailureMessage(code?: string): string {
     clarification_unverified: "The follow-up question could not be checked, so it was not sent.",
     clarification_review_unavailable: "The clarification check is unavailable, so the follow-up question was not sent.",
   };
-  return (code && Object.prototype.hasOwnProperty.call(messages, code))
+  const effortLimit = ownerEffortLimitCopy(code);
+  if (effortLimit) return effortLimit.message;
+  return code && Object.prototype.hasOwnProperty.call(messages, code)
     ? messages[code] : "The request could not be completed; its result may be unavailable or unconfirmed.";
 }
 
@@ -183,6 +198,11 @@ export class OwnerRequestFailed extends Error {
 export function ownerBusyFor(snapshot: { conversation: OwnerConversation | null; busy: boolean }, current: OwnerConversation | null): boolean {
   return current !== null && snapshot.conversation === current && snapshot.busy;
 }
+
+type OwnerPollEvents = {
+  onDeferral?: (messageId: string, work: OwnerDeferral | undefined, changed: boolean) => void;
+  onAcknowledged?: () => void;
+};
 
 export class OwnerConversation {
   private pending = new Map<string, Pending>();
@@ -319,12 +339,12 @@ export class OwnerConversation {
     }
   }
 
-  async poll(onAnswer: OwnerAnswer): Promise<boolean> {
+  async poll(onAnswer: OwnerAnswer, events?: OwnerPollEvents): Promise<boolean> {
     let acknowledgementRecovered = false;
     let failure: { cause: unknown } | undefined;
     for (const pending of [...this.pending.values()]) {
       try {
-        acknowledgementRecovered = await this.pollRequest(pending, onAnswer) || acknowledgementRecovered;
+        acknowledgementRecovered = await this.pollRequest(pending, onAnswer, events) || acknowledgementRecovered;
       } catch (cause) {
         // Keep polling independent work while the affected request retains its original delivery guards.
         failure ??= { cause };
@@ -334,7 +354,7 @@ export class OwnerConversation {
     return acknowledgementRecovered;
   }
 
-  private async pollRequest(pending: Pending, onAnswer: OwnerAnswer): Promise<boolean> {
+  private async pollRequest(pending: Pending, onAnswer: OwnerAnswer, events?: OwnerPollEvents): Promise<boolean> {
     if (!this.pending.has(pending.messageId)) return false;
     if (pending.pickupStarted) {
       // Only the exact-token acknowledgement is retryable. Never ask for
@@ -344,6 +364,7 @@ export class OwnerConversation {
       if (!this.pending.has(pending.messageId) || pending.acknowledgementInFlight) return false;
       if (state.status === "client_acknowledged") {
         this.pending.delete(pending.messageId);
+        events?.onAcknowledged?.();
         return true;
       }
       // A daemon restart loses its in-memory status cache even when the
@@ -361,7 +382,7 @@ export class OwnerConversation {
       // A bounded same-token retry cannot start another pickup. Repeated
       // failures need explicit recovery rather than an endless retry loop.
       pending.acknowledgementRetryAttempted = true;
-      await this.acknowledge(pending);
+      await this.acknowledge(pending, events?.onAcknowledged);
       return true;
     }
     const state = await this.request<StatusReply>("experimental_owner_status", { message_id: pending.messageId });
@@ -371,9 +392,17 @@ export class OwnerConversation {
     pending.foregroundYielded = state.status === "pending" && state.foreground_yielded === true;
     pending.foregroundWaiting = state.status === "pending" && state.foreground_waiting === true;
     if (state.status === "deferred") {
-      if (!decodeOwnerDeferral(state)) throw new Error("The deferred request could not be confirmed.");
+      const confirmed = decodeOwnerDeferral(state);
+      if (!confirmed) throw new Error("The deferred request could not be confirmed.");
+      const changed = !sameOwnerDeferral(pending.deferral, confirmed);
+      pending.deferral = confirmed;
       pending.background = true;
+      events?.onDeferral?.(pending.messageId, confirmed, changed);
       return false;
+    }
+    if (pending.deferral) {
+      pending.deferral = undefined;
+      events?.onDeferral?.(pending.messageId, undefined, true);
     }
     if (state.status === "pending" || state.status === "continuation_accepted" || state.status === "continuation_paused") {
       if (state.status === "pending" && state.background_readback === true) pending.background = true;
@@ -442,7 +471,7 @@ export class OwnerConversation {
     }
     else onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer");
     pending.acknowledgementToken = pickup.acknowledgement_token;
-    await this.acknowledge(pending);
+    await this.acknowledge(pending, events?.onAcknowledged);
     return false;
   }
 
@@ -454,7 +483,7 @@ export class OwnerConversation {
     return !this.pending.has(pending.messageId);
   }
 
-  private async acknowledge(pending: Pending): Promise<void> {
+  private async acknowledge(pending: Pending, onAcknowledged?: () => void): Promise<void> {
     if (!pending.acknowledgementToken || pending.acknowledgementInFlight) return;
     pending.acknowledgementInFlight = true;
     try {
@@ -468,5 +497,6 @@ export class OwnerConversation {
     } finally {
       pending.acknowledgementInFlight = false;
     }
+    onAcknowledged?.();
   }
 }

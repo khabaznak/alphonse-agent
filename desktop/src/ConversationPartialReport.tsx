@@ -1,9 +1,15 @@
 import type { PartialReport, PartialReportRow } from "./conversationFailures";
-import { ownerActionLimitCopy } from "./ownerConversation";
+import { ownerActionLimitCopy, ownerEffortLimitCopy } from "./ownerConversation";
 
 const words = {
   en: {
     heading: "What I could verify",
+    stopped: "Request stopped",
+    noFindings: "I don’t have any verified findings for this request.",
+    webExcerpt: "From a recorded Web page",
+    webIncomplete: "Only part of the page was captured.",
+    tokenUnverified: "The remaining requested checks and any conclusions that depend on them are still unverified.",
+    tokenNext: "If you have the remaining source material, you can share it in a new message.",
     interrupted: "I couldn’t finish this request.",
     model: "I couldn’t get a model response to finish this request.",
     conversationSourceChanged: "A Conversation source changed or became unavailable before I could verify the requested detail.",
@@ -50,6 +56,12 @@ const words = {
   },
   es: {
     heading: "Lo que pude verificar",
+    stopped: "Solicitud interrumpida",
+    noFindings: "No tengo ningún hallazgo verificado para esta solicitud.",
+    webExcerpt: "De una página web consultada",
+    webIncomplete: "Solo se guardó una parte de la página.",
+    tokenUnverified: "Las comprobaciones pendientes y las conclusiones que dependen de ellas siguen sin verificarse.",
+    tokenNext: "Si tienes las fuentes que faltan, puedes compartirlas en un mensaje nuevo.",
     interrupted: "No pude terminar esta solicitud.",
     model: "No pude obtener una respuesta del modelo para terminar la solicitud.",
     conversationSourceChanged: "Una fuente de Conversación cambió o dejó de estar disponible antes de que pudiera verificar el dato que pediste.",
@@ -97,6 +109,10 @@ const words = {
 };
 
 function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.NumberFormat) {
+  if (row.source === "web") {
+    return <><span>{copy.webExcerpt} · <strong>{row.hostname}</strong></span>{" "}
+      <q dir="auto">{row.excerpt}</q>{row.status === "incomplete" && <> {copy.webIncomplete}</>}</>;
+  }
   if (row.source === "conversation") {
     if (row.scope === "message_context") {
       if (row.checked === 0) return copy.noMessageChecked(number.format(row.total));
@@ -128,7 +144,7 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
   report: PartialReport; locale?: string; onOpenIntegrations?: () => void; onOpenGmail?: () => void;
   recoveryButtonId?: string;
 }) {
-  const desktopLocale = locale ?? (typeof navigator === "undefined" ? "en" : navigator.language);
+  const desktopLocale = locale ?? report.language ?? (typeof navigator === "undefined" ? "en" : navigator.language);
   const language = desktopLocale?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
   const copy = words[language];
   const number = new Intl.NumberFormat(language);
@@ -141,12 +157,14 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
   const reason = conversationGap && report.interruption === "source_changed" ? copy.conversationSourceChanged
     : conversationGap && report.interruption === "input_reservation_limit" ? copy.conversationInputLimit
     : report.interruption === "model_unavailable" || report.interruption === "model_timeout" ? copy.model
-    : report.interruption === "time_limit" ? copy.time : actionLimit?.reached ?? copy.interrupted;
-  return <article className="message assistant conversation-message conversation-failure-recovery conversation-partial-report" aria-label={copy.heading} lang={language}>
+    : report.interruption === "time_limit" ? copy.time : actionLimit?.reached ?? ownerEffortLimitCopy(report.interruption, language)?.message ?? copy.interrupted;
+  const heading = report.scope_unverified && !report.rows.length ? copy.stopped : copy.heading;
+  return <article className="message assistant conversation-message conversation-failure-recovery conversation-partial-report" aria-label={heading} lang={language}>
     <div className="conversation-failure-speaker" aria-hidden="true">Alphonse</div>
     <div className="message-markdown" dir="auto">
-      <p><strong>{copy.heading}</strong></p>
+      <p><strong>{heading}</strong></p>
       <p>{reason}</p>
+      {report.scope_unverified && !report.rows.length && <p>{copy.noFindings}</p>}
       {report.rows.length > 0 && <ul>{report.rows.map((row, index) => <li key={index}>{describeRow(row, copy, number)}</li>)}</ul>}
       {report.open_criteria.length > 0 && <>
         <p><strong>{copy.openNamed}</strong></p>
@@ -159,6 +177,9 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
         <p>{copy.conversationUnverified}</p>
         <p>{copy.conversationNext}</p>
       </>}
+      {report.scope_unverified && report.rows.length > 0 && <p>{copy.tokenUnverified}</p>}
+      {report.scope_unverified && report.rows.some(row => row.source === "web")
+        && report.interruption !== "model_provider_quota" && <p>{copy.tokenNext}</p>}
       {report.unresolved_action && <p>{copy.uncertain}</p>}
       {actionLimit && report.open_checks > 0 && <p>{actionLimit.continueChecks}</p>}
     </div>
