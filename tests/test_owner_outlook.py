@@ -355,7 +355,7 @@ def test_private_pickup_uses_typed_facts_and_treats_model_language_as_presentati
 
 @pytest.mark.parametrize('case', ['outlook_no_grant', 'outlook_denied', 'gmail_first', 'stop',
     'revoke_outlook_before_pickup', 'revoke_outlook_after_pickup', 'revoke_gmail_after_pickup',
-    'question', 'question_refused'])
+    'question', 'question_outlook_denied', 'question_refused'])
 def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -372,8 +372,10 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
     if case != 'outlook_no_grant':
         grant_inbox(f, 'outlook')
     gmail_wire = Wire({'id': 'INBOX', 'messagesUnread': 4})
+    outlook_denied = case in {'outlook_denied', 'question_outlook_denied'}
+    expected_question = case in {'question', 'question_outlook_denied'}
     outlook_wire = Transport(response({'error': {'message': PRIVATE_MARKER}}, 403)
-                             if case == 'outlook_denied' else graph_inbox())
+                             if outlook_denied else graph_inbox())
     gmail_first = case in {'gmail_first', 'revoke_outlook_before_pickup', 'revoke_outlook_after_pickup'}
     withdrawn = 'gmail' if case == 'revoke_gmail_after_pickup' else 'outlook'
     surviving = 'outlook' if withdrawn == 'gmail' else 'gmail'
@@ -394,7 +396,7 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
             if request.metadata.get('owner_reasoning_review') == 'question':
                 self.question_reviews += 1
                 assert question in request.prompt and str(COUNT) not in request.prompt
-                decision = {'supported': case == 'question'}
+                decision = {'supported': expected_question}
                 return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
                                        usage={'input_tokens': 100, 'output_tokens': 20})
             catalog_text = request.prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0]
@@ -405,6 +407,9 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
                            (PRIVATE_MARKER, 'grant-outlook', 'gmail-grant', '"count": 4', str(COUNT)))
             if step:
                 assert available == set(order[step:])
+            if step == len(order):
+                assert 'Revisit the entire current owner request' in request.prompt
+                assert 'return kind="question" and put the specific question in text' in request.prompt
             if case == 'stop' and step == 1:
                 after_first.set()
                 assert release.wait(10)
@@ -480,16 +485,23 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
             assert 'Unverified fallback' not in draft['message'] and PRIVATE_MARKER not in json.dumps(draft)
             assert len(gmail_wire.calls) == 1 and len(outlook_wire.calls) == int(case != 'outlook_no_grant')
             assert planner.question_reviews == int(case.startswith('question'))
-            assert draft['kind'] == ('question' if case == 'question' else 'answer')
-            if case == 'question':
+            assert draft['kind'] == ('question' if expected_question else 'answer')
+            if expected_question:
                 assert draft['status_question'] is True and draft['private_gmail_count'] is True
-                assert draft['outlook_inbox_result']['question'] == question and draft['message'].endswith(question)
+                assert draft['message'].endswith(question)
+                if not outlook_denied:
+                    assert draft['outlook_inbox_result']['question'] == question
                 assert client.request('experimental_owner_questions')['questions'] == []
             else:
                 assert 'status_question' not in draft and question not in draft['message']
-            if case in {'outlook_no_grant', 'outlook_denied'}:
-                assert draft['outlook_inbox_status'] == ('inbox_access_required' if case == 'outlook_no_grant'
-                                                         else 'provider_denied')
+            if outlook_denied or case == 'outlook_no_grant':
+                if expected_question:
+                    assert 'outlook_inbox_status' not in draft
+                else:
+                    assert draft['outlook_inbox_status'] == ('inbox_access_required' if case == 'outlook_no_grant'
+                                                             else 'provider_denied')
+                if outlook_denied:
+                    assert 'Microsoft denied the Outlook Inbox check' in draft['message']
                 assert 'outlook_inbox_result' not in draft and str(COUNT) not in draft['message']
             else:
                 typed = draft['outlook_inbox_result']
@@ -501,7 +513,7 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
                     {'provider': 'google', 'count': 1}, {'provider': 'microsoft', 'count': 1}]}
             assert client.request('experimental_owner_ack_draft', message_id=task, acknowledgement_token=
                                   draft['acknowledgement_token'])['status'] == 'client_acknowledged'
-            if case == 'question':
+            if expected_question:
                 assert client.request('experimental_owner_questions')['questions'] == [
                     {'message_id': task, 'question': question, 'waiting_for_reply': True}]
             with pytest.raises(RuntimeError, match='desktop_private_history_unavailable'):
@@ -511,8 +523,8 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
             answer, = [row['content'] for row in history if row['id'] == 'owner:' + task]
             assert settings in answer and 'Gmail INBOX unread messages: 4' in answer
             assert str(COUNT) not in answer and PRIVATE_MARKER not in answer
-            assert (question in answer) == (case == 'question')
-            if case == 'question':
+            assert (question in answer) == expected_question
+            if expected_question:
                 assert client.request('experimental_owner_questions')['questions'] == [
                     {'message_id': task, 'question': question, 'waiting_for_reply': True}]
             assert len(gmail_wire.calls) == 1 and len(outlook_wire.calls) == int(case != 'outlook_no_grant')

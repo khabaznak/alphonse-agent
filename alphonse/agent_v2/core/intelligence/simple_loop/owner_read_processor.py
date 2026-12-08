@@ -622,13 +622,22 @@ class OwnerReadConversationProcessor:
                 pending_status = pending_status_checks()
                 if pending_status is not None:
                     available = tuple(item for item in descriptors if item.tool_id in pending_status)
-                    projection += ('\nContinue only the separately requested Inbox counts and enabled Settings '
-                                   'checks. An unavailable source leaves its own result unverified. '
-                                   'The host will render the independently verified findings. '
-                                   'For the final answer return only the owner’s reply language tag if known. '
-                                   'Once these scoped checks are recorded, ask one question only if the owner '
-                                   'must resolve a missing detail for a separate part of the original request. '
-                                   'Do not guess or quote any provider results in the question.')
+                    if pending_status:
+                        projection += ('\nContinue the separately requested Inbox counts and enabled Settings checks '
+                                       'using the available tools. An unavailable check leaves only its own result '
+                                       'unverified. The host will render the checked findings.')
+                    else:
+                        projection += (
+                            '\nThe requested Inbox and Settings checks have been attempted. The host will '
+                            'render the checked findings and any source limitations. Revisit the entire current '
+                            'owner request and corrections before deciding how to end this turn. If the owner '
+                            'asked you to follow up for missing information about a separate outstanding task, '
+                            'or that task cannot proceed without an essential detail only the owner can supply, '
+                            'return kind="question" and put the specific question in text. Respect the owner’s '
+                            'instructions about which information to ask for and when to ask. Ask only for '
+                            'information that is still missing. Do not disclose or speculate about provider '
+                            'results in your question. If there is no necessary question, return kind="answer" '
+                            'with the owner’s reply language tag as text. That answer closes the turn.')
                     generate = coordinator_chooser(available).prepare(projection, max_output_tokens)
 
                     def finish_status_checks():
@@ -1986,7 +1995,7 @@ class OwnerReadConversationProcessor:
                 proposed = decision['text']
                 if len(proposed) > 360 or not proposed.strip():
                     return QUESTION_PRIVATE_REPLY
-                return reason_about(decision, fingerprint, 'question', REPLY_INSTRUCTIONS + ' '
+                return reason_about(decision, fingerprint, 'question',
                     'Accept only one necessary follow-up about a separate outstanding part of the owner’s '
                     'request. The Inbox count checks and Settings inventory in the checked scope are settled '
                     'as results or unavailable observations. Do not repeat them, suggest wider provider access, '
