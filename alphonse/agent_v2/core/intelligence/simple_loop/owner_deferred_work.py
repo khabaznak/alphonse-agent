@@ -9,7 +9,7 @@ from alphonse.agent_v2.core.messages.claim_fence import ClaimReceipt, new_claim_
 from alphonse.agent_v2.core.messages.sqlite_queue import _row_to_message
 from .owner_atomic_checkpoint import _claim_digest, _decision_digest, _matches_decision
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _failure_message as calendar_failure_message
-from .owner_budget import retire_legacy_owner_elapsed
+from .owner_budget import owner_action_ceiling, respects_owner_action_limit, retire_legacy_owner_budget
 from .owner_continuation_detached import _identity
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, gmail_search_can_refine
@@ -138,7 +138,9 @@ def _read_pause(conn, store, message_id):
     state, budget = store._decode(raw, message_id, task.user)
     metadata = raw['metadata']
     pause = metadata.get(DEFERRED_KEY)
+    action_ceiling = owner_action_ceiling(task.metadata, metadata)
     if (not isinstance(pause, dict) or not _quiescent(metadata, state, budget)
+            or not respects_owner_action_limit(budget, action_ceiling)
             or 'owner_read_pending_decision' in metadata or metadata.get('owner_read_abandoned')
             or pause.get('claim_digest') != _claim_digest(acquired.claim_receipt)
             or type(pause.get('paused_ms')) is not int or type(pause.get('resume_at_ms')) is not int
@@ -148,7 +150,7 @@ def _read_pause(conn, store, message_id):
             or ceil(datetime.fromisoformat(pause['resume_at']).timestamp() * 1000) != pause['resume_at_ms']
             or any(pause.get(key) != value for key, value in _fingerprints(metadata, state, budget).items())):
         raise CheckpointConflict('owner_defer_unavailable')
-    return queue_row, row, raw, state, budget, pause
+    return queue_row, row, raw, state, budget, pause, action_ceiling
 
 
 def deferred_status(queue, store, message_id):
@@ -160,7 +162,7 @@ def deferred_status(queue, store, message_id):
         if row is None or DEFERRED_KEY not in row['task_state_json']:
             return None
         try:
-            *_, pause = _read_pause(conn, store, message_id)
+            *_, pause, _ = _read_pause(conn, store, message_id)
         except (ValueError, TypeError, CheckpointConflict):
             return None
         return {'resume_at': pause['resume_at'], 'condition': pause['condition']}
@@ -183,7 +185,7 @@ def wake_deferred_work(queue, store, message_id, *, lease_owner, now, cancellati
     now_ms = int(now.timestamp() * 1000)
     with queue._connect() as conn:
         conn.execute('BEGIN IMMEDIATE')
-        previous, row, raw, state, budget, pause = _read_pause(conn, store, message_id)
+        previous, row, raw, state, budget, pause, action_limit = _read_pause(conn, store, message_id)
         if (cancellation_checker() is not False or now_ms < pause['resume_at_ms']
                 or datetime.fromisoformat(previous['lease_expires_at']) > now):
             raise CheckpointConflict('owner_defer_unavailable')
@@ -191,7 +193,7 @@ def wake_deferred_work(queue, store, message_id, *, lease_owner, now, cancellati
         budget.apply_continuation_window(grant_id=_decision_digest(pause),
             pause_started_ms=pause['paused_ms'], resumed_ms=now_ms, increment=zero, increment_caps=zero,
             elapsed_increment_ms=0, elapsed_increment_cap_ms=0)
-        retire_legacy_owner_elapsed(budget)
+        retire_legacy_owner_budget(budget, explicit_action_limit=action_limit)
         metadata = raw['metadata']
         metadata[RESUMED_KEY] = {'resume_at': pause['resume_at'], 'condition': pause['condition'],
                                  'evidence_refs': list(state.evidence_sources)}

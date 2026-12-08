@@ -1,4 +1,4 @@
-"""A real owner worker can finish after more than five ordinary tool calls."""
+"""A real owner worker meters default work and enforces explicit limits."""
 import json
 import os
 import time
@@ -15,8 +15,10 @@ from alphonse.agent_v2.runtime import build_runtime_host
 from alphonse.agent_v2.users import V2UserStore
 
 
-@pytest.mark.parametrize('requested,expected_status,observed', [(6, 'ready', 6), (11, 'failed', 10)])
-def test_owner_worker_handles_long_tasks_and_still_enforces_limit(tmp_path, monkeypatch, requested, expected_status, observed):
+@pytest.mark.parametrize('requested,cap,expected_status,observed',
+                         [(6, None, 'ready', 6), (11, None, 'ready', 11), (11, 10, 'failed', 10)])
+def test_owner_worker_handles_long_tasks_and_still_enforces_limit(
+        tmp_path, monkeypatch, requested, cap, expected_status, observed):
     report = {'reply': 'I observed the local clock before reaching the action limit.', 'language': 'en'}
 
     class Provider:
@@ -55,7 +57,8 @@ def test_owner_worker_handles_long_tasks_and_still_enforces_limit(tmp_path, monk
     monkeypatch.setattr(daemon.ipc, 'stop', lambda: None)
     daemon.start()
     try:
-        message = queue.enqueue_trusted_local_owner(prompt='Report the current clock.', peer_uid=os.getuid())
+        message = queue.enqueue_trusted_local_owner(prompt='Report the current clock.', peer_uid=os.getuid(),
+                                                    max_tool_actions=cap)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline and daemon.owner_message_status(message) in {'pending', 'processing'}:
             time.sleep(.01)
