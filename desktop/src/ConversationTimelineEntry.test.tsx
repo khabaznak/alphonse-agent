@@ -291,3 +291,41 @@ it("makes clear that no characters were checked when model input was refused", (
   expect(text).toContain("No part of the 1,200-character message could be checked.");
   expect(text).not.toContain("retrieved a past message");
 });
+
+it.each([
+  ["en", "Request stopped", "The model provider reported that its usage quota was reached.", "I don’t have any verified findings"],
+  ["es", "Solicitud interrumpida", "El proveedor del modelo informó que se alcanzó su cuota de uso.", "No tengo ningún hallazgo verificado"],
+])("shows an opening quota stop with no findings in %s", (locale, heading, cause, findings) => {
+  const report = decodePartialReport({ kind: "partial", interruption: "model_provider_quota", rows: [],
+    scope_unverified: true, open_checks: 0, open_criteria: [], unresolved_action: false, next_action: null });
+  const html = renderToStaticMarkup(<ConversationPartialReport report={report!} locale={locale} />);
+  expect(html).toContain(heading);
+  expect(html).toContain(cause);
+  expect(html).toContain(findings);
+  expect(html).not.toContain("<button");
+});
+
+it.each([
+  ["en", "input budget configured for this request", "any conclusions that depend on them are still unverified"],
+  ["es", "presupuesto de entrada configurado para esta solicitud", "las conclusiones que dependen de ellas siguen sin verificarse"],
+])("shows recorded Web excerpts and unresolved scope at the configured cap in %s", (locale, cause, remaining) => {
+  const report = decodePartialReport({ kind: "partial", interruption: "input_budget_limit",
+    rows: [
+      { source: "web", status: "confirmed", hostname: "example.test", excerpt: "Official kit A=16 g." },
+      { source: "web", status: "confirmed", hostname: "example.test", excerpt: "Official kit B=42 g." },
+      { source: "web", status: "confirmed", hostname: "example.test", excerpt: "Official kit C=31 g." },
+      { source: "web", status: "confirmed", hostname: "example.test/private", excerpt: "Private path." },
+      { source: "web", status: "confirmed", hostname: "example.test", excerpt: "https://example.test/private" },
+    ],
+    scope_unverified: true, language: locale, open_checks: 1, open_criteria: [], unresolved_action: false,
+    next_action: null });
+  const html = renderToStaticMarkup(<ConversationPartialReport report={report!} />);
+  expect(html).toContain(cause);
+  expect(html).toContain(remaining);
+  expect(html).toContain("<strong>example.test</strong>");
+  expect(html).toContain("<q dir=\"auto\">Official kit A=16 g.</q>");
+  expect(html).toContain("<q dir=\"auto\">Official kit B=42 g.</q>");
+  expect(html).toContain("<q dir=\"auto\">Official kit C=31 g.</q>");
+  expect(html).not.toContain("private");
+  expect(html).not.toContain("<button");
+});

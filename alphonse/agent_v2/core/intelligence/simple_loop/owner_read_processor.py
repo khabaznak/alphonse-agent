@@ -2010,26 +2010,53 @@ class OwnerReadConversationProcessor:
             if atomic is not None:
                 from .owner_authority_bridge import context_authority_active
                 from .owner_failure_recovery import LIMIT_REASONS, compose_owner_failure_recovery
-                from .owner_partial_report import prepare_owner_partial_report
+                from .owner_partial_report import TOKEN_STOP_BLOCKERS, prepare_owner_partial_report
 
                 def authorized_recovery():
                     return self._authorized(task, context) and context_authority_active(context)
 
+                publish = None
+                bounded_copy = None
                 try:
                     publish = prepare_owner_partial_report(
                         atomic, authorized=authorized_recovery, cancelled=context.is_cancelled)
                     at_limit = result.blocker in LIMIT_REASONS
                     if publish is None and (result.blocker == 'candidate_read_denied' or
                                             (at_limit and not private_provider_observed())):
-                        publish = compose_owner_failure_recovery(
+                        bounded_copy = compose_owner_failure_recovery(
                             atomic, router=context.inference, cancelled=context.is_cancelled, now_ms=self.now_ms,
                             authorized=lambda: authorized_recovery() and (
                                 not at_limit or all(access(actor, ref) for ref in result.evidence_sources)),
                             read_evidence=lambda ref, limit: observation_excerpt(load(actor, ref), limit))
-                    context._owner_failure_recovery_publish = publish
                 except Exception:
                     # Failure reporting cannot replace the interruption itself.
                     pass
+                if result.blocker in TOKEN_STOP_BLOCKERS:
+                    def authorized_web_refs():
+                        return {ref for ref in result.evidence_sources
+                                if observations.get(ref, (None,))[0] in WEB_TOOL_IDS and access(actor, ref)}
+
+                    try:
+                        token_report = prepare_owner_partial_report(
+                            atomic, authorized=authorized_recovery, cancelled=context.is_cancelled,
+                            authorized_web_refs=authorized_web_refs)
+                        if token_report is not None:
+                            publish = token_report
+                    except Exception:
+                        pass
+                if bounded_copy is not None:
+                    fallback = publish
+
+                    def publish_with_fallback():
+                        version = atomic.version
+                        try:
+                            bounded_copy()
+                        finally:
+                            if fallback is not None and atomic.version == version:
+                                fallback()
+
+                    publish = publish_with_fallback
+                context._owner_failure_recovery_publish = publish
             return self._failure(task, result.blocker or 'owner_read_blocked')
         if result.status == 'waiting_user' and any(tool == OWNER_GMAIL_TOOL_ID for tool, _, _ in observations.values()):
             # A clarification is not a count answer. Do not replace its text

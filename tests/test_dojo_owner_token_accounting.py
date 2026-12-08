@@ -20,10 +20,11 @@ PARTIAL = (
 )
 
 
-@pytest.mark.parametrize('mode', ['unlimited', 'finite', 'wrong_language'])
+@pytest.mark.parametrize('mode', ['unlimited', 'finite', 'wrong_language', 'invalid', 'model_unavailable'])
 def test_owner_token_usage_over_ordinary_desktop_ingress(tmp_path, monkeypatch, mode):
     limited = mode != 'unlimited'
     chosen_language = []
+    copy_calls = []
 
     class MeteredFixture(ScriptedPlanner):
         def generate_json(self, request):
@@ -35,8 +36,12 @@ def test_owner_token_usage_over_ordinary_desktop_ingress(tmp_path, monkeypatch, 
                 assert 'working input token limit' in request.prompt
                 assert all(f'{entry} g' in request.prompt for entry in ('A=16', 'B=42', 'C=31'))
                 assert 'D=11 g' not in request.prompt
+                copy_calls.append(request)
+                if mode == 'model_unavailable':
+                    raise ValueError('private synthetic provider diagnostic')
                 language = 'es' if mode == 'wrong_language' else 'en'
-                return _checked_result({'reply': PARTIAL, 'language': language})
+                reply = {'reply': PARTIAL, 'language': language} if mode != 'invalid' else {'reply': PARTIAL}
+                return _checked_result(reply)
             result = super().generate_json(request)
             assert isinstance(result, InferenceResult)
             if 'reply_language' in request.output_schema['properties']:
@@ -61,22 +66,41 @@ def test_owner_token_usage_over_ordinary_desktop_ingress(tmp_path, monkeypatch, 
 
     router = InferenceRouter(provider=MeteredFixture('advancing'),
                              default_profile=ModelProfile('fixture', 'scripted', 'owner-token-accounting'))
-    result = run_case(tmp_path, router, 'advancing')
+    result = run_case(tmp_path, router, 'advancing', refresh_owner_history=limited)
     budget = TaskBudget.from_dict(result['budget'])
     charged = result['usage']['charged']
     assert budget.usage() == result['usage']
-    assert budget.usage()['in_flight'] == budget.usage()['unknown_usage'] == []
+    assert budget.usage()['in_flight'] == []
 
     if limited:
         assert [url for _, url, _ in result['dispatches']] == RECORD_URLS[:3]
-        expected_status = {'status': 'failed', 'failure_code': 'input_budget_limit'}
+        assert result['status']['status'] == 'failed'
+        assert result['status']['failure_code'] == 'input_budget_limit'
+        recovery = result['status']['failure_recovery']
         if mode == 'finite':
-            expected_status['failure_recovery'] = {'reply': PARTIAL, 'language': 'en'}
-        assert result['status'] == expected_status
-        assert chosen_language == ['en']
+            assert recovery == {'reply': PARTIAL, 'language': 'en'}
+        else:
+            assert recovery['kind'] == 'partial' and recovery['interruption'] == 'input_budget_limit'
+            assert recovery['scope_unverified'] is True and recovery['open_checks'] == 1
+            assert recovery['next_action'] is None and recovery['language'] == 'en'
+            assert recovery['rows'] == [
+                {'source': 'web', 'status': 'confirmed', 'hostname': 'example.test',
+                 'excerpt': f'Official displayed certificate: kit {finding} g.'}
+                for finding in ('A=16', 'B=42', 'C=31')
+            ]
+            assert 'D=11 g' not in str(recovery) and '/pantry/record' not in str(recovery)
+        [original] = result['checked_history']
+        assert original['content'] == GOAL
+        assert original['failure_code'] == 'input_budget_limit' and original['failure_recovery'] == recovery
+        assert chosen_language == ['en'] and len(copy_calls) == 1
         assert result['ack'] is None and result['assistant_history'] == []
-        assert charged['input_tokens'] == 240_100
-        assert budget.within_total_limits()
+        if mode == 'model_unavailable':
+            assert charged['input_tokens'] == 240_000 + 16_384
+            assert budget.usage()['unknown_usage']
+        else:
+            assert charged['input_tokens'] == 240_100
+            assert budget.usage()['unknown_usage'] == []
+            assert budget.within_total_limits()
     else:
         assert not chosen_language
         assert [url for _, url, _ in result['dispatches']] == RECORD_URLS
@@ -130,3 +154,45 @@ def test_reported_provider_quota_preserves_verified_owner_progress(f):
             [original] = [message for message in history if message['id'] == message_id]
             assert original['failure_recovery'] == report
             assert len(calls) == 3
+
+
+def test_structured_provider_quota_at_opening_survives_authenticated_history(f, monkeypatch):
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from types import SimpleNamespace
+
+    from alphonse.agent_v2.core.inference.openai_codex import OpenAICodexProvider
+    from test_owner_calendar import calendar_worker, worker_status
+
+    commands = []
+
+    def fake_run(command, **_options):
+        if command[-2:] == ['login', 'status']:
+            return SimpleNamespace(returncode=0, stdout='Logged in using ChatGPT', stderr='')
+        commands.append(command)
+        error = {'type': 'turn.failed', 'error': {'code': 'insufficient_quota', 'message': 'private provider diagnostic'}}
+        return SimpleNamespace(returncode=1, stdout=json.dumps(error), stderr='private stderr canary')
+
+    monkeypatch.setattr('alphonse.agent_v2.core.inference.openai_codex.shutil.which', lambda _: '/bin/codex')
+    monkeypatch.setattr('alphonse.agent_v2.core.inference.openai_codex.subprocess.run', fake_run)
+    monkeypatch.setattr('alphonse.agent_v2.core.inference.openai_codex._run_interruptible', fake_run)
+
+    with TemporaryDirectory(dir='/private/tmp', prefix='a319q-') as directory:
+        root = Path(directory)
+        with calendar_worker(f, root, None, OpenAICodexProvider(), socket=True) as (daemon, _, _, client):
+            original = client.request('experimental_owner_ingress', prompt='Comprueba las integraciones.')['message_id']
+            assert worker_status(lambda: daemon.owner_message_status(original), timeout=12) == 'failed'
+            live = client.request('experimental_owner_status', message_id=original)
+            assert live['failure_code'] == 'model_provider_quota'
+            report = live['failure_recovery']
+            assert report['interruption'] == 'model_provider_quota'
+            assert report['scope_unverified'] is True and report['rows'] == []
+            assert report['next_action'] is None
+            assert len(commands) == 1 and 'private' not in json.dumps(report)
+
+        with calendar_worker(f, root, None, OpenAICodexProvider(), socket=True) as (_, _, _, client):
+            checked = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
+            [row] = checked['messages']
+            assert row['id'] == original and row['content'] == 'Comprueba las integraciones.'
+            assert row['failure_code'] == 'model_provider_quota' and row['failure_recovery'] == report
+            assert len(commands) == 1
