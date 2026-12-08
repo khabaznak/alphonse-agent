@@ -182,8 +182,13 @@ def test_revoked_calendar_source_retains_independent_report_at_desktop_boundary(
         assert any(event['outcome'] == 'Earlier evidence is unavailable' for event in log['events'])
 
     def assert_pickup_withheld(client, task, *, specific=True):
-        with pytest.raises(RuntimeError, match='owner_desktop_sources_withheld' if specific else 'unavailable'):
-            client.request('experimental_owner_take_draft', message_id=task)
+        if not specific:
+            with pytest.raises(RuntimeError, match='unavailable'):
+                client.request('experimental_owner_take_draft', message_id=task)
+            return
+        reply = client.request('experimental_owner_take_draft', message_id=task)
+        assert reply['status'] == 'failed' and reply['failure_code'] == 'source_changed'
+        assert {'message', 'acknowledgement_token', 'private_a2ui'}.isdisjoint(reply)
 
     with calendar_worker(f, tmp_path, wire, provider, socket=True) as (_, queue, conversation, client):
         task = client.request('experimental_owner_ingress',
@@ -227,9 +232,10 @@ def test_revoked_calendar_source_retains_independent_report_at_desktop_boundary(
             with pytest.raises(RuntimeError, match='owner_desktop_ack_unavailable'):
                 client.request('experimental_owner_ack_draft', message_id=task, acknowledgement_token='f' * 32)
             assert saved_metadata(queue, task)['owner_read_selected_draft'] == before['owner_read_selected_draft']
-            with pytest.raises(RuntimeError, match='owner_desktop_sources_withheld'):
-                client.request('experimental_owner_ack_draft', message_id=task,
-                               acknowledgement_token=draft['acknowledgement_token'])
+            rejected = client.request('experimental_owner_ack_draft', message_id=task,
+                                      acknowledgement_token=draft['acknowledgement_token'])
+            assert rejected['status'] == 'started_unconfirmed' and rejected['failure_code'] == 'source_changed'
+            assert {'message', 'acknowledgement_token', 'private_a2ui'}.isdisjoint(rejected)
         elif revocation != 'after_restart':
             assert_pickup_withheld(client, task)
 

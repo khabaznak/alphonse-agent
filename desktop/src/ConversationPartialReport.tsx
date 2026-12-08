@@ -7,6 +7,7 @@ const words = {
     interrupted: "I couldn’t finish this request.",
     model: "I couldn’t get a model response to finish this request.",
     time: "This request reached its time limit before I could finish.",
+    sourceChanged: "A source changed or access was revoked before I could finish this request.",
     gmail: "Gmail", calendar: "Google Calendar",
     configuredOne: "enabled connection in settings",
     configured: "enabled connections in settings",
@@ -42,6 +43,7 @@ const words = {
     interrupted: "No pude terminar esta solicitud.",
     model: "No pude obtener una respuesta del modelo para terminar la solicitud.",
     time: "La solicitud alcanzó su límite de tiempo antes de que pudiera terminarla.",
+    sourceChanged: "Una fuente cambió o se revocó el acceso antes de que pudiera terminar la solicitud.",
     gmail: "Gmail", calendar: "Calendario de Google",
     configuredOne: "conexión habilitada en Ajustes",
     configured: "conexiones habilitadas en Ajustes",
@@ -106,7 +108,8 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
   const openSettings = gmailAction || (report.next_action && onOpenIntegrations);
   const actionLimit = report.interruption === "action_limit" ? ownerActionLimitCopy(language) : undefined;
   const reason = report.interruption === "model_unavailable" || report.interruption === "model_timeout" ? copy.model
-    : report.interruption === "time_limit" ? copy.time : actionLimit?.reached ?? copy.interrupted;
+    : report.interruption === "time_limit" ? copy.time
+    : report.interruption === "source_changed" ? copy.sourceChanged : actionLimit?.reached ?? copy.interrupted;
   return <article className="message assistant conversation-message conversation-failure-recovery conversation-partial-report" aria-label={copy.heading} lang={language}>
     <div className="conversation-failure-speaker" aria-hidden="true">Alphonse</div>
     <div className="message-markdown" dir="auto">

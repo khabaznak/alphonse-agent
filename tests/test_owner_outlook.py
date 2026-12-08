@@ -13,7 +13,6 @@ from alphonse.agent_v2.core.inference.models import InferenceResult
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_outlook import (
     OWNER_OUTLOOK_TOOL_ID, OwnerOutlookService, execute_owner_outlook,
 )
-from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_ingress import enqueue_telegram_owner, verify_telegram_owner_claim
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
@@ -291,8 +290,9 @@ def test_owner_desktop_handlers_and_worker_pick_up_only_current_inbox_observatio
                 assert daemon._restore_owner_ready(message_id)
             if scenario == 'revoked_before_pickup':
                 f.accounts.revoke_grant(f.owner, grant_id='grant-one', expected_revision=1)
-                with pytest.raises((OwnerRecoveryUnavailable, ValueError, RuntimeError)):
-                    daemon.ipc._owner_take_draft(server, ipc_request(message_id=message_id))
+                rejected = daemon.ipc._owner_take_draft(server, ipc_request(message_id=message_id))
+                assert rejected['status'] == 'failed' and rejected['failure_code'] == 'source_changed'
+                assert {'message', 'acknowledgement_token', 'outlook_inbox_result'}.isdisjoint(rejected)
                 assert_bounded_inbox_request(wire)
                 return
             draft = daemon.ipc._owner_take_draft(server, ipc_request(message_id=message_id))
@@ -370,13 +370,14 @@ def test_outlook_revocation_withholds_result_and_history_through_desktop_ipc(f, 
             draft = client.request('experimental_owner_take_draft', message_id=task)
             assert draft['outlook_inbox_result']['count'] == COUNT
         f.accounts.revoke_grant(f.owner, grant_id='grant-one', expected_revision=1)
-        with pytest.raises(RuntimeError, match='owner_desktop_sources_withheld'):
-            if after_pickup:
-                client.request('experimental_owner_ack_draft', message_id=task,
-                               acknowledgement_token=draft['acknowledgement_token'])
-            else:
-                client.request('experimental_owner_take_draft', message_id=task)
+        if after_pickup:
+            rejected = client.request('experimental_owner_ack_draft', message_id=task,
+                                      acknowledgement_token=draft['acknowledgement_token'])
+        else:
+            rejected = client.request('experimental_owner_take_draft', message_id=task)
+        assert {'message', 'acknowledgement_token', 'outlook_inbox_result'}.isdisjoint(rejected)
         status = client.request('experimental_owner_status', message_id=task)
+        assert rejected == status
         assert status['status'] == ('started_unconfirmed' if after_pickup else 'failed')
         assert status['failure_recovery']['rows'] == [{'source': 'evidence', 'status': 'withheld'}]
         history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)

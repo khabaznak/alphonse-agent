@@ -263,6 +263,17 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       return { user, items };
     });
   };
+  const showOwnerRequestFailure = (cause: OwnerRequestFailed) => {
+    updateOwnerFailures((current) => [...current.filter((item) => item.messageId !== cause.messageId),
+      { messageId: cause.messageId, failureCode: cause.failureCode || "", dismissed: false, recovery: cause.recovery }]);
+    if (cause.partialReport) {
+      setMessages((current) => current.map((message) => message.id === cause.messageId
+        ? { ...message, failure_code: cause.failureCode, failure_recovery: cause.partialReport } : message));
+      setConversationHasUnseenMessages(true);
+    }
+    ownerConversationNotice.current = "";
+    setError("");
+  };
   const retryOwnerAcknowledgement = async () => {
     if (!ownerConversation || ownerAcknowledgementRetrying) return;
     const current = ownerConversation;
@@ -274,14 +285,19 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       if (confirmed) {
         ownerConversationNotice.current = "";
         setError("");
+        setConversationHasUnseenMessages(true);
         void refreshOwnerQuestions();
       }
     } catch (cause) {
       if (ownerConversationRef.current !== current) return;
-      const message = cause instanceof Error ? cause.message : "Saving the answer could not be confirmed.";
-      ownerConversationNotice.current = message;
-      setError(message);
       setOwnerConversationBusy(current.hasPending());
+      if (cause instanceof OwnerRequestFailed) {
+        showOwnerRequestFailure(cause);
+      } else {
+        const message = cause instanceof Error ? cause.message : "Saving the answer could not be confirmed.";
+        ownerConversationNotice.current = message;
+        setError(message);
+      }
     } finally {
       setOwnerAcknowledgementRetrying(false);
     }
@@ -714,20 +730,16 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           if (ownerConversationRef.current !== ownerConversation) return;
           if (sawQuestion || acknowledgementRecovered) void refreshOwnerQuestions();
           setOwnerConversationBusy(ownerConversation.hasPending());
-          if (acknowledgementRecovered) { ownerConversationNotice.current = ""; setError(""); }
+          if (acknowledgementRecovered) {
+            ownerConversationNotice.current = "";
+            setError("");
+            setConversationHasUnseenMessages(true);
+          }
         } catch (cause) {
           if (ownerConversationRef.current !== ownerConversation) return;
           setOwnerConversationBusy(ownerConversation.hasPending());
           if (cause instanceof OwnerRequestFailed) {
-            updateOwnerFailures((current) => [...current.filter((item) => item.messageId !== cause.messageId),
-              { messageId: cause.messageId, failureCode: cause.failureCode || "", dismissed: false, recovery: cause.recovery }]);
-            if (cause.partialReport) {
-              setMessages((current) => current.map((message) => message.id === cause.messageId
-                ? { ...message, failure_code: cause.failureCode, failure_recovery: cause.partialReport } : message));
-              setConversationHasUnseenMessages(true);
-            }
-            ownerConversationNotice.current = "";
-            setError("");
+            showOwnerRequestFailure(cause);
           } else {
             ownerConversationNotice.current = cause instanceof Error ? cause.message : "Owner conversation needs attention.";
             setError(ownerConversationNotice.current);
