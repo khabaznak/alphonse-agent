@@ -11,14 +11,33 @@ type Pending = {
   pickupStarted: boolean;
   paused?: boolean;
   background?: boolean;
+  foregroundYielded?: boolean;
+  foregroundWaiting?: boolean;
   acknowledgementToken?: string;
   acknowledgementInFlight?: boolean;
   acknowledgementRetryAttempted?: boolean;
 };
 type Status = "pending" | "deferred" | "abandoned" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
 export type OwnerCapability = { owner_only?: boolean; processing_ready?: boolean; continuation_available?: boolean; blocking_reason?: string | null; paused_legacy_requests?: number };
-type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; background_readback?: unknown; resume_at?: unknown; condition?: unknown };
+type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; background_readback?: unknown; foreground_yielded?: unknown; foreground_waiting?: unknown; resume_at?: unknown; condition?: unknown };
 type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_a2ui?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true };
+export function separateConversationCopy() {
+  const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es"
+    ? "es" : "en";
+  return language === "es" ? {
+    language, ask: "Preguntar por separado usando el historial",
+    waiting: "Esperando una respuesta de la fuente.", stop: "Detener esta solicitud",
+    scopeUnavailable: "La consulta separada solo puede usar el historial y el reloj. Envía la solicitud en la conversación principal para usar otras herramientas.",
+    stopping: "Solicitando la detención…", stopped: "Se solicitó detener esta solicitud.",
+    finished: "Esta solicitud ya no está activa.", stopUnconfirmed: "No se pudo confirmar la detención.",
+  } : {
+    language, ask: "Ask separately using chat history",
+    waiting: "Waiting for the source to respond.", stop: "Stop this request",
+    scopeUnavailable: "A separate chat can only use conversation history and the clock. Send the request in the main conversation to use other tools.",
+    stopping: "Requesting a stop…", stopped: "Stop requested.",
+    finished: "This request is no longer active.", stopUnconfirmed: "The stop could not be confirmed.",
+  };
+}
 type OwnerIngressReply = { message_id: string; accepted_at?: string };
 type OwnerAnswer = (
   messageId: string, answer: string, kind: "answer" | "question", effect?: CommittedEffect,
@@ -76,6 +95,7 @@ export function ownerUnavailableMessage(reason?: string | null): string {
 
 /** Fixed, non-sensitive categories supplied by the daemon; never render raw errors. */
 export function ownerFailureMessage(code?: string): string {
+  if (code === "separate_scope_unavailable") return separateConversationCopy().scopeUnavailable;
   const messages: Record<string, string> = {
     cancel_requested: "Cancellation was requested.",
     time_limit: "The request reached its time limit before completion.",
@@ -150,6 +170,25 @@ export class OwnerConversation {
     return [...this.pending.values()].find((item) => !item.pickupStarted && !item.paused && !item.background)?.messageId;
   }
 
+  waitingMessageId(): string | undefined {
+    return [...this.pending.values()].find((pending) => pending.foregroundWaiting)?.messageId;
+  }
+
+  canSendSeparateRequest(messageId?: string): boolean {
+    return messageId !== undefined && this.pending.size === 1 && this.activeMessageId() === messageId
+      && this.pending.get(messageId)?.foregroundYielded === true;
+  }
+
+  /** Restore only a still-waiting message identified by the authenticated Desktop poll. */
+  async adoptWaiting(messageId: string): Promise<void> {
+    if (!/^[0-9a-f]{32}$/.test(messageId) || this.hasPending() || this.pending.has(messageId)) return;
+    const status = await this.request<StatusReply>("experimental_owner_status", { message_id: messageId });
+    if (status.status !== "pending" || status.foreground_waiting !== true
+        || this.hasPending() || this.pending.has(messageId)) return;
+    this.pending.set(messageId, { messageId, pickupStarted: false, foregroundWaiting: true,
+      foregroundYielded: status.foreground_yielded === true });
+  }
+
   async queueFollowup(prompt: string, activeMessageId: string, requestId: string): Promise<"queued" | "late"> {
     const result = await this.request<{ status?: string }>("experimental_owner_followup_add", {
       active_message_id: activeMessageId, prompt, request_id: requestId,
@@ -192,9 +231,17 @@ export class OwnerConversation {
     if (!current) this.pending.set(messageId, { messageId, pickupStarted: false });
   }
 
-  async send(prompt: string, replyToMessageId?: string, failedRequestMessageId?: string): Promise<OwnerIngressReply> {
+  async send(
+    prompt: string, replyToMessageId?: string, failedRequestMessageId?: string, separateFromMessageId?: string,
+  ): Promise<OwnerIngressReply> {
     const blocked = this.blockingState();
-    if (blocked === "working") throw new Error("Wait for the current conversation to finish.");
+    if (separateFromMessageId !== undefined) {
+      if (replyToMessageId || failedRequestMessageId || !this.canSendSeparateRequest(separateFromMessageId)) {
+        throw new Error("The active request can no longer run alongside a separate request. Your draft is preserved.");
+      }
+    } else if (blocked === "working") {
+      throw new Error("Wait for the current conversation to finish.");
+    }
     if (blocked === "acknowledgement") throw new Error("The answer is shown, but saving it to conversation history is not confirmed. Check earlier work and recovery before sending another message.");
     if (blocked === "uncertain") throw new Error("The previous message or answer has an uncertain result. Check earlier work and recovery before sending another message.");
     if (replyToMessageId !== undefined && !/^[0-9a-f]{32}$/.test(replyToMessageId)) {
@@ -212,6 +259,7 @@ export class OwnerConversation {
         queued = await this.request("experimental_owner_ingress", {
           prompt, ...(replyToMessageId === undefined ? {} : { reply_to_message_id: replyToMessageId }),
           ...(failedRequestMessageId === undefined ? {} : { failed_request_message_id: failedRequestMessageId }),
+          ...(separateFromMessageId === undefined ? {} : { separate_conversation: true }),
         });
       } catch (cause) {
         // This exact daemon rejection is issued before enqueue; transport failures remain uncertain.
@@ -281,6 +329,8 @@ export class OwnerConversation {
     // Poll cycles can overlap; another cycle may have started the pickup
     // while this status call was in flight.
     if (!this.pending.has(pending.messageId) || pending.pickupStarted) return false;
+    pending.foregroundYielded = state.status === "pending" && state.foreground_yielded === true;
+    pending.foregroundWaiting = state.status === "pending" && state.foreground_waiting === true;
     if (state.status === "deferred") {
       if (!decodeOwnerDeferral(state)) throw new Error("The deferred request could not be confirmed.");
       pending.background = true;

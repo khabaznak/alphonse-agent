@@ -1,9 +1,10 @@
+import { useState } from "react";
 import { ConversationPartialReport } from "./ConversationPartialReport";
 import { ConversationFailure, ConversationFailureRecovery, ConversationReadbackStatus, ConversationUnconfirmedAction } from "./ConversationFailure";
 import { ConversationWorkLog, focusRequestWorkLog } from "./ConversationWorkLog";
 import { ConversationTimelineMessage } from "./ConversationTimelineMessage";
 import { decodeFailureRecovery, decodePartialReport, type ConversationFailureRecord } from "./conversationFailures";
-import { ownerFailureMessage, type OwnerRequest } from "./ownerConversation";
+import { ownerFailureMessage, separateConversationCopy, type OwnerRequest } from "./ownerConversation";
 import type { ChatMessage, McpSetupDraft, Question } from "./types";
 import type { McpServer } from "./McpIntegrations";
 import "./mcpConversation.css";
@@ -13,13 +14,14 @@ const OUTLOOK_RECOVERY = new Set([
 ]);
 
 /** Keep a locally observed failure directly after the matching conversation message. */
-export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery, showPartialReport, checkingAction }: {
+export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery, showPartialReport, checkingAction, waitingForSource }: {
   message: ChatMessage; questions: Question[]; user: string; timezone: string; onDone: () => Promise<void>;
   projectName: string; memoize: boolean; renderMarkdown: boolean; failures: ConversationFailureRecord[];
   onFailureDismissedChange: (messageId: string, dismissed: boolean) => void;
   showFailureRecovery?: boolean;
   showPartialReport?: boolean;
   checkingAction?: boolean;
+  waitingForSource?: boolean;
   workLogRequest?: OwnerRequest; active?: boolean; onReviewRecovery?: (messageId: string) => void; onOpenModelSettings?: () => void; onDraftQuestion?: (messageId: string, content: string, createdAt?: string) => void; onActiveLogUpdate?: () => void;
   onOpenOutlookSettings?: () => void;
   onOpenGmailSettings?: () => void;
@@ -63,8 +65,37 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
       && message.private_outlook_inbox && OUTLOOK_RECOVERY.has(message.private_outlook_inbox.status)
       && <button type="button" className="outlook-conversation-settings" onClick={onOpenOutlookSettings}>Open Outlook / Hotmail settings</button>}
     {failure && <ConversationFailure recoveryTriggerId={`owner-recovery-trigger-${message.id}`} message={ownerFailureMessage(failure.failureCode)} dismissed={failure.dismissed} onDismissedChange={(dismissed) => onFailureDismissedChange(failure.messageId, dismissed)} onReviewRecovery={onReviewRecovery ? () => onReviewRecovery(failure.messageId) : undefined} onViewWorkLog={workLogRequest && isDesktopRequest ? () => focusRequestWorkLog(message.id) : undefined} onDraftQuestion={onDraftQuestion && message.role === "user" ? () => onDraftQuestion(message.id, message.content, message.created_at) : undefined} hasWorkLog={Boolean(workLogRequest && isDesktopRequest)} onOpenModelSettings={onOpenModelSettings && ["model_not_configured", "model_cli_missing", "model_auth_unverified", "model_auth_required", "model_cli_upgrade_required"].includes(failure.failureCode) ? onOpenModelSettings : undefined} />}
+    {waitingForSource && isDesktopRequest && !failure && workLogRequest
+      && <ConversationSourceWait key={message.id} request={workLogRequest} messageId={message.id} />}
     {workLog}
   </>;
+}
+
+function ConversationSourceWait({ request, messageId }: { request: OwnerRequest; messageId: string }) {
+  const copy = separateConversationCopy();
+  const [stop, setStop] = useState<"idle" | "pending" | "requested" | "finished" | "unconfirmed">("idle");
+
+  async function requestStop() {
+    setStop("pending");
+    try {
+      const result = await request<{ status: string; active_task?: { message_id?: string } }>(
+        "experimental_owner_stop_conversation", { message_id: messageId },
+      );
+      if (result.status === "cancel_requested" && result.active_task?.message_id === messageId) setStop("requested");
+      else if (result.status === "no_active_task") setStop("finished");
+      else setStop("unconfirmed");
+    } catch {
+      setStop("unconfirmed");
+    }
+  }
+
+  const notice = { idle: copy.waiting, pending: copy.stopping, requested: copy.stopped,
+    finished: copy.finished, unconfirmed: copy.stopUnconfirmed }[stop];
+  return <section className="conversation-readback-status" aria-label={copy.waiting} lang={copy.language}>
+    <p role="status">{notice}</p>
+    {stop !== "requested" && stop !== "finished"
+      && <button type="button" disabled={stop === "pending"} onClick={() => void requestStop()}>{copy.stop}</button>}
+  </section>;
 }
 
 const mcpSetupStatus: Record<McpServer["status"], string> = {
