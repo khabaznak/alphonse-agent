@@ -145,13 +145,20 @@ def test_dojo_wait_for_email_confirmation(f, tmp_path, monkeypatch, interruption
                 return
             wait_status(client, message_id, 'ready')
             if interruption == 'late_pickup':
-                # Simulate the expired delivery lease a closed client would
-                # encounter, without waiting through it in the test suite.
+                # Advance the recovery clock past the intact claim deadline.
+                # Rewriting the deadline backward can place it before claim start.
                 daemon._lock_file = object()
                 with queue._connect() as conn:
-                    conn.execute('UPDATE v2_inbound_messages SET lease_expires_at=? WHERE message_id=?',
-                                 ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(), message_id))
+                    previous = conn.execute('''SELECT processing_at, lease_expires_at, claim_generation
+                        FROM v2_inbound_messages WHERE message_id=?''', (message_id,)).fetchone()
+                expires_at = datetime.fromisoformat(previous['lease_expires_at'])
+                assert datetime.fromisoformat(previous['processing_at']) < expires_at
+                monkeypatch.setattr(daemon, '_owner_claim_clock', lambda: expires_at + timedelta(milliseconds=1))
                 assert client.request('experimental_owner_status', message_id=message_id)['status'] == 'ready'
+                with queue._connect() as conn:
+                    recovered = conn.execute('SELECT claim_generation FROM v2_inbound_messages WHERE message_id=?',
+                                             (message_id,)).fetchone()
+                assert recovered['claim_generation'] != previous['claim_generation']
             result = client.request('experimental_owner_take_draft', message_id=message_id)
             assert result['private_gmail'] is True and CONFIRMATION in result['message']
             assert client.request('experimental_owner_ack_draft', message_id=message_id,
