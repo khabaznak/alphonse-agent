@@ -21,8 +21,9 @@ from alphonse.agent_v2.core.intelligence.context_projection import ContextBudget
 from .evidence_projection import EvidenceAccessError, EvidenceSource, project_evidence
 from .task_budget import BudgetExhausted, SQLiteTaskBudgetStore, SyntheticEvaluationBudgetStore
 from .prerequisite import (
-    ActionRejected, FEEDBACK, MissingPrerequisite, QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL,
-    QUESTION_REFUSALS, QUESTION_REJECTED, READ_NOT_DISPATCHED, REJECTION_FEEDBACK, STUDY_READ_REFUSALS, proposal_key,
+    ActionRejected, FEEDBACK, MissingPrerequisite, PENDING_RESULT_OUTSTANDING, QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL,
+    QUESTION_REFUSALS, QUESTION_REJECTED, READ_ALREADY_PENDING, READ_NOT_DISPATCHED, REJECTION_FEEDBACK,
+    STUDY_READ_REFUSALS, proposal_key,
 )
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reasoning_review import DecisionSuperseded, ReasoningReviewUnavailable
@@ -162,13 +163,17 @@ class CandidateState:
                 or not isinstance(state.reused_web_fetch_ref, str)
                 or (state.reused_web_fetch_ref and state.reused_web_fetch_ref not in state.evidence_sources)):
             raise ValueError('candidate_checkpoint_invalid')
+        from .owner_tool_outcome import valid_calendar_outcome_scope
         if (not valid_study_checkpoint(state.study_assessment, state.evidence_sources)
                 or not valid_working_checks(state.working_checks) or not isinstance(state.action_rejections, dict)
                 or any(not isinstance(key, str) or len(key) != 64
                        or any(letter not in '0123456789abcdef' for letter in key)
                        or not isinstance(item, dict)
-                       or set(item) != ({'tool', 'reason', 'scope_key'}
-                                        if 'scope_key' in item else {'tool', 'reason'})
+                       or set(item) - {'source_scope_sha256'} != ({'tool', 'reason', 'scope_key'}
+                                                                if 'scope_key' in item else {'tool', 'reason'})
+                       or ('source_scope_sha256' in item and (
+                           item['reason'] != READ_NOT_DISPATCHED
+                           or not valid_calendar_outcome_scope(item['tool'], item['source_scope_sha256'])))
                        or ('scope_key' in item) != (isinstance(item.get('reason'), str)
                                                     and item['reason'] in STUDY_READ_REFUSALS)
                        or ('scope_key' in item and (not isinstance(item['scope_key'], str)
@@ -234,6 +239,7 @@ class CandidateHost:
     commit_owner_monitor: Callable[[Any, dict, str], Any] | None = None
     commit_disposable_handoff: Callable[[Any, dict, str], Any] | None = None
     execute_mcp_write: Callable[[str, dict[str, Any], str], dict[str, Any]] | None = None
+    execute_mcp_read: Callable[[dict[str, Any], str], tuple[dict[str, Any], Any]] | None = None
     allow_question: Callable[[dict, str], bool | str] | None = None
     verify_selected_answer: Callable[[CandidateState, dict, str], bool] | None = None
     # Trusted owner host only. Neither callback is supplied by the model.
@@ -281,6 +287,19 @@ def _save(host: CandidateHost, state: CandidateState, *, consume_decision: bool 
             **({'unprojected_conversation_gaps': unprojected_conversation_gaps} if unprojected_conversation_gaps else {}))
     else:
         host.checkpoint(state.snapshot())
+
+
+def _settle_scoped_outcome(host: CandidateHost, state: CandidateState, *, tool_id: str,
+                           arguments: dict, observation: dict, undispatched: bool = False,
+                           pending_correlation: str | None = None) -> None:
+    ref = host.record_bound_observation(state.actor, tool_id, arguments, {'result': observation})
+    if not isinstance(ref, str) or not ref.strip() or ref == state.goal_source or ref in state.evidence_sources:
+        raise ValueError('candidate_evidence_reference_invalid')
+    host.atomic_checkpoint.settle_scoped_outcome(reservation_id=state.inflight, tool_id=tool_id,
+        arguments=arguments, evidence_ref=ref, observation=observation, context=host.context,
+        undispatched=undispatched, pending_correlation=pending_correlation)
+    state.evidence_sources.append(ref)
+    state.inflight = ''
 
 
 def _terminal(host: CandidateHost, state: CandidateState, status: str, reason: str = '', response: str = '', *,
@@ -909,15 +928,40 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         host_bash = (tool_id == 'native.bash' and not disposable and descriptor is not None
                      and descriptor.read_only is False and host.atomic_checkpoint is not None
                      and callable(host.authorize_host_bash) and callable(host.execute_host_bash))
-        from .owner_mcp import MCP_TOOLS, WRITE_TOOL, is_lookup_result, is_reconnect_receipt, write_response
+        from .owner_mcp import MCP_TOOLS, READ_TOOL, WRITE_TOOL, is_lookup_result, is_reconnect_receipt, write_response
+        from .owner_mcp_effect_fence import UnreconciledMcpEffect
         mcp_write = (tool_id == WRITE_TOOL and descriptor is not None and descriptor.read_only is False
                      and descriptor.metadata.get('sensitive_content') is True
                      and host.atomic_checkpoint is not None and callable(host.execute_mcp_write))
-        from .owner_tool_outcome import can_record_tool_outcome, is_tool_outcome
+        from .owner_tool_outcome import (PendingOwnerRead, accepts_pending_read, can_record_tool_outcome,
+                                         is_tool_outcome)
         ordinary_read = host.observe_tool_outcomes and can_record_tool_outcome(descriptor)
+        scoped_mcp_write = host.observe_tool_outcomes and mcp_write
+        scoped_disposition = ordinary_read or scoped_mcp_write
         if (descriptor is None or getattr(getattr(descriptor, 'kind', None), 'value', '') != 'native'
                 or (descriptor.read_only is not True and not (disposable or host_bash or mcp_write))):
             return _terminal(host, state, 'blocked', 'candidate_requires_read_only_native_tool')
+        refusal = (host.atomic_checkpoint.execution_refusal(tool_id, args, context=host.context)
+                   if state.evidence_sources and (scoped_disposition or
+                      (host.observe_tool_outcomes and (host_bash or disposable))) else None)
+        if refusal is not None:
+            if _cancelled(host):
+                return _terminal(host, state, 'cancelled', 'cancelled')
+            if not _is_fresh(host, state, fingerprint, compact_limit):
+                return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+            rejected = {'tool': tool_id, 'reason': refusal}
+            scope_key = ''
+            if (refusal == PENDING_RESULT_OUTSTANDING and prior is not None and study_inputs is not None
+                    and study_inputs.same_scope(state)):
+                scope_key = state.study_assessment.get('scope_key', state.study_assessment.get('condition_key'))
+                rejected.update(reason=READ_ALREADY_PENDING, scope_key=scope_key)
+            action_key = proposal_key(decision, scope_key=scope_key)
+            if action_key in state.action_rejections:
+                return _terminal(host, state, 'blocked', 'candidate_repeated_rejected_action')
+            state.action_rejections[action_key] = rejected
+            _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
+            continue
+
         def permitted_action():
             if disposable:
                 return host.authorize_disposable_tool(state.actor, tool_id, deepcopy(args)) is True
@@ -927,14 +971,16 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         try:
             permitted = permitted_action()
         except Exception:
-            return _terminal(host, state, 'blocked', 'candidate_read_denied')
+            permitted = False
         if not permitted:
             if _cancelled(host):
                 return _terminal(host, state, 'cancelled', 'cancelled')
-            if (not ordinary_read or _deadline_elapsed(host)
+            if (not scoped_disposition or _deadline_elapsed(host)
                     or not _is_fresh(host, state, fingerprint, compact_limit)):
                 return _terminal(host, state, 'blocked', 'candidate_read_denied')
             action_key = proposal_key(decision)
+            if scoped_mcp_write and action_key in state.action_rejections:
+                return _terminal(host, state, 'blocked', 'candidate_read_denied')
             state.action_rejections.setdefault(action_key, {'tool': tool_id, 'reason': READ_NOT_DISPATCHED})
             _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
             continue
@@ -986,7 +1032,13 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         except Exception:
             permitted = False
         if not permitted:
-            return _terminal(host, state, 'blocked', 'candidate_read_denied')
+            if not scoped_disposition or _deadline_elapsed(host):
+                return _terminal(host, state, 'blocked', 'candidate_read_denied')
+            if not _is_fresh(host, state, fingerprint, compact_limit):
+                return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+            _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args,
+                observation={'status': 'denied', 'reason': 'not_dispatched'}, undispatched=True)
+            continue
         if not _is_fresh(host, state, fingerprint, compact_limit):
             return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
         if _cancelled(host):
@@ -997,6 +1049,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 action_id, 'tool', tool_id=tool_id, arguments=args):
             return _terminal(host, state, 'blocked', 'candidate_claim_unavailable')
         private_digest = None
+        mcp_readback = None
         # The read-only outcome contract excludes staged effects, and the
         # dispatch checks above bind this attempt to the authorized claim.
         read_wait = getattr(host.context, 'owner_read_wait', nullcontext) if ordinary_read else nullcontext
@@ -1020,18 +1073,32 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         elif mcp_write:
             try:
                 result = {'status': 'success', 'result': host.execute_mcp_write(state.actor, deepcopy(args), action_id)}
+            except UnreconciledMcpEffect:
+                if _cancelled(host):
+                    return _terminal(host, state, 'cancelled', 'cancelled')
+                if not scoped_mcp_write:
+                    return _terminal(host, state, 'blocked', 'candidate_mcp_effect_unconfirmed')
+                _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args, undispatched=True,
+                    observation={'status': 'denied', 'reason': 'effect_reconciliation_required'})
+                continue
             except Exception:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
-                return _terminal(host, state, 'blocked', 'candidate_mcp_effect_unconfirmed')
-        elif tool_id in MCP_TOOLS | {INVENTORY_TOOL_ID, OWNER_CALENDAR_TOOL_ID, OWNER_CALENDAR_EDIT_TOOL_ID,
-                                   OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_OUTLOOK_TOOL_ID}:
+                if not scoped_mcp_write:
+                    return _terminal(host, state, 'blocked', 'candidate_mcp_effect_unconfirmed')
+                result = {'status': 'failed', 'result': {'status': 'unconfirmed', 'reason': 'effect_unconfirmed'}}
+        elif (tool_id in MCP_TOOLS | {INVENTORY_TOOL_ID, OWNER_CALENDAR_TOOL_ID, OWNER_CALENDAR_EDIT_TOOL_ID,
+                                     OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_OUTLOOK_TOOL_ID}
+              or ordinary_read and accepts_pending_read(descriptor)):
             # Keep provider details outside generic result events, memory and telemetry.
             if host.atomic_checkpoint is None or descriptor.metadata.get('sensitive_content') is not True:
                 return _terminal(host, state, 'blocked', 'candidate_private_read_unavailable')
             try:
                 with read_wait():
-                    payload = ToolInvocationService(context=host.context, task=host.task).execute_or_raise(tool_id, args)
+                    if tool_id == READ_TOOL and host.execute_mcp_read is not None:
+                        payload, mcp_readback = host.execute_mcp_read(deepcopy(args), action_id)
+                    else:
+                        payload = ToolInvocationService(context=host.context, task=host.task).execute_or_raise(tool_id, args)
             except Exception:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
@@ -1059,7 +1126,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 return _terminal(host, state, 'blocked', 'candidate_host_bash_effect_unconfirmed')
         else:
             with read_wait():
-                result = ToolInvocationService(context=host.context, task=host.task).invoke(tool_id, args, call_id=action_id)
+                result = ToolInvocationService(context=host.context, task=host.task).invoke(
+                    tool_id, args, call_id=action_id, protect_diagnostics=ordinary_read)
         if host.atomic_checkpoint is None:
             budget = host.budgets.load(state.task_id)
             revision = budget.revision
@@ -1079,8 +1147,14 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         # next decision builds and authorizes a fresh projection before delivery.
         gmail_reconnect = (host.atomic_checkpoint is not None and tool_id == OWNER_GMAIL_SEARCH_TOOL_ID
                            and result.get('status') == 'success' and is_gmail_reconnect_result(result.get('result')))
+        pending_correlation = None
+        if ordinary_read and accepts_pending_read(descriptor) and type(result.get('result')) is PendingOwnerRead:
+            pending_correlation = result['result'].correlation
+            result = {'status': 'success', 'result': {'status': 'pending', 'reason': 'pending'}}
         failure = None
-        if result.get('status') != 'success':
+        if scoped_mcp_write and is_tool_outcome(result.get('result')):
+            failure = result['result']
+        elif result.get('status') != 'success':
             from .owner_web import web_failure_observation
             failure = web_failure_observation(tool_id, result)
             if failure is None and ordinary_read:
@@ -1090,7 +1164,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 result = {**result, 'result': failure}
 
         def may_record():
-            if ordinary_read and is_tool_outcome(result.get('result')):
+            if scoped_disposition and is_tool_outcome(result.get('result')):
                 # A content-free receipt grants no source access. The exact
                 # owner and action claim still fence its settlement.
                 return host.authorize_source(state.actor, state.goal_source) is True
@@ -1118,7 +1192,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         if not complete:
             if not ordinary_read:
                 return _terminal(host, state, 'blocked', 'candidate_observation_incomplete')
-            payload = {'status': 'failed', 'reason': 'invalid_result'}
+            payload = {'status': 'incomplete', 'reason': 'invalid_result'}
             result = {'status': 'failed', 'result': payload}
         # Validation may itself perform I/O. Its success does not preserve the
         # authority, deadline, cancellation or earlier evidence state that was
@@ -1135,6 +1209,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             return _terminal(host, state, 'blocked', 'candidate_read_revoked')
         if not gmail_reconnect and not _is_fresh(host, state, fingerprint, compact_limit):
             return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+        if is_tool_outcome(payload) and scoped_disposition:
+            _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args, observation=payload,
+                pending_correlation=pending_correlation)
+            continue
         try:
             ref = (host.record_private_knowledge(state.actor, tool_id, deepcopy(args), deepcopy(result), private_digest)
                    if private_digest is not None else
@@ -1165,8 +1243,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     state.response = write_response(payload)
                     return state
             else:
-                if is_tool_outcome(payload) or tool_id == INVENTORY_TOOL_ID:
+                if tool_id == INVENTORY_TOOL_ID or mcp_readback is not None:
                     extra['read_context'] = host.context
+                if mcp_readback is not None:
+                    extra['mcp_readback'] = mcp_readback
                 host.atomic_checkpoint.settle_read(expected_version=host.atomic_checkpoint.version,
                     reservation_id=action_id, tool_id=tool_id, arguments=args, evidence_ref=ref, observation=payload, **extra)
         state.evidence_sources.append(ref)

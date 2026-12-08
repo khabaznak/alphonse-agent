@@ -922,7 +922,8 @@ class V2DaemonServer:
         from .core.intelligence.simple_loop.owner_work_log import owner_work_log
         try:
             message_id = params['message_id']
-            log = owner_work_log(self.daemon.runtime.queue, message_id)
+            log = owner_work_log(self.daemon.runtime.queue, message_id,
+                                 mcp_service=getattr(self.daemon.runtime, 'mcp_management', None))
             service = getattr(self.daemon.runtime, 'owner_gmail_search_service', None)
             if service is not None and log['status'] == 'running' and log['activity']['pending_tool']:
                 review = service.review_progress(message_id)

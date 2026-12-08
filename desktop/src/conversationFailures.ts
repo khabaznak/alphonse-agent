@@ -26,7 +26,7 @@ export type PartialReportRow =
   | { source: "conversation"; status: "incomplete"; scope: "search_matches" | "message"; checked: number; total: number }
   | { source: "conversation"; status: "incomplete"; scope: "message_context"; checked: number; total: number;
       omitted_ranges: [number, number][] }
-  | { source: "gmail" | "calendar" | "evidence"; status: "failed" | "pending" | "incomplete" | "confirmed" | "denied" | "withheld";
+  | { source: "gmail" | "calendar" | "evidence"; status: "failed" | "pending" | "incomplete" | "confirmed" | "denied" | "withheld" | "unconfirmed";
       count?: number; unit?: "threads" | "messages"; reason?: "credential_busy" | "renewal_required" | "reconnect_required" };
 export type PartialCriterionSource = "inventory" | "gmail" | "calendar";
 export type PartialReportCriterion = { sources: PartialCriterionSource[] } | { hostname: string; status: "unattempted" };
@@ -69,7 +69,7 @@ function decodePartialReportRow(value: unknown): PartialReportRow | undefined {
   }
   if (source !== "gmail" && source !== "calendar" && source !== "evidence") return;
   if (status !== "failed" && status !== "pending" && status !== "incomplete" && status !== "confirmed"
-    && status !== "denied" && status !== "withheld") return;
+    && status !== "denied" && status !== "withheld" && !(source === "evidence" && status === "unconfirmed")) return;
   return { source, status,
     ...(source === "gmail" && status === "confirmed" && naturalNumber(count) && (unit === "threads" || unit === "messages") ? { count, unit } : {}),
     ...(status === "failed" && (reason === "credential_busy" || reason === "renewal_required" || reason === "reconnect_required") ? { reason } : {}),
@@ -78,7 +78,7 @@ function decodePartialReportRow(value: unknown): PartialReportRow | undefined {
 
 function decodeOpenCriteria(value: unknown, rows: PartialReportRow[], count: number): PartialReport["open_criteria"] {
   if (!Array.isArray(value)) return [];
-  const available = new Set(rows.filter(row => row.status !== "withheld" && row.status !== "denied").map(row => row.source));
+  const available = new Set(rows.filter(row => row.status !== "withheld").map(row => row.source));
   if (rows.some(row => row.source === "inventory" && row.status === "withheld")) available.delete("inventory");
   const verified: PartialReport["open_criteria"] = [];
   const seen = new Set<string>();

@@ -13,14 +13,23 @@ from alphonse.agent_v2.core.messages.claim_fence import ClaimReceipt
 from alphonse.agent_v2.core.messages.experimental_claim_checkpoint import _claim_digest
 
 
-def test_sanitized_observations_preserve_order_and_unknown_effects():
+@pytest.fixture
+def work_log_connection():
+    connection = sqlite3.connect(':memory:')
+    try:
+        yield connection
+    finally:
+        connection.close()
+
+
+def test_sanitized_observations_preserve_order_and_unknown_effects(work_log_connection):
     observations = {
         'one': {'actor': 'owner', 'tool_id': 'native.web_search', 'arguments': {'query': 'PRIVATE QUERY'},
                 'web_observation': {'result_count': 0, 'secret': 'PRIVATE RESULT'}},
         'two': {'actor': 'owner', 'tool_id': 'native.bash', 'arguments': {'command': 'PRIVATE COMMAND'},
                 'host_bash_observation': {'stdout': 'PRIVATE OUTPUT', 'effect_status': 'unverified'}},
     }
-    projected = _events('owner', ['one', 'two'], observations,
+    projected = _events(work_log_connection, 'owner', ['one', 'two'], observations,
                         {'kind': 'tool', 'tool_id': 'native.web_fetch', 'arguments': {'url': 'PRIVATE URL'}})
     assert projected == [
         {'label': 'Searched the web', 'outcome': 'No results returned'},
@@ -30,12 +39,12 @@ def test_sanitized_observations_preserve_order_and_unknown_effects():
     assert 'PRIVATE' not in json.dumps(projected)
 
 
-def test_foreign_observation_is_rejected():
+def test_foreign_observation_is_rejected(work_log_connection):
     with pytest.raises(ValueError, match='owner_work_log_unavailable'):
-        _events('owner', ['foreign'], {'foreign': {'actor': 'other', 'tool_id': 'native.search_memory'}}, None)
+        _events(work_log_connection, 'owner', ['foreign'], {'foreign': {'actor': 'other', 'tool_id': 'native.search_memory'}}, None)
 
 
-def test_gmail_work_log_projects_bound_labels_for_each_search():
+def test_gmail_work_log_projects_bound_labels_for_each_search(work_log_connection):
     def recorded(mail):
         return {'actor': 'owner', 'tool_id': 'native.owner_gmail_search',
                 'arguments': {'query': 'PRIVATE QUERY', 'label': 'UNVERIFIED LABEL'},
@@ -48,31 +57,31 @@ def test_gmail_work_log_projects_bound_labels_for_each_search():
         'school': school,
     }
     refs = list(observations)
-    events = _events('owner', refs, observations, None)
-    latest = _activity('owner', refs, observations, None)['latest']
+    events = _events(work_log_connection, 'owner', refs, observations, None)
+    latest = _activity(work_log_connection, 'owner', refs, observations, None)['latest']
     assert [event['gmail_label'] for event in events] == ['Inbox', 'Family/School']
     assert latest['gmail_label'] == 'Family/School'
     assert all(secret not in json.dumps([events, latest]) for secret in ('PRIVATE', 'UNVERIFIED LABEL', 'Label_42'))
 
     observations['unavailable'] = recorded({'status': 'unavailable', 'reason': 'label_content_access_required'})
-    assert 'gmail_label' not in _activity('owner', ['unavailable'], observations, None)['latest']
-    assert 'gmail_label' not in _events('owner', ['unavailable'], observations, None)[0]
+    assert 'gmail_label' not in _activity(work_log_connection, 'owner', ['unavailable'], observations, None)['latest']
+    assert 'gmail_label' not in _events(work_log_connection, 'owner', ['unavailable'], observations, None)[0]
     school['observation_sha256'] = 'incorrect'
-    assert 'gmail_label' not in _activity('owner', ['school'], observations, None)['latest']
-    assert 'gmail_label' not in _events('owner', ['school'], observations, None)[0]
+    assert 'gmail_label' not in _activity(work_log_connection, 'owner', ['school'], observations, None)['latest']
+    assert 'gmail_label' not in _events(work_log_connection, 'owner', ['school'], observations, None)[0]
 
 
-def test_shell_outcomes_do_not_imply_verified_effects():
+def test_shell_outcomes_do_not_imply_verified_effects(work_log_connection):
     observations = {
         'timeout': {'actor': 'owner', 'tool_id': 'native.bash', 'host_bash_observation': {'timed_out': True}},
         'failure': {'actor': 'owner', 'tool_id': 'native.bash', 'host_bash_observation': {'exit_code': 1}},
     }
-    events = _events('owner', ['timeout', 'failure'], observations, None)
+    events = _events(work_log_connection, 'owner', ['timeout', 'failure'], observations, None)
     assert events[0]['outcome'] == 'Command timed out; effects are unconfirmed'
     assert events[1]['outcome'] == 'Command returned exit code 1; effects are unconfirmed'
 
 
-def test_activity_counts_recorded_actions_without_exposing_or_interpreting_content():
+def test_activity_counts_recorded_actions_without_exposing_or_interpreting_content(work_log_connection):
     observations = {
         'first': {'actor': 'owner', 'tool_id': 'native.bash',
                   'arguments': {'command': 'PRIVATE COMMAND'},
@@ -80,7 +89,7 @@ def test_activity_counts_recorded_actions_without_exposing_or_interpreting_conte
         'second': {'actor': 'owner', 'tool_id': 'native.bash',
                    'host_bash_observation': {'exit_code': 0, 'effect_status': 'verified'}},
     }
-    activity = _activity('owner', ['first', 'second'], observations,
+    activity = _activity(work_log_connection, 'owner', ['first', 'second'], observations,
                          {'kind': 'tool', 'arguments': {'url': 'PRIVATE URL'}})
     assert activity == {
         'recorded_action_count': 2,
@@ -96,18 +105,18 @@ def test_activity_counts_recorded_actions_without_exposing_or_interpreting_conte
     assert 'PRIVATE' not in json.dumps(activity)
 
 
-def test_activity_pending_is_not_a_recorded_observation():
-    activity = _activity('owner', [], {}, {'kind': 'tool', 'tool_id': 'native.web_search'})
+def test_activity_pending_is_not_a_recorded_observation(work_log_connection):
+    activity = _activity(work_log_connection, 'owner', [], {}, {'kind': 'tool', 'tool_id': 'native.web_search'})
     assert activity == {'recorded_action_count': 0, 'unconfirmed_effect_count': 0,
                         'pending_tool': True, 'pending_intent': None, 'outcome_counts': [], 'latest': None}
 
 
-def test_activity_rejects_foreign_observation_and_does_not_treat_boolean_as_result_count():
+def test_activity_rejects_foreign_observation_and_does_not_treat_boolean_as_result_count(work_log_connection):
     with pytest.raises(ValueError, match='owner_work_log_unavailable'):
-        _activity('owner', ['x'], {'x': {'actor': 'other', 'tool_id': 'native.bash'}}, None)
+        _activity(work_log_connection, 'owner', ['x'], {'x': {'actor': 'other', 'tool_id': 'native.bash'}}, None)
     observation = {'actor': 'owner', 'tool_id': 'native.web_search',
                    'web_observation': {'result_count': False}}
-    assert _activity('owner', ['x'], {'x': observation}, None)['latest']['outcome'] == 'recorded'
+    assert _activity(work_log_connection, 'owner', ['x'], {'x': observation}, None)['latest']['outcome'] == 'recorded'
 
 
 @pytest.mark.parametrize(('shell', 'expected'), [
@@ -117,13 +126,13 @@ def test_activity_rejects_foreign_observation_and_does_not_treat_boolean_as_resu
     ({'exit_code': False}, 'unknown'),
     ({'exit_code': 9999}, 'unknown'),
 ])
-def test_activity_shell_status_is_observation_not_effect(shell, expected):
+def test_activity_shell_status_is_observation_not_effect(shell, expected, work_log_connection):
     observation = {'actor': 'owner', 'tool_id': 'native.bash', 'host_bash_observation': shell}
-    latest = _activity('owner', ['x'], {'x': observation}, None)['latest']
+    latest = _activity(work_log_connection, 'owner', ['x'], {'x': observation}, None)['latest']
     assert latest == {'tool_kind': 'local_command', 'outcome': expected, 'effects': 'unconfirmed'}
 
 
-def test_activity_groups_prior_mixed_results_without_disclosing_details():
+def test_activity_groups_prior_mixed_results_without_disclosing_details(work_log_connection):
     def command(**result):
         return {'actor': 'owner', 'tool_id': 'native.bash',
                 'arguments': {'command': 'PRIVATE COMMAND'}, 'host_bash_observation': result}
@@ -138,7 +147,7 @@ def test_activity_groups_prior_mixed_results_without_disclosing_details():
         'h': command(exit_code=0),
     }
     refs = list(observations)
-    activity = _activity('owner', refs, observations, {'kind': 'tool'})
+    activity = _activity(work_log_connection, 'owner', refs, observations, {'kind': 'tool'})
     assert activity['outcome_counts'] == [
         {'tool_kind': 'local_command', 'outcome': 'exit_nonzero', 'count': 2},
         {'tool_kind': 'local_command', 'outcome': 'exit_zero', 'count': 2},
@@ -151,7 +160,7 @@ def test_activity_groups_prior_mixed_results_without_disclosing_details():
                                   'effects': 'unconfirmed'}
     assert activity['recorded_action_count'] == 8 and activity['unconfirmed_effect_count'] == 7
     assert 'PRIVATE' not in json.dumps(activity)
-    assert [event['outcome'] for event in _events('owner', refs, observations, None)][:3] == [
+    assert [event['outcome'] for event in _events(work_log_connection, 'owner', refs, observations, None)][:3] == [
         'Command returned exit code 1; effects are unconfirmed',
         'Command returned exit code 1; effects are unconfirmed',
         'Command returned exit code 0; effects are unconfirmed',
@@ -168,26 +177,26 @@ def test_activity_groups_prior_mixed_results_without_disclosing_details():
     ('native.web_fetch', 'web_fetch_output_too_large', 'web_source', 'output_too_large'),
     ('native.web_fetch', 'web_fetch_output_invalid', 'web_source', 'invalid_response'),
 ])
-def test_activity_exposes_only_bound_native_web_failure_details(tool, code, kind, detail):
+def test_activity_exposes_only_bound_native_web_failure_details(tool, code, kind, detail, work_log_connection):
     web = {'status': 'failed', 'tool_id': tool, 'error_code': code}
     item = {'actor': 'owner', 'tool_id': tool, 'web_observation': web,
             'observation_sha256': observation_digest(web), 'arguments': {'query': 'PRIVATE QUERY'}}
-    latest = _activity('owner', ['x'], {'x': item}, None)['latest']
+    latest = _activity(work_log_connection, 'owner', ['x'], {'x': item}, None)['latest']
     assert latest == {'tool_kind': kind, 'outcome': 'source_failed',
                       'effects': 'not_reported', 'detail': detail}
     assert 'PRIVATE' not in json.dumps(latest)
     item['observation_sha256'] = 'incorrect'
-    assert 'detail' not in _activity('owner', ['x'], {'x': item}, None)['latest']
+    assert 'detail' not in _activity(work_log_connection, 'owner', ['x'], {'x': item}, None)['latest']
 
 
-def test_activity_does_not_publish_unrecognized_web_error():
+def test_activity_does_not_publish_unrecognized_web_error(work_log_connection):
     web = {'status': 'failed', 'tool_id': 'native.web_fetch', 'error_code': 'PRIVATE ERROR'}
     item = {'actor': 'owner', 'tool_id': 'native.web_fetch', 'web_observation': web,
             'observation_sha256': observation_digest(web)}
-    assert 'detail' not in _activity('owner', ['x'], {'x': item}, None)['latest']
+    assert 'detail' not in _activity(work_log_connection, 'owner', ['x'], {'x': item}, None)['latest']
 
 
-def test_pending_intent_requires_live_matching_actor_and_reservation():
+def test_pending_intent_requires_live_matching_actor_and_reservation(work_log_connection):
     digest = 'a' * 64
     pending = {'kind': 'tool', 'reservation_id': 'r', 'tool_id': 'native.bash', 'claim_digest': digest,
                'arguments': {'command': 'sensitive'}}
@@ -201,7 +210,7 @@ def test_pending_intent_requires_live_matching_actor_and_reservation():
               'selection': {'reservation_id': 'm', 'claim_digest': digest, 'decision_sha256': selected_digest,
                             'projection_sha256': digest}}
     def project(m, s=state, p=pending):
-        return _activity('owner', [], {}, p, task_id='task', state=s, intent_marker=m)['pending_intent']
+        return _activity(work_log_connection, 'owner', [], {}, p, task_id='task', state=s, intent_marker=m)['pending_intent']
     assert project(marker) == 'check_state'
     for change in ({'actor': 'other'}, {'reservation_id': 'old'}, {'claim_digest': 'b' * 64},
                    {'intent': 'PRIVATE SOURCE TEXT'}, {'intent': 'make_change'},
@@ -249,37 +258,37 @@ def test_intent_requires_current_unexpired_claim_and_owner():
     assert not _claim_matches_marker(_active_claim(conn, 'task', 'owner'), marker)
 
 
-def test_shell_outcomes_do_not_imply_verified_effects():
+def test_shell_outcomes_do_not_imply_verified_effects(work_log_connection):
     observations = {
         'timeout': {'actor': 'owner', 'tool_id': 'native.bash', 'host_bash_observation': {'timed_out': True}},
         'failure': {'actor': 'owner', 'tool_id': 'native.bash', 'host_bash_observation': {'exit_code': 1}},
     }
-    events = _events('owner', ['timeout', 'failure'], observations, None)
+    events = _events(work_log_connection, 'owner', ['timeout', 'failure'], observations, None)
     assert events[0]['outcome'] == 'Command timed out; effects are unconfirmed'
     assert events[1]['outcome'] == 'Command returned exit code 1; effects are unconfirmed'
 
 
-def test_reported_web_pending_is_a_bound_observation_separate_from_tool_reservation():
+def test_reported_web_pending_is_a_bound_observation_separate_from_tool_reservation(work_log_connection):
     outcome = {'status': 'pending', 'reason': 'pending'}
     item = {'actor': 'owner', 'tool_id': 'native.web_fetch', 'arguments': {'url': 'PRIVATE URL'},
             'observation_sha256': observation_digest(outcome), 'tool_outcome': outcome}
     current = {'status': 'running'}
     observations = {'pending': item}
-    activity = _activity('owner', ['pending'], observations, None, state=current, live=True)
+    activity = _activity(work_log_connection, 'owner', ['pending'], observations, None, state=current, live=True)
     assert activity['progress'] == 'source_pending'
     assert activity['latest']['outcome'] == 'source_pending'
     assert activity['pending_tool'] is False
-    assert _events('owner', ['pending'], observations, None) == [
+    assert _events(work_log_connection, 'owner', ['pending'], observations, None) == [
         {'label': 'Web source check', 'outcome': 'Source reported a pending result'}]
     assert 'PRIVATE' not in json.dumps(activity)
-    assert 'progress' not in _activity('owner', ['pending'], observations, None, state=current)
-    assert 'progress' not in _activity('owner', ['pending'], observations, None,
+    assert 'progress' not in _activity(work_log_connection, 'owner', ['pending'], observations, None, state=current)
+    assert 'progress' not in _activity(work_log_connection, 'owner', ['pending'], observations, None,
                                        state={'status': 'completed'}, live=True)
     item['observation_sha256'] = 'wrong'
-    assert 'progress' not in _activity('owner', ['pending'], observations, None, state=current, live=True)
+    assert 'progress' not in _activity(work_log_connection, 'owner', ['pending'], observations, None, state=current, live=True)
 
 
-def test_unchanged_progress_requires_a_current_assessment_of_the_latest_bound_public_read():
+def test_unchanged_progress_requires_a_current_assessment_of_the_latest_bound_public_read(work_log_connection):
     web = {'result_count': 1}
     item = {'actor': 'owner', 'tool_id': 'native.web_search',
             'web_observation': web, 'observation_sha256': observation_digest(web)}
@@ -289,9 +298,9 @@ def test_unchanged_progress_requires_a_current_assessment_of_the_latest_bound_pu
     study = {'input_key': 'a' * 64, 'condition_key': 'b' * 64,
              'assessment': assessment, 'invalid_output': False, 'source_digests': {'original': 'c' * 64}}
     state = {'status': 'running', 'study_assessment': study}
-    activity = _activity('owner', ['original'], observations, None, state=state, live=True)
+    activity = _activity(work_log_connection, 'owner', ['original'], observations, None, state=state, live=True)
     assert activity['progress'] == 'unchanged'
     assert 'PRIVATE' not in json.dumps(activity)
-    assert 'progress' not in _activity('owner', ['original', 'later'], observations, None, state=state, live=True)
+    assert 'progress' not in _activity(work_log_connection, 'owner', ['original', 'later'], observations, None, state=state, live=True)
     study['invalid_output'] = True
-    assert 'progress' not in _activity('owner', ['original'], observations, None, state=state, live=True)
+    assert 'progress' not in _activity(work_log_connection, 'owner', ['original'], observations, None, state=state, live=True)

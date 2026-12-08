@@ -24,7 +24,7 @@ class ToolInvocationService:
         self.context = context
         self.task = task
 
-    def execute_or_raise(self, tool_id: str, arguments: dict[str, Any]) -> Any:
+    def execute_or_raise(self, tool_id: str, arguments: dict[str, Any], *, protect_diagnostics: bool = False) -> Any:
         started = monotonic()
         descriptor = _descriptor_for(self.context.tools, tool_id) if self.context.tools is not None else None
         sensitive = bool(descriptor and descriptor.metadata.get("sensitive_content") is True)
@@ -48,11 +48,13 @@ class ToolInvocationService:
             else:
                 result = execute(tool_id, dict(arguments))
         except Exception as exc:
-            self._emit_tool_telemetry(tool_id, arguments, None, started, "failed", "sensitive_tool_failed" if sensitive else f"{type(exc).__name__}: {exc}", sensitive=sensitive)
+            detail = "sensitive_tool_failed" if sensitive or protect_diagnostics else f"{type(exc).__name__}: {exc}"
+            self._emit_tool_telemetry(tool_id, arguments, None, started, "failed", detail, sensitive=sensitive)
             if sensitive:
                 raise RuntimeError("sensitive_tool_failed") from None
             raise
-        self._emit_tool_telemetry(tool_id, arguments, result, started, "success", "", sensitive=sensitive)
+        self._emit_tool_telemetry(tool_id, arguments, result, started, "success", "",
+                                  sensitive=sensitive or protect_diagnostics)
         return result
 
     def _emit_tool_telemetry(
@@ -70,7 +72,8 @@ class ToolInvocationService:
             metadata={} if sensitive else _tool_result_metadata(result),
         ).to_dict())
 
-    def invoke(self, tool_id: str, arguments: dict[str, Any], *, call_id: str | None = None, parallel: bool = False) -> dict[str, Any]:
+    def invoke(self, tool_id: str, arguments: dict[str, Any], *, call_id: str | None = None,
+               parallel: bool = False, protect_diagnostics: bool = False) -> dict[str, Any]:
         call_id = str(call_id or f"program-call-{uuid4()}")
         retirement = _retirement_reason(tool_id, arguments)
         if retirement:
@@ -95,7 +98,7 @@ class ToolInvocationService:
             self.context.emit_ui_event("tool_call_started", {"user": actor, "task_id": str(self.task.task_id or ""), "tool_call_id": call_id, "tool_id": tool_id, "tool_name": descriptor.name, "arguments": recorded_arguments, "programmatic": True})
         self.context.record_memory_event(self.task, "Tool Call", {"tool_id": tool_id, "tool_name": descriptor.name, "arguments": recorded_arguments, "programmatic": True})
         try:
-            result = self.execute_or_raise(tool_id, arguments)
+            result = self.execute_or_raise(tool_id, arguments, protect_diagnostics=protect_diagnostics)
         except Exception as exc:
             outcome = _failure(call_id, tool_id, "sensitive_tool_failed" if sensitive else type(exc).__name__, "sensitive_tool_failed" if sensitive else str(exc))
         else:
@@ -122,7 +125,11 @@ class ToolInvocationService:
             outcome = {"call_id": call_id, "tool_id": tool_id, "status": outcome["status"],
                        "result": {"redacted": True} if outcome["status"] != "failed" else None,
                        "error": {"code": "sensitive_tool_failed", "message": "sensitive_tool_failed"} if outcome["status"] == "failed" else None}
-        event_outcome = {"call_id": call_id, "tool_id": tool_id, "status": outcome["status"], "redacted": True} if sensitive else outcome
+        # A direct owner caller still has to validate the response. Do not publish
+        # untrusted return fields through the generic event sink in the meantime.
+        redact_outcome = sensitive or protect_diagnostics
+        event_outcome = ({"call_id": call_id, "tool_id": tool_id, "status": outcome["status"], "redacted": True}
+                         if redact_outcome else outcome)
         if actor:
             self.context.emit_ui_event("tool_call_result", {"user": actor, "task_id": str(self.task.task_id or ""), "tool_call_id": call_id, "tool_id": tool_id, "tool_name": descriptor.name, **event_outcome, "programmatic": True})
         self.context.record_memory_event(self.task, "Tool Result", {**event_outcome, "programmatic": True})

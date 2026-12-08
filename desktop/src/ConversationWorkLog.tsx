@@ -6,6 +6,7 @@ type WorkLog = {
   status: string; failure_code: string | null; notice: string; events: WorkEvent[];
   model_parse_stages?: string[];
   gmail_review?: unknown;
+  action_recovery?: "check_device_state";
   activity?: { recorded_action_count: number; unconfirmed_effect_count: number; pending_tool: boolean; progress?: "source_pending" | "unchanged"; pending_intent?: string | null; outcome_counts?: { tool_kind: string; outcome: string; count: number }[]; latest?: { tool_kind: string; outcome: string; effects: string; detail?: string | null; gmail_label?: string } | null };
 };
 type GmailReview = { lookbackDays: number; start: Date; end: Date; pagesChecked: number; messagesChecked: number };
@@ -18,12 +19,13 @@ const TOOL_LABELS: Record<string, string> = {
 };
 const OUTCOME_LABELS: Record<string, string> = {
   recorded: "an observation was recorded", source_pending: "the source reported a pending result", no_results: "no results were returned", source_failed: "could not be completed",
+  not_dispatched: "did not run", effect_unconfirmed: "the effect is unconfirmed", source_withheld: "earlier evidence is unavailable", source_incomplete: "returned incomplete information",
   partial: "returned partial results because some search engines failed",
   timed_out: "timed out", interrupted: "was interrupted", exit_zero: "ended; what it achieved is unknown", exit_nonzero: "ended with a nonzero status; what that means for this request is unknown", unknown: "outcome is unknown",
 };
 const PROGRESS_LABELS = {
-  en: { source_pending: "A source reported a pending result.", unchanged: "The latest check added no new evidence." },
-  es: { source_pending: "Una fuente informó que el resultado sigue pendiente.", unchanged: "La última comprobación no aportó evidencia nueva." },
+  en: { check_device_state: "Check the device’s current state before deciding whether to repeat the action.", source_pending: "A source reported a pending result.", unchanged: "The latest check added no new evidence.", unconfirmed_effects: "The log cannot confirm the effects of some recorded actions." },
+  es: { check_device_state: "Revisa el estado actual del dispositivo antes de decidir si repites la acción.", source_pending: "Una fuente informó que el resultado sigue pendiente.", unchanged: "La última comprobación no aportó evidencia nueva.", unconfirmed_effects: "El registro no confirma el efecto de algunas acciones." },
 } as const;
 const COMMAND_OUTCOMES: Record<string, string> = {
   exit_zero: "reported a normal command exit", exit_nonzero: "returned a code that can indicate a problem",
@@ -90,15 +92,19 @@ export function focusRequestWorkLog(messageId: string): boolean {
 }
 
 /** Render only bounded descriptions and counts returned by the owner-scoped endpoint. */
-export function ConversationWorkLog({ request, messageId, active, timezone = "UTC", revealFailure = false, summary = "Work log", showEvidenceLimits = false, labelContextId, disclosureId, onActiveUpdate }: { request: OwnerRequest; messageId: string; active: boolean; timezone?: string; revealFailure?: boolean; summary?: string; showEvidenceLimits?: boolean; labelContextId?: string; disclosureId?: string; onActiveUpdate?: () => void }) {
+export function ConversationWorkLog({ request, messageId, historyRevision = 0, active, timezone = "UTC", revealFailure = false, summary = "Work log", showEvidenceLimits = false, labelContextId, disclosureId, onActiveUpdate, actionRecovery }: { request: OwnerRequest; messageId: string; historyRevision?: number; active: boolean; timezone?: string; revealFailure?: boolean; summary?: string; showEvidenceLimits?: boolean; labelContextId?: string; disclosureId?: string; onActiveUpdate?: () => void; actionRecovery?: "check_device_state" }) {
   const [open, setOpen] = useState(active || revealFailure);
   const wasVisible = useRef({ active, revealFailure });
   useEffect(() => {
     if ((active && !wasVisible.current.active) || (revealFailure && !wasVisible.current.revealFailure)) setOpen(true);
     wasVisible.current = { active, revealFailure };
   }, [active, revealFailure]);
-  const [response, setResponse] = useState<{ messageId: string; log: WorkLog | null } | null>(null);
-  const currentResponse = response?.messageId === messageId ? response : null;
+  const [response, setResponse] = useState<{ messageId: string; historyRevision: number; log: WorkLog | null } | null>(null);
+  const lastResponseForTurn = response?.messageId === messageId ? response : null;
+  const currentResponse = lastResponseForTurn?.historyRevision === historyRevision ? lastResponseForTurn : null;
+  // Keep the disclosure node and keyboard focus while dropping obsolete contents.
+  const detailsLog = (currentResponse ?? lastResponseForTurn)?.log;
+  const hasDetails = Boolean(detailsLog?.events.length || detailsLog?.model_parse_stages?.length);
   const log = currentResponse?.log;
   const unavailable = currentResponse !== null && log === null;
   useEffect(() => {
@@ -115,6 +121,7 @@ export function ConversationWorkLog({ request, messageId, active, timezone = "UT
               && typeof event.outcome === "string" && event.outcome.length <= 100
               && (event.gmail_label === undefined || validGmailLabel(event.gmail_label)))
             || typeof result.notice !== "string" || result.notice.length > 200
+            || (result.action_recovery !== undefined && result.action_recovery !== "check_device_state")
             || !["running", "blocked", "completed", "waiting_user", "cancelled"].includes(result.status)
             || (result.failure_code !== null && typeof result.failure_code !== "string")
             || (result.model_parse_stages !== undefined && (!Array.isArray(result.model_parse_stages)
@@ -129,13 +136,13 @@ export function ConversationWorkLog({ request, messageId, active, timezone = "UT
                   typeof item.tool_kind === "string" && item.tool_kind.length <= 40 && typeof item.outcome === "string" && item.outcome.length <= 40 &&
                   Number.isSafeInteger(item.count) && item.count > 0 && item.count <= 100) ||
                 result.activity.outcome_counts.reduce((total, item) => total + item.count, 0) > 100))))) throw new Error("invalid");
-        if (!cancelled && sequence > applied) { applied = sequence; setResponse({ messageId, log: result }); }
-      } catch { if (!cancelled && sequence > applied) { applied = sequence; setResponse({ messageId, log: null }); } }
+        if (!cancelled && sequence > applied) { applied = sequence; setResponse({ messageId, historyRevision, log: result }); }
+      } catch { if (!cancelled && sequence > applied) { applied = sequence; setResponse({ messageId, historyRevision, log: null }); } }
     };
     void load();
     const timer = active ? window.setInterval(() => void load(), 2000) : undefined;
     return () => { cancelled = true; if (timer) window.clearInterval(timer); };
-  }, [request, messageId, active, open, revealFailure]);
+  }, [request, messageId, historyRevision, active, open, revealFailure]);
 
   useEffect(() => { if (active) onActiveUpdate?.(); }, [active, log, unavailable, onActiveUpdate]);
 
@@ -167,7 +174,9 @@ export function ConversationWorkLog({ request, messageId, active, timezone = "UT
   const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
   const progressLabel = progress === "source_pending" || progress === "unchanged"
     ? PROGRESS_LABELS[language][progress] : undefined;
-  return <>{progressLabel && <p className="conversation-work-log" role="status" lang={language}>{progressLabel}</p>}
+  const checkDeviceState = actionRecovery === "check_device_state" || active && log?.action_recovery === "check_device_state";
+  return <>{checkDeviceState && <p className="conversation-work-log" role="note" lang={language}>{PROGRESS_LABELS[language].check_device_state}</p>}
+  {progressLabel && <p className="conversation-work-log" role="status" lang={language}>{progressLabel}</p>}
   {review && <div className="conversation-gmail-progress" role="status">
     <strong>Gmail review · Past {review.lookbackDays} {review.lookbackDays === 1 ? "day" : "days"}</strong>
     <span>{gmailReviewDates(review, timezone)}</span>
@@ -184,13 +193,13 @@ export function ConversationWorkLog({ request, messageId, active, timezone = "UT
       {gmailSearchOrder && <p>Gmail search · {gmailSearchOrder}</p>}
       {latestLabel && latestOutcome && !latestIncludedInSearchOrder && progress !== "source_pending" && !(latest?.tool_kind === "local_command" && commandSummary) && <p>{latestLabel}{latestGmailLabel && ` · ${latestGmailLabel}`}: {latestOutcome}.{latestDetail && ` ${latestDetail}.`}</p>}
       {!review && Boolean(log.activity?.pending_tool) && <p>{intentLabel && `Alphonse says it plans to ${intentLabel}. `}A tool request was recorded; whether it ran is unconfirmed.</p>}
-      {Boolean(log.activity?.unconfirmed_effect_count) && <p>The log cannot confirm whether the recorded local commands changed anything.</p>}
-      {(groups.length > 0 || parseStages.length > 0) && <details className="conversation-work-log-details">
-        <summary>Technical details</summary>
-        {groups.length > 0 && <ol>{groups.map(({ event, count: groupCount }, index) => <li key={index}>{event.label}{event.gmail_label && ` · ${event.gmail_label}`} · {event.outcome}{groupCount > 1 && ` (${groupCount} times)`}</li>)}</ol>}
-        {parseStages.length > 0 && <ul>{parseStages.map((stage) => <li key={stage}>{PARSE_STAGE_LABELS[stage]}</li>)}</ul>}
-      </details>}
-      <small>{log.notice}</small>
+      {Boolean(log.activity?.unconfirmed_effect_count) && <p>{PROGRESS_LABELS[language].unconfirmed_effects}</p>}
     </>}
+    {hasDetails && <details className="conversation-work-log-details">
+      <summary>Technical details</summary>
+      {groups.length > 0 && <ol>{groups.map(({ event, count: groupCount }, index) => <li key={index}>{event.label}{event.gmail_label && ` · ${event.gmail_label}`} · {event.outcome}{groupCount > 1 && ` (${groupCount} times)`}</li>)}</ol>}
+      {parseStages.length > 0 && <ul>{parseStages.map((stage) => <li key={stage}>{PARSE_STAGE_LABELS[stage]}</li>)}</ul>}
+    </details>}
+    {log && <small>{log.notice}</small>}
   </details></>;
 }

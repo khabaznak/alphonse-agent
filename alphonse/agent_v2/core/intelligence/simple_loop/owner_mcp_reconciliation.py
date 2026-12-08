@@ -35,7 +35,7 @@ def _attempt(connection, message_id):
                               (message_id,)).fetchone() if _table_exists(connection) else None
 
 
-def _pending_write(raw, state, budget):
+def _pending_write(raw, state, budget, *, require_power=True):
     metadata = raw['metadata']
     pending, selection = metadata.get(_PENDING), metadata.get(_SELECTION)
     if (state.status != 'running' or not state.inflight
@@ -50,8 +50,8 @@ def _pending_write(raw, state, budget):
             or selection['claim_digest'] != pending['claim_digest']):
         raise CheckpointConflict('owner_mcp_reconciliation_unavailable')
     arguments = pending['arguments']
-    if (not owner_mcp.expected_power_state(arguments['tool_name'])
-            or owner_mcp.power_target(arguments['arguments']) is None):
+    if require_power and (not owner_mcp.expected_power_state(arguments['tool_name'])
+                          or owner_mcp.power_target(arguments['arguments']) is None):
         raise CheckpointConflict('owner_mcp_reconciliation_unavailable')
     return pending, arguments
 
@@ -63,20 +63,43 @@ def supports_dispatch_record(checkpoint, service, arguments):
             and owner_mcp.power_target(arguments['arguments']) is not None)
 
 
-def record_dispatch_start(checkpoint, context, reservation_id, arguments):
-    """Record an exact dispatch attempt, without asserting provider receipt."""
-    if context.is_cancelled() is not False:
+def _check_live_write(connection, checkpoint, context, reservation_id, arguments):
+    _, raw, state, budget = checkpoint._load(connection, checkpoint.version)
+    pending, saved_arguments = _pending_write(raw, state, budget, require_power=False)
+    claim_digest = _claim_digest(checkpoint.receipt)
+    service = context.owner_mcp_service
+    if (context.is_cancelled() is not False
+            or state.inflight != reservation_id or pending['claim_digest'] != claim_digest
+            or saved_arguments != arguments or not service.valid_write_grant_locked(
+                connection, checkpoint.task.user, server_id=arguments['server_id'],
+                revision=arguments['revision'], tool_name=arguments['tool_name'])):
         raise CheckpointConflict('owner_mcp_reconciliation_unavailable')
+    return claim_digest
+
+
+def check_pending_effect(checkpoint, context, reservation_id, arguments):
+    """Avoid even provider discovery if the reserved mutation is already fenced."""
+    from .owner_mcp_effect_fence import UnreconciledMcpEffect, current_blocker, migrate_legacy_effects
+
     with checkpoint._transaction() as connection:
-        _, raw, state, budget = checkpoint._load(connection, checkpoint.version)
-        pending, saved_arguments = _pending_write(raw, state, budget)
-        claim_digest = _claim_digest(checkpoint.receipt)
-        service = context.owner_mcp_service
-        if (state.inflight != reservation_id or pending['claim_digest'] != claim_digest
-                or saved_arguments != arguments or not service.valid_write_grant_locked(
-                    connection, checkpoint.task.user, server_id=arguments['server_id'],
-                    revision=arguments['revision'], tool_name=arguments['tool_name'])):
-            raise CheckpointConflict('owner_mcp_reconciliation_unavailable')
+        _check_live_write(connection, checkpoint, context, reservation_id, arguments)
+        migrate_legacy_effects(connection, checkpoint.task.user)
+        blocked = current_blocker(connection, context.owner_mcp_service, checkpoint.task.user, arguments,
+                                  task_id=checkpoint.task.message_id) is not None
+    if blocked:
+        raise UnreconciledMcpEffect('owner_mcp_effect_needs_reconciliation')
+
+
+def record_dispatch_start(checkpoint, context, reservation_id, arguments):
+    """Atomically admit one possible dispatch and retain its effect fence."""
+    from .owner_mcp_effect_fence import before_write
+
+    with checkpoint._transaction() as connection:
+        claim_digest = _check_live_write(connection, checkpoint, context, reservation_id, arguments)
+        before_write(connection, context.owner_mcp_service, checkpoint.task.user,
+                     checkpoint.task.message_id, reservation_id, arguments)
+        if not supports_dispatch_record(checkpoint, context.owner_mcp_service, arguments):
+            return
         connection.execute("""CREATE TABLE IF NOT EXISTS v2_owner_mcp_dispatch_attempts (
             message_id TEXT PRIMARY KEY REFERENCES v2_inbound_messages(message_id) ON DELETE CASCADE,
             reservation_id TEXT NOT NULL, dispatch_claim TEXT NOT NULL, arguments_sha256 TEXT NOT NULL,
@@ -266,6 +289,8 @@ def finish_interrupted_mcp_reply(checkpoint, context):
             state.evidence_sources.append(evidence_ref)
             # The original admitted MCP operation already covers verification.
             # Its mutation acknowledgement remains unconfirmed.
+            from .owner_mcp_effect_fence import settle_write
+            settle_write(connection, state.actor, state.task_id, state.inflight, arguments, observation)
             budget.settle(state.inflight, outcome='failure')
             state.inflight = ''
             state.status = 'completed'

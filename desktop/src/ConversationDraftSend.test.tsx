@@ -3,13 +3,13 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const service = vi.hoisted(() => ({ activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn() }));
+const service = vi.hoisted(() => ({ pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn() }));
 vi.mock("./api", () => ({
   ensureDaemon: async () => {}, playAlertSound: async () => {}, showInFinder: async () => {}, stopDaemon: async () => {},
   optionalManagement: service.optionalManagement,
   daemonRequest: async (method: string, params: Record<string, unknown> = {}) => {
     if (method === "current_user") return { onboarded: true, workspace_configured: true, user: { user_id: "fixture", display_name: "Fixture", role: "admin", is_active: true } };
-    if (method === "desktop_poll") return { next_sequence: 0, next_ui_sequence: 0, daemon_id: "fixture", active_owner_readback_message_id: params.include_owner_readback === true ? service.activeReadback() : undefined, active_owner_waiting_message_id: params.include_owner_waiting === true ? service.activeWaiting() : undefined, questions: [], events: [], deliveries: [], ui_events: [], status: { queue: { ready: 0, processing: 0 }, activity: { state: "idle" }, active_work: {} } };
+    if (method === "desktop_poll") return { next_sequence: 0, next_ui_sequence: 0, daemon_id: "fixture", active_owner_readback_message_id: params.include_owner_readback === true ? service.activeReadback() : undefined, active_owner_waiting_message_id: params.include_owner_waiting === true ? service.activeWaiting() : undefined, questions: [], events: [], deliveries: [], ui_events: [], status: { queue: { ready: 0, processing: 0 }, activity: { state: "idle" }, active_work: {} }, ...service.pollState() };
     if (method === "experimental_owner_status") return params.message_id ? service.ownerStatus(params.message_id) : { processing_ready: true, owner_only: true, paused_legacy_requests: 0 };
     if (method === "experimental_owner_ingress") return service.ingress(params);
     if (method === "experimental_owner_take_draft") return service.takeDraft(params.message_id);
@@ -24,6 +24,7 @@ vi.mock("./api", () => ({
     if (method === "experimental_owner_followup_add") return service.followup(params);
     if (method === "experimental_owner_steer_add") return service.steer(params);
     if (method === "desktop_conversation_history") return service.history();
+    if (method === "experimental_owner_work_log") return service.workLog(params.message_id);
     if (method === "owner_scheduled_results_list") return { results: [] };
     if (method === "owner_reminder_list") return { reminders: [] };
     if (method === "owner_reminder_take") return { reminder: null };
@@ -51,6 +52,7 @@ describe("confirmed conversation sends", () => {
     window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
     HTMLElement.prototype.scrollTo = vi.fn();
     service.ingress.mockReset(); service.followup.mockReset(); service.steer.mockReset(); service.followupList.mockReset();
+    service.pollState.mockReset(); service.workLog.mockReset();
     service.followupList.mockResolvedValue({ items: [] }); service.history.mockReset(); service.history.mockResolvedValue({ messages: [] }); service.recoveryList.mockReset(); service.recoveryList.mockResolvedValue({ items: [] }); service.drafts.mockReset(); service.drafts.mockResolvedValue({ items: [] });
     service.followup.mockResolvedValue({ status: "queued" }); service.steer.mockResolvedValue({ status: "accepted" });
     service.ownerStatus.mockReset(); service.ownerStatus.mockResolvedValue({ status: "pending" });
@@ -84,6 +86,100 @@ describe("confirmed conversation sends", () => {
       element.remove();
     }
   });
+  it("rechecks an expanded Work Log when verified history changes its evidence", async () => {
+    vi.useFakeTimers();
+    const id = "3".repeat(32);
+    const source = "Google Calendar check";
+    const recorded = { label: source, outcome: "Source reported a pending result" };
+    const withheld = { label: "Tool action", outcome: "Earlier evidence is unavailable" };
+    const log = (event: typeof recorded) => ({
+      status: "blocked", failure_code: "model_unavailable", events: [event], notice: "Recorded evidence.",
+    });
+    const history = (current: boolean) => ({ private_cards_checked: true, messages: [{
+      id, role: "user", source: "desktop", content: "Check Calendar", created_at: new Date().toISOString(),
+      failure_recovery: { kind: "partial", interruption: "model_unavailable", open_checks: 1,
+        open_criteria: current ? [{ sources: ["calendar"] }] : [],
+        rows: [current ? { source: "calendar", status: "pending" } : { source: "evidence", status: "withheld" }],
+        unresolved_action: false, next_action: null },
+    }] });
+    let refresh = false;
+    service.pollState.mockImplementation(() => ({ conversation_has_unseen_messages: refresh }));
+    service.history.mockResolvedValue(history(true));
+    service.workLog.mockResolvedValue(log(recorded));
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    const tick = () => act(async () => { await vi.advanceTimersByTimeAsync(850); });
+    const workLog = () => element.querySelector<HTMLDetailsElement>("#conversation-work-log-" + id)!;
+    async function refreshHistory() {
+      refresh = true;
+      await tick();
+      refresh = false;
+    }
+    try {
+      await act(async () => root.render(<App />));
+      await tick();
+      const original = workLog();
+      await act(async () => {
+        original.open = true;
+        original.dispatchEvent(new Event("toggle"));
+      });
+      const technical = original.querySelector<HTMLDetailsElement>("details")!;
+      await act(async () => { technical.open = true; technical.querySelector("summary")!.focus(); });
+      expect(original.textContent).toContain(source);
+
+      let stale!: (result: unknown) => void;
+      service.workLog.mockImplementationOnce(() => new Promise(resolve => { stale = resolve; }));
+      await refreshHistory();
+      expect(stale).toBeTypeOf("function");
+      service.history.mockResolvedValue(history(false));
+      let refreshed!: (result: unknown) => void;
+      service.workLog.mockImplementationOnce(() => new Promise(resolve => { refreshed = resolve; }));
+      await refreshHistory();
+      expect(element.querySelector(".conversation-partial-report")?.textContent).toContain("Some earlier evidence is unavailable.");
+      expect(original.textContent).not.toContain(source);
+      expect(workLog()).toBe(original);
+      expect(original.querySelector("details")).toBe(technical);
+      expect(technical.open && original.open).toBe(true);
+      expect(document.activeElement).toBe(technical.querySelector("summary"));
+
+      await act(async () => refreshed(log(withheld)));
+      await act(async () => stale(log(recorded)));
+      expect(original.textContent).toContain(withheld.outcome);
+      expect(original.textContent).not.toContain(source);
+
+      service.history.mockResolvedValue(history(true));
+      await refreshHistory();
+      expect(original.textContent).toContain(source);
+      expect(original.textContent).not.toContain(withheld.outcome);
+      expect(workLog()).toBe(original);
+      expect(original.querySelector("details")).toBe(technical);
+      expect(technical.open && original.open).toBe(true);
+      const calls = service.workLog.mock.calls.length;
+      await tick();
+      expect(service.workLog).toHaveBeenCalledTimes(calls);
+      expect(workLog()).toBe(original);
+
+      let staleHistory!: (result: unknown) => void;
+      service.history.mockImplementationOnce(() => new Promise(resolve => { staleHistory = resolve; }));
+      await refreshHistory();
+      expect(staleHistory).toBeTypeOf("function");
+      service.pollState.mockImplementationOnce(() => { throw new Error("daemon disconnected"); });
+      await tick();
+      expect(workLog()).toBeNull();
+      expect(element.querySelector(".conversation-partial-report")).toBeNull();
+      service.history.mockResolvedValue(history(false));
+      service.workLog.mockResolvedValue(log(withheld));
+      await tick();
+      await act(async () => staleHistory(history(true)));
+      expect(element.querySelector(".conversation-partial-report")?.textContent).toContain("Some earlier evidence is unavailable.");
+      expect(element.querySelector(".conversation-partial-report")?.textContent).not.toContain("Google Calendar");
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      vi.useRealTimers();
+    }
+  });
+
   it("focuses the composer and Outlook heading when handing off in both directions", async () => {
     service.optionalManagement.mockResolvedValue({
       actor_user_id: "fixture", owner_outlook_inbox_setup: true,
