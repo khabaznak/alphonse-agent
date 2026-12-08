@@ -17,11 +17,11 @@ from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
 from alphonse.agent_v2.core.inference.router import InferenceRouter, _simple_loop_failure_category
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from .candidate_decision_policy import (
-from .owner_mcp_inventory import POST_WRITE_CHECK
     action_schema, make_request, normalize_action, reply_language_tag, validate_source_progress,
 )
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_mcp import WRITE_TOOL
+from .owner_mcp_inventory import POST_WRITE_CHECK
 
 
 class RouterCandidateChooser:
