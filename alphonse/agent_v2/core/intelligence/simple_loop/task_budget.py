@@ -196,8 +196,8 @@ class TaskBudget:
                     or any(not added[key] <= limit <= _MAX_COUNTER
                            for key, limit in obj.limits.total.items() if limit is not None)
                     # A migrated default can retain grants that previously
-                    # increased its finite action allowance.
-                    or (obj.limits.total['actions'] is None and added['actions'] > _MAX_COUNTER)
+                    # increased its finite action or token allowance.
+                    or any(increment > _MAX_COUNTER for increment in added.values())
                     or (obj.limits.total['model_calls'] is None and added['model_calls'] != 0)
                     or added_elapsed > _MAX_COUNTER
                     or (obj.limits.elapsed_ms is not None

@@ -1,9 +1,10 @@
 """Resource policy for trusted owner tasks and recovered owner checkpoints."""
 
-from .task_budget import DIMENSIONS, BudgetLimits, TaskBudget, _MAX_COUNTER
+from .task_budget import DIMENSIONS, TOKEN_DIMENSIONS, BudgetLimits, TaskBudget, _MAX_COUNTER
 
 ACTION_LIMIT_KEY = 'max_tool_actions'
 HOST_ACTION_LIMIT_KEY = 'owner_host_action_limit'
+HOST_TOKEN_LIMITS_KEY = 'owner_host_token_limits'
 _OWNER_TOTAL = dict.fromkeys(DIMENSIONS)
 _OWNER_FINAL_RESERVE = dict(zip(DIMENSIONS, (0, 1, 65536, 16384)))
 
@@ -59,16 +60,34 @@ def respects_owner_action_limit(budget: TaskBudget, cap: int | None) -> bool:
     return current is not None and budget.usage()['charged']['actions'] <= current <= cap
 
 
-def retire_legacy_owner_budget(budget: TaskBudget, *, explicit_action_limit: int | None = None) -> bool:
+def host_token_limits(metadata):
+    limits = metadata.get(HOST_TOKEN_LIMITS_KEY, {})
+    if (not isinstance(limits, dict) or set(limits) - set(TOKEN_DIMENSIONS)
+            or any(type(value) is not int or not 0 <= value <= _MAX_COUNTER for value in limits.values())):
+        raise ValueError('owner_host_token_limits_invalid')
+    return limits
+
+
+def respects_owner_budget_limits(budget, ingress_metadata, checkpoint_metadata):
+    if not respects_owner_action_limit(budget, owner_action_ceiling(ingress_metadata, checkpoint_metadata)):
+        return False
+    # Provider usage can exceed a forecast. Keep the real settlement in the
+    # ledger, and require the original ceiling for admission and recovery.
+    return all(budget.limits.total[key] == value
+               for key, value in host_token_limits(checkpoint_metadata).items())
+
+
+def retire_legacy_owner_budget(budget: TaskBudget, *, explicit_action_limit: int | None = None,
+                              explicit_token_limits: dict | None = None) -> bool:
     """Upgrade only the old built-in policy on an already authorized owner path.
 
     The caller verifies the original checkpoint and any paused-work grants
     before saving the upgrade in its existing claim-bound transaction.
     """
     limits = budget.limits
-    if (explicit_action_limit is not None or limits.total['actions'] is None
-            or limits.final_reserve != _OWNER_FINAL_RESERVE):
+    if limits.final_reserve != _OWNER_FINAL_RESERVE:
         return False
+    total = dict(limits.total)
     windows = budget.to_dict().get('continuation_windows', ())
     initial_elapsed = None
     if limits.elapsed_ms is not None:
@@ -77,12 +96,26 @@ def retire_legacy_owner_budget(budget: TaskBudget, *, explicit_action_limit: int
         initial_elapsed = limits.elapsed_ms - sum(window['elapsed_increment_ms'] for window in windows)
     initial_total = []
     for key in DIMENSIONS:
-        total = limits.total[key]
+        ceiling = limits.total[key]
         added = sum(window['increment'][key] for window in windows)
-        initial_total.append(None if total is None else total - added)
-    if not any(tuple(initial_total) == total and initial_elapsed in (None, elapsed)
-               for elapsed, total in _LEGACY_OWNER_LIMITS):
+        initial_total.append(None if ceiling is None else ceiling - added)
+    legacy_bundle = any(tuple(initial_total) == prior and initial_elapsed in (None, elapsed)
+                        for elapsed, prior in _LEGACY_OWNER_LIMITS)
+    if legacy_bundle and explicit_action_limit is None:
+        total['actions'] = None
+    # #316 checkpoints have no default action ceiling. An explicit action
+    # ceiling does not turn the old token defaults into selected token limits.
+    legacy_tokens = legacy_bundle or (initial_elapsed is None and initial_total[1:] == [None, 786432, 196608])
+    if legacy_tokens:
+        for key in TOKEN_DIMENSIONS:
+            if key not in (explicit_token_limits or {}):
+                total[key] = None
+    elapsed_retired = legacy_bundle and explicit_action_limit is None
+    elapsed = None if elapsed_retired else limits.elapsed_ms
+    reserve_ms = 0 if elapsed_retired else limits.final_reserve_ms
+    new_limits = BudgetLimits(total, limits.final_reserve, elapsed, reserve_ms)
+    if new_limits == limits:
         return False
-    budget.limits = BudgetLimits({**limits.total, 'actions': None}, limits.final_reserve, None, 0)
+    budget.limits = new_limits
     budget.revision += 1
     return True

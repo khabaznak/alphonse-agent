@@ -26,7 +26,8 @@ from .single_loop_checkpoint import Checkpoint, CheckpointConflict, Experimental
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetExhausted, TaskBudget
 from .owner_budget import (
-    HOST_ACTION_LIMIT_KEY, owner_action_ceiling, respects_owner_action_limit, retire_legacy_owner_budget,
+    HOST_ACTION_LIMIT_KEY, HOST_TOKEN_LIMITS_KEY, host_token_limits, owner_action_ceiling,
+    respects_owner_budget_limits, retire_legacy_owner_budget,
 )
 
 _GMAIL_BATCH_MODEL = 'owner_gmail_batch_model'
@@ -332,8 +333,8 @@ class OwnerAtomicCheckpoint:
             raise CheckpointConflict('owner_atomic_envelope_invalid')
         state = CandidateState.restore(envelope['state'])
         budget = TaskBudget.from_dict(envelope['budget'])
-        if not respects_owner_action_limit(budget, owner_action_ceiling(self.task.metadata, raw['metadata'])):
-            raise CheckpointConflict('owner_action_limit_mismatch')
+        if not respects_owner_budget_limits(budget, self.task.metadata, raw['metadata']):
+            raise CheckpointConflict('owner_budget_limit_mismatch')
         pending = budget.usage()['in_flight']
         expected_pending = {state.inflight} if state.inflight else set()
         if _GMAIL_BATCH_MODEL in raw['metadata']:
@@ -352,12 +353,15 @@ class OwnerAtomicCheckpoint:
             raise CheckpointConflict('owner_atomic_state_invalid')
         return row, raw, state, budget
 
-    def initialize(self, state: CandidateState, budget: TaskBudget, *, host_action_limit: int | None = None) -> Checkpoint:
+    def initialize(self, state: CandidateState, budget: TaskBudget, *, host_action_limit: int | None = None,
+                   token_limits: dict | None = None) -> Checkpoint:
         policy = {HOST_ACTION_LIMIT_KEY: host_action_limit} if host_action_limit is not None else {}
+        if token_limits:
+            policy[HOST_TOKEN_LIMITS_KEY] = token_limits
         if (state.task_id != self.task.task_id or state.actor != self.task.user
                 or state.status != 'running' or state.inflight or state.evidence_sources
                 or state.response or state.blocker or budget.revision != 0
-                or not respects_owner_action_limit(budget, owner_action_ceiling(self.task.metadata, policy))):
+                or not respects_owner_budget_limits(budget, self.task.metadata, policy)):
             raise ValueError('owner_atomic_initial_state_invalid')
         CandidateState.restore(state.snapshot())
         TaskBudget.from_dict(budget.to_dict())
@@ -820,7 +824,8 @@ class OwnerAtomicCheckpoint:
                     or 'owner_read_pending_decision' in raw['metadata'] or cancellation_checker() is not False):
                 raise CheckpointConflict('owner_budget_policy_unavailable')
             if not retire_legacy_owner_budget(budget,
-                    explicit_action_limit=owner_action_ceiling(self.task.metadata, raw['metadata'])):
+                    explicit_action_limit=owner_action_ceiling(self.task.metadata, raw['metadata']),
+                    explicit_token_limits=host_token_limits(raw['metadata'])):
                 return
             result = self.store._write(conn, row, raw, state, budget)
             if cancellation_checker() is not False:

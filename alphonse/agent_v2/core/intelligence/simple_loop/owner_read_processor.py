@@ -677,6 +677,8 @@ class OwnerReadConversationProcessor:
                 return decision
             budget = self._new_task_budget()
             host_action_limit = budget.limits.total['actions']
+            token_limits = {key: budget.limits.total[key] for key in ('input_tokens', 'output_tokens')
+                            if budget.limits.total[key] is not None}
             user_action_limit = explicit_owner_action_limit(task.metadata)
             if user_action_limit is not None:
                 budget = apply_owner_action_limit(budget, user_action_limit)
@@ -693,7 +695,8 @@ class OwnerReadConversationProcessor:
                     context.claim_receipt, clock=lambda: datetime.now(timezone.utc))
                 version = getattr(task, '_checkpoint_version', None)
                 if version is None:
-                    atomic.initialize(candidate_state, budget, host_action_limit=host_action_limit)
+                    atomic.initialize(candidate_state, budget, host_action_limit=host_action_limit,
+                                      token_limits=token_limits)
                 else:
                     atomic.version = version
                     if getattr(context, 'owner_continuation_resume', False) is True:
@@ -709,7 +712,8 @@ class OwnerReadConversationProcessor:
                         atomic, context, expected_version=version)
                     candidate_state = recovered.state
                     atomic.version = recovered.version
-                    if user_action_limit is None and recovered.budget.limits.total['actions'] is not None:
+                    if any(recovered.budget.limits.total[key] is not None
+                           for key in ('actions', 'input_tokens', 'output_tokens')):
                         atomic.retire_default_budget_after_restore(context.is_cancelled)
                     if getattr(context, 'owner_continuation_recover_active', False) is True:
                         with atomic._transaction() as conn:
