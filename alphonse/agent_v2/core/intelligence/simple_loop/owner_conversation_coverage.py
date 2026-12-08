@@ -206,6 +206,13 @@ def conversation_window(actor, tool_id, arguments, observation):
     return None
 
 
+def conversation_source_ids(tool_id, observation):
+    """Read identities from a previously validated Conversation page."""
+    if tool_id == SEARCH_MEMORY_TOOL_ID:
+        return [item['source_id'] for item in observation['results']]
+    return [item['source']['source_id'] for item in (*observation['items'], *observation['neighbors'])]
+
+
 def conversation_coverage_gaps(bindings, state):
     """Find gaps in scoped searches and exact-source reads on this turn.
 

@@ -4,8 +4,10 @@ Interpretation is delegated to the model; authority comes from the fenced
 owner request. The scheduled work remains the original request verbatim.
 """
 from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
+import hashlib
 import json
+import re
+from zoneinfo import ZoneInfo
 
 from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
 from alphonse.agent_v2.core.tools.registry.native.scheduled_task import SCHEDULED_TASK_TOOL_ID
@@ -56,6 +58,58 @@ def format_reminder_confirmation(reminder, due, timezone_name):
     return f"{confirmation}\n\n{reminder['message']}"
 
 
+_ISO_INSTANT = re.compile(
+    r'(?<![\w:+-])[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}'
+    r'(?::[0-9]{2}(?:\.[0-9]{1,6})?)?(?:Z|[+-][0-9]{2}:[0-9]{2})(?![\w:+-])'
+)
+
+
+def explicit_schedule_instant(message):
+    """Read one complete ISO instant from owner text without interpreting its purpose."""
+    matches = list(_ISO_INSTANT.finditer(message))
+    if len(matches) == 1:
+        try:
+            return datetime.fromisoformat(matches[0].group()).astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            pass
+    return None
+
+
+def format_linked_schedule_confirmation(work, due, timezone_name, language):
+    local = datetime.fromisoformat(due).astimezone(ZoneInfo(timezone_name))
+    time = local.strftime('%H:%M:%S' if local.second or local.microsecond else '%H:%M')
+    if local.microsecond:
+        time += f'.{local.microsecond:06d}'.rstrip('0')
+    quoted = re.sub(r'([\\`*_\[\]<>!])', r'\\\1', work)
+    if language == 'es':
+        return (f'Programé esta tarea para el {local:%d/%m/%Y} a las {time} ({timezone_name}).'
+                f'\n\n**Solicitud original**\n\n{quoted}')
+    return (f'I scheduled this task for {local:%B} {local.day}, {local.year} at {time} ({timezone_name}).'
+            f'\n\n**Original request**\n\n{quoted}')
+
+
+def owner_schedule_timezone_locked(conn, owner):
+    zone = conn.execute('SELECT timezone FROM v2_user_timezones WHERE user_id=?', (owner,)).fetchone()
+    if zone and zone[0]:
+        return zone[0]
+    setting = conn.execute("SELECT value FROM v2_user_settings WHERE key='timezone'").fetchone()
+    return setting[0] if setting and setting[0] else 'UTC'
+
+
+SCHEDULE_CLOCK_MAX_AGE = timedelta(seconds=120)
+
+
+def schedule_clock_is_fresh(observed_at, *, now):
+    """A schedule uses an aware clock sample no more than two minutes old."""
+    try:
+        clock = datetime.fromisoformat(observed_at)
+        if clock.utcoffset() is None or now.utcoffset() is None:
+            return False
+        return timedelta(0) <= now - clock <= SCHEDULE_CLOCK_MAX_AGE
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def validate_schedule_request(task, arguments, timezone_name, *, observed_at, now):
     if (not isinstance(arguments, dict) or (set(arguments) - {'operation', 'reminder'}) != {'run_at', 'request_quote'}
             or arguments.get('operation', 'create') != 'create'
@@ -65,12 +119,10 @@ def validate_schedule_request(task, arguments, timezone_name, *, observed_at, no
     try:
         zone = ZoneInfo(timezone_name)
         due = datetime.fromisoformat(arguments['run_at'])
-        clock = datetime.fromisoformat(observed_at)
-        if due.tzinfo is None or clock.tzinfo is None or now.tzinfo is None:
+        if due.utcoffset() is None or not schedule_clock_is_fresh(observed_at, now=now):
             raise ValueError
         due.astimezone(zone)  # Resolve the owner's zone; preserve the explicit instant.
-        if (not now < due <= now + timedelta(days=366)
-                or abs((now - clock.astimezone(timezone.utc)).total_seconds()) > 120):
+        if not now < due <= now + timedelta(days=366):
             raise ValueError
         return due.astimezone(timezone.utc).isoformat()
     except (ValueError, TypeError, OverflowError):
@@ -82,13 +134,22 @@ def valid_schedule_locked(conn, actor, arguments, observation, *, task):
         from .owner_schedule_origin import verified_schedule_origin_locked
         reminder = telegram_reminder_arguments(arguments)
         fields = {'id', 'run_at', 'prompt'} | ({'reminder'} if reminder else set())
+        if isinstance(observation, dict) and 'clarification_language' in observation:
+            if reminder is not None or observation['clarification_language'] not in ('en', 'es'):
+                return False
+            fields.add('clarification_language')
         if (not isinstance(observation, dict) or set(observation) != fields
-                or observation['prompt'] != task.goal or arguments.get('request_quote') != task.goal):
+                or arguments.get('request_quote') != task.goal):
             return False
         row = verified_schedule_origin_locked(conn, observation['id'])
         if (row is None or row['request_message_id'] != task.message_id or row['owner_user_id'] != actor
-                or row['prompt'] != task.goal or row['status'] not in {'active', 'completed'}
+                or row['prompt'] != observation['prompt'] or row['status'] not in {'active', 'completed'}
                 or row['idempotency_key'] != 'owner-schedule:' + task.message_id):
+            return False
+        if isinstance(row, dict) and 'clarification_reply_sha256' in row:
+            if row['clarification_reply_sha256'] != hashlib.sha256(task.goal.encode('utf-8')).hexdigest():
+                return False
+        elif row['prompt'] != task.goal or 'clarification_language' in fields:
             return False
         schedule = json.loads(row['schedule_json'])
         if (schedule.get('kind') != 'once'

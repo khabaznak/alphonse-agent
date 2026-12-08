@@ -60,6 +60,7 @@ describe("confirmed conversation sends", () => {
     service.followup.mockResolvedValue({ status: "queued" }); service.steer.mockResolvedValue({ status: "accepted" });
     service.ownerStatus.mockReset(); service.ownerStatus.mockResolvedValue({ status: "pending" });
     service.takeDraft.mockReset(); service.optionalManagement.mockReset();
+    service.questions.mockReset(); service.questions.mockResolvedValue({ questions: [] });
     service.activeReadback.mockReset(); service.activeWaiting.mockReset(); service.ackDraft.mockReset(); service.stopReadback.mockReset(); service.stopParked.mockReset(); service.stopConversation.mockReset();
     service.ackDraft.mockResolvedValue({ status: "client_acknowledged" });
   });
@@ -406,6 +407,161 @@ describe("confirmed conversation sends", () => {
       element.remove();
     }
   });
+  it("shows a verified scheduling refusal on the live turn and after clearing local history state", async () => {
+    const id = "9".repeat(32);
+    const prompt = "At 2099-12-07T10:00:00Z, schedule the pantry check.";
+    const refusal = { failure_code: "prerequisite_unavailable", schedule_failure: "supplied_time_unusable" };
+    const accepted = new Date().toISOString();
+    service.ingress.mockResolvedValue({ message_id: id, accepted_at: accepted });
+    service.ownerStatus.mockResolvedValue({ status: "failed", ...refusal });
+    const element = document.body.appendChild(document.createElement("div"));
+    let root = createRoot(element);
+    const mount = () => act(async () => { root.render(<App />); await flush(); });
+    const notice = () => element.querySelector('[aria-label="Task wasn’t scheduled"]');
+    try {
+      await mount();
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      await act(async () => typeValue(textarea, prompt));
+      await act(async () => { textarea.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
+      expect(notice()?.previousElementSibling?.textContent).toContain(prompt);
+      expect(notice()?.textContent).toContain("Your request includes a date and time.");
+      expect(element.textContent).not.toContain("effects may be unconfirmed");
+
+      await act(async () => root.unmount());
+      window.localStorage.clear();
+      service.history.mockResolvedValue({ private_cards_checked: true, messages: [
+        { id, role: "user", content: prompt, created_at: accepted, source: "desktop", ...refusal },
+      ] });
+      root = createRoot(element);
+      await mount();
+      expect(notice()?.previousElementSibling?.textContent).toContain(prompt);
+      expect(notice()?.textContent).toContain("Review recorded activity");
+      expect(service.ingress).toHaveBeenCalledTimes(1);
+      expect(service.takeDraft).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
+
+  it("offers the exact ambiguous timing question and removes only the consumed question after the correction", async () => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue("es-MX");
+    const prior = "b".repeat(32);
+    const other = "c".repeat(32);
+    const ambiguous = "d".repeat(32);
+    const correction = "e".repeat(32);
+    const created = new Date().toISOString();
+    const question = "¿Qué fecha y hora uso para comprobar la tarjeta B-271?";
+    const unrelated = { message_id: other, question: "¿De qué otro asunto hablamos?", waiting_for_reply: true };
+    const related = { message_id: prior, question, waiting_for_reply: false };
+    const ambiguousReply = { id: ambiguous, role: "user", source: "desktop", content: "En algún momento mañana.",
+      created_at: created, failure_code: "unsupported_operation", schedule_failure: "reply_time_unresolved" };
+    const oldQuestion = { id: "owner:" + prior, role: "assistant", source: "desktop", content: question, created_at: created };
+    const eventualReply = "Programé esta tarea para el 08/12/2026 a las 09:00 (America/Mexico_City).\n\nSolicitud original\n\nConsulta la tarjeta B-271.";
+    service.history.mockResolvedValue({ private_cards_checked: true, messages: [oldQuestion,
+      { ...ambiguousReply, schedule_reply_to: prior }] });
+    service.questions.mockResolvedValue({ questions: [related, unrelated] });
+    service.ingress.mockResolvedValue({ message_id: correction, accepted_at: created });
+    service.ownerStatus.mockResolvedValue({ status: "ready" });
+    service.takeDraft.mockResolvedValue({ message_id: correction, kind: "answer", message: eventualReply,
+      delivery_status: "started_unconfirmed", acknowledgement_token: "fixture-confirmation" });
+    service.ackDraft.mockImplementation(async () => {
+      service.questions.mockResolvedValue({ questions: [unrelated] });
+      service.history.mockResolvedValue({ private_cards_checked: true, messages: [oldQuestion, ambiguousReply,
+        { id: "owner:" + correction, role: "assistant", source: "desktop", content: eventualReply, created_at: created }] });
+      return { status: "client_acknowledged" };
+    });
+
+    const element = document.body.appendChild(document.createElement("div"));
+    let root = createRoot(element);
+    const mount = () => act(async () => { root.render(<App />); await flush(); });
+    try {
+      await mount();
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      await act(async () => typeValue(textarea, "Mañana a las nueve."));
+      const exactReply = [...element.querySelectorAll("button")]
+        .find(button => button.textContent === "Responder con una fecha y hora")!;
+      await act(async () => { exactReply.focus(); exactReply.click(); });
+      expect(document.activeElement).toBe(textarea);
+      expect(textarea.value).toBe("Mañana a las nueve.");
+      expect(service.ingress).not.toHaveBeenCalled();
+      await act(async () => {
+        textarea.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+        await flush();
+      });
+      expect(service.ingress).toHaveBeenCalledWith({ prompt: "Mañana a las nueve.", reply_to_message_id: prior });
+      expect(service.ackDraft).toHaveBeenCalledTimes(1);
+      expect(element.textContent).toContain("Programé esta tarea para el");
+      expect(element.textContent).toContain("Consulta la tarjeta B-271.");
+      expect([...element.querySelectorAll("button")].some(button => button.textContent?.includes(related.question))).toBe(false);
+      expect(element.textContent).toContain(unrelated.question);
+
+      await act(async () => root.unmount());
+      window.localStorage.clear();
+      root = createRoot(element);
+      await mount();
+      expect(element.textContent).toContain(question);
+      expect(element.textContent).toContain("Consulta la tarjeta B-271.");
+      expect(element.textContent).not.toContain("Responder con una fecha y hora");
+      expect([...element.querySelectorAll("button")].some(button => button.textContent?.includes(related.question))).toBe(false);
+      expect(element.textContent).toContain(unrelated.question);
+      expect(service.ingress).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
+
+  it.each(["pickup", "ack"])("shows the sourced partial without exposing a private reply revoked at %s", async (boundary) => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue(boundary === "ack" ? "es-MX" : "en-US");
+    const messageId = "c".repeat(32);
+    const prompt = "Check my enabled integrations and Calendar";
+    const privateReply = "WITHHELD_CALENDAR_FIXTURE";
+    const partial = {
+      failure_code: "source_changed",
+      failure_recovery: { kind: "partial", interruption: "source_changed", open_checks: 1,
+        open_criteria: [], rows: [{ source: "evidence", status: "withheld" },
+          { source: "inventory", status: "configured", provider: "google", count: 1 }],
+        unresolved_action: false, next_action: null },
+    };
+    service.ingress.mockResolvedValue({ message_id: messageId });
+    service.ownerStatus.mockResolvedValue({ status: "ready" });
+    let releaseAck!: () => void;
+    if (boundary === "pickup") {
+      service.takeDraft.mockResolvedValue({ status: "failed", ...partial });
+    } else {
+      service.takeDraft.mockResolvedValue({ message_id: messageId, kind: "answer", message: privateReply,
+        private_calendar: true, delivery_status: "started_unconfirmed", acknowledgement_token: "fixture-token" });
+      service.ackDraft.mockImplementation(() => new Promise(resolve => {
+        releaseAck = () => resolve({ status: "started_unconfirmed", ...partial });
+      }));
+    }
+
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      const editor = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      await act(async () => typeValue(editor, prompt));
+      await act(async () => { editor.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
+      expect(element.textContent).not.toContain(privateReply);
+      if (boundary === "ack") {
+        expect(service.ackDraft).toHaveBeenCalledTimes(1);
+        await act(async () => { releaseAck(); await flush(); });
+      } else {
+        expect(service.ackDraft).not.toHaveBeenCalled();
+      }
+      const report = element.querySelector(".conversation-partial-report")!;
+      expect(report.textContent).toContain(boundary === "ack" ? "se revocó el acceso" : "access was revoked");
+      expect(report.textContent).toMatch(/Google/i);
+      expect(element.textContent).not.toContain(privateReply);
+      expect(service.takeDraft).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
+
   it("reopens the historical report and focuses Gmail settings and the return control", async () => {
     const messageId = "f".repeat(32);
     service.history.mockResolvedValue({ private_cards_checked: true, messages: [{
@@ -444,6 +600,49 @@ describe("confirmed conversation sends", () => {
       element.remove();
     }
   });
+  it("opens checked Gmail recovery settings when new Google consent is unavailable", async () => {
+    const messageId = "f".repeat(32);
+    service.history.mockResolvedValue({ private_cards_checked: true, messages: [{
+      id: messageId, role: "user", source: "desktop", content: "Review Gmail Inbox",
+      failure_recovery: { kind: "partial", interruption: "gmail_review_access_changed",
+        scope_unverified: true, rows: [], open_checks: 0, open_criteria: [],
+        unresolved_action: false, next_action: "open_gmail_settings" },
+    }] });
+    service.optionalManagement.mockResolvedValue({ actor_user_id: "fixture", owner_gmail_setup_only: true,
+      owner_gmail_content_setup: true, providers: [],
+      connections: [{ connection_id: "gmail", provider: "google", display_name: "Household Gmail",
+        revision: 2, status: "connected", capabilities: ["mail_read"], provider_configured: false }],
+      grants: [], bindings: [], members: [{ user_id: "fixture", display_name: "Fixture" }],
+      projects: [], skills: [], sources: [],
+    });
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      const recover = element.querySelector<HTMLButtonElement>("#partial-report-recovery-" + messageId)!;
+      expect(recover.textContent).toBe("Open Gmail settings");
+      recover.focus();
+      await act(async () => { recover.click(); await flush(); });
+      expect(document.activeElement?.textContent).toBe("Gmail");
+      const settings = element.querySelector(".workspace-panel:not([hidden])")!;
+      expect(settings.textContent).toContain("Household Gmail");
+      expect(settings.textContent).toContain("Provider setup is required before an account can be connected.");
+      expect(settings.querySelector<HTMLButtonElement>(".integration-connect-form button")?.disabled).toBe(true);
+      const close = element.querySelector<HTMLButtonElement>('button[title="Back to Alphonse"]')!;
+      await act(async () => close.click());
+      expect(document.activeElement).toBe(recover);
+      const accountActions = service.optionalManagement.mock.calls.map(([action]) => action);
+      expect(accountActions).toContain("catalog");
+      expect(accountActions).not.toContain("begin");
+      expect(accountActions).not.toContain("refresh_gmail_access");
+      expect(accountActions).not.toContain("save_grant");
+      expect(service.ingress).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
+
   it("binds the selected tool call limit to one new request and preserves invalid drafts", async () => {
     service.ingress.mockResolvedValueOnce({ message_id: "a".repeat(32) })
       .mockResolvedValueOnce({ message_id: "b".repeat(32) });
@@ -883,4 +1082,29 @@ describe("confirmed conversation sends", () => {
     await act(async () => root.unmount()); element.remove();
   });
 
+  it("refreshes checked history when deletion is the only Conversation change", async () => {
+    vi.useFakeTimers();
+    const created_at = new Date().toISOString();
+    const source = { id: "deleted-source", role: "user", source: "desktop", content: "Sensitive note fixture", sequence: 1, created_at };
+    const independent = { id: "retained-source", role: "user", source: "desktop", content: "Independent note", sequence: 2, created_at };
+    let revision = "";
+    service.pollState.mockImplementation(() => ({ conversation_deletion_revision: revision }));
+    service.history.mockImplementation(async () => ({
+      private_cards_checked: true, messages: revision ? [independent] : [source, independent],
+    }));
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await vi.advanceTimersByTimeAsync(850); });
+      expect(element.textContent).toContain(source.content);
+      revision = created_at;
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
+      expect(element.textContent).not.toContain(source.content);
+      expect(element.textContent).toContain(independent.content);
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      vi.useRealTimers();
+    }
+  });
 });

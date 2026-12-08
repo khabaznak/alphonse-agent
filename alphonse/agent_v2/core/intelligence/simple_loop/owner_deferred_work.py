@@ -18,7 +18,8 @@ from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, gmail_search_can_refine
 from .owner_integration_inventory import INVENTORY_TOOL_ID
 from .owner_mcp import WRITE_TOOL
-from .owner_tool_outcome import is_tool_outcome, status_only_read_field
+from .owner_outlook import OWNER_OUTLOOK_TOOL_ID
+from .owner_tool_outcome import is_tool_outcome, withdrawable_read_field
 from .prerequisite import ActionRejected
 from .single_loop_candidate import CandidateState
 from .single_loop_checkpoint import CheckpointConflict, STATE_KEY
@@ -90,8 +91,14 @@ def restorable_deferred_observation(tool, payload):
             and gmail_search_can_refine([payload]) and not payload.get('messages'))
 
 
+def _status_snapshot_field(tool):
+    if tool in {OWNER_CALENDAR_TOOL_ID, OWNER_OUTLOOK_TOOL_ID}:
+        return withdrawable_read_field(tool)
+    return None
+
+
 def _status_snapshot(tool, payload):
-    return (status_only_read_field(tool) is not None and isinstance(payload, dict)
+    return (_status_snapshot_field(tool) is not None and isinstance(payload, dict)
             and payload.get('status') in {'complete', 'partial'})
 
 
@@ -167,7 +174,7 @@ def _partition_saved_reads(conn, observations, state, budget, context):
         if not isinstance(item, dict):
             raise CheckpointConflict('owner_defer_unavailable')
         tool = item.get('tool_id')
-        field = status_only_read_field(tool)
+        field = _status_snapshot_field(tool)
         payload = item.get(field)
         digest = item.get('observation_sha256')
         if (not _status_snapshot(tool, payload)

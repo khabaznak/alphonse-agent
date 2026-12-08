@@ -140,14 +140,15 @@ def test_dojo_wait_for_email_confirmation(f, tmp_path, monkeypatch, interruption
                 assert len(mailbox.checks) == 1
                 return
             if interruption == 'revocation':
-                wait_status(client, message_id, 'failed')
+                stopped = wait_status(client, message_id, 'failed')
+                assert stopped['failure_code'] == 'source_changed'
+                assert {'source': 'gmail', 'status': 'withheld'} in stopped['failure_recovery']['rows']
                 assert len(mailbox.checks) == 1 and model.resume_prompts == 0
                 return
             wait_status(client, message_id, 'ready')
             if interruption == 'late_pickup':
                 # Advance the recovery clock past the intact claim deadline.
                 # Rewriting the deadline backward can place it before claim start.
-                daemon._lock_file = object()
                 with queue._connect() as conn:
                     previous = conn.execute('''SELECT processing_at, lease_expires_at, claim_generation
                         FROM v2_inbound_messages WHERE message_id=?''', (message_id,)).fetchone()

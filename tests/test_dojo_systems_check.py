@@ -262,8 +262,12 @@ def test_rejected_read_reaches_study_without_dispatch(f, tmp_path):
         assert 'The proposed read was not run' in prompt and TITLE not in prompt
         return {'kind': 'answer', 'text': 'No pude comprobar ese intervalo.', 'tool_id': None, 'arguments': None}
 
+    def study(prompt):
+        assert 'The proposed read was not run' in prompt and REVISE_CHECKS_TOOL_ID in prompt
+        return _tool(REVISE_CHECKS_TOOL_ID, {'checks': ['The requested Calendar interval remains unverified.']})
+
     rejected_read = _tool(OWNER_CALENDAR_TOOL_ID, {'day_offset': 500})
-    planner = ScriptedStudy([lambda _: rejected_read, lambda _: rejected_read, answer])
+    planner = ScriptedStudy([lambda _: rejected_read, study, answer])
     with calendar_worker(f, tmp_path, wire, planner) as (daemon, queue, _, _):
         task = queue.enqueue_trusted_local_owner(prompt=GOAL, peer_uid=os.getuid())
         assert worker_status(lambda: daemon.owner_message_status(task)) == 'ready'

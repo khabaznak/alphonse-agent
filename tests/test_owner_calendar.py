@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import os
 import time
 from unittest.mock import patch
@@ -79,7 +80,10 @@ class ScriptedProvider:
 def calendar_worker(f, root, wire, provider, *, model='fixture', socket=False, configure_runtime=None,
                     daemon_id='calendar-dojo'):
     path = Path(f.accounts.users.db_path)
-    with patch.dict(os.environ, {'ALPHONSE_V2_DB_PATH': str(path)}), patch.object(Path, 'home', classmethod(lambda cls: root)):
+    with (TemporaryDirectory(prefix='calendar-ipc-', dir='/private/tmp') as socket_dir,
+          patch.dict(os.environ, {'ALPHONSE_V2_DB_PATH': str(path)}),
+          patch.object(Path, 'home', classmethod(lambda cls: root)),
+          patch('alphonse.agent_v2.daemon.default_socket_path', lambda: Path(socket_dir) / 'owner.sock')):
         queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
         conversation = SQLiteConversationStore(path)
         registry = InMemoryToolRegistry()
@@ -93,16 +97,16 @@ def calendar_worker(f, root, wire, provider, *, model='fixture', socket=False, c
         if configure_runtime is not None:
             configure_runtime(runtime)
         daemon = V2Daemon(runtime, daemon_id=daemon_id, experimental_owner_only=True)
-        daemon._acquire_single_instance_lock = lambda: None
-        daemon._release_single_instance_lock = lambda: None
         if socket:
-            daemon.ipc = V2DaemonServer(daemon, socket_path=root / 'owner.sock', experimental_owner_ingress=True)
+            daemon.ipc = V2DaemonServer(daemon, socket_path=Path(socket_dir) / 'owner.sock', experimental_owner_ingress=True)
         else:
+            daemon._acquire_single_instance_lock = lambda: None
+            daemon._release_single_instance_lock = lambda: None
             daemon.ipc.start = lambda: None
             daemon.ipc.stop = lambda: None
         daemon.start()
         try:
-            yield daemon, queue, conversation, V2DaemonClient(root / 'owner.sock') if socket else None
+            yield daemon, queue, conversation, V2DaemonClient(Path(socket_dir) / 'owner.sock') if socket else None
         finally:
             daemon.stop()
 

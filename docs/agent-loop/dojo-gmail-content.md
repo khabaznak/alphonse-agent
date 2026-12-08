@@ -751,9 +751,11 @@ another provider call. The in-flight control records its attempted next
 page and verifies zero new provider calls after restart. A verified Stop,
 changed access, or an interrupted provider call leaves a distinct
 content-free notice on the original request in checked Desktop history.
-Each notice leaves the remaining Gmail results unverified. Only changed
-access can offer Gmail Settings, when the affected connection remains
-configured for this owner.
+Each notice leaves the remaining Gmail results unverified. Changed access
+can offer Gmail Settings when the affected connection is still enabled for
+this owner. The action opens the Gmail account settings even if Google
+provider setup is required for new consent. Opening settings never starts a
+new review.
 
 The private journal can retain up to 8 MiB of preview evidence. A page
 that exceeds that storage allowance can still be reviewed by the active

@@ -125,15 +125,13 @@ export function OptionalAccounts({ identity, messaging, onConversation, outlookR
     chooseService("microsoft", OUTLOOK_INBOX_UNREAD);
     onOutlookOpened?.();
   }, [outlookRequested, data?.owner_outlook_inbox_setup, onOutlookOpened]);
-  const canManageGmail = Boolean(data?.providers.some(item => item.provider === "google" && item.capabilities.includes("mail_read")));
+  const hasCheckedCatalog = data !== null;
   useEffect(() => {
-    if (!gmailRequested || !data) return;
-    if (canManageGmail) {
-      setNotice("");
-      chooseService("google", "mail_read");
-    }
+    if (!gmailRequested || !hasCheckedCatalog) return;
+    setNotice("");
+    chooseService("google", "mail_read");
     onGmailOpened?.();
-  }, [gmailRequested, Boolean(data), canManageGmail, onGmailOpened]);
+  }, [gmailRequested, hasCheckedCatalog, onGmailOpened]);
   const outlookService = serviceCapability === OUTLOOK_INBOX_UNREAD;
   const gmailService = provider === "google" && serviceCapability === "mail_read";
   const calendarEditService = serviceCapability === "calendar_write";

@@ -33,7 +33,7 @@ from alphonse.agent_v2.integrations.gmail_approval import GmailApprovalBroker, G
 from alphonse.agent_v2.integrations.oauth import OAuthError
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
 
-from .owner_gmail import _NoRefreshOAuth, _failure
+from .owner_gmail import _NoRefreshOAuth, _failure, valid_gmail_receipt_scope
 from .gmail_digest import GMAIL_CITATION_TEXT_LIMIT, GMAIL_DIGEST_MAX_SOURCES, GMAIL_EVIDENCE_QUOTE_BYTES, parse_gmail_digest
 from .task_budget import BudgetExhausted
 
@@ -44,7 +44,6 @@ MAX_LOOKBACK_DAYS = 365
 DEFAULT_LOOKBACK_DAYS = 90
 GMAIL_SEARCH_SECONDS = 40
 GMAIL_INTERACTIVE_REVIEW_SECONDS = 90
-MAX_SEARCH_ATTEMPTS = 3
 MAX_PLANNER_LABELS = 32
 MAX_MIME_BYTES = 512 * 1024
 MAX_SEARCH_BYTES = 2 * 1024 * 1024
@@ -560,7 +559,8 @@ def owner_gmail_planner_labels(actor, *, context):
 
 
 def gmail_search_can_refine(results):
-    return 0 < len(results) < MAX_SEARCH_ATTEMPTS and all(_empty_gmail_search(result) for result in results)
+    # Dispatch still requires a distinct, currently authorized query or scope.
+    return bool(results) and all(_empty_gmail_search(result) for result in results)
 
 
 def _empty_gmail_search(payload):
@@ -768,6 +768,26 @@ def _empty_snapshot_time(payload, historical):
     if historical and isinstance(payload, dict) and _empty_gmail_search(payload) and payload.get('messages') == []:
         return datetime.now(timezone.utc)
     return None
+
+
+def saved_gmail_search_receipt(arguments, payload):
+    try:
+        if not isinstance(payload, dict) or payload.get('status') not in {'complete', 'partial'}:
+            return False
+        observed = _utc_timestamp(payload['observed_at'])
+        if observed > datetime.now(timezone.utc) or not _valid_payload(arguments, payload, presented_at=observed):
+            return False
+        _, _, label = gmail_search_arguments(arguments)
+        authority = payload['authority']
+        if _normalized_label_name(label) == 'inbox':
+            return valid_gmail_receipt_scope(authority, set())
+        return (valid_gmail_receipt_scope(authority, {'resource', 'label_name'})
+                and exact_gmail_label_id(authority['resource']) and authority['resource'] != 'INBOX'
+                and valid_gmail_label_name(authority['label_name'])
+                and (label == authority['resource']
+                     or _normalized_label_name(label) == _normalized_label_name(authority['label_name'])))
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 def valid_owner_gmail_search(actor, arguments, payload, *, context, historical=False, presented_at=None):
