@@ -355,3 +355,78 @@ def test_pickup_transaction_rechecks_changes_after_preflight(f, tmp_path, monkey
         assert len(wire.calls) == 1
     finally:
         daemon.stop()
+
+
+
+@pytest.mark.parametrize('stage', ['ready', 'pickup', 'owner_revoked', 'stop', 'malformed'])
+def test_gmail_source_withdrawal_preserves_independent_report_over_ipc(f, tmp_path, stage):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_detached import persist_continuation_cancellation
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory import INVENTORY_TOOL_ID
+    from test_owner_calendar import calendar_worker, worker_status
+
+    connect(f)
+    grant(f, 'one', 'grant')
+    f.store.upsert(integration_id='fixture-status', provider_key='fixture-status', display_name='Status fixture',
+                   config={}, secrets={}, enabled=True)
+    count = 71839421
+    wire = Wire({'id': 'INBOX', 'messagesUnread': count})
+    selected_text = 'GMAIL_MODEL_TEXT_MARKER'
+    decisions = iter((
+        {'kind': 'tool', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {}, 'text': None},
+        {'kind': 'tool', 'tool_id': 'native.owner_gmail_unread', 'arguments': {}, 'text': None},
+        {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': selected_text},
+    ))
+
+    class Model:
+        supports_image_input = False
+
+        def generate_json(self, request):
+            decision = next(decisions)
+            return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    def configure(runtime):
+        runtime.owner_gmail_service = OwnerGmailService(f.accounts, lambda _: f.service, transport=wire)
+
+    with calendar_worker(f, tmp_path, None, Model(), socket=True, configure_runtime=configure) as (_, queue, _, client):
+        task = client.request('experimental_owner_ingress',
+                              prompt='List my configured integrations and check my Gmail Inbox count.')['message_id']
+        assert worker_status(lambda: client.request('experimental_owner_status', message_id=task)['status']) == 'ready'
+        if stage == 'pickup':
+            draft = client.request('experimental_owner_take_draft', message_id=task)
+            assert draft['private_gmail_count'] is True and str(count) in draft['message']
+        f.accounts.revoke_grant(f.owner, grant_id='grant', expected_revision=1)
+        if stage == 'owner_revoked':
+            f.accounts.users.update_user('owner', is_active=False)
+        elif stage == 'stop':
+            persist_continuation_cancellation(queue, task, 'owner')
+        elif stage == 'malformed':
+            with queue._connect() as conn:
+                row = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (task,)).fetchone()
+                raw = json.loads(row[0])
+                binding = next(item for item in raw['metadata']['owner_read_observations'].values()
+                               if 'gmail_observation' in item)
+                binding['gmail_observation']['authority'] = {'grant_id': 'unbound'}
+                conn.execute('UPDATE v2_task_checkpoints SET task_state_json=? WHERE task_id=?', (json.dumps(raw), task))
+        if stage in {'owner_revoked', 'stop', 'malformed'}:
+            with pytest.raises(RuntimeError, match='unavailable|cancelled'):
+                client.request('experimental_owner_take_draft', message_id=task)
+            assert 'failure_recovery' not in client.request('experimental_owner_status', message_id=task)
+        else:
+            if stage == 'pickup':
+                reply = client.request('experimental_owner_ack_draft', message_id=task,
+                                       acknowledgement_token=draft['acknowledgement_token'])
+                assert reply['status'] == 'started_unconfirmed'
+            else:
+                reply = client.request('experimental_owner_take_draft', message_id=task)
+                assert reply['status'] == 'failed'
+            assert reply['failure_code'] == 'source_changed'
+            report = reply['failure_recovery']
+            assert {'source': 'inventory', 'status': 'configured', 'provider': 'fixture-status', 'count': 1} in report['rows']
+            assert {'source': 'evidence', 'status': 'withheld'} in report['rows']
+            assert 'message' not in reply and 'acknowledgement_token' not in reply
+            history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
+            assert [row['failure_recovery'] for row in history['messages'] if row['id'] == task] == [report]
+            assert not any(row['id'] == f'owner:{task}' for row in history['messages'])
+            assert str(count) not in repr((reply, history)) and selected_text not in repr((reply, history))
+        assert len(wire.calls) == 1

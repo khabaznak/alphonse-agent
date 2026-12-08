@@ -21,7 +21,7 @@ type Pending = {
 type Status = "pending" | "deferred" | "abandoned" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
 export type OwnerCapability = { owner_only?: boolean; processing_ready?: boolean; continuation_available?: boolean; blocking_reason?: string | null; paused_legacy_requests?: number };
 type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; background_readback?: unknown; foreground_yielded?: unknown; foreground_waiting?: unknown; resume_at?: unknown; condition?: unknown };
-type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_a2ui?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true; action_recovery?: unknown };
+type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_gmail_count?: true; private_history_read?: true; private_a2ui?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true; action_recovery?: unknown };
 export function separateConversationCopy() {
   const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es"
     ? "es" : "en";
@@ -414,6 +414,8 @@ export class OwnerConversation {
         || (pickup.kind !== undefined && pickup.kind !== "answer" && pickup.kind !== "question")
         || (pickup.private_calendar !== undefined && (pickup.private_calendar !== true || pickup.kind !== "answer"))
         || (pickup.private_gmail !== undefined && (pickup.private_gmail !== true || pickup.kind !== "answer"))
+        || (pickup.private_gmail_count !== undefined && (pickup.private_gmail_count !== true || pickup.kind !== "answer"))
+        || (pickup.private_history_read !== undefined && pickup.private_history_read !== true)
         || (hasMcp && (pickup.kind !== "answer" || pickup.private_calendar !== undefined
           || pickup.private_gmail !== undefined || outlookStatus !== undefined || pickup.committed_effect !== undefined
           || (mcpDraft ? pickup.private_mcp_read !== undefined : pickup.private_mcp_read !== true || pickup.mcp_setup_draft !== undefined)))
@@ -430,7 +432,8 @@ export class OwnerConversation {
     }
     const provider = pickup.private_gmail ? "gmail" : pickup.private_calendar ? "calendar" : undefined;
     pending.acknowledgementToken = pickup.acknowledgement_token;
-    pending.privateDraftPending = provider === "calendar" || outlookStatus === "complete";
+    pending.privateDraftPending = provider !== undefined || outlookStatus === "complete"
+      || pickup.private_gmail_count === true || pickup.private_mcp_read === true || pickup.private_history_read === true;
     // The daemon checks these sources again during acknowledgement. Hold the
     // private contents until it confirms the history write.
     if (pending.privateDraftPending) await this.acknowledge(pending);

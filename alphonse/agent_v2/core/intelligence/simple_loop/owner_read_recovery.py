@@ -16,7 +16,7 @@ from alphonse.agent_v2.core.tools.registry.native.memory import (
 )
 from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, observation_digest, valid_tool_outcome_binding
 from .owner_mcp_reply import delivery_budget_fits, unresolved_delivery_usage
-from .owner_tool_outcome import status_only_read_field
+from .owner_tool_outcome import owner_history_read_binding, withdrawable_read_field, withdrawable_read_receipt
 from .owner_clock import OWNER_CLOCK_TOOL_ID, valid_clock_observation
 from .owner_integration_inventory import INVENTORY_TOOL_ID, valid_inventory
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, valid_reminder_observation
@@ -43,7 +43,7 @@ class OwnerRecoveryUnavailable(Exception):
 
 
 class _PrivateReadUnavailable(OwnerRecoveryUnavailable):
-    """A known status-only source failed its current authority check."""
+    """A known private read failed its current authority check."""
 
     def __init__(self, evidence_ref):
         self.evidence_ref = evidence_ref
@@ -51,7 +51,7 @@ class _PrivateReadUnavailable(OwnerRecoveryUnavailable):
 
 
 def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: CoreLoopContext, *, expected_version: int,
-                                    allow_completed: bool = False, withheld_status_reads: set[str] | None = None):
+                                    allow_completed: bool = False, withheld_private_reads: set[str] | None = None):
     """Load a quiescent checkpoint and re-read each actor-bound source.
 
     The two claim-bound loads bracket source I/O, but cannot prevent source or
@@ -68,8 +68,8 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
             raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
         saved, bindings = checkpoint.load(expected_version=expected_version)
         state = saved.state
-        if (withheld_status_reads is not None and (not allow_completed
-                or checkpoint.scheduled_origin or checkpoint.telegram_origin or withheld_status_reads)):
+        if (withheld_private_reads is not None and (not allow_completed
+                or checkpoint.scheduled_origin or checkpoint.telegram_origin or withheld_private_reads)):
             raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
         if (type(allow_completed) is not bool
                 or state.status not in ({'running', 'completed', 'waiting_user'} if allow_completed else {'running'})
@@ -98,13 +98,13 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                 raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
 
         def mark_unavailable(ref, binding, observation):
-            if withheld_status_reads is None:
-                raise _PrivateReadUnavailable(ref)
-            if (not isinstance(observation, dict) or observation.get('status') not in {'complete', 'partial'}
+            if (not withdrawable_read_receipt(binding['tool_id'], binding['arguments'], observation)
                     or observation_digest(observation) != binding['observation_sha256']):
                 raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
             recheck()
-            withheld_status_reads.add(ref)
+            if withheld_private_reads is None:
+                raise _PrivateReadUnavailable(ref)
+            withheld_private_reads.add(ref)
 
         execution = context.tool_execution_context(checkpoint.task)
         service = getattr(context, '_dojo_handoff_service', None)
@@ -246,7 +246,8 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                 recheck()
                 observation = item['gmail_observation']
                 if not valid_owner_gmail(state.actor, args, observation, context=execution):
-                    raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+                    mark_unavailable(ref, item, observation)
+                    continue
             elif tool == OWNER_OUTLOOK_TOOL_ID:
                 recheck()
                 observation = item['outlook_observation']
@@ -270,12 +271,14 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                 observation = item['gmail_search_observation']
                 if not valid_owner_gmail_search(state.actor, args, observation, context=execution,
                                                historical=ref in historical_refs, presented_at=delivery_as_of):
-                    raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+                    mark_unavailable(ref, item, observation)
+                    continue
             elif tool in owner_mcp.MCP_TOOLS:
                 recheck()
                 observation = item['mcp_observation']
                 if not owner_mcp.valid_binding(tool, args, observation, checkpoint.task, context):
-                    raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+                    mark_unavailable(ref, item, observation)
+                    continue
             elif tool == OWNER_SCHEDULES_TOOL_ID:
                 recheck()
                 observation = execute_owner_schedules(args, context=execution)
@@ -295,6 +298,13 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                     raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
                 recheck()
                 observation = execute_read_memory_source(args, context=execution)
+                if (not checkpoint.scheduled_origin and not checkpoint.telegram_origin
+                        and observation.get('status') == 'not_found'
+                        and checkpoint.history_read_deleted(ref, context, expected_version=expected_version)):
+                    if withheld_private_reads is None:
+                        raise _PrivateReadUnavailable(ref)
+                    withheld_private_reads.add(ref)
+                    continue
             else:
                 raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
             # Revalidation itself re-reads the source, so authorize it
@@ -342,7 +352,7 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                                                                allow_read_chunks=True, allow_search_overflow=True,
                                                                allow_search_pages=True))
             if not valid:
-                if status_only_read_field(tool) is not None:
+                if withdrawable_read_field(tool) is not None:
                     mark_unavailable(ref, item, observation)
                     continue
                 raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
@@ -379,14 +389,15 @@ def restore_owner_running_work(checkpoint: OwnerAtomicCheckpoint, context: CoreL
                 saved, bindings = checkpoint.load(expected_version=version)
                 binding = bindings[failure.evidence_ref]
                 tool = binding['tool_id']
-                field = status_only_read_field(tool)
-                if (saved.state.status != 'running' or saved.state.inflight or field is None
+                field = withdrawable_read_field(tool)
+                if (saved.state.status != 'running' or saved.state.inflight
+                        or (field is None and not owner_history_read_binding(tool))
                         or context.cancellation_checker() is not False):
                     raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
                 # A retry requires a fenced transition of a previously
                 # available receipt. A withheld receipt cannot take this path.
                 checkpoint.withhold_read_observation(evidence_ref=failure.evidence_ref, tool_id=tool,
-                    arguments=binding['arguments'], observation=binding[field], context=context)
+                    arguments=binding['arguments'], observation=binding.get(field), context=context)
                 if checkpoint.version <= version:
                     raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
     except Exception:

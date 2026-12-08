@@ -28,12 +28,32 @@ from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.questions import SQLiteQuestionStore
 from alphonse.agent_v2.core.tools.registry import InMemoryToolRegistry
 from test_owner_calendar import PAGE, TITLE, WINDOW, Wire, calendar_worker, connect_calendar, worker_status
+from test_gmail_adapter import Wire as GmailWire
+from test_gmail_unread import grant
+from test_oauth_lifecycle import connect
 from test_owner_gmail import f  # noqa: F401
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail import (
+    OWNER_GMAIL_TOOL_ID, OwnerGmailService, build_owner_gmail_tool_definition, execute_owner_gmail,
+)
 
 
+@pytest.mark.parametrize('source', ['calendar', 'gmail'])
 @pytest.mark.parametrize('disposition', ['source_revoked', 'source_revoked_during_restore', 'owner_revoked', 'cancelled'])
-def test_running_recovery_withdraws_only_the_revoked_source(f, monkeypatch, disposition):
-    connect_calendar(f)
+def test_running_recovery_withdraws_only_the_revoked_source(f, monkeypatch, disposition, source):
+    if source == 'calendar':
+        connect_calendar(f)
+        tool_id, arguments, descriptor, read = (OWNER_CALENDAR_TOOL_ID, WINDOW, build_owner_calendar_tool_definition,
+                                                execute_owner_calendar)
+        wire = Wire(PAGE)
+        service_kwargs = {'owner_calendar_service': OwnerCalendarService(f.accounts, lambda _: f.service, transport=wire)}
+        confidential = TITLE
+    else:
+        connect(f)
+        grant(f, 'one', 'grant')
+        tool_id, arguments, descriptor, read = OWNER_GMAIL_TOOL_ID, {}, build_owner_gmail_tool_definition, execute_owner_gmail
+        wire = GmailWire({'id': 'INBOX', 'messagesUnread': 713894})
+        service_kwargs = {'owner_gmail_service': OwnerGmailService(f.accounts, lambda _: f.service, transport=wire)}
+        confidential = '713894'
     path = f.accounts.users.db_path
     f.store.upsert(integration_id='fixture-status', provider_key='fixture-status', display_name='Status fixture',
                    config={}, secrets={}, enabled=True)
@@ -50,19 +70,17 @@ def test_running_recovery_withdraws_only_the_revoked_source(f, monkeypatch, disp
     checkpoint = OwnerAtomicCheckpoint(queue, ExperimentalCheckpointStore(SQLiteQuestionStore(path)), task,
                                        claimed.claim_receipt, clock=clock)
     registry = InMemoryToolRegistry()
-    registry.register(build_owner_calendar_tool_definition())
+    registry.register(descriptor())
     registry.register(build_inventory_tool())
-    wire = Wire(PAGE)
     context = CoreLoopContext(messages=queue, claim_receipt=claimed.claim_receipt,
         conversation_store=conversation, tools=registry, cancellation_checker=lambda: False,
-        owner_calendar_service=OwnerCalendarService(f.accounts, lambda _: f.service, transport=wire),
-        owner_integration_db_path=path)
+        owner_integration_db_path=path, **service_kwargs)
     execution = context.tool_execution_context(task)
     now_ms = int(clock().timestamp() * 1000)
     saved = checkpoint.initialize(CandidateState(message_id, task.user, 'goal'), owner_task_budget(now_ms))
     source_ids = {}
     for index, (tool, args, execute) in enumerate((
-        (INVENTORY_TOOL_ID, {}, execute_inventory), (OWNER_CALENDAR_TOOL_ID, WINDOW, execute_owner_calendar),
+        (INVENTORY_TOOL_ID, {}, execute_inventory), (tool_id, arguments, read),
     )):
         decision = {'kind': 'tool', 'tool_id': tool, 'arguments': args}
         fingerprint = 'a' * 64
@@ -80,7 +98,7 @@ def test_running_recovery_withdraws_only_the_revoked_source(f, monkeypatch, disp
         observation = execute(args, context=execution)
         saved = checkpoint.settle_read(expected_version=reserved.version, reservation_id=read_id,
             tool_id=tool, arguments=args, evidence_ref=source_id, observation=observation, read_context=context)
-    assert TITLE in json.dumps(observation)
+    assert confidential in json.dumps(observation)
 
     def revoke_calendar():
         f.accounts.revoke_grant(f.owner, grant_id='grant', expected_revision=1)
@@ -88,7 +106,8 @@ def test_running_recovery_withdraws_only_the_revoked_source(f, monkeypatch, disp
     if disposition == 'source_revoked_during_restore':
         from alphonse.agent_v2.core.intelligence.simple_loop import owner_read_recovery
 
-        validate = owner_read_recovery.valid_owner_calendar
+        validator = "valid_owner_calendar" if source == "calendar" else "valid_owner_gmail"
+        validate = getattr(owner_read_recovery, validator)
         revoked = False
 
         def validate_then_revoke(*args, **kwargs):
@@ -100,7 +119,7 @@ def test_running_recovery_withdraws_only_the_revoked_source(f, monkeypatch, disp
                 revoked = True
             return valid
 
-        monkeypatch.setattr(owner_read_recovery, 'valid_owner_calendar', validate_then_revoke)
+        monkeypatch.setattr(owner_read_recovery, validator, validate_then_revoke)
     else:
         revoke_calendar()
     restarted = OwnerAtomicCheckpoint(queue, checkpoint.store, task, claimed.claim_receipt, clock=clock)
@@ -118,12 +137,12 @@ def test_running_recovery_withdraws_only_the_revoked_source(f, monkeypatch, disp
         assert restored.version > saved.version
         assert restored.budget.usage() == saved.budget.usage()
         assert restored.state.evidence_sources == saved.state.evidence_sources
-        assert rows[source_ids[OWNER_CALENDAR_TOOL_ID]]['observation'] == {
+        assert rows[source_ids[tool_id]]['observation'] == {
             'status': 'withheld', 'reason': 'evidence_unavailable',
         }
         assert any(row['provider'] == 'fixture-status'
                    for row in rows[source_ids[INVENTORY_TOOL_ID]]['observation']['integrations'])
-        assert TITLE not in json.dumps(rows)
+        assert confidential not in json.dumps(rows)
     assert len(wire.calls) == 1
 
 
@@ -270,3 +289,69 @@ def test_revoked_calendar_source_retains_independent_report_at_desktop_boundary(
     assert (after.get('owner_read_desktop_pickup_started', {}).get('status') == 'started_unconfirmed') == (
         revocation == 'after_pickup')
     assert len(wire.calls) == 1 and provider.calls == 3
+
+
+
+@pytest.mark.parametrize('after_pickup', [False, True])
+def test_deleted_direct_owner_history_preserves_an_independent_finding(f, tmp_path, after_pickup):
+    from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID
+
+    conversation = SQLiteConversationStore(f.accounts.users.db_path)
+    confidential = 'HISTORICAL_SOURCE_TO_WITHHOLD'
+    event = conversation.record(owner_user_id='owner', role='user', content=confidential,
+                                source='test', source_message_id='tombstone-fixture')
+    f.store.upsert(integration_id='fixture-status', provider_key='fixture-status', display_name='Status fixture',
+                   config={}, secrets={}, enabled=True)
+
+    decisions = iter((
+        {'kind': 'tool', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {}, 'text': None},
+        {'kind': 'tool', 'tool_id': READ_MEMORY_SOURCE_TOOL_ID,
+         'arguments': {'source_id': f'conversation:{event.event_id}', 'neighbors': 0}, 'text': None},
+        {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': confidential},
+    ))
+
+    class Model:
+        supports_image_input = False
+
+        def generate_json(self, request):
+            decision = next(decisions)
+            return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    with calendar_worker(f, tmp_path, None, Model(), socket=True) as (_, _, _, client):
+        task = client.request('experimental_owner_ingress',
+                              prompt='List configured integrations and read my earlier recorded note.')['message_id']
+        assert worker_status(lambda: client.request('experimental_owner_status', message_id=task)['status']) == 'ready'
+        if after_pickup:
+            draft = client.request('experimental_owner_take_draft', message_id=task)
+            assert draft['private_history_read'] is True and confidential in draft['message']
+        assert conversation.delete(event_id=event.event_id, owner_user_id='owner')
+        if after_pickup:
+            reply = client.request('experimental_owner_ack_draft', message_id=task,
+                                   acknowledgement_token=draft['acknowledgement_token'])
+        else:
+            reply = client.request('experimental_owner_take_draft', message_id=task)
+        assert reply['status'] == ('started_unconfirmed' if after_pickup else 'failed')
+        assert reply['failure_code'] == 'source_changed'
+        assert {'source': 'evidence', 'status': 'withheld'} in reply['failure_recovery']['rows']
+        assert {'source': 'inventory', 'status': 'configured', 'provider': 'fixture-status', 'count': 1} in reply['failure_recovery']['rows']
+        history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
+        assert confidential not in repr((history, reply))
+        assert not any(row['id'] == f'owner:{task}' for row in history['messages'])
+
+
+
+def test_cross_owner_history_tombstone_does_not_attest_to_the_current_owner(f):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_tool_outcome import owner_history_read_deleted
+    from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID
+
+    path = f.accounts.users.db_path
+    store = SQLiteConversationStore(path)
+    event = store.record(owner_user_id='other', role='user', content='Synthetic other-user note',
+                         source='test', source_message_id='foreign-tombstone')
+    assert store.delete(event_id=event.event_id, owner_user_id='other')
+    queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
+    binding = {'actor': 'owner', 'tool_id': READ_MEMORY_SOURCE_TOOL_ID,
+               'arguments': {'source_id': f'conversation:{event.event_id}'}, 'observation_sha256': 'a' * 64}
+    with queue._connect() as conn:
+        assert not owner_history_read_deleted(conn, 'owner', binding)

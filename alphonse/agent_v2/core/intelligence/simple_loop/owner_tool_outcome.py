@@ -25,15 +25,71 @@ def is_tool_outcome(observation: object) -> bool:
             and observation['reason'] in _TOOL_OUTCOME_REASONS.get(observation['status'], ()))
 
 
-def status_only_read_field(tool_id: str) -> str | None:
-    """Identify reads whose protected content stays outside the planner projection."""
+def owner_history_read_binding(tool):
+    from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID
+
+    return tool == READ_MEMORY_SOURCE_TOOL_ID
+
+
+def owner_history_read_deleted(conn, actor, binding):
+    # A tombstone proves this exact direct source belonged to the owner and
+    # was deleted. A changed search result or an unknown ID supplies no proof.
+    if (not isinstance(binding, dict) or set(binding) != {'actor', 'tool_id', 'arguments', 'observation_sha256'}
+            or binding['actor'] != actor or not owner_history_read_binding(binding['tool_id'])
+            or not isinstance(binding['arguments'], dict)
+            or not isinstance(binding['observation_sha256'], str)
+            or not re.fullmatch(r'[0-9a-f]{64}', binding['observation_sha256'])):
+        return False
+    source = binding['arguments'].get('source_id')
+    if not isinstance(source, str) or not source.startswith('conversation:'):
+        return False
+    event_id = source.removeprefix('conversation:')
+    row = conn.execute('''SELECT 1 FROM v2_conversation_tombstones t
+        WHERE t.event_id=? AND t.owner_user_id=?
+          AND NOT EXISTS (SELECT 1 FROM v2_conversation_events e WHERE e.event_id=t.event_id)''',
+        (event_id, actor)).fetchone()
+    return row is not None
+
+
+def withdrawable_read_field(tool_id: str) -> str | None:
+    """Identify private reads with independently recheckable grants."""
     from .owner_calendar import OWNER_CALENDAR_TOOL_ID
     from .owner_outlook import OWNER_OUTLOOK_TOOL_ID
+    from .owner_gmail import OWNER_GMAIL_TOOL_ID
+    from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
+    from .owner_mcp import READ_TOOL
 
     return {
         OWNER_CALENDAR_TOOL_ID: 'calendar_observation',
         OWNER_OUTLOOK_TOOL_ID: 'outlook_observation',
+        OWNER_GMAIL_TOOL_ID: 'gmail_observation',
+        OWNER_GMAIL_SEARCH_TOOL_ID: 'gmail_search_observation',
+        READ_TOOL: 'mcp_observation',
     }.get(tool_id)
+
+
+def withdrawable_read_receipt(tool, arguments, payload):
+    from .owner_gmail import OWNER_GMAIL_TOOL_ID, saved_gmail_count_receipt
+    from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, saved_gmail_search_receipt
+    from . import owner_mcp
+
+    if not isinstance(arguments, dict) or not isinstance(payload, dict):
+        return False
+    if tool == OWNER_GMAIL_TOOL_ID:
+        return saved_gmail_count_receipt(arguments, payload)
+    if tool == OWNER_GMAIL_SEARCH_TOOL_ID:
+        return saved_gmail_search_receipt(arguments, payload)
+    if tool == owner_mcp.READ_TOOL:
+        from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
+
+        try:
+            ToolInvocationService._validate(owner_mcp._TOOL_SCHEMA, arguments)
+        except (TypeError, ValueError):
+            return False
+        return ((payload.get('status') == 'complete' or (owner_mcp.is_lookup_result(payload)
+                     and payload.get('coverage') != 'unavailable'))
+                and owner_mcp.valid_tool_result(tool, payload, arguments=arguments))
+    return withdrawable_read_field(tool) is not None and payload.get('status') in {'complete', 'partial'}
 
 
 def can_record_tool_outcome(descriptor: ToolDescriptor | None) -> bool:

@@ -89,6 +89,16 @@ pickup and acknowledgement boundaries for a disposable Inbox count. Separate
 controls revoke the owner, supersede the claim, or corrupt the draft seal. Those
 controls must fail closed without publishing a partial from the rejected draft.
 
+The same fixtures exercise Gmail count revocation, a Gmail receipt that ages
+between pickup checks, and private MCP read grant withdrawal. A rejected
+acknowledgement must never display the private result or repeat the read.
+A directly read Conversation source may be withheld when the same database
+records an exact owner-bound deletion tombstone. A foreign tombstone, a
+changed search result without a direct source proof, and an invalid checkpoint
+are not evidence of scoped withdrawal. Public Web snapshots have no comparable
+account grant to withdraw. Retained Web evidence remains subject to its
+existing validity and registry checks and is never re-fetched for pickup.
+
 - [Decision 005](../decisions.md#decision-005--user-directed-effort-and-accountable-limits) governs effort. Source revalidation adds no task limit and the
   checkpoint keeps its existing usage and effect receipts.
 - [Decision 006](../decisions.md#decision-006--failure-categories-and-handling) governs the classification. A current source check can invalidate a
@@ -100,8 +110,7 @@ controls must fail closed without publishing a partial from the rejected draft.
   the original draft. The host discards prose whose evidentiary basis changed
   and projects only authorized recorded findings without another model call.
 
-These fixtures exercise authenticated local Desktop IPC, fake Calendar and
-Outlook transports, and scripted model decisions. They verify the harness
+These fixtures exercise authenticated local Desktop IPC, fake Calendar, Outlook, Gmail, and MCP transports, and scripted model decisions. They verify the harness
 boundary. They do not establish model judgment, behavior for other source
 types, or the result of a live-provider test.
 
