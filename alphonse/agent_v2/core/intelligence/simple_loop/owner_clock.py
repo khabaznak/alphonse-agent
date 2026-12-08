@@ -60,6 +60,10 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
     from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, format_outlook_observation
     from .owner_mcp import READ_RECEIPT, READ_TOOL, WRITE_TOOL, format_write_output, is_lookup_result
     from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, final_gmail_search_result, format_gmail_search_observation
+    from .owner_mcp_inventory import settings_reply
+    from .owner_status_followup import status_report, ENABLED_INTEGRATIONS, UNAVAILABLE
+
+    report = status_report(bindings)
     observed_tools = {binding.get('tool_id') for binding in bindings.values()}
     bindings = {ref: binding for ref, binding in bindings.items() if 'tool_outcome' not in binding}
     if any(binding.get('tool_id') == OWNER_SCHEDULES_TOOL_ID for binding in bindings.values()):
@@ -102,6 +106,13 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         has_private_result = True
         provider_reads.append(format_gmail_search_observation(final_gmail_search_result(searches), response,
             private_delivery=private_desktop, searches=searches))
+    if report is not None:
+        provider_reads.extend(UNAVAILABLE[check] for check, binding in sorted(report.items())
+                              if check != ENABLED_INTEGRATIONS and (binding is None or 'tool_outcome' in binding))
+        if ENABLED_INTEGRATIONS in report:
+            inventory = report[ENABLED_INTEGRATIONS]
+            provider_reads.append(settings_reply(inventory) if inventory else UNAVAILABLE[ENABLED_INTEGRATIONS])
+        return '\n\n'.join(provider_reads)
     if provider_reads and (not preserve_mixed_report or has_private_result or len(observed_tools) == 1):
         return '\n\n'.join(provider_reads)
     # A stored reminder confirmation already contains the verified local due time.

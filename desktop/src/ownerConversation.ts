@@ -1,5 +1,5 @@
 /** Opt-in owner-conversation transport; the daemon remains the authority. */
-import type { CommittedEffect, McpSetupDraft, OutlookInboxOutcome, OutlookInboxResult, OutlookInboxStatus } from "./types";
+import type { CommittedEffect, McpSetupDraft, OutlookInboxOutcome, OutlookInboxResult, OutlookInboxStatus, OutlookIndependentFindings } from "./types";
 import { decodePrivateProviderSurface, type A2uiSurface } from "./a2ui";
 import { decodeFailureRecovery, decodePartialReport, type FailureRecovery, type PartialReport } from "./conversationFailures";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
@@ -93,9 +93,46 @@ const OUTLOOK_INBOX_STATUSES: ReadonlySet<OutlookInboxStatus> = new Set([
   "reconnect_required", "provider_denied", "provider_busy", "read_unavailable",
 ]);
 
+function decodeOutlookIndependentFindings(value: unknown): OutlookIndependentFindings | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const source = value as Record<string, unknown>;
+  if (!Object.keys(source).length || Object.keys(source).some((key) => key !== "gmail" && key !== "settings")) return undefined;
+  const findings: OutlookIndependentFindings = {};
+  if ("gmail" in source) {
+    const gmail = source.gmail as Record<string, unknown> | undefined;
+    if (gmail?.status === "complete" && typeof gmail.count === "number" && Number.isSafeInteger(gmail.count)
+        && gmail.count >= 0 && (gmail.unit === "messages" || gmail.unit === "threads")
+        && typeof gmail.observed_at === "string" && gmail.observed_at.length <= 40
+        && /^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(gmail.observed_at)
+        && Number.isFinite(Date.parse(gmail.observed_at))) {
+      findings.gmail = { status: gmail.status, count: gmail.count, unit: gmail.unit, observed_at: gmail.observed_at };
+    } else if (gmail?.status === "unavailable") {
+      findings.gmail = { status: gmail.status };
+    } else return undefined;
+  }
+  if ("settings" in source) {
+    const settings = source.settings as Record<string, unknown> | undefined;
+    if (settings?.status === "complete" && Array.isArray(settings.integrations) && settings.integrations.length <= 4096) {
+      const integrations: { provider: string; count: number }[] = [];
+      const providers = new Set<string>();
+      for (const item of settings.integrations) {
+        if (!item || typeof item.provider !== "string" || !/^[a-z][a-z0-9_-]{0,63}$/.test(item.provider)
+            || typeof item.count !== "number" || !Number.isSafeInteger(item.count) || item.count < 1
+            || providers.has(item.provider)) return undefined;
+        providers.add(item.provider);
+        integrations.push({ provider: item.provider, count: item.count });
+      }
+      findings.settings = { status: settings.status, integrations };
+    } else if (settings?.status === "unavailable") {
+      findings.settings = { status: settings.status };
+    } else return undefined;
+  }
+  return findings;
+}
+
 function decodeOutlookInboxResult(value: unknown): OutlookInboxResult | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const { count, observed_at, timezone, locale } = value as Record<string, unknown>;
+  const { count, observed_at, timezone, locale, independent_findings } = value as Record<string, unknown>;
   if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0
       || typeof observed_at !== "string" || observed_at.length > 40
       || !/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(observed_at) || !Number.isFinite(Date.parse(observed_at))
@@ -109,7 +146,10 @@ function decodeOutlookInboxResult(value: unknown): OutlookInboxResult | undefine
   if (typeof locale === "string" && locale.length <= 64) {
     try { [canonicalLocale] = Intl.getCanonicalLocales(locale); } catch { /* Use the Desktop locale. */ }
   }
-  return { count, observed_at, timezone, ...(canonicalLocale ? { locale: canonicalLocale } : {}) };
+  const findings = independent_findings === undefined ? undefined : decodeOutlookIndependentFindings(independent_findings);
+  if (independent_findings !== undefined && !findings) return undefined;
+  return { count, observed_at, timezone, ...(canonicalLocale ? { locale: canonicalLocale } : {}),
+    ...(findings ? { independent_findings: findings } : {}) };
 }
 
 /** Prefer the daemon's durable ingress instant; older daemons may omit it. */

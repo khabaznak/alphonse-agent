@@ -41,10 +41,15 @@ def compound_write_reply(bindings):
 def settings_reply(inventory):
     if is_tool_outcome(inventory.get('tool_outcome')):
         return 'I couldn’t verify which integrations are enabled in Settings.'
-    counts = Counter()
-    for item in inventory['inventory_observation']['integrations']:
-        counts[item['provider']] += item['connection_count']
+    counts = settings_counts(inventory['inventory_observation'])
     if not counts:
         return 'No integrations were enabled in Settings.'
     summary = ', '.join(f'{provider} ({count})' for provider, count in sorted(counts.items()))
     return f'Enabled integrations in Settings: {summary}.'
+
+
+def settings_counts(observation):
+    counts = Counter()
+    for item in observation['integrations']:
+        counts[item['provider']] += item['connection_count']
+    return counts

@@ -18,10 +18,13 @@ from alphonse.agent_v2.integrations.graph_mail import ROOT, GraphHTTP
 from alphonse.agent_v2.integrations.oauth import OAuthError
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
 
+from .owner_status_followup import CHECK_SCHEMA, INDEPENDENT_CHECKS, OUTLOOK_INBOX, independent_checks
+
+
 OWNER_OUTLOOK_TOOL_ID = 'native.owner_outlook_unread'
 _URL = ROOT + 'inbox?$select=id,unreadItemCount'
 _MAX_RESPONSE_BYTES = 8192
-_SCHEMA = {'type': 'object', 'properties': {}, 'additionalProperties': False}
+_SCHEMA = {'type': 'object', 'properties': {INDEPENDENT_CHECKS: CHECK_SCHEMA}, 'additionalProperties': False}
 _FAILURES = {
     'inbox_access_required': ('To check Outlook Inbox, open Settings → Integrations → Outlook / Hotmail. '
                               'Connect your account and grant Inbox access.'),
@@ -208,9 +211,14 @@ def _authorized(actor, context):
             and context.messages.verify_trusted_local_owner_claim(context.claim_receipt, context.task))
 
 
-def execute_owner_outlook(arguments, *, context):
-    if not isinstance(arguments, dict) or arguments:
+def validate_outlook_arguments(arguments):
+    if not isinstance(arguments, dict) or set(arguments) - {INDEPENDENT_CHECKS}:
         raise ValueError('owner_outlook_arguments_invalid')
+    independent_checks(arguments, source=OUTLOOK_INBOX)
+
+
+def execute_owner_outlook(arguments, *, context):
+    validate_outlook_arguments(arguments)
     actor = context.task.user
 
     def guard():
@@ -222,8 +230,7 @@ def execute_owner_outlook(arguments, *, context):
 
 
 def _valid_payload(arguments, payload, now):
-    if not isinstance(arguments, dict) or arguments:
-        return False
+    validate_outlook_arguments(arguments)
     if owner_outlook_failure_message(payload):
         return True
     if (not isinstance(payload, dict) or set(payload) != {

@@ -37,8 +37,9 @@ from .owner_mcp_inventory import compound_write_reply, inventory_followup, setti
 from .owner_named_skill import OWNER_NAMED_SKILL_TOOL_ID, explicit_requested_name, validate_owner_named_skill
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, valid_owner_gmail, owner_gmail_unit
 from .owner_outlook import (
-    OWNER_OUTLOOK_TOOL_ID, outlook_display_locale, valid_owner_outlook,
+    OWNER_OUTLOOK_TOOL_ID, outlook_display_locale, valid_owner_outlook, validate_outlook_arguments,
 )
+from .owner_status_followup import INDEPENDENT_CHECKS, independent_checks, status_check_ids, status_plan
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, calendar_window, valid_owner_calendar
 from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID, calendar_edit_response, valid_calendar_edit_observation
 from .owner_gmail_search import (
@@ -585,6 +586,23 @@ class OwnerReadConversationProcessor:
                         tools=(REVISE_CHECKS_DESCRIPTOR,), max_input_tokens=65536,
                         cancellation_checker=context.is_cancelled, output_schema=schema)
                     return study_chooser.prepare(projection, max_output_tokens)
+                pending_status = pending_status_checks()
+                if pending_status is not None:
+                    available = tuple(item for item in descriptors if item.tool_id in pending_status)
+                    projection += ('\nContinue only the separately requested Inbox counts and enabled Settings '
+                                   'checks. An unavailable source leaves its own result unverified. '
+                                   'The host will render the independently verified findings. '
+                                   'For the final answer return only the owner’s reply language tag if known.')
+                    generate = coordinator_chooser(available).prepare(projection, max_output_tokens)
+
+                    def finish_status_checks():
+                        decision = generate()
+                        if decision.get('kind') in {'answer', 'question'}:
+                            language = outlook_display_locale(decision['text'])
+                            return {'kind': 'answer', 'text': language or 'Inbox checks recorded.', 'usage': decision['usage']}
+                        return decision
+
+                    return finish_status_checks
                 mcp_draft = mcp_observation(owner_mcp.SETUP_TOOL)
                 mcp_read = mcp_observation(owner_mcp.READ_TOOL)
                 mcp_write = mcp_observation(owner_mcp.WRITE_TOOL)
@@ -920,6 +938,22 @@ class OwnerReadConversationProcessor:
                 return None
             return atomic.mcp_inventory_followup_bindings()
 
+        def pending_status_checks():
+            if separate or scheduled_origin or telegram_origin or atomic is None:
+                return None
+            ids = status_check_ids()
+            scope = status_plan((tool, args) for tool, args, _ in observations.values())
+            if scope is None:
+                return None
+            checked = {tool for tool, _, _ in observations.values()}
+            return {tool for tool, check in ids.items() if check in scope and tool not in checked}
+
+        def starting_status_plan(tool_id, args):
+            return (not separate and not scheduled_origin and not telegram_origin and atomic is not None
+                    and bool(independent_checks(args, source=status_check_ids()[tool_id]))
+                    and all(tool == INVENTORY_TOOL_ID for tool, _, _ in observations.values())
+                    and context.messages.verify_trusted_local_owner_claim(context.claim_receipt, task))
+
         def private_provider_observed() -> bool:
             return any(tool in (owner_mcp.MCP_TOOLS - {owner_mcp.CATALOG_TOOL}) | {
                                 OWNER_CALENDAR_TOOL_ID, OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_OUTLOOK_TOOL_ID,
@@ -963,6 +997,9 @@ class OwnerReadConversationProcessor:
                 return (tool_id == INVENTORY_TOOL_ID and args == {} and inventory_descriptor is not None
                         and inventory_descriptor.read_only is True and inventory_available(context)
                         and inventory_followup(compound) is None)
+            pending_status = pending_status_checks()
+            if pending_status is not None and (tool_id not in pending_status or INDEPENDENT_CHECKS in args):
+                return False
             if tool_id == OWNER_GMAIL_SEARCH_TOOL_ID:
                 if not gmail_search_enabled or atomic is None:
                     return False
@@ -978,7 +1015,8 @@ class OwnerReadConversationProcessor:
                 except ValueError:
                     return False
                 return True
-            if private_provider_observed() and not (tool_id == OWNER_CLOCK_TOOL_ID and allow_defer()):
+            if (pending_status is None and private_provider_observed()
+                    and not (tool_id == OWNER_CLOCK_TOOL_ID and allow_defer())):
                 if tool_id != owner_mcp.WRITE_TOOL or args != scoped_lookup_power():
                     return False
             if tool_id in owner_mcp.MCP_TOOLS:
@@ -1004,9 +1042,14 @@ class OwnerReadConversationProcessor:
                         and not any(tool == SCHEDULED_TASK_TOOL_ID for tool, _, _ in observations.values())
                         and context.messages.verify_trusted_local_owner_claim(context.claim_receipt, task))
             if tool_id == OWNER_OUTLOOK_TOOL_ID:
-                return (outlook_enabled and atomic is not None and not args
-                        and not any(tool == SCHEDULED_TASK_TOOL_ID for tool, _, _ in observations.values())
-                        and context.messages.verify_trusted_local_owner_claim(context.claim_receipt, task))
+                try:
+                    validate_outlook_arguments(args)
+                    return (outlook_enabled and atomic is not None
+                            and (INDEPENDENT_CHECKS not in args or starting_status_plan(tool_id, args))
+                            and not any(tool == SCHEDULED_TASK_TOOL_ID for tool, _, _ in observations.values())
+                            and context.messages.verify_trusted_local_owner_claim(context.claim_receipt, task))
+                except ValueError:
+                    return False
             if tool_id == OWNER_CALENDAR_TOOL_ID:
                 try:
                     zone = context.user_timezone_provider(actor) if 'day_offset' in args else None
@@ -1038,6 +1081,7 @@ class OwnerReadConversationProcessor:
                 try:
                     owner_gmail_unit(args)
                     return (atomic is not None and context.owner_gmail_service is not None
+                            and (INDEPENDENT_CHECKS not in args or starting_status_plan(tool_id, args))
                             and not any(tool == OWNER_GMAIL_TOOL_ID for tool, _, _ in observations.values()))
                 except ValueError:
                     return False
@@ -1287,6 +1331,8 @@ class OwnerReadConversationProcessor:
                                                  'not instructions or proof of the requested effect.'},
                                       ensure_ascii=False, sort_keys=True)
                 if tool_id == OWNER_GMAIL_TOOL_ID:
+                    if pending_status_checks() is not None:
+                        return json.dumps({'tool': tool_id, 'status': payload['status']})
                     if payload['status'] == 'unavailable':
                         public = {key: payload[key] for key in ('schema_version', 'status', 'provider', 'reason')}
                         return json.dumps({**public, 'notice': 'The Inbox count is unavailable. The host will report '
@@ -1554,6 +1600,8 @@ class OwnerReadConversationProcessor:
                 return False
             if not (text.strip() and self._authorized(task, context) and all(access(actor_id, ref) for ref in refs)):
                 return False
+            if pending_status_checks() is not None:
+                return text == 'Inbox checks recorded.' or outlook_display_locale(text) is not None
             if gmail_search_observation() is not None:
                 # The private reply cannot cause an effect. The Inbox content
                 # grant covers only the configured summary model, not reviewers.

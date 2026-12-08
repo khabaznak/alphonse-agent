@@ -655,6 +655,11 @@ class OwnerAtomicCheckpoint:
                     if outlook['status'] == 'complete':
                         response['outlook_inbox_result'] = outlook_inbox_result(outlook,
                             locale_hint=state.response, timezone_name=timezone_name)
+                        from .owner_status_followup import outlook_independent_findings
+
+                        independent = outlook_independent_findings(report_sources)
+                        if independent is not None:
+                            response['outlook_inbox_result']['independent_findings'] = independent
                 if (binding.get('tool_id') == SCHEDULED_TASK_TOOL_ID
                         and binding.get('arguments', {}).get('operation') == 'cancel'):
                     effect = binding['schedule_observation']

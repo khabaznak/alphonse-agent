@@ -103,7 +103,16 @@ export type CommittedEffect = {
 
 export type OutlookInboxStatus = "complete" | "inbox_access_required" | "account_ambiguous" | "paused"
   | "refresh_required" | "reconnect_required" | "provider_denied" | "provider_busy" | "read_unavailable";
-export type OutlookInboxResult = { count: number; observed_at: string; timezone: string; locale?: string };
+export type OutlookIndependentFindings = {
+  gmail?: { status: "complete"; count: number; unit: "messages" | "threads"; observed_at: string }
+    | { status: "unavailable" };
+  settings?: { status: "complete"; integrations: { provider: string; count: number }[] }
+    | { status: "unavailable" };
+};
+export type OutlookInboxResult = {
+  count: number; observed_at: string; timezone: string; locale?: string;
+  independent_findings?: OutlookIndependentFindings;
+};
 export type OutlookInboxOutcome = { status: "complete"; result: OutlookInboxResult }
   | { status: Exclude<OutlookInboxStatus, "complete"> };
 
