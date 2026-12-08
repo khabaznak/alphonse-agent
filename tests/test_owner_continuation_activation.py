@@ -97,7 +97,8 @@ def test_expired_grant_and_cancel_do_not_unpause(setup, monkeypatch):
 
 
 def test_owner_call_check_in_extends_work_without_adding_a_call_ceiling(setup, monkeypatch):
-    window = V2Daemon._owner_continuation_window('model_calls', 1, count_limited=False)
+    window = V2Daemon._owner_continuation_window('model_calls', 1, total=vec(3, None, 1000, 300),
+                                                elapsed_ms=100000, action_ceiling=None, token_ceilings={})
     queue, _, atomic, version, now = prepare(setup, mode='model_calls', total_calls=None, window=window)
     monkeypatch.setattr('alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery.restore_owner_read_observations',
                         lambda *args, **kwargs: None)
@@ -121,8 +122,9 @@ def test_cadence_grant_preserves_the_immutable_owner_action_cap(setup, monkeypat
     task.task_id = message_id
     atomic = OwnerAtomicCheckpoint(queue, store, task, acquired.claim_receipt,
                                  clock=lambda: datetime.now(timezone.utc))
-    window = V2Daemon._owner_continuation_window('actions', 1, count_limited=False,
-                                                extend_actions=attempted_extension)
+    window = V2Daemon._owner_continuation_window(
+        'actions', 1, total=vec(2, None, 1000, 300), elapsed_ms=100000,
+        action_ceiling=None if attempted_extension else 2, token_ceilings={})
     _, _, _, version, now = prepare((path, users, owner, queue, acquired, task, store, atomic),
                                     total_calls=None, window=window)
     monkeypatch.setattr('alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery.restore_owner_read_observations',

@@ -128,7 +128,7 @@ class ScriptedPlanner:
         return _answer(UNCHANGED_REPORT)
 
 
-def run_case(root, router, scenario, *, timeout=18):
+def run_case(root, router, scenario, *, timeout=18, refresh_owner_history=False):
     path = root / 'owner.sqlite'
     users = V2UserStore(path)
     owner = users.onboard(display_name='Fictional pantry owner', users_root=root / 'users')
@@ -215,7 +215,22 @@ def run_case(root, router, scenario, *, timeout=18):
             checkpoint = json.loads(row['task_state_json'])['metadata'] if row else {}
             envelope = checkpoint.get('single_loop_checkpoint')
             budget = envelope['budget'] if envelope else None
-            return {'status': status, 'dispatches': dispatches, 'trace': trace, 'draft': draft and draft['message'],
+            checked_history = None
+            if refresh_owner_history:
+                daemon.stop()
+                restarted = V2Daemon(runtime, daemon_id='dojo-action-restarted', experimental_owner_only=True)
+                restarted._acquire_single_instance_lock = lambda: None
+                restarted._release_single_instance_lock = lambda: None
+                restarted.ipc = V2DaemonServer(restarted, socket_path=socket.with_name('checked.sock'),
+                                               experimental_owner_ingress=True)
+                restarted.start()
+                try:
+                    fresh = V2DaemonClient(restarted.ipc.socket_path)
+                    checked_history = fresh.request('desktop_conversation_history', user=owner.user_id,
+                                                     include_private_cards=True)['messages']
+                finally:
+                    restarted.stop()
+            return {'status': status, 'checked_history': checked_history, 'dispatches': dispatches, 'trace': trace, 'draft': draft and draft['message'],
                     'ack': ack, 'elapsed_seconds': round(monotonic() - started, 3),
                     'assistant_history': [event.content for event in conversation.list(owner_user_id=owner.user_id)
                                           if event.role == 'assistant'],

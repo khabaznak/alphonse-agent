@@ -5,6 +5,9 @@ import hmac
 import json
 import re
 import sqlite3
+import unicodedata
+
+from alphonse.agent_v2.core.tools.registry.native.web import WEB_FETCH_TOOL_ID
 
 from . import study
 from .owner_atomic_checkpoint import observation_digest
@@ -20,6 +23,14 @@ from .single_loop_candidate import CandidateState
 from .single_loop_checkpoint import STATE_KEY
 
 PARTIAL_REPORT_KEY = 'owner_partial_report'
+TOKEN_STOP_BLOCKERS = frozenset({
+    'candidate_model_provider_quota',
+    'BudgetExhausted:budget_exhausted:input_tokens',
+    'BudgetExhausted:budget_exhausted:output_tokens',
+})
+_WEB_EXCERPT_CHARS = 240
+_WEB_REPORT_ROWS = 8
+_WEB_SENTENCE_END = re.compile(r'[.!?。！？](?=\s|$)')
 
 _PROVIDER_READS = {
     OWNER_GMAIL_TOOL_ID: ('gmail', 'gmail_observation', gmail_authority_locked, owner_gmail_failure_message),
@@ -102,12 +113,49 @@ def _conversation_model_gaps(metadata, state):
     return marker['gaps'] if valid_projection_gaps(marker['gaps'], metadata['owner_read_observations'], state) else {}
 
 
-def _report_evidence(conn, raw, state):
+def _public_web_row(binding):
+    """Quote a bounded part of a recorded direct public fetch as plain text."""
+    if binding.get('tool_id') != WEB_FETCH_TOOL_ID:
+        return None
+    payload = _saved_payload(binding, 'web_observation')
+    arguments = binding.get('arguments')
+    url = arguments.get('url') if isinstance(arguments, dict) else None
+    if not isinstance(url, str):
+        return None
+    url = url.strip()
+    target = owner_endpoint_check(url)
+    if (payload is None or target is None or target.url != url
+            or payload.get('url') != url or payload.get('final_url') != url
+            or type(payload.get('status_code')) is not int or not 200 <= payload['status_code'] < 300
+            or type(payload.get('truncated')) is not bool
+            or not isinstance(payload.get('content_type'), str)
+            or payload['content_type'].partition(';')[0].strip().lower() not in {'text/html', 'text/plain'}
+            or not isinstance(payload.get('text'), str)):
+        return None
+    text = ' '.join(payload['text'].split())
+    sentence = _WEB_SENTENCE_END.search(text[:_WEB_EXCERPT_CHARS + 1])
+    if sentence is not None and sentence.end() <= _WEB_EXCERPT_CHARS:
+        excerpt = text[:sentence.end()]
+    elif len(text) <= _WEB_EXCERPT_CHARS and not payload['truncated']:
+        excerpt = text
+    else:
+        return None
+    # Render literal prose only. The authorized URL may contain private
+    # context, and the page text can refer to locations that were never read.
+    if (not excerpt or '://' in excerpt or re.search(r'(?:^|\s)(?:www\.|/|~[/\\])|@', excerpt, re.IGNORECASE)
+            or any(unicodedata.category(char).startswith('C') for char in excerpt)):
+        return None
+    return {'source': 'web', 'status': 'incomplete' if payload['truncated'] else 'confirmed',
+            'hostname': target.hostname, 'excerpt': excerpt}
+
+
+def _report_evidence(conn, raw, state, *, web_refs=()):
     observations = raw['metadata'].get('owner_read_observations', {})
     evidence = {ref: {'digest': observation_digest(observations[ref])}
                 for ref in conversation_coverage_gaps(observations, state)}
     for ref, gap in _conversation_model_gaps(raw['metadata'], state).items():
         evidence[ref] = {'digest': observation_digest(observations[ref]), 'model_view_digest': observation_digest(gap)}
+    web_rows = 0
     for ref in state.evidence_sources:
         binding = observations.get(ref)
         if not isinstance(binding, dict) or binding.get('actor') != state.actor:
@@ -116,6 +164,9 @@ def _report_evidence(conn, raw, state):
         if is_tool_outcome(_saved_payload(binding, 'tool_outcome')) or (
                 tool == INVENTORY_TOOL_ID and _inventory_rows(conn, state.actor, binding)):
             evidence[ref] = {'digest': observation_digest(binding)}
+        elif web_rows < _WEB_REPORT_ROWS and ref in web_refs and _public_web_row(binding) is not None:
+            evidence[ref] = {'digest': observation_digest(binding), 'public_web': True}
+            web_rows += 1
         elif tool in _PROVIDER_READS:
             result = _provider_row(conn, state.actor, binding)
             if result is not None or _saved_payload(binding, _PROVIDER_READS[tool][1]) is not None:
@@ -132,35 +183,42 @@ def withheld_desktop_report(bindings):
     return {'schema_version': 1, 'evidence': evidence, 'withheld': False}
 
 
-def prepare_owner_partial_report(atomic, *, authorized, cancelled):
+def prepare_owner_partial_report(atomic, *, authorized, cancelled, authorized_web_refs=None):
     """Prepare a report for the daemon's fenced, cancellation-locked finish."""
     if atomic.scheduled_origin or atomic.telegram_origin or cancelled() or not authorized() or atomic.steering_context():
         return None
     version = atomic.version
+    web_refs = authorized_web_refs() if authorized_web_refs is not None else ()
     with atomic._transaction() as conn:
         _, raw, state, _ = atomic._load(conn, version)
         if _blocked_state(raw) is None or PARTIAL_REPORT_KEY in raw['metadata']:
             return None
-        evidence = _report_evidence(conn, raw, state)
+        token_stop = state.blocker if authorized_web_refs is not None and state.blocker in TOKEN_STOP_BLOCKERS else None
+        evidence = _report_evidence(conn, raw, state, web_refs=web_refs if token_stop else ())
         endpoint = unattempted_endpoint_proof(raw, state)
         denied = any(entry['reason'] == READ_NOT_DISPATCHED for entry in state.action_rejections.values())
-        if not evidence and not denied and (endpoint is None or not _open_checks(
+        if not token_stop and not evidence and not denied and (endpoint is None or not _open_checks(
                 state, set(), {}, owner_endpoint_check(raw['goal']))[1]):
             return None
 
     def publish():
         if cancelled() or not authorized():
             return
+        current_web_refs = authorized_web_refs() if token_stop else ()
         with atomic._transaction() as conn:
             row, raw, state, budget = atomic._load(conn, version)
-            if _blocked_state(raw) is None or PARTIAL_REPORT_KEY in raw['metadata']:
+            if (_blocked_state(raw) is None or PARTIAL_REPORT_KEY in raw['metadata']
+                    or (token_stop is not None and
+                        (token_stop != state.blocker or 'owner_failure_recovery' in raw['metadata']))):
                 return
-            current = _report_evidence(conn, raw, state)
+            current = _report_evidence(conn, raw, state, web_refs=current_web_refs)
             marker = {
                 'schema_version': 1,
                 'evidence': {ref: binding for ref, binding in evidence.items() if current.get(ref) == binding},
                 'withheld': any(current.get(ref) != binding for ref, binding in evidence.items()),
             }
+            if token_stop is not None:
+                marker['token_stop'] = token_stop
             if endpoint is not None and endpoint == unattempted_endpoint_proof(raw, state):
                 marker['endpoint_check'] = endpoint
             raw['metadata'][PARTIAL_REPORT_KEY] = marker
@@ -205,6 +263,9 @@ def checkpoint_partial_report(conn, raw):
         state = _blocked_state(raw)
         if state is None:
             return None
+        token_stop = marker.get('token_stop')
+        if token_stop is not None and (token_stop != state.blocker or token_stop not in TOKEN_STOP_BLOCKERS):
+            return None
         rows = []
         visible_refs = set()
         scopes = {}
@@ -212,7 +273,10 @@ def checkpoint_partial_report(conn, raw):
         withheld = marker['withheld'] is True
         coverage_gaps = conversation_coverage_gaps(metadata['owner_read_observations'], state)
         projection_gaps = _conversation_model_gaps(metadata, state)
-        for ref, saved in marker['evidence'].items():
+        saved_evidence = marker['evidence']
+        entries = ([(ref, saved_evidence[ref]) for ref in state.evidence_sources if ref in saved_evidence]
+                   if token_stop is not None else saved_evidence.items())
+        for ref, saved in entries:
             binding = metadata['owner_read_observations'].get(ref)
             if (ref not in state.evidence_sources or not isinstance(binding, dict)
                     or binding.get('actor') != state.actor
@@ -231,6 +295,14 @@ def checkpoint_partial_report(conn, raw):
                                  'checked': visible_chars, **gap})
             elif ref in coverage_gaps:
                 rows.append(coverage_gaps[ref])
+            elif token_stop and saved.get('public_web') is True:
+                row = _public_web_row(binding)
+                if row is None:
+                    withheld = True
+                else:
+                    rows.append(row)
+                    if row['status'] == 'confirmed':
+                        visible_refs.add(ref)
             elif is_tool_outcome(outcome):
                 status = outcome['status']
                 source = scoped_read_source(conn, state.actor, binding)
@@ -282,6 +354,16 @@ def checkpoint_partial_report(conn, raw):
             next_action = 'open_gmail_settings'
         else:
             next_action = 'open_integrations' if connection_issues else None
+        token_details = {}
+        if token_stop is not None:
+            from .owner_failure_recovery import _opening_reply_language
+            from .task_budget import TaskBudget
+
+            token_details['scope_unverified'] = True
+            tag = _opening_reply_language(raw, TaskBudget.from_dict(metadata[STATE_KEY]['budget']))
+            language = tag.partition('-')[0] if tag else None
+            if language in {'en', 'es'}:
+                token_details['language'] = language
         from .owner_failure_diagnostics import public_failure_code
         return {
             'kind': 'partial',
@@ -294,6 +376,7 @@ def checkpoint_partial_report(conn, raw):
             'open_criteria': open_criteria,
             'unresolved_action': 'owner_read_pending_action' in metadata,
             'next_action': next_action,
+            **token_details,
         }
     except (AttributeError, KeyError, TypeError, ValueError, sqlite3.Error):
         return None

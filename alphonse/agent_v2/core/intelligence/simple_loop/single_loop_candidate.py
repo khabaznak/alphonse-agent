@@ -46,7 +46,7 @@ _CHOOSER_FAILURES = {
     **{'candidate_router_provider_' + category: 'provider_' + category for category in (
         'model_not_configured', 'cli_missing', 'subscription_auth_unverified',
         'authentication_required', 'cli_upgrade_required', 'provider_timeout',
-        'empty_response', 'invalid_response', 'cancelled')},
+        'provider_usage_quota', 'empty_response', 'invalid_response', 'cancelled')},
 }
 
 
@@ -668,6 +668,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 'provider_authentication_required': 'candidate_model_auth_required',
                 'provider_cli_upgrade_required': 'candidate_model_cli_upgrade_required',
                 'provider_provider_timeout': 'candidate_model_timeout',
+                'provider_provider_usage_quota': 'candidate_model_provider_quota',
                 'provider_empty_response': 'candidate_model_empty_response',
                 'provider_invalid_response': 'candidate_model_response_invalid',
             }
