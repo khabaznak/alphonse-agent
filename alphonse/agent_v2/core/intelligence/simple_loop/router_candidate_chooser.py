@@ -131,6 +131,8 @@ class RouterCandidateChooser:
         # framing of another provider or hidden provider tokens.
         if len(_json_envelope(request).encode('utf-8')) > self.max_input_tokens:
             raise ValueError('candidate_router_input_exceeds_reservation')
+        if reply_language_sink is None:
+            return lambda: self._generate(request, max_output_tokens)
         return lambda: self._generate(request, max_output_tokens, reply_language_sink)
 
     def _generate(self, request, max_output_tokens: int, reply_language_sink=None) -> dict:

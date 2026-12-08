@@ -506,14 +506,18 @@ class V2Daemon:
             return {'enabled': False}
 
     @staticmethod
-    def _owner_continuation_window(metric: str, interval: int, *, count_limited: bool,
-                                   elapsed_limited: bool = True, extend_actions: bool = True) -> dict[str, Any]:
-        # Keep the exact grant terms for checkpoints from count-limited builds.
-        increment = {'actions': 10 if extend_actions else 0, 'model_calls': 12 if count_limited else 0,
-                     'input_tokens': 786432, 'output_tokens': 196608}
+    def _owner_continuation_window(metric: str, interval: int, *, total, elapsed_ms,
+                                   action_ceiling, token_ceilings) -> dict[str, Any]:
+        # Keep the grant terms for finite legacy budgets while preserving explicit ceilings.
+        increment = {
+            'actions': 10 if total['actions'] is not None and action_ceiling is None else 0,
+            'model_calls': 12 if total['model_calls'] is not None else 0,
+            'input_tokens': 786432 if total['input_tokens'] is not None and 'input_tokens' not in token_ceilings else 0,
+            'output_tokens': 196608 if total['output_tokens'] is not None and 'output_tokens' not in token_ceilings else 0,
+        }
         if increment[metric]:
             increment[metric] = interval
-        elapsed_increment = 165000 if elapsed_limited else 0
+        elapsed_increment = 165000 if elapsed_ms is not None else 0
         return {'increment': increment, 'increment_caps': dict(increment),
                 'elapsed_increment_ms': elapsed_increment, 'elapsed_increment_cap_ms': elapsed_increment,
                 'total_caps': None, 'total_elapsed_cap_ms': None}
@@ -1055,7 +1059,7 @@ class V2Daemon:
         from .core.core import ProcessingStatus
         from .core.intelligence.task_state import TaskState
         from .core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
-        from .core.intelligence.simple_loop.owner_budget import owner_action_ceiling
+        from .core.intelligence.simple_loop.owner_budget import host_token_limits, owner_action_ceiling
 
         queue = self.runtime.queue
         processor = self.runtime.processor.owner_read_candidate
@@ -1122,10 +1126,9 @@ class V2Daemon:
                 saved_limits = metadata['single_loop_checkpoint']['budget']['limits']
                 context.owner_continuation_budget_window = self._owner_continuation_window(
                     pause['metric'], pause['interval'],
-                    count_limited=saved_limits['total']['model_calls'] is not None,
-                    elapsed_limited=saved_limits['elapsed_ms'] is not None,
-                    extend_actions=(saved_limits['total']['actions'] is not None
-                                    and owner_action_ceiling(task.metadata, metadata) is None))
+                    total=saved_limits['total'], elapsed_ms=saved_limits['elapsed_ms'],
+                    action_ceiling=owner_action_ceiling(task.metadata, metadata),
+                    token_ceilings=host_token_limits(metadata))
             result = None
             scheduled_recorded = False
             activity = None
@@ -1677,7 +1680,7 @@ class V2Daemon:
         Same-UID processes have the same authority as Desktop in local mode.
         A continuation choice never comes from the model or a client actor ID.
         """
-        from alphonse.agent_v2.core.intelligence.simple_loop.owner_budget import owner_action_ceiling
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_budget import host_token_limits, owner_action_ceiling
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_detached import open_detached_paused_checkpoint
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_question import (
             _paused, render_window_question, start_question, valid_question,
@@ -1707,10 +1710,9 @@ class V2Daemon:
                     # State the measured fact without asserting semantic progress.
                     window = self._owner_continuation_window(
                         pause['metric'], pause['interval'],
-                        count_limited=budget.limits.total['model_calls'] is not None,
-                        elapsed_limited=budget.limits.elapsed_ms is not None,
-                        extend_actions=(budget.limits.total['actions'] is not None
-                                        and owner_action_ceiling(checkpoint.task.metadata, raw['metadata']) is None))
+                        total=budget.limits.total, elapsed_ms=budget.limits.elapsed_ms,
+                        action_ceiling=owner_action_ceiling(checkpoint.task.metadata, raw['metadata']),
+                        token_ceilings=host_token_limits(raw['metadata']))
                     text = render_window_question(pause, window)
                     start_question(checkpoint, expected_version=checkpoint.version, question=text,
                                    cancellation_checker=cancelled)
