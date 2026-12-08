@@ -3,6 +3,8 @@
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import json
 import os
 import re
@@ -19,11 +21,13 @@ from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable
 from alphonse.agent_v2.core.intelligence.simple_loop import owner_mcp
 from alphonse.agent_v2.core.intelligence.simple_loop.study import REVISE_CHECKS_TOOL_ID
+from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import TaskBudget
 from alphonse.agent_v2.core.tools.registry.native.bash import BASH_TOOL_ID, build_bash_tool_definition
 from alphonse.agent_v2.core.tools.registry.native.web import WEB_FETCH_TOOL_ID, build_web_fetch_tool_definition
 from alphonse.agent_v2.integrations.mcp_management import McpManagement
 from alphonse.agent_v2.web_tools_settings import WebToolsSettings
 from test_calendar_acquisition import Wire
+from test_dojo_deferred_gmail import snapshot, wait_status
 from test_mcp_connections import CallbackFixture, HomeFixture
 from test_oauth_lifecycle import connect
 from test_owner_calendar import CALENDAR_ID, PAGE, TITLE, WINDOW, calendar_worker, connect_calendar, worker_status
@@ -325,6 +329,81 @@ def test_study_parks_a_temporary_read_blocker_and_rechecks_after_restart(f, tmp_
         draft = daemon.take_owner_desktop_draft(task)
         assert 'No events were returned' in draft['message'] and PRIVATE_EXCEPTION not in json.dumps(draft)
     assert len(attempts) == 2 and attempts[1] >= wake and len(wire.calls) == 1 and planner.calls == 4
+
+
+@pytest.mark.parametrize('revoke', [False, True])
+def test_mixed_private_snapshot_can_park_with_independent_inventory(f, revoke):
+    connect_calendar(f)
+    f.store.upsert(integration_id='fixture-status', provider_key='fixture-status',
+                   display_name='Status fixture', enabled=True)
+    wire = Wire(PAGE)
+    web_calls = []
+    condition = 'Check whether the public status endpoint reports ready.'
+    goal = ('Check my Google Calendar and the configured integrations. Check the public status '
+            f'endpoint {STATUS_URL} later and give one update.')
+    wake = None
+
+    def park(prompt):
+        nonlocal wake
+        assert DEFER_TOOL_ID in prompt and '"provider": "fixture-status"' in prompt
+        assert TITLE not in prompt
+        wake = datetime.now(timezone.utc) + timedelta(seconds=3)
+        return _tool(DEFER_TOOL_ID, {'resume_at': wake.isoformat(), 'condition': condition})
+
+    def recheck(prompt):
+        assert 'This same task resumed' in prompt and condition in prompt
+        assert datetime.now(timezone.utc) >= wake
+        assert '"reason": "evidence_unavailable"' in prompt
+        assert '"provider": "fixture-status"' in prompt and TITLE not in prompt
+        return _tool(WEB_FETCH_TOOL_ID, {'url': STATUS_URL})
+
+    def answer(prompt):
+        assert HEALTHY_RESULT in prompt and TITLE not in prompt
+        assert '"provider": "fixture-status"' in prompt
+        return {'kind': 'answer', 'tool_id': None, 'arguments': None,
+                'text': 'Inventory verified. The public endpoint is available. Calendar was not rechecked.'}
+
+    planner = ScriptedStudy([lambda _: _tool(INVENTORY_TOOL_ID, {}),
+                             lambda _: _tool(OWNER_CALENDAR_TOOL_ID, WINDOW), park, recheck, answer])
+
+    def configure(runtime):
+        _runtime_with_checks(runtime, f, web_calls)
+
+    def claim_generation(queue, task):
+        with queue._connect() as conn:
+            return conn.execute('SELECT claim_generation FROM v2_inbound_messages WHERE message_id=?',
+                                (task,)).fetchone()[0]
+
+    with TemporaryDirectory(prefix='x322-', dir='/private/tmp') as directory:
+        root = Path(directory)
+        with calendar_worker(f, root, wire, planner, socket=True, configure_runtime=configure) as (_, queue, _, client):
+            task = client.request('experimental_owner_ingress', prompt=goal)['message_id']
+            assert wait_status(client, task, 'deferred')['condition'] == condition
+            original_generation = claim_generation(queue, task)
+            assert original_generation and web_calls == []
+            paused = snapshot(queue, task)
+            saved = {item['tool_id']: item for item in paused['owner_read_observations'].values()}
+            inventory, calendar = saved[INVENTORY_TOOL_ID], saved[OWNER_CALENDAR_TOOL_ID]
+            assert calendar['tool_outcome'] == {'status': 'withheld', 'reason': 'evidence_unavailable'}
+            assert 'calendar_observation' not in calendar and TITLE not in str(paused)
+            assert inventory['inventory_observation']['integrations']
+            parked_budget = TaskBudget.from_dict(paused['single_loop_checkpoint']['budget'])
+            assert parked_budget.usage()['charged']['actions'] == 2
+        if revoke:
+            f.accounts.revoke_grant(f.owner, grant_id='grant', expected_revision=1)
+        with calendar_worker(f, root, wire, planner, socket=True, configure_runtime=configure) as (_, queue, _, client):
+            wait_status(client, task, 'ready')
+            assert claim_generation(queue, task) not in {None, original_generation}
+            draft = client.request('experimental_owner_take_draft', message_id=task)
+            assert draft['message'].endswith('Calendar was not rechecked.')
+            assert TITLE not in str(draft)
+            client.request('experimental_owner_ack_draft', message_id=task, acknowledgement_token=draft['acknowledgement_token'])
+            history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)['messages']
+            assert [row['id'] for row in history if row['id'] == f'owner:{task}'] == [f'owner:{task}']
+            assert TITLE not in str(history)
+            budget = snapshot(queue, task)['single_loop_checkpoint']['budget']
+            assert TaskBudget.from_dict(budget).usage()['charged']['actions'] == 3
+    assert len(wire.calls) == 1 and web_calls == [STATUS_URL]
 
 
 def test_planner_uses_authorized_inventory_and_study_passes_back_coverage_checks(f, tmp_path):

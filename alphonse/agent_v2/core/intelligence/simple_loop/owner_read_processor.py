@@ -68,7 +68,7 @@ from .owner_conversation_coverage import (
 )
 from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
 from .study import REVISE_CHECKS_DESCRIPTOR, study_action_schema
-from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, pause_owner_work, restorable_deferred_observation
+from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, can_park_observations, pause_owner_work
 from .owner_monitor import (
     OWNER_MONITOR_TOOL_ID, MONITOR_REVIEW, commit_monitor_action, normalize_monitor_action, monitor_review_context,
 )
@@ -1818,14 +1818,14 @@ class OwnerReadConversationProcessor:
             return bool(getattr(context, 'owner_deferred_work_enabled', False) and atomic is not None
                         and not scheduled_origin and not telegram_origin and followup is None
                         and not atomic.steering_context()
-                        and all(restorable_deferred_observation(tool, payload)
-                                for tool, _, payload in observations.values()))
+                        and can_park_observations(observations.values()))
 
         def defer_work(decision, fingerprint):
             nonlocal deferred
             if not allow_defer() or not self._authorized(task, context):
                 raise ValueError('owner_defer_unavailable')
-            pause_owner_work(atomic, decision=decision, fingerprint=fingerprint, cancellation_checker=context.is_cancelled)
+            pause_owner_work(atomic, decision=decision, fingerprint=fingerprint, context=context,
+                            cancellation_checker=context.is_cancelled)
             deferred = True
 
         def checkpoint_pause(state):

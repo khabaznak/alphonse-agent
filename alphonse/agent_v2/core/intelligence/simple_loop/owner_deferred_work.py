@@ -7,14 +7,16 @@ from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from alphonse.agent_v2.core.messages.claim_fence import ClaimReceipt, new_claim_generation
 from alphonse.agent_v2.core.messages.sqlite_queue import _row_to_message
-from .owner_atomic_checkpoint import _claim_digest, _decision_digest, _matches_decision
+from .owner_atomic_checkpoint import (
+    _claim_digest, _decision_digest, _matches_decision, observation_digest, valid_tool_outcome_binding,
+)
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _failure_message as calendar_failure_message
 from .owner_budget import owner_action_ceiling, respects_owner_action_limit, retire_legacy_owner_budget
 from .owner_continuation_detached import _identity
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, gmail_search_can_refine
 from .owner_integration_inventory import INVENTORY_TOOL_ID
-from .owner_tool_outcome import is_tool_outcome
+from .owner_tool_outcome import is_tool_outcome, status_only_read_field
 from .single_loop_candidate import CandidateState
 from .single_loop_checkpoint import CheckpointConflict, STATE_KEY
 from .task_budget import DIMENSIONS, TaskBudget
@@ -55,6 +57,21 @@ def restorable_deferred_observation(tool, payload):
             and gmail_search_can_refine([payload]) and not payload.get('messages'))
 
 
+def _status_snapshot(tool, payload):
+    return (status_only_read_field(tool) is not None and isinstance(payload, dict)
+            and payload.get('status') in {'complete', 'partial'})
+
+
+def can_park_observations(observations):
+    """Park mixed reads only when another receipt is eligible for restoration."""
+    sources = [(tool, payload) for tool, _, payload in observations]
+    if all(restorable_deferred_observation(tool, payload) for tool, payload in sources):
+        return True
+    return (any(restorable_deferred_observation(tool, payload) for tool, payload in sources)
+            and all(restorable_deferred_observation(tool, payload) or _status_snapshot(tool, payload)
+                    for tool, payload in sources))
+
+
 def _restorable_binding(binding):
     if not isinstance(binding, dict):
         return False
@@ -80,8 +97,42 @@ def _fingerprints(metadata, state, budget):
             'prior_resume_sha256': _decision_digest(metadata.get(RESUMED_KEY))}
 
 
-def pause_owner_work(atomic, *, decision, fingerprint, cancellation_checker):
-    if atomic.scheduled_origin or atomic.telegram_origin:
+def _partition_saved_reads(observations, actor, context):
+    """Keep restorable receipts and withhold a private snapshot that may age."""
+    if not isinstance(observations, dict):
+        raise CheckpointConflict('owner_defer_unavailable')
+    if all(_restorable_binding(item) for item in observations.values()):
+        return observations
+    if not any(_restorable_binding(item) for item in observations.values()):
+        raise CheckpointConflict('owner_defer_unavailable')
+    partitioned = {}
+    for ref, item in observations.items():
+        if _restorable_binding(item):
+            partitioned[ref] = item
+            continue
+        if not isinstance(item, dict):
+            raise CheckpointConflict('owner_defer_unavailable')
+        tool = item.get('tool_id')
+        field = status_only_read_field(tool)
+        payload = item.get(field)
+        digest = item.get('observation_sha256')
+        if (not _status_snapshot(tool, payload)
+                or set(item) != {'actor', 'tool_id', 'arguments', 'observation_sha256', field}
+                or item['actor'] != actor or digest != observation_digest(payload)):
+            raise CheckpointConflict('owner_defer_unavailable')
+        outcome = {'status': 'withheld', 'reason': 'evidence_unavailable'}
+        withheld = {key: value for key, value in item.items() if key != field}
+        withheld.update(tool_outcome=outcome, withheld_observation_sha256=digest,
+                        observation_sha256=observation_digest(outcome))
+        if not valid_tool_outcome_binding(withheld, actor, context):
+            raise CheckpointConflict('owner_defer_unavailable')
+        partitioned[ref] = withheld
+    return partitioned
+
+
+def pause_owner_work(atomic, *, decision, fingerprint, context, cancellation_checker):
+    if (atomic.scheduled_origin or atomic.telegram_origin
+            or context.messages is not atomic.queue or context.claim_receipt is not atomic.receipt):
         raise CheckpointConflict('owner_defer_unavailable')
     args = decision.get('arguments')
     if (decision.get('kind') != 'tool' or decision.get('tool_id') != DEFER_TOOL_ID or not isinstance(args, dict)
@@ -102,6 +153,10 @@ def pause_owner_work(atomic, *, decision, fingerprint, cancellation_checker):
     with atomic._transaction(_finalize=release_lease) as conn:
         row, raw, state, budget = atomic._load(conn, atomic.version)
         metadata = raw['metadata']
+        if cancellation_checker() is not False:
+            raise CheckpointConflict('owner_defer_unavailable')
+        metadata['owner_read_observations'] = _partition_saved_reads(
+            metadata.get('owner_read_observations'), state.actor, context)
         paused_at = atomic.clock().astimezone(timezone.utc)
         now_ms = int(paused_at.timestamp() * 1000)
         resume_ms = ceil(requested.timestamp() * 1000)
