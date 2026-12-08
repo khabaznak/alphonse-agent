@@ -53,7 +53,8 @@ def build_owner_clock_tool_definition():
         argument_schema=schema, accepts_context=True)
 
 
-def display_response(response, bindings, *, private_desktop=False, timezone_name=None, preserve_mixed_report=False):
+def display_response(response, bindings, *, private_desktop=False, timezone_name=None, preserve_mixed_report=False,
+                     status_question=False):
     from .owner_calendar import OWNER_CALENDAR_TOOL_ID, format_calendar_observation
     from .owner_schedules import OWNER_SCHEDULES_TOOL_ID
     from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message, render_gmail_count
@@ -108,6 +109,8 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         if ENABLED_INTEGRATIONS in report:
             inventory = report[ENABLED_INTEGRATIONS]
             provider_reads.append(settings_reply(inventory) if inventory else UNAVAILABLE[ENABLED_INTEGRATIONS])
+        if status_question:
+            provider_reads.append(response)
         return '\n\n'.join(provider_reads)
     if provider_reads and (not preserve_mixed_report or has_private_result or len(observed_tools) == 1):
         return '\n\n'.join(provider_reads)

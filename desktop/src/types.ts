@@ -112,6 +112,7 @@ export type OutlookIndependentFindings = {
 export type OutlookInboxResult = {
   count: number; observed_at: string; timezone: string; locale?: string;
   independent_findings?: OutlookIndependentFindings;
+  question?: string;
 };
 export type OutlookInboxOutcome = { status: "complete"; result: OutlookInboxResult }
   | { status: Exclude<OutlookInboxStatus, "complete"> };

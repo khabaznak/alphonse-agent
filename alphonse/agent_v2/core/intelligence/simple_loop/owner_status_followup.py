@@ -61,6 +61,11 @@ def status_report(bindings):
     return {check: observed.get(check) for check in scope}
 
 
+def completed_status_checks(bindings):
+    report = status_report(bindings)
+    return report is not None and all(item is not None for item in report.values())
+
+
 def outlook_independent_findings(bindings):
     from .owner_mcp_inventory import settings_counts
 

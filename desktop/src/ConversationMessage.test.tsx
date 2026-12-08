@@ -69,6 +69,7 @@ describe("conversation content", () => {
     const html = render({ id: "mixed-inbox", role: "assistant", content: "Untrusted fallback", private_reply_owner: "owner",
       private_outlook_inbox: { status: "complete", result: {
         count: 9, observed_at: "2026-11-26T17:00:00Z", timezone: "America/Mexico_City",
+        question: "Which dates should I check in Google Calendar?",
         independent_findings: {
           gmail: { status: "complete", count: 4, unit: "messages", observed_at: "2026-11-26T17:00:00Z" },
           settings: { status: "complete", integrations: [{ provider: "google", count: 1 }] },
@@ -77,6 +78,7 @@ describe("conversation content", () => {
     expect(html).toContain('<dd><bdi>9</bdi></dd>');
     expect(html).toContain("Gmail Inbox has 4 unread messages.");
     expect(html).toContain("Enabled integrations in Settings: google (1).");
+    expect(html).toContain("Which dates should I check in Google Calendar?");
     expect(html).not.toContain("Untrusted fallback");
   });
 

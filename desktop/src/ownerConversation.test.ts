@@ -302,6 +302,29 @@ describe("explicit owner conversation transport", () => {
     expect(request).toHaveBeenLastCalledWith("experimental_owner_ack_draft", { message_id: id, acknowledgement_token: token });
   });
 
+  it("acknowledges a scoped Outlook question before exposing the findings and question", async () => {
+    const question = "Which dates should I check in Google Calendar?";
+    const result = { count: 9, observed_at: "2026-11-26T17:00:00Z", timezone: "UTC", question };
+    let acknowledged = false;
+    const request = vi.fn(async (method: string) => {
+      if (method === "experimental_owner_status") return { processing_ready: true, status: "ready" };
+      if (method === "experimental_owner_ingress") return { message_id: id };
+      if (method === "experimental_owner_take_draft") return {
+        message_id: id, message: question, kind: "question", status_question: true, outlook_inbox_status: "complete",
+        outlook_inbox_result: result, acknowledgement_token: token, delivery_status: "started_unconfirmed",
+      };
+      acknowledged = true;
+      return { status: "client_acknowledged" };
+    });
+    const conversation = new OwnerConversation(request as OwnerRequest);
+    await conversation.send("Check my Outlook Inbox and ask which Calendar dates to use.");
+    const shown = vi.fn(() => expect(acknowledged).toBe(true));
+    await conversation.poll(shown);
+    expect(shown).toHaveBeenCalledExactlyOnceWith(id, question, "question", undefined, "outlook", undefined,
+      { status: "complete", result });
+    expect(request).toHaveBeenLastCalledWith("experimental_owner_ack_draft", { message_id: id, acknowledgement_token: token });
+  });
+
   it.each([{ count: -1 }, { count: 6, independent_findings: { settings: { status: "complete",
     integrations: [{ provider: "<unverified>", count: 1 }] } } }])(
     "rejects malformed Outlook counts or independent findings instead of displaying fallback prose", async (receipt) => {

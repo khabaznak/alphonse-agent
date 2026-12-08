@@ -39,6 +39,7 @@ function OutlookInboxCount({ result }: { result: OutlookInboxResult }) {
           .map(({ provider, count }) => `${provider} (${count})`).join(", ")}.</p>
         : <p>No integrations were enabled in Settings.</p>)
       : <p>Enabled integrations in Settings could not be verified.</p>)}
+    {result.question && <p dir="auto">{result.question}</p>}
   </section>;
 }
 

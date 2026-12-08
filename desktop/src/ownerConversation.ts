@@ -22,7 +22,7 @@ type Pending = {
 type Status = "pending" | "deferred" | "abandoned" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
 export type OwnerCapability = { owner_only?: boolean; processing_ready?: boolean; continuation_available?: boolean; blocking_reason?: string | null; paused_legacy_requests?: number };
 type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; background_readback?: unknown; foreground_yielded?: unknown; foreground_waiting?: unknown; resume_at?: unknown; condition?: unknown };
-type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_gmail_count?: true; private_history_read?: true; private_a2ui?: unknown; private_card_companion?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true; action_recovery?: unknown };
+type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_gmail_count?: true; private_history_read?: true; status_question?: true; private_a2ui?: unknown; private_card_companion?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true; action_recovery?: unknown };
 export function separateConversationCopy() {
   const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es"
     ? "es" : "en";
@@ -134,7 +134,7 @@ function decodeOutlookIndependentFindings(value: unknown): OutlookIndependentFin
 
 function decodeOutlookInboxResult(value: unknown): OutlookInboxResult | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
-  const { count, observed_at, timezone, locale, independent_findings } = value as Record<string, unknown>;
+  const { count, observed_at, timezone, locale, independent_findings, question } = value as Record<string, unknown>;
   if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0
       || typeof observed_at !== "string" || observed_at.length > 40
       || !/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/.test(observed_at) || !Number.isFinite(Date.parse(observed_at))
@@ -150,8 +150,9 @@ function decodeOutlookInboxResult(value: unknown): OutlookInboxResult | undefine
   }
   const findings = independent_findings === undefined ? undefined : decodeOutlookIndependentFindings(independent_findings);
   if (independent_findings !== undefined && !findings) return undefined;
+  if (question !== undefined && (typeof question !== "string" || !question.trim() || Array.from(question).length > 360)) return undefined;
   return { count, observed_at, timezone, ...(canonicalLocale ? { locale: canonicalLocale } : {}),
-    ...(findings ? { independent_findings: findings } : {}) };
+    ...(findings ? { independent_findings: findings } : {}), ...(question ? { question } : {}) };
 }
 
 /** Prefer the daemon's durable ingress instant; older daemons may omit it. */
@@ -457,6 +458,7 @@ export class OwnerConversation {
       throw new Error("The answer could not be confirmed. It will not be fetched again automatically.");
     }
     this.stopForWithheldSources(pending, pickup);
+    const statusQuestion = pickup?.kind === "question" && pickup.status_question === true;
     const outlookStatus = pickup?.outlook_inbox_status;
     const mcpDraft = decodeMcpSetupDraft(pickup?.mcp_setup_draft);
     const hasMcp = pickup?.mcp_setup_draft !== undefined || pickup?.private_mcp_read !== undefined;
@@ -469,15 +471,17 @@ export class OwnerConversation {
         || (pickup.kind !== undefined && pickup.kind !== "answer" && pickup.kind !== "question")
         || (pickup.private_calendar !== undefined && (pickup.private_calendar !== true || pickup.kind !== "answer"))
         || (pickup.private_gmail !== undefined && (pickup.private_gmail !== true || pickup.kind !== "answer"))
-        || (pickup.private_gmail_count !== undefined && (pickup.private_gmail_count !== true || pickup.kind !== "answer"))
+        || (pickup.status_question !== undefined && !statusQuestion)
+        || (pickup.private_gmail_count !== undefined && (pickup.private_gmail_count !== true || (pickup.kind !== "answer" && !statusQuestion)))
         || (pickup.private_history_read !== undefined && pickup.private_history_read !== true)
         || (hasMcp && (pickup.kind !== "answer" || pickup.private_calendar !== undefined
           || pickup.private_gmail !== undefined || outlookStatus !== undefined || pickup.committed_effect !== undefined
           || (mcpDraft ? pickup.private_mcp_read !== undefined : pickup.private_mcp_read !== true || pickup.mcp_setup_draft !== undefined)))
-        || (outlookStatus !== undefined && (pickup.kind !== "answer" || pickup.private_calendar !== undefined
+        || (outlookStatus !== undefined && ((pickup.kind !== "answer" && !statusQuestion) || pickup.private_calendar !== undefined
           || pickup.private_gmail !== undefined || pickup.committed_effect !== undefined
           || !OUTLOOK_INBOX_STATUSES.has(outlookStatus)))
-        || (outlookStatus === "complete" ? !outlookResult : pickup.outlook_inbox_result !== undefined)
+        || (outlookStatus === "complete" ? (!outlookResult || Boolean(outlookResult.question) !== statusQuestion)
+          : pickup.outlook_inbox_result !== undefined)
         || (pickup.committed_effect !== undefined && (!pickup.committed_effect
           || pickup.committed_effect.kind !== "scheduled_task_cancelled"
           || typeof pickup.committed_effect.name !== "string"
@@ -501,7 +505,7 @@ export class OwnerConversation {
       } else onAnswer(pending.messageId, pickup.message, "answer", pickup.committed_effect, provider, surface);
     }
     else if (outlookInbox) {
-      onAnswer(pending.messageId, pickup.message, "answer", undefined, "outlook", undefined, outlookInbox);
+      onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer", undefined, "outlook", undefined, outlookInbox);
     }
     else if (hasMcp) {
       onAnswer(pending.messageId, pickup.message, "answer", undefined, "mcp", undefined, undefined, mcpDraft);

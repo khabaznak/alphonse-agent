@@ -354,7 +354,8 @@ def test_private_pickup_uses_typed_facts_and_treats_model_language_as_presentati
 
 
 @pytest.mark.parametrize('case', ['outlook_no_grant', 'outlook_denied', 'gmail_first', 'stop',
-    'revoke_outlook_before_pickup', 'revoke_outlook_after_pickup', 'revoke_gmail_after_pickup'])
+    'revoke_outlook_before_pickup', 'revoke_outlook_after_pickup', 'revoke_gmail_after_pickup',
+    'question', 'question_refused'])
 def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -377,6 +378,7 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
     withdrawn = 'gmail' if case == 'revoke_gmail_after_pickup' else 'outlook'
     surviving = 'outlook' if withdrawn == 'gmail' else 'gmail'
     grants = {'gmail': 'gmail-grant', 'outlook': 'grant-outlook'}
+    question = 'Which dates should I check in Google Calendar?'
     reads = [OWNER_GMAIL_TOOL_ID, OWNER_OUTLOOK_TOOL_ID] if gmail_first else [OWNER_OUTLOOK_TOOL_ID, OWNER_GMAIL_TOOL_ID]
     order = reads + [INVENTORY_TOOL_ID]
     after_first, release = Event(), Event()
@@ -386,8 +388,15 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
 
         def __init__(self):
             self.catalogs = []
+            self.question_reviews = 0
 
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review') == 'question':
+                self.question_reviews += 1
+                assert question in request.prompt and str(COUNT) not in request.prompt
+                decision = {'supported': case == 'question'}
+                return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
             catalog_text = request.prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0]
             available = {row['tool_id'] for row in json.loads(catalog_text)}
             step = len(self.catalogs)
@@ -404,6 +413,8 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
                 if step == 0:
                     args['independent_checks'] = ['outlook_inbox' if gmail_first else 'gmail_inbox', 'enabled_integrations']
                 action = {'kind': 'tool', 'tool_id': order[step], 'arguments': args, 'text': None}
+            elif step == len(order) and case.startswith('question'):
+                action = {'kind': 'question', 'tool_id': None, 'arguments': None, 'text': question}
             else:
                 action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Unverified fallback.'}
             return InferenceResult(json_value=action, raw_response=json.dumps(action),
@@ -419,8 +430,10 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
         root = Path(root)
         with calendar_worker(f, root, outlook_wire, planner, socket=True, configure_runtime=configure) as (_, _, _, client):
             first, second = ('Gmail', 'Outlook') if gmail_first else ('Outlook', 'Gmail')
-            task = client.request('experimental_owner_ingress', prompt=
-                f'Check the unread Inbox count in {first} first, then {second}. Also list enabled Settings integrations.')['message_id']
+            goal = f'Check the unread Inbox count in {first} first, then {second}. Also list enabled Settings integrations.'
+            if case.startswith('question'):
+                goal += ' Then check my Google Calendar. Ask which dates before checking Calendar.'
+            task = client.request('experimental_owner_ingress', prompt=goal)['message_id']
             if case == 'stop':
                 assert after_first.wait(5)
                 assert client.request('experimental_owner_stop_conversation', message_id=task)['status'] == 'cancel_requested'
@@ -466,6 +479,14 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
             assert settings in draft['message'] and 'Gmail INBOX unread messages: 4' in draft['message']
             assert 'Unverified fallback' not in draft['message'] and PRIVATE_MARKER not in json.dumps(draft)
             assert len(gmail_wire.calls) == 1 and len(outlook_wire.calls) == int(case != 'outlook_no_grant')
+            assert planner.question_reviews == int(case.startswith('question'))
+            assert draft['kind'] == ('question' if case == 'question' else 'answer')
+            if case == 'question':
+                assert draft['status_question'] is True and draft['private_gmail_count'] is True
+                assert draft['outlook_inbox_result']['question'] == question and draft['message'].endswith(question)
+                assert client.request('experimental_owner_questions')['questions'] == []
+            else:
+                assert 'status_question' not in draft and question not in draft['message']
             if case in {'outlook_no_grant', 'outlook_denied'}:
                 assert draft['outlook_inbox_status'] == ('inbox_access_required' if case == 'outlook_no_grant'
                                                          else 'provider_denied')
@@ -480,6 +501,9 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
                     {'provider': 'google', 'count': 1}, {'provider': 'microsoft', 'count': 1}]}
             assert client.request('experimental_owner_ack_draft', message_id=task, acknowledgement_token=
                                   draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+            if case == 'question':
+                assert client.request('experimental_owner_questions')['questions'] == [
+                    {'message_id': task, 'question': question, 'waiting_for_reply': True}]
             with pytest.raises(RuntimeError, match='desktop_private_history_unavailable'):
                 client.request('desktop_conversation_history', user='other', include_private_cards=True)
         with calendar_worker(f, root, outlook_wire, planner, socket=True, configure_runtime=configure) as (_, _, _, client):
@@ -487,6 +511,10 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
             answer, = [row['content'] for row in history if row['id'] == 'owner:' + task]
             assert settings in answer and 'Gmail INBOX unread messages: 4' in answer
             assert str(COUNT) not in answer and PRIVATE_MARKER not in answer
+            assert (question in answer) == (case == 'question')
+            if case == 'question':
+                assert client.request('experimental_owner_questions')['questions'] == [
+                    {'message_id': task, 'question': question, 'waiting_for_reply': True}]
             assert len(gmail_wire.calls) == 1 and len(outlook_wire.calls) == int(case != 'outlook_no_grant')
 
 

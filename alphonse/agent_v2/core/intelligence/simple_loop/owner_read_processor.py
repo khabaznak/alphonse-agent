@@ -592,11 +592,16 @@ class OwnerReadConversationProcessor:
                     projection += ('\nContinue only the separately requested Inbox counts and enabled Settings '
                                    'checks. An unavailable source leaves its own result unverified. '
                                    'The host will render the independently verified findings. '
-                                   'For the final answer return only the owner’s reply language tag if known.')
+                                   'For the final answer return only the owner’s reply language tag if known. '
+                                   'Once these scoped checks are recorded, ask one question only if the owner '
+                                   'must resolve a missing detail for a separate part of the original request. '
+                                   'Do not guess or quote any provider results in the question.')
                     generate = coordinator_chooser(available).prepare(projection, max_output_tokens)
 
                     def finish_status_checks():
                         decision = generate()
+                        if decision.get('kind') == 'question' and not pending_status:
+                            return decision
                         if decision.get('kind') in {'answer', 'question'}:
                             language = outlook_display_locale(decision['text'])
                             return {'kind': 'answer', 'text': language or 'Inbox checks recorded.', 'usage': decision['usage']}
@@ -1856,6 +1861,18 @@ class OwnerReadConversationProcessor:
             from .owner_authority_bridge import context_authority_active
             if not context_authority_active(context):
                 return QUESTION_AUTHORITY_CHANGED
+            scoped_status = pending_status_checks()
+            if scoped_status is not None and not scoped_status:
+                proposed = decision['text']
+                if len(proposed) > 360 or not proposed.strip():
+                    return QUESTION_PRIVATE_REPLY
+                return reason_about(decision, fingerprint, 'question', REPLY_INSTRUCTIONS + ' '
+                    'Accept only one necessary follow-up about a separate outstanding part of the owner’s '
+                    'request. The Inbox count checks and Settings inventory in the checked scope are settled '
+                    'as results or unavailable observations. Do not repeat them, suggest wider provider access, '
+                    'claim a private result, or ask a question whose answer is already in the owner’s request.',
+                    {'owner_request': task.goal, 'proposed_reply': proposed,
+                     'recorded_check_types': [tool for tool, _, _ in observations.values()]})
             if private_provider_observed() or any(tool == OWNER_GMAIL_TOOL_ID for tool, _, _ in observations.values()):
                 return QUESTION_PRIVATE_REPLY
             name = explicit_requested_name(task.goal)
@@ -2216,7 +2233,8 @@ class OwnerReadConversationProcessor:
                     publish = publish_with_fallback
                 context._owner_failure_recovery_publish = publish
             return self._failure(task, result.blocker or 'owner_read_blocked')
-        if result.status == 'waiting_user' and any(tool == OWNER_GMAIL_TOOL_ID for tool, _, _ in observations.values()):
+        if (result.status == 'waiting_user' and pending_status_checks() != set()
+                and any(tool == OWNER_GMAIL_TOOL_ID for tool, _, _ in observations.values())):
             # A clarification is not a count answer. Do not replace its text
             # with the deterministic count while retaining a question kind.
             return self._failure(task, 'owner_gmail_question_unavailable')
