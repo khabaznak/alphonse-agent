@@ -117,3 +117,94 @@ The email exercise simulates Gmail, inference, and the local client. It
 exercises the real daemon, owner IPC, mailbox authorization, and durable
 checkpoint. It does not assess live Gmail, live model choice of recheck
 cadence, or human receipt.
+
+## Study progress and unchanged results
+
+The disposable pantry catalog exercise submits a normal owner Conversation
+request through the Unix-socket Desktop IPC. The simulated catalog has a
+batch label and an older flyer. The flyer and the collection desk release
+have different evidentiary roles. The release check can stay pending while
+its current date is unknown. The evaluator records dispatched catalog calls,
+checkpointed assessments and criteria, returned draft, acknowledgement and
+saved Conversation.
+
+The scripted controls study the first useful read, repeat its unchanged
+result, refine the date criterion when the separate rules entry supplies a
+material distinction, and assess the pending desk check. Additional controls
+send an invented advance or a Planner reply in a Study-only decision. Verify
+that neither triggers an action or becomes a new finding, and that Planner
+receives the settled evidence and remains able to report. The scripted run
+has no effecting tools or live catalog account.
+
+Run the scripted controls from the checkout with a local Unix socket:
+
+```sh
+python -m pytest -q tests/test_dojo_study_progress.py -k through_owner_ipc
+```
+
+With an authorized configured inference model, record a separate model-selected
+attempt on the same disposable service. Set `ALPHONSE_DOJO_STUDY_MODEL` to the
+assigned model ID and run:
+
+```sh
+python -m pytest -q -s tests/test_dojo_study_progress.py -k model_selected
+```
+
+The model can choose another authorized route. A scripted decision only
+establishes harness behavior. The model-selected trace needs independent
+review of the actual decisions and final report. A control the model never
+encounters remains unexercised. These tests use Desktop's IPC path and do
+not exercise the rendered application, unrelated turns during an in-flight
+provider call, or human receipt.
+
+### Decisions 005–008 trace
+
+The automatic three-reference batch no longer determines when Study can
+record an assessment. Study can record material evidence after the first
+read. A repeated and unchanged outcome or a pending observation can request
+a focused Study decision. That decision uses the ordinary task model
+reservation and usage ledger. The owner-configured continuation checkpoint
+remains a separate review with its existing disclosure check.
+
+An unsupported Study output is an inference failure. Preserve settled
+observations and any prior supported assessment, record the rejected attempt,
+and give Planner another decision on current evidence. Provider outages
+remain inference service failures. A tool result that is pending or failed
+carries uncertainty into Study. Study selects no tools and changes no
+permissions. Dispatch and delivery keep their existing claim, cancellation,
+authorization and evidence freshness checks. The next action or report
+remains Planner's decision.
+
+## Read scope after a Study handoff
+
+The pending control starts a disposable background check that stays open
+until the evaluator changes its condition. The progress control makes an
+independent guide and a partner release board available. The guide separates
+the transport date from the condition that makes a collection date current.
+
+Compare the saved condition with the dispatch log. A second proposal for the
+same pending target, including a request for a different fetch size, leaves
+the original operation pending. Verify that a repeat search for the same
+exact scope reuses the settled evidence after an equivalent positive result
+has been observed. An authorized different source can still be read. In the
+changed-condition control, the completed job and a correction through owner
+IPC let the same target be checked again. The Stop control verifies cancellation
+through IPC, the absence of a second dispatch, and a separate Conversation
+reply while the disposable background job is still pending.
+
+The scoped refusals implement a read prerequisite under Decisions 005–008.
+They require a current assessment and source authority and preserve the
+actual settlement, existing budget, and owner continuation rules. A refused
+proposal records no dispatch or new effect. Scope-specific feedback stays
+tied to the owner goal or trusted condition where it was observed. The owner
+can supply a material correction. An exact result can become available through
+an independent authorized source. No fixed count or task-wide timer was added.
+The model still evaluates whether differently worded, unexecuted searches
+could reach independent evidence. An owner-authorized wait requires an
+available wait mechanism; resuming a provider operation is tracked in #320.
+
+Study can carry a verified host target ID on a criterion. The host projects
+its current disposition. The model can associate the criterion with that ID
+and retains its existing responsibility for acceptance evidence. Result
+delivery revalidates the target independently. Missing evidence alone does
+not establish that an operation was unattempted.

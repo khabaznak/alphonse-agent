@@ -1,0 +1,233 @@
+"""Durable, inference-free reporting from settled Desktop owner observations."""
+
+from collections import Counter
+import hmac
+import sqlite3
+
+from . import study
+from .owner_atomic_checkpoint import observation_digest
+from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _binding as calendar_binding
+from .owner_calendar import _failure_message as calendar_failure
+from .owner_check_targets import owner_endpoint_check, unattempted_endpoint_proof
+from .owner_gmail import OWNER_GMAIL_TOOL_ID, gmail_authority_locked, owner_gmail_failure_message
+from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_locked
+from .owner_tool_outcome import is_tool_outcome
+from .prerequisite import READ_NOT_DISPATCHED
+from .single_loop_candidate import CandidateState
+from .single_loop_checkpoint import STATE_KEY
+
+PARTIAL_REPORT_KEY = 'owner_partial_report'
+
+_PROVIDER_READS = {
+    OWNER_GMAIL_TOOL_ID: ('gmail', 'gmail_observation', gmail_authority_locked, owner_gmail_failure_message),
+    OWNER_CALENDAR_TOOL_ID: ('calendar', 'calendar_observation', lambda conn, actor: calendar_binding(conn, actor)[0],
+                             calendar_failure),
+}
+
+
+def _blocked_state(raw):
+    state = CandidateState.restore(raw['metadata'][STATE_KEY]['state'])
+    if (state.actor != raw['user'] or state.task_id != raw['task_id'] or state.status != 'blocked'
+            or state.response or 'owner_read_selected_draft' in raw['metadata']):
+        return None
+    return state
+
+
+def _saved_payload(binding, field):
+    payload = binding.get(field)
+    if isinstance(payload, dict) and binding.get('observation_sha256') == observation_digest(payload):
+        return payload
+    return None
+
+
+def _provider_row(conn, actor, binding):
+    source, field, authorize, failure = _PROVIDER_READS[binding['tool_id']]
+    payload = _saved_payload(binding, field)
+    if payload is None:
+        return None
+    authority = authorize(conn, actor)
+    scope = observation_digest(authority) if authority is not None else None
+    if failure(payload):
+        original = payload.get('failure_scope_sha256')
+        # Older and content-free failures may lack a source binding. Preserve
+        # the historical failure as a generic gap without attaching a provider
+        # diagnosis or account action to a replacement grant.
+        if original is None:
+            return {'source': 'evidence', 'status': 'failed'}, None
+        if scope != original:
+            return None
+        return {'source': source, 'status': 'failed', 'reason': payload['reason']}, scope
+    if scope is None:
+        return None
+    if payload.get('authority') != authority or payload.get('status') not in {'complete', 'partial'}:
+        return None
+    row = {'source': source, 'status': 'confirmed' if payload['status'] == 'complete' else 'incomplete'}
+    if source == 'gmail' and type(payload.get('count')) is int and payload['count'] >= 0:
+        row.update(count=payload['count'], unit=payload['unit'])
+    return row, scope
+
+
+def _inventory_rows(conn, actor, binding):
+    saved = _saved_payload(binding, 'inventory_observation')
+    if saved is None:
+        return []
+    configured = inventory_locked(conn, actor)
+    current = configured['integrations']
+    verified = [item for item in saved['integrations'] if item in current]
+    counts = Counter()
+    for item in verified:
+        counts[item['provider']] += item['connection_count']
+    rows = [{'source': 'inventory', 'status': 'configured', 'provider': provider, 'count': count}
+            for provider, count in counts.items()]
+    if not saved['integrations'] and not current:
+        rows.append({'source': 'inventory', 'status': 'empty'})
+    elif saved != configured:
+        rows.append({'source': 'inventory', 'status': 'withheld'})
+    return rows
+
+
+def _report_evidence(conn, raw, state):
+    observations = raw['metadata'].get('owner_read_observations', {})
+    evidence = {}
+    for ref in state.evidence_sources:
+        binding = observations.get(ref)
+        if not isinstance(binding, dict) or binding.get('actor') != state.actor:
+            continue
+        tool = binding.get('tool_id')
+        if is_tool_outcome(_saved_payload(binding, 'tool_outcome')) or (
+                tool == INVENTORY_TOOL_ID and _inventory_rows(conn, state.actor, binding)):
+            evidence[ref] = {'digest': observation_digest(binding)}
+        elif tool in _PROVIDER_READS:
+            result = _provider_row(conn, state.actor, binding)
+            if result is not None or _saved_payload(binding, _PROVIDER_READS[tool][1]) is not None:
+                evidence[ref] = {'digest': observation_digest(binding), 'scope': result[1] if result else None}
+    return evidence
+
+
+def prepare_owner_partial_report(atomic, *, authorized, cancelled):
+    """Prepare a report for the daemon's fenced, cancellation-locked finish."""
+    if atomic.scheduled_origin or atomic.telegram_origin or cancelled() or not authorized() or atomic.steering_context():
+        return None
+    version = atomic.version
+    with atomic._transaction() as conn:
+        _, raw, state, _ = atomic._load(conn, version)
+        if _blocked_state(raw) is None or PARTIAL_REPORT_KEY in raw['metadata']:
+            return None
+        evidence = _report_evidence(conn, raw, state)
+        endpoint = unattempted_endpoint_proof(raw, state)
+        if not evidence and (endpoint is None or not _open_checks(
+                state, set(), {}, owner_endpoint_check(raw['goal']))[1]):
+            return None
+
+    def publish():
+        if cancelled() or not authorized():
+            return
+        with atomic._transaction() as conn:
+            row, raw, state, budget = atomic._load(conn, version)
+            if _blocked_state(raw) is None or PARTIAL_REPORT_KEY in raw['metadata']:
+                return
+            current = _report_evidence(conn, raw, state)
+            marker = {
+                'schema_version': 1,
+                'evidence': {ref: binding for ref, binding in evidence.items() if current.get(ref) == binding},
+                'withheld': any(current.get(ref) != binding for ref, binding in evidence.items()),
+            }
+            if endpoint is not None and endpoint == unattempted_endpoint_proof(raw, state):
+                marker['endpoint_check'] = endpoint
+            raw['metadata'][PARTIAL_REPORT_KEY] = marker
+            updated = atomic.store._write(conn, row, raw, state, budget)
+        atomic.version = updated.version
+
+    return publish
+
+
+def _open_checks(state, visible_refs, scopes, endpoint):
+    criteria_for_refs = getattr(study, 'study_criteria', None)
+    criteria = criteria_for_refs(state, visible_refs) if callable(criteria_for_refs) else ()
+    if not criteria:
+        assessment = getattr(state, 'study_assessment', {}).get('assessment')
+        # When source access changes, even a previously satisfied criterion
+        # is unverified here. Count the work without reusing any old labels.
+        return len(assessment['criteria'] if assessment else state.working_checks), []
+
+    pending = [item for item in criteria if item['status'] == 'open']
+    named = {}
+    for item in pending:
+        if endpoint is not None and item.get('target_id') == endpoint.id:
+            named[('endpoint', endpoint.id)] = {'hostname': endpoint.hostname, 'status': 'unattempted'}
+            continue
+        refs = item['evidence_refs']
+        if refs and all(ref in scopes for ref in refs):
+            sources = tuple(sorted({scopes[ref] for ref in refs}))
+            named[sources] = {'sources': list(sources)}
+    return len(pending), list(named.values())
+
+
+def checkpoint_partial_report(conn, raw):
+    """Project safe detail from an already published marker using today's source access."""
+    try:
+        metadata = raw['metadata']
+        marker = metadata[PARTIAL_REPORT_KEY]
+        if type(marker['schema_version']) is not int or marker['schema_version'] != 1:
+            return None
+        state = _blocked_state(raw)
+        if state is None:
+            return None
+        rows = []
+        visible_refs = set()
+        scopes = {}
+        withheld = marker['withheld'] is True
+        for ref, saved in marker['evidence'].items():
+            binding = metadata['owner_read_observations'].get(ref)
+            if (ref not in state.evidence_sources or not isinstance(binding, dict)
+                    or binding.get('actor') != state.actor
+                    or not hmac.compare_digest(saved['digest'], observation_digest(binding))):
+                withheld = True
+                continue
+            tool = binding['tool_id']
+            outcome = _saved_payload(binding, 'tool_outcome')
+            if is_tool_outcome(outcome):
+                rows.append({'source': 'evidence', 'status': outcome['status']})
+                if outcome['status'] != 'withheld':
+                    visible_refs.add(ref)
+            elif tool == INVENTORY_TOOL_ID:
+                inventory = _inventory_rows(conn, state.actor, binding)
+                rows.extend(inventory)
+                if inventory and not any(row['status'] == 'withheld' for row in inventory):
+                    visible_refs.add(ref)
+                    scopes[ref] = 'inventory'
+            elif tool in _PROVIDER_READS:
+                result = _provider_row(conn, state.actor, binding)
+                if result is not None and saved['scope'] == result[1]:
+                    rows.append(result[0])
+                    if result[1] is not None:
+                        visible_refs.add(ref)
+                        scopes[ref] = result[0]['source']
+                else:
+                    withheld = True
+        if withheld:
+            rows.append({'source': 'evidence', 'status': 'withheld'})
+        endpoint = None
+        proof = marker.get('endpoint_check')
+        if proof is not None and proof == unattempted_endpoint_proof(raw, state):
+            endpoint = owner_endpoint_check(raw['goal'])
+        open_checks, open_criteria = _open_checks(state, visible_refs, scopes, endpoint)
+        if any(entry['reason'] == READ_NOT_DISPATCHED for entry in state.action_rejections.values()):
+            rows.append({'source': 'evidence', 'status': 'denied'})
+        connection_issues = [row for row in rows if row.get('reason') in {'renewal_required', 'reconnect_required'}]
+        if any(row['source'] == 'gmail' for row in connection_issues):
+            next_action = 'open_gmail_settings'
+        else:
+            next_action = 'open_integrations' if connection_issues else None
+        from .owner_failure_diagnostics import public_failure_code
+        return {
+            'kind': 'partial',
+            'interruption': public_failure_code(state.blocker),
+            'rows': list({tuple(row.items()): row for row in rows}.values()),
+            'open_checks': open_checks,
+            'open_criteria': open_criteria,
+            'unresolved_action': 'owner_read_pending_action' in metadata,
+            'next_action': next_action,
+        }
+    except (AttributeError, KeyError, TypeError, ValueError, sqlite3.Error):
+        return None

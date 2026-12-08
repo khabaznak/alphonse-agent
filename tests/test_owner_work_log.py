@@ -4,7 +4,9 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 import pytest
 
-from alphonse.agent_v2.core.intelligence.simple_loop.owner_work_log import _activity, _events, _live_claim
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_work_log import (
+    _active_claim, _activity, _claim_matches_marker, _events,
+)
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import observation_digest, _decision_digest
 from alphonse.agent_v2.core.intelligence.simple_loop.candidate_decision_policy import normalize_action
 from alphonse.agent_v2.core.messages.claim_fence import ClaimReceipt
@@ -238,13 +240,13 @@ def test_intent_requires_current_unexpired_claim_and_owner():
     future = (datetime.now(timezone.utc) + timedelta(minutes=1)).isoformat()
     conn.execute('INSERT INTO v2_inbound_messages VALUES (?,?,?,?,?,?)',
                  ('task', 'owner', 'processing', 'worker', 'a' * 32, future))
-    assert _live_claim(conn, 'task', 'owner', marker)
-    assert not _live_claim(conn, 'task', 'other', marker)
+    assert _claim_matches_marker(_active_claim(conn, 'task', 'owner'), marker)
+    assert not _claim_matches_marker(_active_claim(conn, 'task', 'other'), marker)
     conn.execute('UPDATE v2_inbound_messages SET claim_generation=?', ('b' * 32,))
-    assert not _live_claim(conn, 'task', 'owner', marker)
+    assert not _claim_matches_marker(_active_claim(conn, 'task', 'owner'), marker)
     conn.execute('UPDATE v2_inbound_messages SET claim_generation=?,lease_expires_at=?',
                  ('a' * 32, (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()))
-    assert not _live_claim(conn, 'task', 'owner', marker)
+    assert not _claim_matches_marker(_active_claim(conn, 'task', 'owner'), marker)
 
 
 def test_shell_outcomes_do_not_imply_verified_effects():
@@ -255,3 +257,41 @@ def test_shell_outcomes_do_not_imply_verified_effects():
     events = _events('owner', ['timeout', 'failure'], observations, None)
     assert events[0]['outcome'] == 'Command timed out; effects are unconfirmed'
     assert events[1]['outcome'] == 'Command returned exit code 1; effects are unconfirmed'
+
+
+def test_reported_web_pending_is_a_bound_observation_separate_from_tool_reservation():
+    outcome = {'status': 'pending', 'reason': 'pending'}
+    item = {'actor': 'owner', 'tool_id': 'native.web_fetch', 'arguments': {'url': 'PRIVATE URL'},
+            'observation_sha256': observation_digest(outcome), 'tool_outcome': outcome}
+    current = {'status': 'running'}
+    observations = {'pending': item}
+    activity = _activity('owner', ['pending'], observations, None, state=current, live=True)
+    assert activity['progress'] == 'source_pending'
+    assert activity['latest']['outcome'] == 'source_pending'
+    assert activity['pending_tool'] is False
+    assert _events('owner', ['pending'], observations, None) == [
+        {'label': 'Web source check', 'outcome': 'Source reported a pending result'}]
+    assert 'PRIVATE' not in json.dumps(activity)
+    assert 'progress' not in _activity('owner', ['pending'], observations, None, state=current)
+    assert 'progress' not in _activity('owner', ['pending'], observations, None,
+                                       state={'status': 'completed'}, live=True)
+    item['observation_sha256'] = 'wrong'
+    assert 'progress' not in _activity('owner', ['pending'], observations, None, state=current, live=True)
+
+
+def test_unchanged_progress_requires_a_current_assessment_of_the_latest_bound_public_read():
+    web = {'result_count': 1}
+    item = {'actor': 'owner', 'tool_id': 'native.web_search',
+            'web_observation': web, 'observation_sha256': observation_digest(web)}
+    observations = {'original': item, 'later': item}
+    assessment = {'status': 'stagnant', 'basis': 'unchanged', 'reason': 'PRIVATE Study reasoning',
+                  'evidence_refs': ['original'], 'criteria': []}
+    study = {'input_key': 'a' * 64, 'condition_key': 'b' * 64,
+             'assessment': assessment, 'invalid_output': False, 'source_digests': {'original': 'c' * 64}}
+    state = {'status': 'running', 'study_assessment': study}
+    activity = _activity('owner', ['original'], observations, None, state=state, live=True)
+    assert activity['progress'] == 'unchanged'
+    assert 'PRIVATE' not in json.dumps(activity)
+    assert 'progress' not in _activity('owner', ['original', 'later'], observations, None, state=state, live=True)
+    study['invalid_output'] = True
+    assert 'progress' not in _activity('owner', ['original'], observations, None, state=state, live=True)

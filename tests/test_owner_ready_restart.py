@@ -1,8 +1,4 @@
-"""Owner may recover an unpicked answer under the original live claim.
-
-The test uses real file locking and sockets, but only disposable stores and a
-scripted provider. It does not claim expired-claim takeover or effect recovery.
-"""
+"""Verify claim continuity and unpicked reply recovery with disposable data."""
 import json
 import multiprocessing
 import os
@@ -29,7 +25,7 @@ from alphonse.agent_v2.runtime import build_runtime_host
 from alphonse.agent_v2.users import V2UserStore
 
 
-def _crash_fixture_daemon(root: str, socket_dir: str, signal, hold_model=False):
+def _crash_fixture_daemon(root: str, socket_dir: str, signal, hold_model=False, hold_after_read=False):
     """A standalone daemon that can be killed after durable handoff."""
     from alphonse.agent_v2 import daemon as module
     module.default_socket_path = lambda: Path(socket_dir) / 'daemon.sock'
@@ -40,19 +36,36 @@ def _crash_fixture_daemon(root: str, socket_dir: str, signal, hold_model=False):
             if hold_model:
                 while True:
                     time.sleep(1)
-            value = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Synthetic answer.'}
+            value = ({'kind': 'tool', 'tool_id': 'native.search_memory',
+                      'arguments': {'query': 'apples', 'source_types': ['conversation']}, 'text': None}
+                     if hold_after_read else {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Synthetic answer.'})
             return InferenceResult(json_value=value, raw_response=json.dumps(value),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
     db = Path(root) / 'fixture.sqlite'
     users = V2UserStore(db)
-    users.onboard(display_name='Synthetic owner', users_root=Path(root) / 'users')
+    owner = users.onboard(display_name='Synthetic owner', users_root=Path(root) / 'users')
     queue = SQLiteMessageQueue(db, experimental_claim_fencing=True)
+    conversation = SQLiteConversationStore(db)
+    if hold_after_read:
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
+
+        conversation.record(owner_user_id=owner.user_id, role='user', content='Synthetic apples are blue.',
+                            source='test', source_message_id='crash-apple')
+        settle_read = OwnerAtomicCheckpoint.settle_read
+
+        def stop_after_settlement(self, **arguments):
+            settle_read(self, **arguments)
+            signal.put('settled_read')
+            while True:
+                time.sleep(1)
+
+        OwnerAtomicCheckpoint.settle_read = stop_after_settlement
     registry = InMemoryToolRegistry()
     registry.register(build_search_memory_tool_definition())
     registry.register(build_read_memory_source_tool_definition())
     router = InferenceRouter(provider=Provider(), default_profile=ModelProfile('test', 'fixture', 'offline'))
     runtime = build_runtime_host(user_store=users, messages=queue, question_store=SQLiteQuestionStore(db),
-        conversation_store=SQLiteConversationStore(db), outbox=SQLiteOutboundStore(db), tools=registry,
+        conversation_store=conversation, outbox=SQLiteOutboundStore(db), tools=registry,
         inference=router, coding_skill_service=object(), experimental_owner_read=True,
         owner_selected_draft_sink=lambda *_: None)
     daemon = V2Daemon(runtime, daemon_id='crashed', experimental_owner_only=True)
@@ -63,7 +76,7 @@ def _crash_fixture_daemon(root: str, socket_dir: str, signal, hold_model=False):
         time.sleep(1)
 
 
-@pytest.mark.parametrize('stage', ['ready', 'pickup', 'acknowledged'])
+@pytest.mark.parametrize('stage', ['ready', 'ready_expired', 'pickup', 'pickup_expired', 'acknowledged'])
 def test_ready_answer_survives_real_daemon_process_death(tmp_path, monkeypatch, stage):
     from alphonse.agent_v2 import daemon as module
     socket_dir = Path(tempfile.mkdtemp(prefix='owner-crash-', dir='/private/tmp'))
@@ -86,7 +99,7 @@ def test_ready_answer_survives_real_daemon_process_death(tmp_path, monkeypatch, 
         assert status == 'ready'
         assert signal.get(timeout=2) == 'model_call'
         draft_before_crash = None
-        if stage != 'ready':
+        if stage not in {'ready', 'ready_expired'}:
             draft_before_crash = client.request('experimental_owner_take_draft', message_id=message_id)
             assert draft_before_crash['delivery_status'] == 'started_unconfirmed'
             if stage == 'acknowledged':
@@ -120,10 +133,23 @@ def test_ready_answer_survives_real_daemon_process_death(tmp_path, monkeypatch, 
             coding_skill_service=object(), experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
         replacement = V2Daemon(runtime, daemon_id='replacement', experimental_owner_only=True)
         replacement.ipc = V2DaemonServer(replacement, str(socket_dir / 'two.sock'))
+        if stage.endswith('_expired'):
+            from datetime import datetime, timedelta
+
+            with queue._connect() as conn:
+                old_claim = conn.execute('SELECT lease_expires_at,claim_generation FROM v2_inbound_messages WHERE message_id=?',
+                                         (message_id,)).fetchone()
+            replacement._owner_claim_clock = lambda: datetime.fromisoformat(old_claim['lease_expires_at']) + timedelta(seconds=1)
         replacement.start()
         resumed = V2DaemonClient(replacement.ipc.socket_path)
-        if stage == 'ready':
+        if stage in {'ready', 'ready_expired'}:
             assert resumed.request('experimental_owner_status', message_id=message_id)['status'] == 'ready'
+            if stage == 'ready_expired':
+                with queue._connect() as conn:
+                    claim = conn.execute('SELECT lease_owner,claim_generation FROM v2_inbound_messages WHERE message_id=?',
+                                         (message_id,)).fetchone()
+                assert claim['lease_owner'] == 'replacement'
+                assert claim['claim_generation'] != old_claim['claim_generation']
             draft = resumed.request('experimental_owner_take_draft', message_id=message_id)
             assert draft['message'] == 'Synthetic answer.'
             assert resumed.request('experimental_owner_ack_draft', message_id=message_id,
@@ -133,7 +159,7 @@ def test_ready_answer_survives_real_daemon_process_death(tmp_path, monkeypatch, 
             assert resumed.request('experimental_owner_status', message_id=message_id)['status'] == 'unavailable'
             with pytest.raises(RuntimeError, match='owner_desktop_pickup_unavailable'):
                 resumed.request('experimental_owner_take_draft', message_id=message_id)
-            if stage == 'pickup':
+            if stage in {'pickup', 'pickup_expired'}:
                 items = resumed.request('experimental_owner_recovery_list')['items']
                 assert len(items) == 1 and items[0]['message_id'] == message_id
                 assert items[0]['status'] == 'started_unconfirmed'
@@ -361,4 +387,224 @@ def test_exclusive_restart_restores_only_confirmed_unpicked_draft(tmp_path, monk
         first.stop()
         if second is not None:
             second.stop()
+        shutil.rmtree(socket_dir)
+
+
+@pytest.mark.parametrize('interruption', [None, 'superseded', 'stop'])
+def test_owner_claim_heartbeat_preserves_evidence_across_lease_window(tmp_path, monkeypatch, interruption):
+    from datetime import datetime, timedelta, timezone
+    from threading import Event
+
+    from alphonse.agent_v2 import daemon as daemon_module
+    from alphonse.agent_v2.core.intelligence.simple_loop import owner_claim_continuity, owner_read_processor
+    from alphonse.agent_v2.core.messages import sqlite_queue
+
+    start_time = datetime.now(timezone.utc)
+    lease_time = start_time
+
+    class ClaimClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return lease_time.replace(tzinfo=None) if tz is None else lease_time.astimezone(tz)
+
+    monkeypatch.setattr(owner_claim_continuity, 'OWNER_WORKER_HEARTBEAT_SECONDS', .02)
+    monkeypatch.setattr(sqlite_queue, '_now', lambda: lease_time)
+    monkeypatch.setattr(owner_read_processor, 'datetime', ClaimClock)
+    socket_dir = Path(tempfile.mkdtemp(prefix='owner-claim-', dir='/private/tmp'))
+    monkeypatch.setattr(daemon_module, 'default_socket_path', lambda: socket_dir / 'daemon.sock')
+
+    db = tmp_path / 'fixture.sqlite'
+    users = V2UserStore(db)
+    owner = users.onboard(display_name='Synthetic owner', users_root=tmp_path / 'users')
+    queue = SQLiteMessageQueue(db, experimental_claim_fencing=True)
+    conversation = SQLiteConversationStore(db)
+    source = conversation.record(owner_user_id=owner.user_id, role='user', content='Synthetic apples are blue.',
+                                 source='test', source_message_id='verified-apple')
+    registry = InMemoryToolRegistry()
+    registry.register(build_search_memory_tool_definition())
+    registry.register(build_read_memory_source_tool_definition())
+    waiting, release = Event(), Event()
+    prompts = []
+
+    class Provider:
+        supports_image_input = False
+
+        def generate_json(self, request):
+            prompts.append(request.prompt)
+            if len(prompts) == 1:
+                value = {'kind': 'tool', 'tool_id': 'native.search_memory',
+                         'arguments': {'query': 'apples', 'source_types': ['conversation']}, 'text': None}
+            elif len(prompts) == 2:
+                waiting.set()
+                assert release.wait(timeout=10)
+                value = {'kind': 'tool', 'tool_id': 'native.read_memory_source',
+                         'arguments': {'source_id': 'conversation:' + source.event_id, 'neighbors': 0}, 'text': None}
+            else:
+                value = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'The apples are blue.'}
+            return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    runtime = build_runtime_host(user_store=users, messages=queue, question_store=SQLiteQuestionStore(db),
+        conversation_store=conversation, outbox=SQLiteOutboundStore(db), tools=registry,
+        inference=InferenceRouter(provider=Provider(), default_profile=ModelProfile('test', 'fixture', 'offline')),
+        coding_skill_service=object(), experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
+    daemon = V2Daemon(runtime, daemon_id='fake-clock', experimental_owner_only=True)
+    daemon._owner_claim_clock = lambda: lease_time
+    daemon.ipc = V2DaemonServer(daemon, str(socket_dir / 'lease.sock'))
+
+    def lease_and_saved_state():
+        with queue._connect() as conn:
+            row = conn.execute("""SELECT q.claim_generation,q.lease_expires_at,c.version,c.task_state_json
+                FROM v2_inbound_messages q JOIN v2_task_checkpoints c ON c.task_id=q.message_id
+                WHERE q.message_id=?""", (message_id,)).fetchone()
+        return row['claim_generation'], datetime.fromisoformat(row['lease_expires_at']), row['version'], row['task_state_json']
+
+    try:
+        daemon.start()
+        client = V2DaemonClient(daemon.ipc.socket_path)
+        message_id = client.request('experimental_owner_ingress', prompt='What color did the earlier note specify?')['message_id']
+        assert waiting.wait(timeout=5)
+        original_generation, original_expiry, original_version, original_state = lease_and_saved_state()
+        assert json.loads(original_state)['metadata']['owner_read_observations']
+        assert original_expiry == start_time + timedelta(seconds=180)
+        for elapsed in (100, 201):
+            lease_time = start_time + timedelta(seconds=elapsed)
+            until = time.monotonic() + 3
+            while time.monotonic() < until:
+                generation, expiry, version, state = lease_and_saved_state()
+                if expiry > lease_time + timedelta(seconds=90):
+                    break
+                time.sleep(.01)
+            assert expiry == lease_time + timedelta(seconds=180)
+            assert (generation, version, state) == (original_generation, original_version, original_state)
+        assert lease_time > original_expiry
+        assert client.request('experimental_owner_status', message_id=message_id)['status'] == 'pending'
+
+        if interruption == 'superseded':
+            with queue._connect() as conn:
+                conn.execute('UPDATE v2_inbound_messages SET claim_generation=? WHERE message_id=?',
+                             ('a' * 32, message_id))
+        elif interruption == 'stop':
+            assert client.trigger_killswitch(actor_user_id=owner.user_id)['status'] == 'cancel_requested'
+        release.set()
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            status = client.request('experimental_owner_status', message_id=message_id)['status']
+            if status != 'pending':
+                break
+            time.sleep(.01)
+
+        if interruption is not None:
+            assert status == 'failed'
+            assert len(prompts) == 2
+            assert lease_and_saved_state()[2:] == (original_version, original_state)
+            with pytest.raises(RuntimeError, match='owner_desktop_pickup_unavailable'):
+                client.request('experimental_owner_take_draft', message_id=message_id)
+            assert not any(row.role == 'assistant' for row in conversation.list(owner_user_id=owner.user_id))
+        else:
+            assert status == 'ready'
+            assert len(prompts) == 3
+            assert 'Synthetic apples are blue.' in prompts[-1]
+            draft = client.request('experimental_owner_take_draft', message_id=message_id)
+            assert draft['message'] == 'The apples are blue.'
+            assert client.request('experimental_owner_ack_draft', message_id=message_id,
+                                  acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+            assert [row.content for row in conversation.list(owner_user_id=owner.user_id) if row.role == 'assistant'] == [
+                'The apples are blue.']
+    finally:
+        release.set()
+        daemon.stop()
+        shutil.rmtree(socket_dir)
+
+
+def test_expired_quiescent_checkpoint_resumes_saved_read_after_process_death(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta
+
+    from alphonse.agent_v2 import daemon as module
+
+    socket_dir = Path(tempfile.mkdtemp(prefix='owner-claim-crash-', dir='/private/tmp'))
+    monkeypatch.setattr(module, 'default_socket_path', lambda: socket_dir / 'daemon.sock')
+    ctx = multiprocessing.get_context('spawn')
+    signal = ctx.Queue()
+    process = ctx.Process(target=_crash_fixture_daemon, args=(str(tmp_path), str(socket_dir), signal, False, True))
+    process.start()
+    replacement = None
+    try:
+        assert signal.get(timeout=20) == 'started'
+        client = V2DaemonClient(str(socket_dir / 'one.sock'))
+        message_id = client.request('experimental_owner_ingress', prompt='What color did the note specify?')['message_id']
+        assert signal.get(timeout=5) == 'model_call'
+        assert signal.get(timeout=5) == 'settled_read'
+        process.kill()
+        process.join(timeout=10)
+        assert not process.is_alive()
+
+        db = tmp_path / 'fixture.sqlite'
+        users = V2UserStore(db)
+        owner = users.admin_user()
+        queue = SQLiteMessageQueue(db, experimental_claim_fencing=True)
+        conversation = SQLiteConversationStore(db)
+        with queue._connect() as conn:
+            old = conn.execute("""SELECT q.lease_expires_at,q.claim_generation,c.task_state_json
+                FROM v2_inbound_messages q JOIN v2_task_checkpoints c ON c.task_id=q.message_id
+                WHERE q.message_id=?""", (message_id,)).fetchone()
+        saved = json.loads(old['task_state_json'])['metadata']
+        assert 'owner_read_pending_action' not in saved and 'owner_read_pending_decision' not in saved
+        assert len(saved['owner_read_observations']) == 1
+        source = next(row for row in conversation.list(owner_user_id=owner.user_id)
+                      if row.content == 'Synthetic apples are blue.')
+
+        registry = InMemoryToolRegistry()
+        registry.register(build_search_memory_tool_definition())
+        registry.register(build_read_memory_source_tool_definition())
+        prompts = []
+
+        class Provider:
+            supports_image_input = False
+
+            def generate_json(self, request):
+                prompts.append(request.prompt)
+                if len(prompts) == 1:
+                    value = {'kind': 'tool', 'tool_id': 'native.read_memory_source',
+                             'arguments': {'source_id': 'conversation:' + source.event_id, 'neighbors': 0}, 'text': None}
+                else:
+                    value = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'The apples are blue.'}
+                return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
+
+        runtime = build_runtime_host(user_store=users, messages=queue, question_store=SQLiteQuestionStore(db),
+            conversation_store=conversation, outbox=SQLiteOutboundStore(db), tools=registry,
+            inference=InferenceRouter(provider=Provider(), default_profile=ModelProfile('test', 'fixture', 'offline')),
+            coding_skill_service=object(), experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
+        replacement = V2Daemon(runtime, daemon_id='replacement', experimental_owner_only=True)
+        replacement._owner_claim_clock = lambda: datetime.fromisoformat(old['lease_expires_at']) + timedelta(seconds=1)
+        replacement.ipc = V2DaemonServer(replacement, str(socket_dir / 'two.sock'))
+        replacement.start()
+        resumed = V2DaemonClient(replacement.ipc.socket_path)
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            status = resumed.request('experimental_owner_status', message_id=message_id)['status']
+            if status in {'ready', 'failed'}:
+                break
+            time.sleep(.01)
+        assert status == 'ready'
+        with queue._connect() as conn:
+            claim = conn.execute('SELECT lease_owner,claim_generation FROM v2_inbound_messages WHERE message_id=?',
+                                 (message_id,)).fetchone()
+        assert claim['lease_owner'] == 'replacement' and claim['claim_generation'] != old['claim_generation']
+        assert any(ref in prompts[0] for ref in saved['owner_read_observations'])
+        assert len(prompts) == 2 and 'Synthetic apples are blue.' in prompts[-1]
+        draft = resumed.request('experimental_owner_take_draft', message_id=message_id)
+        assert draft['message'] == 'The apples are blue.'
+        assert resumed.request('experimental_owner_ack_draft', message_id=message_id,
+                               acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+        assert [row.content for row in conversation.list(owner_user_id=owner.user_id) if row.role == 'assistant'] == [
+            'The apples are blue.']
+    finally:
+        if process.is_alive():
+            process.kill()
+            process.join(timeout=10)
+        if replacement is not None:
+            replacement.stop()
+        signal.close()
         shutil.rmtree(socket_dir)

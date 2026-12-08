@@ -41,14 +41,19 @@ class KillSwitchCoordinator:
         status, active = self.request_cancel_status()
         return active if status == 'cancel_requested' else None
 
-    def request_cancel_status(self) -> tuple[str, ActiveTask | None]:
+    def request_cancel_status(self, *, message_id: str | None = None) -> tuple[str, ActiveTask | None]:
         with self._lock:
-            if self._active is None:
+            if self._active is None or (message_id is not None and self._active.message_id != message_id):
                 return 'no_active_task', None
             if self._active.message_id == self._committed_effect_message_id:
                 return 'effect_already_committed', self._active
             self._cancelled_message_ids.add(self._active.message_id)
             return 'cancel_requested', self._active
+
+    def can_cancel(self, message_id: str) -> bool:
+        with self._lock:
+            return (self._active is not None and self._active.message_id == message_id
+                    and self._committed_effect_message_id != message_id and message_id not in self._cancelled_message_ids)
 
     def is_cancelled(self, message_id: str) -> bool:
         with self._lock:

@@ -24,7 +24,7 @@ from alphonse.agent_v2.daemon import V2Daemon
 from alphonse.agent_v2.integrations.mcp_client import HttpResult
 from alphonse.agent_v2.integrations.mcp_management import McpManagement
 from alphonse.agent_v2.integrations.store import SQLiteIntegrationStore
-from alphonse.agent_v2.ipc import PROTOCOL_VERSION
+from alphonse.agent_v2.ipc import PROTOCOL_VERSION, V2DaemonClient, V2DaemonServer
 from alphonse.agent_v2.runtime import build_runtime_host
 from alphonse.agent_v2.users import V2UserStore
 from test_mcp_connections import CallbackFixture, HomeFixture, READ as HOME_CONTEXT_TOOL, WRITE, WRITE_ARGUMENTS
@@ -96,7 +96,7 @@ def owner_worker(tmp_path, monkeypatch, secure_vault):
     queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
     daemons = []
 
-    def start(provider, service, *, telegram_client=None):
+    def start(provider, service, *, telegram_client=None, socket_path=None, daemon_id='mcp-fixture'):
         integration_store = SQLiteIntegrationStore(path, credential_vault=secure_vault)
         if telegram_client is not None:
             from alphonse.agent_v2.core.intelligence.simple_loop import owner_telegram_listener as module
@@ -120,12 +120,18 @@ def owner_worker(tmp_path, monkeypatch, secure_vault):
         else:
             service.actor = users.admin_user().user_id
             runtime.mcp_management = service
-        daemon = V2Daemon(runtime, daemon_id='mcp-fixture', experimental_owner_only=True,
+        daemon = V2Daemon(runtime, daemon_id=daemon_id, experimental_owner_only=True,
                           owner_telegram_enabled=telegram_client is not None)
-        monkeypatch.setattr(daemon, '_acquire_single_instance_lock', lambda: None)
-        monkeypatch.setattr(daemon, '_release_single_instance_lock', lambda: None)
-        monkeypatch.setattr(daemon.ipc, 'start', lambda: None)
-        monkeypatch.setattr(daemon.ipc, 'stop', lambda: None)
+        if socket_path is None:
+            monkeypatch.setattr(daemon, '_acquire_single_instance_lock', lambda: None)
+            monkeypatch.setattr(daemon, '_release_single_instance_lock', lambda: None)
+            monkeypatch.setattr(daemon.ipc, 'start', lambda: None)
+            monkeypatch.setattr(daemon.ipc, 'stop', lambda: None)
+        else:
+            from alphonse.agent_v2 import daemon as daemon_module
+
+            monkeypatch.setattr(daemon_module, 'default_socket_path', lambda: socket_path.with_name('daemon.sock'))
+            daemon.ipc = V2DaemonServer(daemon, str(socket_path))
         daemon.start()
         daemons.append(daemon)
         return daemon, queue
@@ -654,3 +660,366 @@ def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, m
     assert len(provider.prompts) == prior + 1
     assert owner_mcp.WRITE_TOOL not in provider.prompts[-1] and owner_mcp.READ_TOOL not in provider.prompts[-1]
     assert home.calls == expected_calls
+
+
+@pytest.mark.parametrize('condition', ['authorized', 'eligible_later', 'missing_dispatch', 'unapproved_readback',
+                                       'revoked_before_readback', 'revoked_during_readback',
+                                       'stopped', 'stop_foreground', 'superseded',
+                                       'revoked_before_pickup', 'revoked_before_ack'])
+def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tmp_path, monkeypatch, condition):
+    from datetime import timedelta
+    from threading import Event, Thread
+    from zoneinfo import ZoneInfo
+
+    from alphonse.agent_v2.core.intelligence.simple_loop import owner_mcp_reconciliation, owner_read_processor
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_clock import OWNER_CLOCK_TOOL_ID
+    from alphonse.agent_v2.core.messages import sqlite_queue
+    from alphonse.agent_v2.integrations.mcp_client import McpError
+
+    claim_time = datetime.now(timezone.utc)
+    mutation, release, readback, release_readback = Event(), Event(), Event(), Event()
+    foreground, release_foreground = Event(), Event()
+    checked_before_expiry, checked_without_grant = Event(), Event()
+    restore_grant = Event()
+    restore_grant.set()
+    canary = 'fixture-private-provider-diagnostic'
+
+    class LeaseClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return claim_time.replace(tzinfo=None) if tz is None else claim_time.astimezone(tz)
+
+    monkeypatch.setattr(owner_read_processor, 'datetime', LeaseClock)
+    monkeypatch.setattr(sqlite_queue, '_now', lambda: claim_time)
+
+    class InterruptedHome(HomeFixture):
+        def request(self, method, url, **options):
+            try:
+                result = super().request(method, url, **options)
+            except McpError:
+                assert self.lamp_on and self.calls == [(WRITE, WRITE_ARGUMENTS)]
+                mutation.set()
+                assert release.wait(timeout=10)
+                raise McpError(canary) from None
+            body = json.loads(options['body']) if options.get('body') else {}
+            if body.get('method') == 'tools/call' and body['params']['name'] == HOME_CONTEXT_TOOL:
+                readback.set()
+                assert release_readback.wait(timeout=10)
+            return result
+
+    class OriginalProvider(ScriptedProvider):
+        def generate_json(self, request):
+            if not self.requests:
+                self.requests.append(request)
+                value = {'kind': 'tool', 'tool_id': OWNER_CLOCK_TOOL_ID, 'arguments': {}, 'text': None}
+                return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
+            assert len(self.requests) == 1
+            self.requests.append(request)
+            value = {'kind': 'tool', 'tool_id': self.tool_id, 'arguments': self.arguments, 'text': None}
+            return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    class SuccessorProvider:
+        supports_image_input = False
+
+        def __init__(self):
+            self.requests = []
+
+        def generate_json(self, request):
+            self.requests.append(request)
+            assert 'Acknowledge a separate fixture request.' in request.prompt
+            foreground.set()
+            assert release_foreground.wait(timeout=10)
+            value = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Separate request acknowledged.'}
+            return InferenceResult(json_value=value, raw_response=json.dumps(value), usage={'input_tokens': 100, 'output_tokens': 20})
+
+    home = InterruptedHome()
+    home.legacy = True
+    home.lose_write_response = True
+    home.sensor = json.dumps({'success': True, 'result': [
+        {'names': 'Synthetic porch light', 'domain': 'light', 'state': 'on'},
+        {'names': 'Current provider credential canary', 'domain': 'light', 'state': 'off'},
+    ]})
+
+    def service(runtime):
+        management = McpManagement(runtime.integration_store, runtime.user_store, http=home, callback_factory=CallbackFixture)
+        if condition == 'eligible_later':
+            approved_tools = management.approved_tools_locked
+
+            def check_grant(connection, actor):
+                if not restore_grant.is_set():
+                    checked_without_grant.set()
+                    return []
+                return approved_tools(connection, actor)
+
+            monkeypatch.setattr(management, 'approved_tools_locked', check_grant)
+        return management
+
+    provider = OriginalProvider(owner_mcp.WRITE_TOOL, {})
+    original, queue = owner_worker(provider, service, socket_path=tmp_path / 'one.sock', daemon_id='original')
+    original._owner_claim_clock = lambda: claim_time
+    original._owner_mcp_readback_thread.join(timeout=2)
+    assert not original._owner_mcp_readback_thread.is_alive()
+    old_client = V2DaemonClient(original.ipc.socket_path)
+    users = original.runtime.user_store
+    owner_id = users.admin_user().user_id
+    day = claim_time.astimezone(ZoneInfo(users.timezone(owner_id))).date().isoformat()
+
+    def poll_readback(client, *, user=owner_id, verified=True):
+        return client.request('desktop_poll', client_id='owner-readback-fixture', user=user, local_date=day,
+                              include_owner_readback=verified)
+
+    def history_entry(client, *, verified=True):
+        history = client.request('desktop_conversation_history', user=owner_id, local_date=day,
+                                 include_private_cards=verified)
+        assert history.get('private_cards_checked', False) is verified
+        return next(item for item in history['messages'] if item['id'] == message_id)
+
+    def checkpoint():
+        with queue._connect() as conn:
+            return conn.execute("""SELECT q.lease_expires_at,q.claim_generation,c.version,c.task_state_json
+                FROM v2_inbound_messages q JOIN v2_task_checkpoints c ON c.task_id=q.message_id
+                WHERE q.message_id=?""", (message_id,)).fetchone()
+
+    def wait_for_status(client, request_id, expected):
+        until = time.monotonic() + 5
+        while time.monotonic() < until:
+            status = client.request('experimental_owner_status', message_id=request_id)
+            if status.get('status') == expected:
+                return status
+            time.sleep(.01)
+        pytest.fail(f'Owner status did not become {expected}: {status}')
+
+    def acknowledge_separate(client, request_id, excluded_generations):
+        wait_for_status(client, request_id, 'ready')
+        with queue._connect() as conn:
+            claim = conn.execute('SELECT lease_owner,claim_generation,lease_expires_at FROM v2_inbound_messages WHERE message_id=?',
+                                 (request_id,)).fetchone()
+        assert claim['lease_owner'] == 'successor' and claim['claim_generation'] not in excluded_generations
+        assert datetime.fromisoformat(claim['lease_expires_at']) > claim_time
+        separate = client.request('experimental_owner_take_draft', message_id=request_id)
+        assert separate['message'] == 'Separate request acknowledged.'
+        assert client.request('experimental_owner_ack_draft', message_id=request_id,
+                              acknowledgement_token=separate['acknowledgement_token'])['status'] == 'client_acknowledged'
+        return separate['message']
+
+    try:
+        draft = old_client.request('mcp_management', action='prepare',
+                                   values={'endpoint': ENDPOINT, 'bearer_token': home.access_token})
+        enabled_tools = [WRITE] if condition == 'unapproved_readback' else [WRITE, HOME_CONTEXT_TOOL]
+        server = old_client.request('mcp_management', action='commit',
+                                    values={'draft_id': draft['id'], 'tool_names': enabled_tools})
+        provider.arguments = {'server_id': server['id'], 'revision': server['revision'],
+                              'tool_name': WRITE, 'arguments': WRITE_ARGUMENTS}
+        prompt = 'Check the current time and turn on the synthetic porch light.'
+        message_id = old_client.request('experimental_owner_ingress', prompt=prompt)['message_id']
+        assert mutation.wait(timeout=5)
+        assert poll_readback(old_client)['active_owner_readback_message_id'] is None
+        assert 'failure_code' not in history_entry(old_client)
+        before = checkpoint()
+        saved = json.loads(before['task_state_json'])['metadata']
+        assert len(saved['owner_read_observations']) == 1
+        assert next(iter(saved['owner_read_observations'].values()))['tool_id'] == OWNER_CLOCK_TOOL_ID
+        assert saved['owner_read_pending_action']['tool_id'] == owner_mcp.WRITE_TOOL
+
+        with queue._connect() as conn:
+            dispatch = conn.execute('SELECT * FROM v2_owner_mcp_dispatch_attempts WHERE message_id=?',
+                                    (message_id,)).fetchone()
+        assert dispatch['reservation_id'] == saved['owner_read_pending_action']['reservation_id']
+        assert dispatch['dispatch_claim'] == saved['owner_read_pending_action']['claim_digest']
+        assert dispatch['successor_claim'] is None and dispatch['read_tool'] is None
+
+        def pause(client):
+            changed = client.request('mcp_management', action='pause',
+                                     values={'server_id': server['id'], 'revision': server['revision']})
+            assert changed['status'] == 'paused'
+
+        claim_time = datetime.fromisoformat(before['lease_expires_at']) + timedelta(seconds=1)
+        if condition == 'revoked_before_readback':
+            pause(old_client)
+            release.set()
+            assert wait_for_status(old_client, message_id, 'failed')['failure_code'] == 'action_unconfirmed'
+            original.stop()
+        else:
+            shutdown = Thread(target=original.stop)
+            shutdown.start()
+            assert original._stop.wait(timeout=3)
+            release.set()
+            shutdown.join(timeout=10)
+            assert not shutdown.is_alive()
+        assert tuple(checkpoint()) == tuple(before)
+        if condition == 'missing_dispatch':
+            with queue._connect() as conn:
+                conn.execute('DELETE FROM v2_owner_mcp_dispatch_attempts WHERE message_id=?', (message_id,))
+
+        if condition == 'eligible_later':
+            expired_time = claim_time
+            claim_time = datetime.fromisoformat(before['lease_expires_at']) - timedelta(seconds=1)
+            restore_grant.clear()
+            original_probe = owner_mcp_reconciliation._probe_interrupted_mcp_claims
+
+            def observe_probe(queue, store, service, lease_owner, now):
+                pending, ready = original_probe(queue, store, service, lease_owner, now)
+                if now < expired_time and pending and not ready:
+                    checked_before_expiry.set()
+                return pending, ready
+
+            monkeypatch.setattr(owner_mcp_reconciliation, '_probe_interrupted_mcp_claims', observe_probe)
+
+        provider_after_restart = SuccessorProvider()
+        successor, _ = owner_worker(provider_after_restart, service, socket_path=tmp_path / 'two.sock', daemon_id='successor')
+        successor._owner_claim_clock = lambda: claim_time
+        client = V2DaemonClient(successor.ipc.socket_path)
+        owner = successor.runtime.user_store.admin_user()
+        expected_calls = [(WRITE, WRITE_ARGUMENTS)]
+        expected_assistant = []
+        separate_id = None
+        if condition == 'eligible_later':
+            assert checked_before_expiry.wait(timeout=3)
+            assert not readback.is_set() and tuple(checkpoint()) == tuple(before)
+            claim_time = expired_time
+            assert checked_without_grant.wait(timeout=3)
+            assert not readback.is_set() and tuple(checkpoint()) == tuple(before)
+            restore_grant.set()
+        if condition not in {'missing_dispatch', 'unapproved_readback', 'revoked_before_readback'}:
+            assert readback.wait(timeout=5)
+            expected_calls.append((HOME_CONTEXT_TOOL, {}))
+            during = checkpoint()
+            assert during['claim_generation'] != before['claim_generation']
+            assert during['version'] == before['version'] and during['task_state_json'] == before['task_state_json']
+            assert 'failure_code' not in history_entry(client)
+            assert client.request('experimental_owner_status', message_id=message_id) == {
+                'status': 'pending', 'background_readback': True}
+            active = next(item for item in client.request('experimental_owner_recovery_list')['items']
+                          if item['message_id'] == message_id)
+            assert active['can_cancel_active'] is True and active['can_abandon'] is False
+            assert poll_readback(client)['active_owner_readback_message_id'] == message_id
+            assert 'active_owner_readback_message_id' not in poll_readback(client, verified=False)
+            with pytest.raises(RuntimeError, match='owner_readback_status_unavailable'):
+                poll_readback(client, user='other-household-user')
+            if condition in {'authorized', 'stopped', 'stop_foreground'}:
+                separate_id = client.request('experimental_owner_ingress',
+                    prompt='Acknowledge a separate fixture request.')['message_id']
+                assert foreground.wait(timeout=5)
+                assert client.request('experimental_owner_status', message_id=separate_id) == {'status': 'pending'}
+                with queue._connect() as conn:
+                    live = {row['message_id']: row for row in conn.execute(
+                        'SELECT * FROM v2_inbound_messages WHERE message_id IN (?,?)', (message_id, separate_id))}
+                assert set(live) == {message_id, separate_id}
+                assert all(row['lease_owner'] == 'successor' and datetime.fromisoformat(row['lease_expires_at']) > claim_time
+                           for row in live.values())
+                assert live[message_id]['claim_generation'] != live[separate_id]['claim_generation']
+                wrong_target = client.request('experimental_owner_stop_readback', message_id=separate_id)
+                assert wrong_target == {'status': 'no_active_task'}
+                with pytest.raises(RuntimeError, match='owner_readback_stop_unavailable'):
+                    client.request('experimental_owner_stop_readback', message_id=message_id, actor_user_id=owner.user_id)
+                if condition == 'stopped':
+                    stopped = client.request('experimental_owner_stop_readback', message_id=message_id)
+                    assert stopped['status'] == 'cancel_requested' and stopped['active_task']['message_id'] == message_id
+                    with queue._connect() as conn:
+                        marked = conn.execute('SELECT message_id FROM v2_owner_continuation_cancellations').fetchall()
+                    assert [row['message_id'] for row in marked] == [message_id]
+                elif condition == 'stop_foreground':
+                    stopped = client.trigger_killswitch(actor_user_id=owner.user_id)
+                    assert stopped['status'] == 'cancel_requested' and stopped['active_task']['message_id'] == separate_id
+                release_foreground.set()
+                if condition == 'stop_foreground':
+                    assert wait_for_status(client, separate_id, 'failed')['failure_code'] == 'cancel_requested'
+                else:
+                    expected_assistant.append(acknowledge_separate(
+                        client, separate_id, {before['claim_generation'], during['claim_generation']}))
+                assert not release_readback.is_set()
+                assert tuple(checkpoint()) == tuple(during)
+                assert client.request('experimental_owner_status', message_id=message_id)['status'] == 'pending'
+                assert home.calls == expected_calls
+                assert poll_readback(client)['active_owner_readback_message_id'] == (
+                    None if condition == 'stopped' else message_id)
+            if condition == 'revoked_during_readback':
+                pause(client)
+            if condition == 'superseded':
+                with queue._connect() as conn:
+                    conn.execute('UPDATE v2_inbound_messages SET claim_generation=? WHERE message_id=?',
+                                 ('b' * 32, message_id))
+                assert client.request('experimental_owner_stop_readback', message_id=message_id) == {'status': 'no_active_task'}
+            if condition in {'stopped', 'revoked_during_readback', 'superseded'}:
+                assert poll_readback(client)['active_owner_readback_message_id'] is None
+                pending = next(item for item in client.request('experimental_owner_recovery_list')['items']
+                               if item['message_id'] == message_id)
+                assert not pending.get('can_cancel_active')
+            release_readback.set()
+
+        if condition == 'revoked_before_pickup':
+            wait_for_status(client, message_id, 'ready')
+            pause(client)
+            with pytest.raises(RuntimeError, match='owner_recovery_unavailable'):
+                client.request('experimental_owner_take_draft', message_id=message_id)
+        elif condition in {'authorized', 'eligible_later', 'stop_foreground', 'revoked_before_ack'}:
+            wait_for_status(client, message_id, 'ready')
+            answer = client.request('experimental_owner_take_draft', message_id=message_id)
+            assert answer['message_id'] == message_id and 'Home Assistant reported the device was on.' in answer['message']
+            assert 'I couldn’t verify whether the earlier command caused that state.' in answer['message']
+            assert 'Host clock observed as of:' in answer['message']
+            assert canary not in answer['message'] and 'credential canary' not in answer['message']
+            settled = json.loads(checkpoint()['task_state_json'])['metadata']
+            assert saved['owner_read_observations'].items() <= settled['owner_read_observations'].items()
+            assert 'owner_read_pending_action' not in settled
+            if condition == 'revoked_before_ack':
+                pause(client)
+                with pytest.raises(RuntimeError, match='owner_mcp_evidence_unavailable'):
+                    client.request('experimental_owner_ack_draft', message_id=message_id,
+                                   acknowledgement_token=answer['acknowledgement_token'])
+            else:
+                assert client.request('experimental_owner_ack_draft', message_id=message_id,
+                    acknowledgement_token=answer['acknowledgement_token'])['status'] == 'client_acknowledged'
+                expected_assistant.append(answer['message'])
+                origin = next(event for event in successor.runtime.conversation_store.list(owner_user_id=owner.user_id)
+                              if event.source_message_id == 'outbound:owner:' + message_id)
+                assert origin.content == answer['message']
+                assert 'failure_code' not in history_entry(client)
+        else:
+            assert wait_for_status(client, message_id, 'failed')['failure_code'] == 'action_unconfirmed'
+            item = next(item for item in client.request('experimental_owner_recovery_list')['items']
+                        if item['message_id'] == message_id)
+            assert item == {'message_id': message_id, 'prompt': prompt,
+                            'status': 'action_unconfirmed', 'can_abandon': False}
+            with pytest.raises(RuntimeError, match='owner_abandon_unavailable|owner_abandon_live_claim'):
+                client.request('experimental_owner_abandon', message_id=message_id)
+            remaining = checkpoint()
+            assert remaining['version'] == before['version'] and remaining['task_state_json'] == before['task_state_json']
+            entry = history_entry(client)
+            assert entry['failure_code'] == 'action_unconfirmed' and entry['content'] == prompt
+            assert set(entry) == {'id', 'role', 'content', 'source', 'created_at', 'project_id', 'sequence', 'failure_code'}
+            assert 'failure_code' not in history_entry(client, verified=False)
+            with pytest.raises(RuntimeError, match='desktop_private_history_unavailable'):
+                client.request('desktop_conversation_history', user='other-household-user', local_date=day,
+                               include_private_cards=True)
+            if condition == 'revoked_before_readback':
+                with queue._connect() as conn:
+                    conn.execute('UPDATE v2_conversation_events SET speaker_id=? WHERE source_message_id=?',
+                                 ('unbound-speaker', 'inbound:' + message_id))
+                assert 'failure_code' not in history_entry(client)
+                with queue._connect() as conn:
+                    conn.execute('UPDATE v2_conversation_events SET speaker_id=? WHERE source_message_id=?',
+                                 (owner_id, 'inbound:' + message_id))
+        if condition != 'revoked_before_pickup':
+            with pytest.raises(RuntimeError, match='owner_desktop_pickup_unavailable'):
+                client.request('experimental_owner_take_draft', message_id=message_id)
+        assert poll_readback(client)['active_owner_readback_message_id'] is None
+        assert len(provider.requests) == 2
+        assert home.lamp_on and home.calls == expected_calls
+
+        if separate_id is None:
+            assert not provider_after_restart.requests
+            release_foreground.set()
+            separate_id = client.request('experimental_owner_ingress',
+                prompt='Acknowledge a separate fixture request.')['message_id']
+            expected_assistant.append(acknowledge_separate(client, separate_id, {before['claim_generation']}))
+        assert len(provider_after_restart.requests) == 1
+        assert [event.content for event in successor.runtime.conversation_store.list(owner_user_id=owner.user_id)
+                if event.role == 'assistant'] == expected_assistant
+        assert home.calls == expected_calls
+    finally:
+        release.set()
+        release_readback.set()
+        release_foreground.set()

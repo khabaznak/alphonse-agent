@@ -99,9 +99,10 @@ export function AccountServiceCards({ catalog, unavailable = false, onChoose, in
   })}{!integrationsLayout && <article className="mockup-settings-card integration-service-card"><div className="integration-card-heading"><IntegrationIcon service="outlook" /><div><h3>Outlook Calendar</h3><p>Access events from a Microsoft calendar.</p></div></div><small className="integration-card-status">Not yet available</small><div className="integration-card-footer"><span>Calendar</span></div></article>}</div>;
 }
 
-export function OptionalAccounts({ identity, messaging, onConversation, outlookRequested, onOutlookOpened, integrationsOverview }: {
+export function OptionalAccounts({ identity, messaging, onConversation, outlookRequested, onOutlookOpened, gmailRequested, onGmailOpened, integrationsOverview }: {
   identity: string; messaging?: React.ReactNode; onConversation?: () => void; outlookRequested?: boolean;
-  onOutlookOpened?: () => void; integrationsOverview?: React.ReactNode;
+  onOutlookOpened?: () => void; gmailRequested?: boolean; onGmailOpened?: () => void;
+  integrationsOverview?: React.ReactNode;
 }) {
   const managed = useManaged<Catalog>('catalog', {}, identity);
   const mismatch = Boolean(managed.data && managed.data.actor_user_id !== identity);
@@ -124,16 +125,26 @@ export function OptionalAccounts({ identity, messaging, onConversation, outlookR
     chooseService("microsoft", OUTLOOK_INBOX_UNREAD);
     onOutlookOpened?.();
   }, [outlookRequested, data?.owner_outlook_inbox_setup, onOutlookOpened]);
+  const canManageGmail = Boolean(data?.providers.some(item => item.provider === "google" && item.capabilities.includes("mail_read")));
+  useEffect(() => {
+    if (!gmailRequested || !data) return;
+    if (canManageGmail) {
+      setNotice("");
+      chooseService("google", "mail_read");
+    }
+    onGmailOpened?.();
+  }, [gmailRequested, Boolean(data), canManageGmail, onGmailOpened]);
   const outlookService = serviceCapability === OUTLOOK_INBOX_UNREAD;
+  const gmailService = provider === "google" && serviceCapability === "mail_read";
   const calendarEditService = serviceCapability === "calendar_write";
   useEffect(() => {
-    if (view !== "service" || !(outlookService || calendarEditService)) return;
+    if (view !== "service" || !(outlookService || calendarEditService || gmailService)) return;
     heading.current?.focus();
-  }, [outlookService, calendarEditService, view]);
+  }, [outlookService, calendarEditService, gmailService, view]);
   const returnToOverview = () => {
     setView("overview"); setGrantFor(null); setDisconnectFor(null);
-    if (outlookService || calendarEditService) window.requestAnimationFrame(() => {
-      const selector = outlookService ? "[data-outlook-inbox-card]" : "[data-calendar-edit-card]";
+    if (outlookService || calendarEditService || gmailService) window.requestAnimationFrame(() => {
+      const selector = outlookService ? "[data-outlook-inbox-card]" : calendarEditService ? "[data-calendar-edit-card]" : '[aria-label="Manage Gmail"]';
       const scope = heading.current?.closest(".mcp-overview") || heading.current?.parentElement;
       const control = scope?.querySelector<HTMLButtonElement>(`button${selector}:not(:disabled)`);
       (control || heading.current)?.focus();

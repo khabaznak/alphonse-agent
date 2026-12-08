@@ -362,6 +362,11 @@ class OwnerAtomicCheckpoint:
             raw = self.store._validate_identity(row, state.task_id, state.actor, version)
             raw['metadata']['owner_read_observations'] = {}
             result = self.store._write(conn, row, raw, state, budget)
+            if not self.scheduled_origin and not self.telegram_origin:
+                from alphonse.agent_v2.core.messages.claim_fence import _time
+                from .owner_claim_continuity import record_owner_worker_claim
+
+                record_owner_worker_claim(conn, self.receipt, _time(self.clock()))
         self.version = result.version
         return result
 
@@ -678,6 +683,14 @@ class OwnerAtomicCheckpoint:
                 raise CheckpointConflict('owner_desktop_ack_unavailable')
             if marker['status'] == 'client_acknowledged':
                 return
+            from . import owner_mcp
+
+            for binding in raw['metadata']['owner_read_observations'].values():
+                mcp = binding.get('mcp_observation')
+                if (isinstance(mcp, dict) and 'reconciliation_read_tool' in mcp
+                        and not owner_mcp.valid_binding_locked(conn, binding['tool_id'], binding['arguments'],
+                                                              mcp, self.task, context)):
+                    raise CheckpointConflict('owner_mcp_evidence_unavailable')
             origin = conn.execute('''SELECT history_version,history_event_id FROM v2_trusted_owner_ingress
                 WHERE message_id=? AND owner_id=?''', (self.task.message_id, self.task.user)).fetchone()
             if origin is None:
@@ -806,15 +819,29 @@ class OwnerAtomicCheckpoint:
                     or (state.inflight and (state.status in {'completed', 'waiting_user'} or state.response))):
                 raise CheckpointConflict('owner_atomic_state_transition_invalid')
             marker = raw['metadata'].get('owner_read_pending_decision')
-            if state.working_checks != previous.working_checks:
-                from .study import revised_checks
+            if (state.study_assessment != previous.study_assessment
+                    or state.working_checks != previous.working_checks):
+                from .study import proposed_study_update
                 if (not consume_decision or state.status != 'running' or state.inflight
                         or not isinstance(selected_decision, dict)
                         or not _matches_decision(marker, self.receipt, selected_decision, projection_fingerprint)
-                        or revised_checks(selected_decision) != state.working_checks):
+                        or not state.study_assessment
+                        or state.study_assessment['input_key'] == previous.study_assessment.get('input_key')):
+                    raise CheckpointConflict('owner_atomic_study_update_unbound')
+                if state.study_assessment['invalid_output']:
+                    checks = None
+                    assessment = previous.study_assessment.get('assessment')
+                    if (state.study_assessment['source_digests'] != previous.study_assessment.get('source_digests', {})
+                            or (assessment is not None and state.study_assessment.get('scope_key')
+                                != previous.study_assessment.get('scope_key'))):
+                        raise CheckpointConflict('owner_atomic_study_update_unbound')
+                else:
+                    checks, assessment = proposed_study_update(selected_decision)
+                if (state.working_checks != (previous.working_checks if checks is None else checks)
+                        or state.study_assessment['assessment'] != assessment):
                     raise CheckpointConflict('owner_atomic_study_update_unbound')
             if state.action_rejections != previous.action_rejections:
-                from .prerequisite import QUESTION_PROPOSAL, QUESTION_REFUSALS, proposal_key
+                from .prerequisite import QUESTION_PROPOSAL, QUESTION_REFUSALS, STUDY_READ_REFUSALS, proposal_key
                 if (not consume_decision or state.status != 'running' or state.inflight
                         or not isinstance(selected_decision, dict) or selected_decision.get('kind') not in ('tool', 'question')
                         or not _matches_decision(marker, self.receipt, selected_decision, projection_fingerprint)):
@@ -826,8 +853,12 @@ class OwnerAtomicCheckpoint:
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
                 key, = added
                 rejected = state.action_rejections[key]
+                scope_key = rejected.get('scope_key', '')
+                prior_scope = previous.study_assessment.get('scope_key', previous.study_assessment.get('condition_key'))
                 if (rejected['tool'] != proposal or (rejected['reason'] in QUESTION_REFUSALS) != question
-                        or key != proposal_key(selected_decision, reason=rejected['reason'] if question else '')
+                        or (rejected['reason'] in STUDY_READ_REFUSALS and (not scope_key or scope_key != prior_scope))
+                        or key != proposal_key(selected_decision, reason=rejected['reason'] if question else '',
+                                               scope_key=scope_key)
                         or state.action_rejections != {**previous.action_rejections, key: rejected}):
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
             if state.status in {'completed', 'waiting_user'}:

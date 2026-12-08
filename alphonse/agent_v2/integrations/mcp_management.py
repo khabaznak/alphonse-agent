@@ -602,10 +602,16 @@ class McpManagement:
     def call_read(self, actor, *, server_id, revision, tool_name, arguments, guard=None):
         return self._call_tool(actor, server_id, revision, tool_name, arguments, guard=guard, read_only=True)
 
-    def call_write(self, actor, *, server_id, revision, tool_name, arguments, guard):
+    def call_write(self, actor, *, server_id, revision, tool_name, arguments, guard, before_dispatch=None):
         if not callable(guard):
             raise PermissionError("mcp_write_requires_owner_dispatch")
-        return self._call_tool(actor, server_id, revision, tool_name, arguments, guard=guard, read_only=False)
+        return self._call_tool(actor, server_id, revision, tool_name, arguments, guard=guard, read_only=False,
+                               before_dispatch=before_dispatch)
+
+    def read_reconciliation_context(self, actor, *, server_id, revision, tool_name, guard):
+        if not callable(guard) or not is_live_context(tool_name):
+            raise PermissionError("mcp_tool_not_allowed")
+        return self._call_tool(actor, server_id, revision, tool_name, {}, guard=guard, read_only=True, timeout=6)
 
     def read_control_context(self, actor, *, server_id, revision, guard):
         """Use only a uniquely selected, individually approved snapshot on the same server."""
@@ -624,7 +630,8 @@ class McpManagement:
         return self._call_tool(actor, server_id, revision, tool["name"], {},
                                guard=guard, read_only=tool["read_only"], timeout=6)
 
-    def _call_tool(self, actor, server_id, revision, tool_name, arguments, *, guard, read_only, timeout=12):
+    def _call_tool(self, actor, server_id, revision, tool_name, arguments, *, guard, read_only, timeout=12,
+                   before_dispatch=None):
         snapshot, tool = self._tool_grant(actor, server_id, revision, tool_name, read_only=read_only)
         schema = tool["input_schema"]
         if not isinstance(arguments, dict) or ("additionalProperties" not in schema
@@ -650,6 +657,9 @@ class McpManagement:
                 if current != tool:
                     raise McpError("mcp_tool_changed")
                 phase = "invocation"
+                if before_dispatch is not None:
+                    check()
+                    before_dispatch()
                 result = client.call(tool_name, arguments, allow_empty=not read_only)
             check()
             return result

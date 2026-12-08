@@ -43,6 +43,11 @@ vi.mock("./api", () => ({
       if (service.recoveryFails) throw new Error("unavailable");
       return { items: service.recoveryItems ?? (service.quiet ? [] : [{ message_id: "a".repeat(32), prompt: "Check the fixture device", status: service.actionable ? "unavailable" : "action_unconfirmed", can_abandon: service.actionable }]) };
     }
+    if (method === "experimental_owner_stop_readback") {
+      service.recoveryItems = service.recoveryItems?.map((item) => item.message_id === params.message_id
+        ? { ...item, status: "action_unconfirmed", can_cancel_active: false } : item);
+      return { status: "cancel_requested" };
+    }
     if (method === "legacy_notification_list") return { items: [] };
     if (method === "desktop_conversation_history") return { messages: [] };
     if (method === "experimental_owner_questions") return { questions: service.ownerQuestions };
@@ -328,6 +333,27 @@ describe("work dashboard attention and recovery integration", () => {
     expect(service.request.mock.calls.some(([method]) => method === "experimental_owner_abandon")).toBe(false);
     await act(async () => root.unmount()); el.remove();
   });
+  it("targets only the held readback when stopping from earlier work", async () => {
+    const id = "b".repeat(32);
+    service.recoveryItems = [{ message_id: id, prompt: "Check the interrupted fixture action",
+      status: "pending", can_abandon: false, can_cancel_active: true }];
+    const { el, root, page } = await mountWorkRecovery();
+    const click = async (button: HTMLButtonElement) => { await act(async () => { button.click(); await flush(); }); };
+    try {
+      expect(page.textContent).toContain("Checking the earlier action");
+      await click(page.querySelector<HTMLButtonElement>(".owner-request-card-actions button")!);
+      expect(service.request).not.toHaveBeenCalledWith("experimental_owner_stop_readback", { message_id: id });
+      await click(page.querySelector<HTMLButtonElement>(".owner-request-confirmation-actions button")!);
+      expect(service.request).toHaveBeenCalledWith("experimental_owner_stop_readback", { message_id: id });
+      expect(service.request).not.toHaveBeenCalledWith("experimental_owner_abandon", { message_id: id });
+      expect(page.textContent).toContain("its result is unknown");
+      expect(page.querySelector(".owner-request-card-actions button")).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      el.remove();
+    }
+  });
+
   it("withholds stale actions after reconnect until a fresh recovery check succeeds", async () => {
     service.actionable = true;
     const { el, root, page } = await mountWorkRecovery();

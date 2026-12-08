@@ -1943,10 +1943,15 @@ button.mockup-skill-card > p { flex: 1; }
 .conversation-failure p { margin: 5px 0 10px; }
 .conversation-failure-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .conversation-failure button { cursor: pointer; }
+.conversation-readback-status { align-self: flex-end; max-width: min(100%, 70ch); padding: 12px 14px; border-inline-start: 3px solid var(--accent); border-radius: 6px; background: var(--surface-raised); font-size: 13px; }
+.conversation-readback-status p { margin: 5px 0 10px; }
+.conversation-readback-status button { background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .conversation-failure-details { margin-top: 10px; }
 .conversation-failure-details summary { cursor: pointer; font-weight: 600; }
 .conversation-failure-details summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .message.assistant.conversation-failure-recovery { padding-block-end: 0; }
+.message.assistant.conversation-partial-report { padding-block-end: 8px; overflow-wrap: anywhere; }
+.conversation-partial-report .conversation-failure-actions { margin-block-start: 10px; }
 .conversation-failure-speaker { margin: 0 0 6px; color: var(--muted); font-size: 12px; font-weight: 700; }
 .conversation-failure-recovery .message-markdown :is(ol, ul) { padding: 0; padding-inline-start: 24px; }
 .conversation-failure-activity { width: fit-content; max-width: 100%; margin-block-start: 14px; color: var(--muted); font-size: 12px; white-space: normal; }
@@ -1983,7 +1988,7 @@ button.mockup-skill-card > p { flex: 1; }
 .conversation-work-log li { margin: .25rem 0; }
 .conversation-work-log small { display: block; }
 .conversation-work-log > summary + small { margin-block-start: .35rem; }
-.conversation-work-log summary:focus-visible, .conversation-failure button:focus-visible, .owner-recovery button:focus-visible, .owner-recovery li:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.conversation-work-log summary:focus-visible, .conversation-readback-status button:focus-visible, .conversation-failure button:focus-visible, .owner-recovery button:focus-visible, .owner-recovery li:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 
 /* Keep the conversation and At hand independently visible at compact widths. */
 @media (max-width: 1199px) {

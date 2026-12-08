@@ -121,9 +121,9 @@ def fenced_claim_transaction(conn: sqlite3.Connection, receipt: ClaimReceipt, *,
         ).fetchone()
         if current_row is None or tuple(current_row) != original_row:
             raise ClaimFenceUnavailable('claim_row_modified_by_caller')
-        # Reserved for narrowly scoped owner acknowledgment: the finalizer is
+        # Reserved for narrowly scoped owner queue disposition: the finalizer is
         # trusted internal code and runs only after both full claim checks.
-        # It must perform no I/O and must not commit or roll back.
+        # It must perform no external I/O and must not commit or roll back.
         if _finalize is not None:
             _finalize(conn)
             if not conn.in_transaction:

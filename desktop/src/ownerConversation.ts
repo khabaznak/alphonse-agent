@@ -1,7 +1,7 @@
 /** Opt-in owner-conversation transport; the daemon remains the authority. */
 import type { CommittedEffect, McpSetupDraft, OutlookInboxOutcome, OutlookInboxResult, OutlookInboxStatus } from "./types";
 import { decodePrivateProviderSurface, type A2uiSurface } from "./a2ui";
-import { decodeFailureRecovery, type FailureRecovery } from "./conversationFailures";
+import { decodeFailureRecovery, decodePartialReport, type FailureRecovery, type PartialReport } from "./conversationFailures";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
 import { decodeOwnerDeferral } from "./ownerRecovery";
 export type OwnerRequest = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
@@ -17,7 +17,7 @@ type Pending = {
 };
 type Status = "pending" | "deferred" | "abandoned" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
 export type OwnerCapability = { owner_only?: boolean; processing_ready?: boolean; continuation_available?: boolean; blocking_reason?: string | null; paused_legacy_requests?: number };
-type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; resume_at?: unknown; condition?: unknown };
+type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; background_readback?: unknown; resume_at?: unknown; condition?: unknown };
 type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_a2ui?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true };
 type OwnerIngressReply = { message_id: string; accepted_at?: string };
 type OwnerAnswer = (
@@ -97,6 +97,7 @@ export function ownerFailureMessage(code?: string): string {
     output_budget_limit: "The next model output could not be reserved within this request's budget.",
     source_unavailable: "A needed source was unavailable or access was denied.",
     source_changed: "A source changed or access was revoked during the request.",
+    action_unconfirmed: "An action may have happened. Check the relevant device or service before trying again.",
     source_incomplete: "A source could not be verified as complete.",
     unsupported_operation: "This request needs an operation that is not available in owner conversation mode.",
     action_limit: "I reached the action limit before finishing.",
@@ -117,7 +118,8 @@ export class FailedReferenceUnavailableError extends Error {
 
 /** A confirmed failed request can be displayed beside its own message. */
 export class OwnerRequestFailed extends Error {
-  constructor(readonly messageId: string, readonly failureCode?: string, readonly recovery?: FailureRecovery) {
+  constructor(readonly messageId: string, readonly failureCode?: string, readonly recovery?: FailureRecovery,
+    readonly partialReport?: PartialReport) {
     super(ownerFailureMessage(failureCode));
     this.name = "OwnerRequestFailed";
   }
@@ -285,6 +287,7 @@ export class OwnerConversation {
       return false;
     }
     if (state.status === "pending" || state.status === "continuation_accepted" || state.status === "continuation_paused") {
+      if (state.status === "pending" && state.background_readback === true) pending.background = true;
       pending.paused = state.status === "continuation_paused";
       return false;
     }
@@ -292,7 +295,8 @@ export class OwnerConversation {
     if (state.status !== "ready") {
       if (state.status === "failed") this.pending.delete(pending.messageId);
       pending.pickupStarted = true;
-      if (state.status === "failed") throw new OwnerRequestFailed(pending.messageId, state.failure_code, decodeFailureRecovery(state.failure_recovery));
+      if (state.status === "failed") throw new OwnerRequestFailed(pending.messageId, state.failure_code,
+        decodeFailureRecovery(state.failure_recovery), decodePartialReport(state.failure_recovery));
       throw new Error(state.status === "started_unconfirmed"
         ? "The answer could not be confirmed. It will not be fetched again automatically."
         : "This conversation needs attention; its result may be unavailable or unconfirmed.");

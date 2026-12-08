@@ -482,6 +482,8 @@ class V2DaemonServer:
                     result = self._legacy_state_inventory(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'legacy_state_items':
                     result = self._legacy_state_items(connection, request)
+                elif isinstance(request, dict) and request.get('method') == 'experimental_owner_stop_readback':
+                    result = self._owner_stop_readback(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'experimental_owner_abandon':
                     result = self._owner_abandon(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'experimental_owner_recovery_list':
@@ -517,6 +519,18 @@ class V2DaemonServer:
                     if actor is None or actor.user_id != request['params'].get('user'):
                         raise PermissionError('desktop_private_history_unavailable')
                     result = self._dispatch(request, desktop_private_verified=True)
+                elif (self.experimental_owner_ingress and getattr(self.daemon, 'experimental_owner_only', False) is True
+                      and isinstance(request, dict) and request.get('method') == 'desktop_poll'
+                      and isinstance(request.get('params'), dict)
+                      and request['params'].get('include_owner_readback') is True):
+                    self._local_peer_uid(connection)
+                    users = self.daemon.runtime.user_store
+                    actor = users.admin_user()
+                    if (actor is None or not actor.is_active or actor.role not in {'admin', 'owner'}
+                            or actor.user_id != request['params'].get('user') or not users.is_admin(actor.user_id)):
+                        raise PermissionError('owner_readback_status_unavailable')
+                    result = self._dispatch(request)
+                    result['active_owner_readback_message_id'] = self.daemon.active_owner_readback_id(actor.user_id)
                 else:
                     result = self._dispatch(request)
                 response = {"version": PROTOCOL_VERSION, "request_id": _request_id(request), "ok": True, "result": result}
@@ -852,6 +866,18 @@ class V2DaemonServer:
                     'blocking_reason': reason,
                     'paused_legacy_requests': self.daemon.owner_paused_legacy_requests()}
         return self.daemon.owner_message_status_payload(params['message_id'])
+
+    def _owner_stop_readback(self, connection, request):
+        if (not self.experimental_owner_ingress or request.get('version') != PROTOCOL_VERSION
+                or not isinstance(request.get('params'), dict) or set(request['params']) != {'message_id'}):
+            raise ValueError('owner_readback_stop_unavailable')
+        self._local_peer_uid(connection)
+        message_id = request['params']['message_id']
+        owner = self.daemon.runtime.user_store.admin_user()
+        if (not isinstance(message_id, str) or re.fullmatch(r'[0-9a-f]{32}', message_id) is None
+                or owner is None or owner.is_active is not True or owner.role not in {'admin', 'owner'}):
+            raise PermissionError('owner_readback_stop_unavailable')
+        return self.daemon.stop_owner_mcp_readback(message_id, owner.user_id)
 
     def _owner_recovery_list(self, connection, request):
         if not self.experimental_owner_ingress:

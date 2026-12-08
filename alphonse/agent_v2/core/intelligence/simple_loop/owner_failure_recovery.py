@@ -315,9 +315,10 @@ def checkpoint_failure_recovery(raw):
         return None
 
 
-def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start=None, end=None):
+def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start=None, end=None, include_partial=False):
     """Read contextual copy only for versioned, matching local-owner history."""
     from .owner_failure_diagnostics import public_failure_code
+    from .owner_partial_report import PARTIAL_REPORT_KEY, checkpoint_partial_report
 
     if message_id is not None:
         filter_sql = 'AND o.message_id=?'
@@ -337,7 +338,9 @@ def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start
                 JOIN v2_user_settings s ON s.key='admin_user_id' AND s.value=o.owner_id
                 JOIN v2_conversation_events e ON e.event_id=o.history_event_id AND e.owner_user_id=o.owner_id
                 WHERE o.peer_uid=? AND o.history_version=1 AND e.role='user' AND e.source='desktop'
-                AND instr(c.task_state_json, '"owner_failure_recovery":')>0 ''' + filter_sql, (os.getuid(), *params))
+                AND (instr(c.task_state_json, '"owner_failure_recovery":')>0
+                    OR (? AND instr(c.task_state_json, '"owner_partial_report":')>0)) '''
+                + filter_sql, (os.getuid(), include_partial, *params))
             for row in rows:
                 try:
                     request_id, owner = row['message_id'], row['owner_id']
@@ -345,7 +348,10 @@ def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start
                     if (raw.get('message_id') != request_id or raw.get('task_id') != request_id
                             or not finalized_owner_history_matches(conn, request_id, owner, raw)):
                         continue
-                    copy = checkpoint_failure_recovery(raw)
+                    if PARTIAL_REPORT_KEY in raw['metadata']:
+                        copy = checkpoint_partial_report(conn, raw) if include_partial else None
+                    else:
+                        copy = checkpoint_failure_recovery(raw)
                     if copy is not None:
                         blocker = raw['metadata'][STATE_KEY]['state']['blocker']
                         replies[request_id] = {'failure_code': public_failure_code(blocker), 'failure_recovery': copy}

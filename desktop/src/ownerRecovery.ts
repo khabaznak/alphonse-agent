@@ -9,6 +9,7 @@ export type OwnerRecoveryItem = {
   prompt: string;
   status: string;
   can_abandon: boolean;
+  can_cancel_active?: boolean;
   committed_effect?: CommittedEffect;
 } & Partial<OwnerDeferral>;
 
@@ -26,6 +27,8 @@ export async function listOwnerRecovery(request: OwnerRequest): Promise<OwnerRec
   if (!result || !Array.isArray(result.items) || result.items.some((item) =>
     !item || !/^[0-9a-f]{32}$/.test(item.message_id) || typeof item.prompt !== "string"
       || typeof item.status !== "string" || typeof item.can_abandon !== "boolean"
+      || (item.can_cancel_active !== undefined && typeof item.can_cancel_active !== "boolean")
+      || (item.can_cancel_active === true && (item.status !== "pending" || item.can_abandon))
       || (item.status === "deferred" && !decodeOwnerDeferral(item))
       || (item.committed_effect !== undefined && (!item.committed_effect
         || item.committed_effect.kind !== "scheduled_task_cancelled"
@@ -35,6 +38,12 @@ export async function listOwnerRecovery(request: OwnerRequest): Promise<OwnerRec
     throw new Error("Unfinished requests could not be checked.");
   }
   return result.items;
+}
+
+export async function stopOwnerReadback(request: OwnerRequest, messageId: string): Promise<void> {
+  if (!/^[0-9a-f]{32}$/.test(messageId)) throw new Error("This request could not be stopped.");
+  const result = await request<{ status?: string }>("experimental_owner_stop_readback", { message_id: messageId });
+  if (result?.status !== "cancel_requested") throw new Error("This request could not be stopped.");
 }
 
 /** This runs only in response to the owner's explicit button action. */

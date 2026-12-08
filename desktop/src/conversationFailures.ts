@@ -19,6 +19,84 @@ export function decodeFailureRecovery(value: unknown): FailureRecovery | undefin
   return { reply, language };
 }
 
+
+export type PartialReportRow =
+  | { source: "inventory"; status: "configured"; provider: string; count: number }
+  | { source: "inventory"; status: "empty" | "withheld" }
+  | { source: "gmail" | "calendar" | "evidence"; status: "failed" | "pending" | "incomplete" | "confirmed" | "denied" | "withheld";
+      count?: number; unit?: "threads" | "messages"; reason?: "credential_busy" | "renewal_required" | "reconnect_required" };
+export type PartialCriterionSource = "inventory" | "gmail" | "calendar";
+export type PartialReportCriterion = { sources: PartialCriterionSource[] } | { hostname: string; status: "unattempted" };
+export type PartialReport = { kind: "partial"; interruption: string; rows: PartialReportRow[]; open_checks: number;
+  open_criteria: PartialReportCriterion[];
+  unresolved_action: boolean; next_action: "open_integrations" | "open_gmail_settings" | null };
+
+function naturalNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function decodePartialReportRow(value: unknown): PartialReportRow | undefined {
+  if (!value || typeof value !== "object") return;
+  const { source, status, provider, count, unit, reason } = value as Record<string, unknown>;
+  if (source === "inventory") {
+    if (status === "empty" || status === "withheld") return { source, status };
+    if (status === "configured" && typeof provider === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(provider) && naturalNumber(count)) {
+      return { source, status, provider, count };
+    }
+    return;
+  }
+  if (source !== "gmail" && source !== "calendar" && source !== "evidence") return;
+  if (status !== "failed" && status !== "pending" && status !== "incomplete" && status !== "confirmed"
+    && status !== "denied" && status !== "withheld") return;
+  return { source, status,
+    ...(source === "gmail" && status === "confirmed" && naturalNumber(count) && (unit === "threads" || unit === "messages") ? { count, unit } : {}),
+    ...(status === "failed" && (reason === "credential_busy" || reason === "renewal_required" || reason === "reconnect_required") ? { reason } : {}),
+  };
+}
+
+function decodeOpenCriteria(value: unknown, rows: PartialReportRow[], count: number): PartialReport["open_criteria"] {
+  if (!Array.isArray(value)) return [];
+  const available = new Set(rows.filter(row => row.status !== "withheld" && row.status !== "denied").map(row => row.source));
+  if (rows.some(row => row.source === "inventory" && row.status === "withheld")) available.delete("inventory");
+  const verified: PartialReport["open_criteria"] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (verified.length === count) break;
+    if (!item || typeof item !== "object") continue;
+    const { hostname, status } = item as Record<string, unknown>;
+    if (status === "unattempted" && typeof hostname === "string" && hostname.length <= 253
+      && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/.test(hostname)) {
+      if (!seen.has(hostname)) verified.push({ hostname, status });
+      seen.add(hostname);
+      continue;
+    }
+    if (!Array.isArray(item.sources) || !item.sources.length) continue;
+    const sources = [...new Set<unknown>(item.sources)].filter((source): source is PartialCriterionSource =>
+      (source === "inventory" || source === "gmail" || source === "calendar") && available.has(source)).sort();
+    if (sources.length !== item.sources.length) continue;
+    const key = sources.join(",");
+    if (!seen.has(key)) verified.push({ sources });
+    seen.add(key);
+  }
+  return verified;
+}
+
+export function decodePartialReport(value: unknown): PartialReport | undefined {
+  if (!value || typeof value !== "object") return;
+  const { kind, interruption, rows, open_checks, open_criteria, unresolved_action, next_action } = value as Record<string, unknown>;
+  if (kind !== "partial" || typeof interruption !== "string" || !/^[a-z_]{1,80}$/.test(interruption)
+    || !Array.isArray(rows) || !naturalNumber(open_checks) || typeof unresolved_action !== "boolean") return;
+  const verifiedRows = rows.map(decodePartialReportRow).filter((row): row is PartialReportRow => row !== undefined);
+  const accountProblems = verifiedRows.filter(row => row.status === "failed"
+    && (row.reason === "renewal_required" || row.reason === "reconnect_required"));
+  const action = next_action === "open_gmail_settings" && accountProblems.some(row => row.source === "gmail")
+    || next_action === "open_integrations" && accountProblems.length > 0 ? next_action : null;
+  return {
+    kind, interruption, rows: verifiedRows, open_checks, unresolved_action,
+    open_criteria: decodeOpenCriteria(open_criteria, verifiedRows, open_checks), next_action: action,
+  };
+}
+
 export function readConversationFailures(storage: Storage, user: string): ConversationFailureRecord[] {
   if (!user) return [];
   try {

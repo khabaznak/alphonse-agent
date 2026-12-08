@@ -2,7 +2,6 @@
 import json
 import os
 import time
-from types import SimpleNamespace
 
 import pytest
 
@@ -34,7 +33,7 @@ def test_context_compaction_replan_and_reserved_report(tmp_path, monkeypatch, fi
     finding = 'El catálogo indica que la muestra es azul.'
     retained_marker = 'middle of the original observation'
     report = {'reply': f'Alcancé el límite de llamadas al modelo. {finding}', 'language': 'es'}
-    work, final, searches, assessments, rejected_sizes = [], [], [], [], []
+    work, final, searches, rejected_sizes = [], [], [], []
 
     prepare = RouterCandidateChooser.prepare
 
@@ -61,7 +60,6 @@ def test_context_compaction_replan_and_reserved_report(tmp_path, monkeypatch, fi
             else:
                 work.append(request)
                 index = len(work)
-                assert ('Reassess the approach' in request.prompt) == (index == 4)
                 if index == 6:
                     assert 'observation excerpted' in request.prompt
                     assert finding in request.prompt
@@ -74,17 +72,6 @@ def test_context_compaction_replan_and_reserved_report(tmp_path, monkeypatch, fi
                              'arguments': {'query': f'{prefix} {index}'}}
                 usage = {'input_tokens': 500, 'output_tokens': 100}
             return InferenceResult(json_value=value, raw_response=json.dumps(value), usage=usage)
-
-    class Jev:
-        settings = SimpleNamespace(enabled=True, no_threshold=.2, yes_threshold=.8)
-
-        def judge_observed_progress(self, *, state):
-            assert state['request'] == prompt
-            assert len(state['observations']) == 3
-            assessments.append(state)
-            if not state['prior_observations']:
-                return {'new_fact': .04, 'advances_question': .03}
-            return {'new_fact': .95, 'advances_question': .96}
 
     def search(args):
         searches.append(args['query'])
@@ -107,7 +94,6 @@ def test_context_compaction_replan_and_reserved_report(tmp_path, monkeypatch, fi
         outbox=SQLiteOutboundStore(path),
         inference=InferenceRouter(provider=Model(), default_profile=ModelProfile('fixture', 'fixture', 'offline')),
         experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
-    runtime.core.system_one = Jev()
     runtime.core.tools.register(ToolDefinition(
         ToolDescriptor(WEB_SEARCH_TOOL_ID, 'web_search', ToolKind.NATIVE, description='Search the public catalog.',
                        argument_schema=WEB_SEARCH_ARGUMENT_SCHEMA, read_only=True),
@@ -143,7 +129,6 @@ def test_context_compaction_replan_and_reserved_report(tmp_path, monkeypatch, fi
 
     assert len(work) == (11 if stop_at_limit else 6)
     assert len(searches) == (10 if stop_at_limit else 5)
-    assert len(assessments) == (3 if stop_at_limit else 1)
     assert len(final) == int(stop_at_limit)
     assert rejected_sizes and max(rejected_sizes) < 65536
     with queue._connect() as conn:
@@ -151,7 +136,6 @@ def test_context_compaction_replan_and_reserved_report(tmp_path, monkeypatch, fi
                                              (message_id,)).fetchone()[0])['metadata']
     assert retained_marker in json.dumps(checkpoint['owner_read_observations'])
     envelope = checkpoint['single_loop_checkpoint']
-    assert envelope['state']['progress_reviewed_count'] == (9 if stop_at_limit else 3)
     reservations = tuple(envelope['budget']['reservations'].values())
     assert not any(row['unknown_tokens'] for row in reservations)
     assert sum(row['kind'] == 'model' for row in reservations) == len(work) + len(final)

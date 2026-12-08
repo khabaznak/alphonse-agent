@@ -1,9 +1,11 @@
 """Systems-check recovery through the owner worker with disposable data."""
 
+from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import re
 import time
 
 import pytest
@@ -24,7 +26,7 @@ from alphonse.agent_v2.web_tools_settings import WebToolsSettings
 from test_calendar_acquisition import Wire
 from test_mcp_connections import CallbackFixture, HomeFixture
 from test_oauth_lifecycle import connect
-from test_owner_calendar import PAGE, TITLE, WINDOW, calendar_worker, connect_calendar, worker_status
+from test_owner_calendar import CALENDAR_ID, PAGE, TITLE, WINDOW, calendar_worker, connect_calendar, worker_status
 from test_owner_gmail import f
 
 
@@ -417,3 +419,182 @@ def test_inventory_change_before_pickup_withholds_the_older_scope(f, tmp_path):
             daemon.take_owner_desktop_draft(task)
         assert all(event.role != 'assistant' for event in conversation.list(owner_user_id='owner'))
     assert planner.calls == 2
+
+
+@pytest.mark.parametrize('replace_before_report, linked_criteria, attempt_endpoint, real_study', [
+    pytest.param(False, False, False, False, id='legacy-outage-reload'),
+    pytest.param(False, True, False, False, id='unattempted-endpoint'),
+    pytest.param(False, True, True, False, id='attempted-endpoint'),
+    pytest.param(True, True, False, False, id='replaced-grant'),
+    pytest.param(False, True, False, True, id='combined-study-target'),
+    pytest.param(True, True, False, True, id='combined-replaced-grant'),
+])
+def test_partial_report_survives_inference_outage_restart_and_revocation(
+    f, tmp_path, monkeypatch, replace_before_report, linked_criteria, attempt_endpoint, real_study,
+):
+    from alphonse.agent_v2.core.intelligence.simple_loop import study
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_check_targets import (
+        owner_endpoint_check, unattempted_endpoint_proof,
+    )
+    from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
+    from alphonse.agent_v2.integrations.oauth import OAuthError
+    from test_gmail_unread import grant
+
+    if real_study and not hasattr(study, 'StudyTarget'):
+        pytest.skip('The combined #314 and #315 candidate exercises the real Study target accessor.')
+
+    connect(f, connection='fixture-gmail')
+    grant(f, 'fixture-gmail', 'gmail-owner-grant')
+    connect_calendar(f)
+    f.store.upsert(integration_id='fixture-status', provider_key='fixture-status', display_name='Status fixture',
+                   config={'private_url': 'https://hostname-canary.invalid'}, secrets={'private': 'secret-canary'},
+                   enabled=True)
+    checks = ['Establish enabled connection scope and check operational health.',
+              'Check the status endpoint when its address is available.']
+    calendar_calls = []
+    web_calls = []
+    observed_inference = []
+
+    endpoint = owner_endpoint_check(GOAL)
+    assert endpoint.url == STATUS_URL and endpoint.hostname == 'example.test'
+
+    def linked_checks(inventory_ref, gmail_ref, calendar_ref):
+        return (
+            {'id': 'scope', 'status': 'satisfied', 'description': 'Enabled connections established',
+             'evidence_refs': [inventory_ref], 'resolves_when': ''},
+            {'id': 'gmail', 'status': 'open', 'description': 'Check the Gmail Inbox',
+             'evidence_refs': [gmail_ref], 'resolves_when': 'Gmail confirms a count'},
+            {'id': 'calendar', 'status': 'open', 'description': 'Check Calendar: private-study-canary',
+             'evidence_refs': [calendar_ref], 'resolves_when': 'Calendar returns an authorized response'},
+            {'id': 'public-status', 'status': 'open', 'description': 'Check the public status endpoint',
+             'evidence_refs': [], 'resolves_when': 'The status endpoint responds', 'target_id': endpoint.id},
+        )
+
+    if linked_criteria and not real_study:
+        def criteria_for_refs(state, visible_refs):
+            refs = tuple(state.evidence_sources[:3])
+            return linked_checks(*refs) if set(refs) <= visible_refs else ()
+
+        monkeypatch.setattr(study, 'study_criteria', criteria_for_refs, raising=False)
+
+    def study_check(prompt):
+        projected = re.findall(r'^\[(owner-read:[a-f0-9]+)\] Observation:', prompt, flags=re.MULTILINE)
+        assert len(projected) == 3 and endpoint.id in prompt
+        assert '"label": "example.test", "disposition": "unattempted"' in prompt
+        return _tool(REVISE_CHECKS_TOOL_ID, {'assessment': {'status': 'unknown', 'basis': 'unknown',
+            'reason': 'Keep the operational checks open until their outcomes are independently verified.',
+            'evidence_refs': projected, 'criteria': list(linked_checks(*projected))}})
+
+    def outage(prompt):
+        observed_inference.append(prompt)
+        if replace_before_report:
+            f.accounts.revoke_grant(f.owner, grant_id='gmail-owner-grant', expected_revision=1)
+            grant(f, 'fixture-gmail', 'replacement-gmail-grant')
+        raise RuntimeError('private inference exception')
+
+    def calendar(context):
+        context.guard()
+        calendar_calls.append(context.calendar_window)
+        raise OAuthError('oauth_operation_in_progress')
+
+    def gmail(_session, *, guard, **_options):
+        guard()
+        return {'status': 'blocked', 'reason': 'gmail_access_expired'}
+
+    def configure(runtime):
+        _runtime_with_checks(runtime, f, web_calls)
+        runtime.owner_gmail_service = OwnerGmailService(f.accounts, lambda _: f.service)
+        runtime.owner_gmail_service.reader.count = gmail
+        runtime.owner_calendar_service.adapter.list_summary = calendar
+
+    steps = [
+        lambda _: _tool(INVENTORY_TOOL_ID, {}),
+        lambda _: _tool(OWNER_GMAIL_TOOL_ID, {'unit': 'messages'}),
+        lambda _: _tool(OWNER_CALENDAR_TOOL_ID, WINDOW),
+    ]
+    if real_study:
+        steps.append(study_check)
+    else:
+        steps.insert(1, lambda _: _tool(REVISE_CHECKS_TOOL_ID, {'checks': checks}))
+    if attempt_endpoint:
+        steps.append(lambda _: _tool(WEB_FETCH_TOOL_ID, {'url': STATUS_URL}))
+    planner = ScriptedStudy([*steps, outage])
+
+    def owner_history(client, message_id, *, verified=True):
+        history = client.request('desktop_conversation_history', user='owner', include_private_cards=verified)
+        matches = [row for row in history['messages'] if row['id'] == message_id]
+        assert len(matches) == 1 and matches[0]['role'] == 'user'
+        return matches[0]
+
+    with calendar_worker(f, tmp_path, None, planner, socket=True, configure_runtime=configure) as (daemon, queue, conversation, client):
+        task = client.request('experimental_owner_ingress', prompt=GOAL)['message_id']
+        assert worker_status(lambda: daemon.owner_message_status(task)) == 'failed'
+        status = client.request('experimental_owner_status', message_id=task)
+        assert status['status'] == 'failed' and status['failure_code'] == 'model_unavailable'
+        report = status['failure_recovery']
+        assert report == owner_history(client, task)['failure_recovery']
+        assert 'failure_recovery' not in owner_history(client, task, verified=False)
+        named = linked_criteria and not replace_before_report
+        expected_open_checks = 3 if named else 4 if real_study else 2
+        assert report['open_checks'] == expected_open_checks
+        expected_criteria = [{'sources': ['gmail']}, {'sources': ['calendar']}] if named else []
+        if named and not attempt_endpoint:
+            expected_criteria.append({'hostname': 'example.test', 'status': 'unattempted'})
+        assert report['open_criteria'] == expected_criteria
+        assert not any(row['status'] == 'unattempted' for row in report['rows'])
+        assert STATUS_URL not in json.dumps(report)
+        with queue._connect() as conn:
+            checkpoint_json, = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (task,)).fetchone()
+        raw = json.loads(checkpoint_json)
+        state = CandidateState.restore(raw['metadata']['single_loop_checkpoint']['state'])
+        assert (unattempted_endpoint_proof(raw, state) is not None) is not attempt_endpoint
+        incomplete = deepcopy(raw)
+        incomplete['metadata']['owner_read_observations'].pop(state.evidence_sources[0])
+        assert unattempted_endpoint_proof(incomplete, state) is None
+        pending = deepcopy(raw)
+        pending['metadata']['owner_read_pending_action'] = {'kind': 'tool'}
+        assert unattempted_endpoint_proof(pending, state) is None
+        assert 'Check the public status endpoint' not in json.dumps(report)
+        assert 'private-study-canary' not in json.dumps(report)
+        gmail_failure = {'source': 'gmail', 'status': 'failed', 'reason': 'renewal_required'}
+        assert (gmail_failure in report['rows']) is not replace_before_report
+        assert report['next_action'] == (None if replace_before_report else 'open_gmail_settings')
+        assert {'source': 'calendar', 'status': 'failed', 'reason': 'credential_busy'} in report['rows']
+        assert {'source': 'inventory', 'status': 'configured', 'provider': 'fixture-status', 'count': 1} in report['rows']
+        assert all(row['status'] != 'confirmed' for row in report['rows'])
+        assert not any(term in json.dumps(report) for term in ('hostname-canary', 'secret-canary',
+                                                               'private inference exception', CALENDAR_ID))
+        assert len(conversation.list(owner_user_id='owner')) == 1
+
+    with calendar_worker(f, tmp_path, None, planner, socket=True, configure_runtime=configure) as (_, _, _, client):
+        assert owner_history(client, task)['failure_recovery'] == report
+        assert client.request('experimental_owner_status', message_id=task)['failure_recovery'] == report
+        f.accounts.revoke_grant(f.owner, grant_id='grant', expected_revision=1)
+        changed = owner_history(client, task)['failure_recovery']
+        assert not any(row['source'] == 'calendar' for row in changed['rows'])
+        assert changed['open_criteria'] == []
+        assert any(row['source'] == 'gmail' for row in changed['rows']) is not replace_before_report
+        assert changed['next_action'] == (None if replace_before_report else 'open_gmail_settings')
+        assert 'credential_busy' not in json.dumps(changed)
+        grant_id = 'replacement-gmail-grant' if replace_before_report else 'gmail-owner-grant'
+        f.accounts.revoke_grant(f.owner, grant_id=grant_id, expected_revision=1)
+        changed = owner_history(client, task)['failure_recovery']
+        assert changed['next_action'] is None
+        assert not any(row['source'] in {'calendar', 'gmail'} for row in changed['rows'])
+        assert any(row['source'] == 'inventory' for row in changed['rows'])
+        assert 'renewal_required' not in json.dumps(changed)
+    assert planner.calls == 5 + attempt_endpoint and len(observed_inference) == 1
+    assert calendar_calls == [(WINDOW['time_min'], WINDOW['time_max'])]
+    assert web_calls == ([STATUS_URL] if attempt_endpoint else [])
+
+
+@pytest.mark.parametrize('goal', [
+    'Check https://password@example.test/status.',
+    'Check https://example.test/status?token=private.',
+    'Check https://example.test/status#private.',
+    'Check https://example.test/status and https://other.test/status.',
+])
+def test_endpoint_target_does_not_label_ambiguous_or_credential_bearing_urls(goal):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_check_targets import owner_endpoint_check
+
+    assert owner_endpoint_check(goal) is None

@@ -4,7 +4,7 @@ The local OS account is the authority in this development mode; same-UID Bash
 can impersonate Desktop. This adapter cannot dispatch work, change the queue
 claim, or access a checkpoint that is not already durably paused.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import os
 
@@ -37,7 +37,7 @@ def _identity(conn, receipt, task):
     return tuple(row)
 
 
-def persist_continuation_cancellation(queue, message_id, owner_id):
+def persist_continuation_cancellation(queue, message_id, owner_id, *, connection=None):
     """Persist a local owner's cancellation veto before acknowledging it.
 
     The veto survives daemon restarts and fences detached choice and all
@@ -45,8 +45,11 @@ def persist_continuation_cancellation(queue, message_id, owner_id):
     """
     if type(queue) is not SQLiteMessageQueue or not message_id or not owner_id:
         raise ValueError('owner_continuation_cancel_unavailable')
-    with queue._connect() as conn:
-        conn.execute('BEGIN IMMEDIATE')
+    with (nullcontext(connection) if connection is not None else queue._connect()) as conn:
+        if connection is None:
+            conn.execute('BEGIN IMMEDIATE')
+        elif not conn.in_transaction:
+            raise CheckpointConflict('owner_continuation_cancel_unavailable')
         row = conn.execute('''SELECT q.user_id,o.peer_uid FROM v2_inbound_messages q
             JOIN v2_trusted_owner_ingress o ON o.message_id=q.message_id AND o.owner_id=q.user_id
             WHERE q.message_id=? AND q.user_id=?''', (message_id, owner_id)).fetchone()

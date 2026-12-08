@@ -21,11 +21,13 @@ from .evidence_projection import EvidenceAccessError, EvidenceSource, project_ev
 from .task_budget import BudgetExhausted, SQLiteTaskBudgetStore, SyntheticEvaluationBudgetStore
 from .prerequisite import (
     ActionRejected, FEEDBACK, MissingPrerequisite, QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL,
-    QUESTION_REFUSALS, QUESTION_REJECTED, READ_NOT_DISPATCHED, REJECTION_FEEDBACK, proposal_key,
+    QUESTION_REFUSALS, QUESTION_REJECTED, READ_NOT_DISPATCHED, REJECTION_FEEDBACK, STUDY_READ_REFUSALS, proposal_key,
 )
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reasoning_review import DecisionSuperseded, ReasoningReviewUnavailable
-from .study import PLANNER_INSTRUCTIONS, REVISE_CHECKS_TOOL_ID, STUDY_INSTRUCTIONS, revised_checks, valid_working_checks
+from .study import (PLANNER_INSTRUCTIONS, REVISE_CHECKS_TOOL_ID, STUDY_HANDOFF, STUDY_INSTRUCTIONS,
+                    STUDY_ONLY_INSTRUCTIONS, StudyInputs, StudyTarget, proposed_study_update,
+                    valid_study_checkpoint, valid_working_checks)
 from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
 
 
@@ -77,6 +79,7 @@ class CandidateState:
     reused_web_fetch_ref: str = ''
     action_rejections: dict[str, dict[str, str]] = field(default_factory=dict)
     working_checks: list[str] = field(default_factory=list)
+    study_assessment: dict[str, Any] = field(default_factory=dict)
 
     def has_withheld_question(self) -> bool:
         return any(item['reason'] == QUESTION_REJECTED for item in self.action_rejections.values())
@@ -91,6 +94,9 @@ class CandidateState:
 
     def snapshot(self) -> dict[str, Any]:
         data = asdict(self)
+        if self.study_assessment:
+            return {'schema_version': 11, **data}
+        data.pop('study_assessment')
         if not self.action_rejections and not self.working_checks:
             # Existing continuation receipts bind the exact v9 snapshot.
             data.pop('action_rejections')
@@ -104,7 +110,7 @@ class CandidateState:
             raise ValueError('candidate_checkpoint_invalid')
         version = snapshot.get('schema_version')
         base = {'schema_version', 'task_id', 'actor', 'goal_source', 'evidence_sources', 'status', 'response', 'blocker', 'inflight'}
-        if type(version) is not int or version not in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10):
+        if type(version) is not int or version not in range(1, 12):
             raise ValueError('candidate_checkpoint_version_unsupported')
         expected = base if version == 1 else base | {'unsupported_retries', 'recovery_pending'}
         if version >= 3:
@@ -123,6 +129,8 @@ class CandidateState:
             expected |= {'reused_web_fetch_ref'}
         if version >= 10:
             expected |= {'action_rejections', 'working_checks'}
+        if version >= 11:
+            expected.add('study_assessment')
         if set(snapshot) != expected:
             raise ValueError('candidate_checkpoint_invalid')
         state = cls(**{key: deepcopy(value) for key, value in snapshot.items() if key != 'schema_version'})
@@ -153,10 +161,18 @@ class CandidateState:
                 or not isinstance(state.reused_web_fetch_ref, str)
                 or (state.reused_web_fetch_ref and state.reused_web_fetch_ref not in state.evidence_sources)):
             raise ValueError('candidate_checkpoint_invalid')
-        if (not valid_working_checks(state.working_checks) or not isinstance(state.action_rejections, dict)
+        if (not valid_study_checkpoint(state.study_assessment, state.evidence_sources)
+                or not valid_working_checks(state.working_checks) or not isinstance(state.action_rejections, dict)
                 or any(not isinstance(key, str) or len(key) != 64
                        or any(letter not in '0123456789abcdef' for letter in key)
-                       or not isinstance(item, dict) or set(item) != {'tool', 'reason'}
+                       or not isinstance(item, dict)
+                       or set(item) != ({'tool', 'reason', 'scope_key'}
+                                        if 'scope_key' in item else {'tool', 'reason'})
+                       or ('scope_key' in item) != (isinstance(item.get('reason'), str)
+                                                    and item['reason'] in STUDY_READ_REFUSALS)
+                       or ('scope_key' in item and (not isinstance(item['scope_key'], str)
+                           or len(item['scope_key']) != 64
+                           or any(letter not in '0123456789abcdef' for letter in item['scope_key'])))
                        or not isinstance(item['tool'], str) or not item['tool']
                        or not isinstance(item['reason'], str) or item['reason'] not in REJECTION_FEEDBACK
                        for key, item in state.action_rejections.items())):
@@ -241,11 +257,15 @@ class CandidateHost:
     # fence the pause before returning True; this callback grants no authority.
     checkpoint_pause: Callable[[CandidateState], bool] | None = None
     prepare_choice: Callable[[str, int], Callable[[], dict]] | None = None
-    prepare_study_choice: Callable[[str, int], Callable[[], dict]] | None = None
+    prepare_progress_choice: Callable[[str, int, bool, bool, StudyInputs], Callable[[], dict]] | None = None
+    pending_observation: Callable[[str], bool] | None = None
+    study_observation_identity: Callable[[str], str | None] | None = None
+    study_targets: Callable[[tuple[str, ...]], tuple[StudyTarget, ...]] | None = None
+    study_read_refusal: Callable[[str, str, dict, StudyInputs, dict], str | None] | None = None
+    may_run_study_phase: Callable[[], bool] | None = None
     defer_work: Callable[[dict, str], None] | None = None
     resumed_work: dict[str, str] | None = None
     compact_source: Callable[[str, str, int], str] | None = None
-    review_progress_checkpoint: Callable[[CandidateState], str] | None = None
     observe_tool_outcomes: bool = False
     refresh_observations: Callable[[], None] | None = None
 
@@ -373,14 +393,6 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         repair_failure = 'candidate_model_response_invalid' if repairing_parse else ''
         if repairing_parse and _deadline_elapsed(host):
             return _terminal(host, state, 'blocked', repair_failure)
-        if (host.review_progress_checkpoint is not None and not repairing_parse
-                and len(state.evidence_sources) - state.progress_reviewed_count >= 3):
-            assessment = host.review_progress_checkpoint(state)
-            state.progress_assessment = assessment if assessment in ('progress', 'no_progress') else 'unknown'
-            state.progress_reviewed_count = len(state.evidence_sources)
-            _save(host, state)
-            if _cancelled(host):
-                return _terminal(host, state, 'cancelled', 'cancelled')
         try:
             # A chooser that adds framing must declare a full-input cap no
             # larger than the durable input reservation. This is only a local
@@ -398,24 +410,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                    'following checkpoint data before retrying the blocked action. Keep the '
                                    'original goal, scope and work allowance.\n'
                                    + json.dumps(host.resumed_work, ensure_ascii=False))
-            reviewed_current_evidence = (state.progress_reviewed_count > 0
-                                         and state.progress_reviewed_count == len(state.evidence_sources))
-            stalled = reviewed_current_evidence and state.progress_assessment == 'no_progress'
-            if stalled and not repairing_parse:
-                decision_input += ('\nA checkpoint review found no clear progress. Reassess the approach. '
-                                   'Consider whether your current progress measure captures what you are learning. '
-                                   'Use the original goal and the evidence so far to refine what would show progress. '
-                                   'Choose a materially different authorized route if it can resolve an open question, '
-                                   'or explain what condition prevents progress.')
-            if reviewed_current_evidence and state.progress_assessment == 'progress' and not repairing_parse:
-                decision_input += ('\nThe checkpoint review found progress. If progress is slow, weigh what '
-                                   'the next step could resolve against the remaining work allowance.')
-            if state.working_checks:
-                decision_input += ('\nWorking progress checks proposed for this task. Use the original goal '
-                                   'and verified observations to assess them.\n'
-                                   + json.dumps(state.working_checks, ensure_ascii=False))
-            if state.action_rejections and not repairing_parse:
-                rejections = {(item['tool'], item['reason']) for item in state.action_rejections.values()}
+            rejections = {(item['tool'], item['reason']) for item in state.action_rejections.values()
+                          if item['reason'] not in STUDY_READ_REFUSALS}
+            if rejections and not repairing_parse:
                 decision_input += '\nThe host withheld these proposals. They did not make a change.\n'
                 decision_input += '\n'.join(f'- {tool}: {REJECTION_FEEDBACK[reason]}' for tool, reason in sorted(rejections))
                 decision_input += ('\nStudy which outcomes are already verified, what caused the refusal, and '
@@ -425,12 +422,6 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                    'needed to resume. Change a refused action before proposing it again. '
                                    'If a question was held for a missing prerequisite, check the prerequisite '
                                    'before proposing the question again.')
-            study_available = not repairing_parse and host.prepare_study_choice is not None
-            if study_available:
-                if state.evidence_sources or state.action_rejections:
-                    decision_input += STUDY_INSTRUCTIONS
-                decision_input += PLANNER_INSTRUCTIONS
-            prepare = host.prepare_study_choice if study_available else host.prepare_choice
             if state.recovery_pending:
                 decision_input += ('\nA previous answer was not verified; the reason may be unknown. '
                                    'Consider relevant authorized sources or another approach. If you cannot '
@@ -470,12 +461,79 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     if host.compact_source is None:
                         raise
                     continue
-                prompt = projection.text + decision_input
+                study_inputs, force_study, offer_study = None, False, False
+                study_input = ''
+                if not repairing_parse and host.prepare_progress_choice is not None:
+                    study_inputs = StudyInputs.from_projection(
+                        state, projection, resumed_work=host.resumed_work,
+                        pending_observation=host.pending_observation or (lambda ref: False),
+                        observation_identity=host.study_observation_identity or (lambda ref: None),
+                        project_targets=host.study_targets)
+                    offer_study = study_inputs.key != state.study_assessment.get('input_key')
+                    latest = state.evidence_sources[-1] if state.evidence_sources else None
+                    prior = study_inputs.prior_assessment(state)
+                    scope_changed = prior is not None and not study_inputs.same_scope(state)
+                    new_evidence_for_open_criterion = (prior is not None and latest in study_inputs.fresh_refs
+                                                       and latest not in state.study_assessment['source_digests']
+                                                       and any(row['status'] == 'open' for row in prior['criteria']))
+                    latest_pending = latest in study_inputs.pending_refs
+                    new_pending = latest_pending and latest not in state.study_assessment.get('source_digests', {})
+                    force_study = (offer_study and host.may_run_study_phase is not None and host.may_run_study_phase()
+                                   and (new_evidence_for_open_criterion or new_pending
+                                        or (not scope_changed and (study_inputs.repeated_result or latest_pending))))
+                    study_scope = state.study_assessment.get('scope_key', state.study_assessment.get('condition_key'))
+                    scoped_refusals = {(item['tool'], item['reason']) for item in state.action_rejections.values()
+                                       if item.get('scope_key') == study_scope and item['reason'] in STUDY_READ_REFUSALS}
+                    if prior is not None and not scope_changed and scoped_refusals:
+                        study_input += '\nThe host kept these reads from being dispatched in the current scope.\n'
+                        study_input += '\n'.join(f'- {tool}: {REJECTION_FEEDBACK[reason]}'
+                                                for tool, reason in sorted(scoped_refusals))
+                    if study_inputs.targets:
+                        study_input += ('\nAuthorized check targets and host-observed dispositions. '
+                                        'Use the id to associate an existing criterion with its target.\n'
+                                        + json.dumps([asdict(item) for item in study_inputs.targets], ensure_ascii=False))
+                    if scope_changed:
+                        study_input += ('\nThe owner context or an observed target condition changed. Reconsider '
+                                        'which earlier observation is still current before choosing an action.')
+                    if prior is not None:
+                        study_input += ('\nPrevious Study assessment. Use its evidence and open criteria '
+                                        'to decide what could change the outcome.\n'
+                                        + json.dumps(prior, ensure_ascii=False))
+                        if not force_study and not scope_changed and prior['status'] in {'waiting', 'stagnant'}:
+                            study_input += STUDY_HANDOFF
+                    elif state.working_checks:
+                        study_input += ('\nWorking progress checks proposed for this task. Use the original goal '
+                                        'and verified observations to assess them.\n'
+                                        + json.dumps(state.working_checks, ensure_ascii=False))
+                    if (not offer_study and state.study_assessment.get('invalid_output')):
+                        study_input += ('\nStudy could not record a supported assessment for this evidence. '
+                                        'Use the verified observations to decide whether there is useful '
+                                        'authorized work or whether to report what remains open.')
+                    if offer_study and (state.evidence_sources or state.action_rejections):
+                        study_input += STUDY_INSTRUCTIONS
+                    elif state.evidence_sources:
+                        study_input += '\nStudy the observations already assessed before selecting the next action.'
+                    if study_inputs.repeated_result:
+                        study_input += ('\nThe latest observation repeats an unchanged outcome already observed. '
+                                        'Its new reference adds no evidence by itself. If no distinct source '
+                                        'or changed condition could resolve an open criterion, report the verified '
+                                        'findings and the specific gap on this turn.')
+                    if not scope_changed and latest in study_inputs.pending_refs:
+                        study_input += ('\nThe latest observation records an operation still pending. '
+                                        'Repeating a pending operation does not establish the outcome. '
+                                        'Look for a distinct source or await a change in its condition.')
+                    study_input += STUDY_ONLY_INSTRUCTIONS if force_study else PLANNER_INSTRUCTIONS
+                prompt = projection.text + decision_input + study_input
                 if len(prompt.encode('utf-8')) > host.input_reservation:
                     continue
+                prepare = host.prepare_choice
                 try:
-                    prepared = (prepare(prompt, host.output_reservation)
-                                if prepare else lambda: host.choose(prompt, host.output_reservation))
+                    if study_inputs is not None:
+                        prepared = host.prepare_progress_choice(
+                            prompt, host.output_reservation, offer_study, force_study, study_inputs)
+                    else:
+                        prepared = (prepare(prompt, host.output_reservation)
+                                    if prepare else lambda: host.choose(prompt, host.output_reservation))
                 except ValueError as exc:
                     category = _chooser_failure_category(exc)
                     if category == 'input_exceeds_reservation':
@@ -487,7 +545,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             if prepared is None:
                 return _terminal(host, state, 'blocked', repair_failure or 'candidate_input_reservation_too_small')
             fingerprint = _projection_fingerprint(projection)
-            if prepare is not None and not _is_fresh(host, state, fingerprint, compact_limit):
+            if ((prepare is not None or study_inputs is not None)
+                    and not _is_fresh(host, state, fingerprint, compact_limit)):
                 return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
             call_id = 'model-' + uuid4().hex
             amounts = {'actions': 0, 'model_calls': 1, 'input_tokens': host.input_reservation,
@@ -600,6 +659,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         if not _is_fresh(host, state, fingerprint, compact_limit):
             return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
         kind = decision.get('kind')
+        if force_study and decision.get('tool_id') != REVISE_CHECKS_TOOL_ID:
+            state.study_assessment = study_inputs.record_invalid(state)
+            _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
+            continue
         if repairing_parse and (not isinstance(kind, str) or kind not in {'answer', 'question'}):
             return _terminal(host, state, 'blocked', repair_failure)
         valid_shape = (isinstance(kind, str) and (kind in {'answer', 'question'} or
@@ -725,13 +788,18 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 return _terminal(host, state, 'blocked', 'owner_defer_unavailable')
             return state
         if tool_id == REVISE_CHECKS_TOOL_ID:
-            if not study_available or _cancelled(host) or _deadline_elapsed(host):
+            if not offer_study or _cancelled(host) or _deadline_elapsed(host):
                 return _terminal(host, state, 'blocked', 'candidate_study_unavailable')
             try:
-                checks = revised_checks(decision)
+                checks, assessment = proposed_study_update(decision)
+                if force_study and assessment is None:
+                    raise ValueError('candidate_study_assessment_required')
+                study = study_inputs.record(assessment, state)
             except ValueError:
-                return _terminal(host, state, 'blocked', 'candidate_study_invalid')
-            state.working_checks = checks
+                checks, study = None, study_inputs.record_invalid(state)
+            state.study_assessment = study
+            if checks is not None:
+                state.working_checks = checks
             _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
             continue
         if host.covered_web_fetch is not None and tool_id == 'native.web_fetch':
@@ -860,6 +928,25 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             continue
         if _cancelled(host):
             return _terminal(host, state, 'cancelled', 'cancelled')
+        if (ordinary_read and study_inputs is not None and host.study_read_refusal is not None
+                and study_inputs.same_scope(state) and prior is not None
+                and (prior['status'] in {'waiting', 'stagnant'}
+                     or set(prior['evidence_refs']) & study_inputs.pending_refs)):
+            try:
+                reason = host.study_read_refusal(state.actor, tool_id, args, study_inputs, prior)
+            except (TypeError, ValueError, KeyError):
+                return _terminal(host, state, 'blocked', 'candidate_retry_policy_unavailable')
+            if reason is not None:
+                if _cancelled(host):
+                    return _terminal(host, state, 'cancelled', 'cancelled')
+                if reason not in STUDY_READ_REFUSALS or not _is_fresh(host, state, fingerprint, compact_limit):
+                    return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+                study_scope = state.study_assessment.get('scope_key', state.study_assessment.get('condition_key'))
+                action_key = proposal_key(decision, scope_key=study_scope)
+                state.action_rejections.setdefault(action_key, {'tool': tool_id, 'reason': reason,
+                                                                'scope_key': study_scope})
+                _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
+                continue
         if not _mark_steering_included(host, decision, fingerprint):
             return _terminal(host, state, 'blocked', 'candidate_steering_unavailable')
         action_id = 'tool-' + uuid4().hex

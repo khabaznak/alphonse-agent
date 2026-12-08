@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown";
 import type { FailureRecovery } from "./conversationFailures";
+import { ownerReadbackCopy } from "./ownerReadbackCopy";
 
 /** A blocked request can still provide a conversational next step. */
 export function ConversationFailureRecovery({ recovery }: { recovery: FailureRecovery }) {
@@ -13,6 +14,42 @@ export function ConversationFailureRecovery({ recovery }: { recovery: FailureRec
       <ul><li>{recovery.activity.detail}</li></ul>
     </details>}
   </article>;
+}
+
+export function ConversationReadbackStatus({ recoveryTriggerId, onReviewRecovery }: {
+  recoveryTriggerId: string;
+  onReviewRecovery?: () => void;
+}) {
+  const { language, title, guidance, review } = ownerReadbackCopy();
+  return <section className="conversation-readback-status" aria-label={title} lang={language}>
+    <div role="status"><strong>{title}</strong><p>{guidance}</p></div>
+    {onReviewRecovery && <button type="button" id={recoveryTriggerId} onClick={onReviewRecovery}>{review}</button>}
+  </section>;
+}
+
+/** An interrupted action can have a durable status without a preserved result. */
+export function ConversationUnconfirmedAction({ recoveryTriggerId, onReviewRecovery }: {
+  recoveryTriggerId: string;
+  onReviewRecovery?: () => void;
+}) {
+  const desktopLocale = typeof navigator === "undefined" ? "en" : navigator.language;
+  const language = desktopLocale?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
+  const copy = language === "es" ? {
+    title: "Resultado de la acción sin confirmar",
+    guidance: "Es posible que la acción se haya realizado. Revisa el dispositivo o servicio correspondiente antes de volver a intentarlo.",
+    review: "Revisar el estado de la solicitud",
+  } : {
+    title: "Action outcome unconfirmed",
+    guidance: "An action may have happened. Check the relevant device or service before trying again.",
+    review: "Review request status",
+  };
+  return <section className="conversation-failure" aria-label={copy.title} lang={language}>
+    <strong>{copy.title}</strong>
+    <p>{copy.guidance}</p>
+    {onReviewRecovery && <div className="conversation-failure-actions">
+      <button type="button" id={recoveryTriggerId} onClick={onReviewRecovery}>{copy.review}</button>
+    </div>}
+  </section>;
 }
 
 /** Dismissal collapses the notice without changing the request or recovery state. */

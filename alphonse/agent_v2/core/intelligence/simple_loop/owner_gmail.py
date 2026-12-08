@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import re
 from typing import Any
 
 from alphonse.agent_v2.accounts import AccountSession, GMAIL_CONTENT_OPERATION
@@ -50,12 +51,19 @@ class _NoRefreshOAuth:
         return self.service.token_without_refresh(session, authorization=authorization)
 
 
-def _failure(reason: str) -> dict[str, Any]:
-    return {'schema_version': 1, 'status': 'unavailable', 'provider': 'gmail', 'reason': reason}
+def _failure(reason: str, *, authority=None) -> dict[str, Any]:
+    result = {'schema_version': 1, 'status': 'unavailable', 'provider': 'gmail', 'reason': reason}
+    if authority is not None:
+        from .owner_atomic_checkpoint import observation_digest
+
+        result['failure_scope_sha256'] = observation_digest(authority)
+    return result
 
 
 def owner_gmail_failure_message(payload: Any) -> str | None:
-    if (isinstance(payload, dict) and set(payload) == {'schema_version', 'status', 'provider', 'reason'}
+    if (isinstance(payload, dict) and set(payload) - {'failure_scope_sha256'} == {'schema_version', 'status', 'provider', 'reason'}
+            and ('failure_scope_sha256' not in payload or (isinstance(payload['failure_scope_sha256'], str)
+                and re.fullmatch(r'[0-9a-f]{64}', payload['failure_scope_sha256'])))
             and type(payload['schema_version']) is int and payload['schema_version'] == 1
             and payload['status'] == 'unavailable' and payload['provider'] == 'gmail'
             and isinstance(payload['reason'], str)):
@@ -103,7 +111,7 @@ class OwnerGmailService:
         recheck()
         if result.get('status') in ('blocked', 'partial', 'unknown'):
             return _failure({'gmail_reauth_required': 'reconnect_required', 'gmail_access_expired': 'renewal_required'}
-                            .get(result.get('reason'), 'read_unavailable'))
+                            .get(result.get('reason'), 'read_unavailable'), authority=before)
         if (result.get('status') != 'complete' or result.get('connection_id') != before['connection_id']
                 or result.get('label_id') != 'INBOX' or result.get('unit') != unit):
             raise ValueError('owner_gmail_unavailable')
@@ -214,6 +222,15 @@ def valid_owner_gmail_locked(conn: Any, actor: str, payload: dict[str, Any], *, 
                 or any(not isinstance(authority.get(key), str) or not authority[key]
                        for key in ('connection_id', 'grant_id', 'resource'))):
             return False
+        return gmail_authority_locked(conn, actor, now=now) == authority
+    except Exception:
+        return False
+
+
+def gmail_authority_locked(conn, actor, *, now=None):
+    """Resolve the current Inbox count grant using the existing SQLite snapshot."""
+    try:
+        now = now or datetime.now(timezone.utc)
         eligible = []
         rows = conn.execute('''SELECT g.grant_id,g.connection_id,g.revision,g.definition,
             i.provider_key,i.enabled,i.connection_json,i.credential_ref,i.credential_generation,
@@ -254,13 +271,13 @@ def valid_owner_gmail_locked(conn: Any, actor: str, payload: dict[str, Any], *, 
                                  'credential_generation': row['credential_generation'],
                                  'grant_id': row['grant_id'], 'grant_revision': grant['revision'], 'resource': resource})
             except Exception:
-                return False
+                return None
         if len({item['connection_id'] for item in eligible}) != 1:
-            return False
+            return None
         selected = sorted(eligible, key=lambda item: (item['resource'] == ALL_MAIL, item['grant_id']))[0]
-        return selected == payload['authority']
-    except Exception:
-        return False
+        return selected
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
 
 
 def build_owner_gmail_tool_definition() -> ToolDefinition:

@@ -1,0 +1,129 @@
+import type { PartialReport, PartialReportRow } from "./conversationFailures";
+
+const words = {
+  en: {
+    heading: "What I could verify",
+    interrupted: "I couldn’t finish this request.",
+    model: "I couldn’t get a model response to finish this request.",
+    time: "This request reached its time limit before I could finish.",
+    gmail: "Gmail", calendar: "Google Calendar",
+    configuredOne: "enabled connection in settings",
+    configured: "enabled connections in settings",
+    empty: "I found no enabled integrations in settings.",
+    withheld: "Some earlier evidence is unavailable.",
+    inventoryChanged: "Some settings have changed since I checked which integrations were enabled.",
+    denied: "A check was blocked before it ran.",
+    pending: "The check was pending when work stopped.",
+    incomplete: "The check returned limited results.",
+    failed: "The check couldn’t be verified.",
+    confirmed: "The read completed.",
+    busy: "Calendar credentials were busy when I checked.",
+    renewal: "Access needed renewal when I checked.",
+    reconnect: "Access needed to be reconnected when I checked.",
+    messages: "unread messages at the time of the check",
+    threads: "unread threads at the time of the check",
+    open: "Checks still open or unverified",
+    openOther: "Other checks still open or unverified",
+    openNamed: "Still to verify",
+    endpoint: "Endpoint check for",
+    unattempted: "I didn’t run this check.",
+    criterion: { inventory: "Coverage of enabled integrations", gmail: "Gmail Inbox check",
+      calendar: "Google Calendar events for the requested time window" },
+    uncertain: "An action may have started. Its outcome is unconfirmed.",
+    integrations: "Open integration settings",
+    integrationNote: "You can review the connection in Settings → Integrations.",
+    gmailSettings: "Open Gmail settings",
+    gmailNote: "Review Gmail access or reconnect the account in Settings → Integrations → Gmail.",
+  },
+  es: {
+    heading: "Lo que pude verificar",
+    interrupted: "No pude terminar esta solicitud.",
+    model: "No pude obtener una respuesta del modelo para terminar la solicitud.",
+    time: "La solicitud alcanzó su límite de tiempo antes de que pudiera terminarla.",
+    gmail: "Gmail", calendar: "Calendario de Google",
+    configuredOne: "conexión habilitada en Ajustes",
+    configured: "conexiones habilitadas en Ajustes",
+    empty: "No encontré integraciones habilitadas en Ajustes.",
+    withheld: "Parte de la evidencia anterior ya no está disponible.",
+    inventoryChanged: "Parte de la configuración cambió desde que revisé qué integraciones estaban habilitadas.",
+    denied: "Una comprobación se bloqueó antes de ejecutarse.",
+    pending: "La comprobación seguía pendiente cuando se interrumpió el trabajo.",
+    incomplete: "La comprobación devolvió resultados limitados.",
+    failed: "No pude verificar el resultado de la comprobación.",
+    confirmed: "La lectura se completó.",
+    busy: "Las credenciales del calendario estaban ocupadas cuando hice la comprobación.",
+    renewal: "El acceso necesitaba renovarse cuando hice la comprobación.",
+    reconnect: "El acceso necesitaba volver a conectarse cuando hice la comprobación.",
+    messages: "mensajes sin leer al momento de la comprobación",
+    threads: "conversaciones sin leer al momento de la comprobación",
+    open: "Comprobaciones pendientes o sin verificar",
+    openOther: "Otras comprobaciones pendientes o sin verificar",
+    openNamed: "Falta verificar",
+    endpoint: "Comprobación del endpoint en",
+    unattempted: "No hice esta comprobación.",
+    criterion: { inventory: "Cobertura de las integraciones habilitadas", gmail: "Comprobación de la bandeja de entrada de Gmail",
+      calendar: "Eventos de Google Calendar para el período solicitado" },
+    uncertain: "Es posible que una acción haya comenzado. Su resultado sigue sin confirmarse.",
+    integrations: "Abrir ajustes de Integraciones",
+    integrationNote: "Puedes revisar la conexión en Ajustes → Integraciones.",
+    gmailSettings: "Abrir ajustes de Gmail",
+    gmailNote: "Revisa el acceso a Gmail o vuelve a conectar la cuenta en Ajustes → Integraciones → Gmail.",
+  },
+};
+
+function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.NumberFormat) {
+  if (row.status === "configured") {
+    const provider = row.provider === "google" ? "Google" : row.provider === "mcp" ? "MCP" : row.provider;
+    return <><strong>{provider}</strong> · {number.format(row.count)} {row.count === 1 ? copy.configuredOne : copy.configured}</>;
+  }
+  if (row.status === "empty") return copy.empty;
+  if (row.status === "withheld") return row.source === "inventory" ? copy.inventoryChanged : copy.withheld;
+  if (row.status === "denied") return copy.denied;
+  const source = row.source === "calendar" ? copy.calendar : row.source === "gmail" ? copy.gmail : undefined;
+  const detail = row.status === "failed" && row.reason === "credential_busy" ? copy.busy
+    : row.status === "failed" && row.reason === "renewal_required" ? copy.renewal
+    : row.status === "failed" && row.reason === "reconnect_required" ? copy.reconnect
+    : row.status === "confirmed" && row.count !== undefined
+      ? number.format(row.count) + " " + (row.unit === "threads" ? copy.threads : copy.messages)
+    : copy[row.status];
+  return source ? <><strong>{source}</strong> · {detail}</> : detail;
+}
+
+/** Present only the source-checked history attached to this Desktop request. */
+export function ConversationPartialReport({ report, locale, onOpenIntegrations, onOpenGmail, recoveryButtonId }: {
+  report: PartialReport; locale?: string; onOpenIntegrations?: () => void; onOpenGmail?: () => void;
+  recoveryButtonId?: string;
+}) {
+  const desktopLocale = locale ?? (typeof navigator === "undefined" ? "en" : navigator.language);
+  const language = desktopLocale?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
+  const copy = words[language];
+  const number = new Intl.NumberFormat(language);
+  const list = new Intl.ListFormat(language);
+  const otherChecks = report.open_checks - report.open_criteria.length;
+  const gmailAction = report.next_action === "open_gmail_settings" && onOpenGmail;
+  const openSettings = gmailAction || (report.next_action && onOpenIntegrations);
+  const reason = report.interruption === "model_unavailable" || report.interruption === "model_timeout" ? copy.model
+    : report.interruption === "time_limit" ? copy.time : copy.interrupted;
+  return <article className="message assistant conversation-message conversation-failure-recovery conversation-partial-report" aria-label={copy.heading} lang={language}>
+    <div className="conversation-failure-speaker" aria-hidden="true">Alphonse</div>
+    <div className="message-markdown" dir="auto">
+      <p><strong>{copy.heading}</strong></p>
+      <p>{reason}</p>
+      {report.rows.length > 0 && <ul>{report.rows.map((row, index) => <li key={index}>{describeRow(row, copy, number)}</li>)}</ul>}
+      {report.open_criteria.length > 0 && <>
+        <p><strong>{copy.openNamed}</strong></p>
+        <ul>{report.open_criteria.map(item => "hostname" in item
+          ? <li key={item.hostname}>{copy.endpoint} <strong>{item.hostname}</strong> · {copy.unattempted}</li>
+          : <li key={item.sources.join(",")}>{list.format(item.sources.map(source => copy.criterion[source]))}</li>)}</ul>
+      </>}
+      {otherChecks > 0 && <p>{report.open_criteria.length ? copy.openOther : copy.open} · {number.format(otherChecks)}</p>}
+      {report.unresolved_action && <p>{copy.uncertain}</p>}
+    </div>
+    {openSettings && <>
+      <p>{gmailAction ? copy.gmailNote : copy.integrationNote}</p>
+      <div className="conversation-failure-actions"><button id={recoveryButtonId} type="button" onClick={openSettings}>
+        {gmailAction ? copy.gmailSettings : copy.integrations}
+      </button></div>
+    </>}
+  </article>;
+}
