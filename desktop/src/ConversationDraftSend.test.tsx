@@ -332,6 +332,56 @@ describe("confirmed conversation sends", () => {
     }
   });
 
+  it.each(["pickup", "ack"])("shows the sourced partial without exposing a private reply revoked at %s", async (boundary) => {
+    vi.spyOn(navigator, "language", "get").mockReturnValue(boundary === "ack" ? "es-MX" : "en-US");
+    const messageId = "c".repeat(32);
+    const prompt = "Check my enabled integrations and Calendar";
+    const privateReply = "WITHHELD_CALENDAR_FIXTURE";
+    const partial = {
+      failure_code: "source_changed",
+      failure_recovery: { kind: "partial", interruption: "source_changed", open_checks: 1,
+        open_criteria: [], rows: [{ source: "evidence", status: "withheld" },
+          { source: "inventory", status: "configured", provider: "google", count: 1 }],
+        unresolved_action: false, next_action: null },
+    };
+    service.ingress.mockResolvedValue({ message_id: messageId });
+    service.ownerStatus.mockResolvedValue({ status: "ready" });
+    let releaseAck!: () => void;
+    if (boundary === "pickup") {
+      service.takeDraft.mockResolvedValue({ status: "failed", ...partial });
+    } else {
+      service.takeDraft.mockResolvedValue({ message_id: messageId, kind: "answer", message: privateReply,
+        private_calendar: true, delivery_status: "started_unconfirmed", acknowledgement_token: "fixture-token" });
+      service.ackDraft.mockImplementation(() => new Promise(resolve => {
+        releaseAck = () => resolve({ status: "started_unconfirmed", ...partial });
+      }));
+    }
+
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      const editor = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      await act(async () => typeValue(editor, prompt));
+      await act(async () => { editor.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
+      expect(element.textContent).not.toContain(privateReply);
+      if (boundary === "ack") {
+        expect(service.ackDraft).toHaveBeenCalledTimes(1);
+        await act(async () => { releaseAck(); await flush(); });
+      } else {
+        expect(service.ackDraft).not.toHaveBeenCalled();
+      }
+      const report = element.querySelector(".conversation-partial-report")!;
+      expect(report.textContent).toContain(boundary === "ack" ? "se revocó el acceso" : "access was revoked");
+      expect(report.textContent).toMatch(/Google/i);
+      expect(element.textContent).not.toContain(privateReply);
+      expect(service.takeDraft).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
+
   it("reopens the historical report and focuses Gmail settings and the return control", async () => {
     const messageId = "f".repeat(32);
     service.history.mockResolvedValue({ private_cards_checked: true, messages: [{
@@ -809,4 +859,29 @@ describe("confirmed conversation sends", () => {
     await act(async () => root.unmount()); element.remove();
   });
 
+  it("refreshes checked history when deletion is the only Conversation change", async () => {
+    vi.useFakeTimers();
+    const created_at = new Date().toISOString();
+    const source = { id: "deleted-source", role: "user", source: "desktop", content: "Sensitive note fixture", sequence: 1, created_at };
+    const independent = { id: "retained-source", role: "user", source: "desktop", content: "Independent note", sequence: 2, created_at };
+    let revision = "";
+    service.pollState.mockImplementation(() => ({ conversation_deletion_revision: revision }));
+    service.history.mockImplementation(async () => ({
+      private_cards_checked: true, messages: revision ? [independent] : [source, independent],
+    }));
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await vi.advanceTimersByTimeAsync(850); });
+      expect(element.textContent).toContain(source.content);
+      revision = created_at;
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
+      expect(element.textContent).not.toContain(source.content);
+      expect(element.textContent).toContain(independent.content);
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      vi.useRealTimers();
+    }
+  });
 });

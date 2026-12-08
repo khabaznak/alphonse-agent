@@ -41,7 +41,8 @@ export function ConversationMessage({ message, timezone, projectName = "", rende
     {message.role === "assistant" && message.private_reply_owner && message.private_outlook_inbox?.status === "complete"
       ? <OutlookInboxCount result={message.private_outlook_inbox.result} />
       : message.role === "assistant" && message.private_reply_owner && message.private_reply_surface
-        ? <PrivateProviderResult key={message.private_reply_surface.surfaceId} surface={message.private_reply_surface} />
+        ? <>{message.private_card_companion && <p dir="auto">{message.private_card_companion}</p>}
+          <PrivateProviderResult key={message.private_reply_surface.surfaceId} surface={message.private_reply_surface} /></>
       : message.role === "assistant" && renderMarkdown && !message.private_reply_plain_text
         ? <div className="message-markdown"><ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>{message.content}</ReactMarkdown></div>
         : message.content}

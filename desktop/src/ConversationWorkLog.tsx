@@ -16,7 +16,8 @@ const TOOL_LABELS: Record<string, string> = {
   conversation_search: "Conversation history search", conversation_source: "Conversation source",
   web_search: "Web search", web_source: "Web source", local_command: "Local command",
   clock: "Clock check", schedules: "Schedule check", mail: "Unread mail check", mail_search: "Gmail search",
-  calendar: "Google Calendar check", skills: "Skill catalog check", named_skill: "Named skill check", other: "Tool",
+  calendar: "Google Calendar check", gmail: "Gmail check", outlook: "Outlook / Hotmail check", approved_integration: "Approved integration check",
+  skills: "Skill catalog check", named_skill: "Named skill check", other: "Tool",
 };
 const OUTCOME_LABELS: Record<string, string> = {
   recorded: "an observation was recorded", source_pending: "the source reported a pending result", no_results: "no results were returned", source_failed: "could not be completed",

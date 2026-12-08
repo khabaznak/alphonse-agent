@@ -56,7 +56,7 @@ def build_owner_clock_tool_definition():
 def display_response(response, bindings, *, private_desktop=False, timezone_name=None, preserve_mixed_report=False):
     from .owner_calendar import OWNER_CALENDAR_TOOL_ID, format_calendar_observation
     from .owner_schedules import OWNER_SCHEDULES_TOOL_ID
-    from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message
+    from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message, render_gmail_count
     from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, format_outlook_observation
     from .owner_mcp import READ_RECEIPT, READ_TOOL, WRITE_TOOL, format_write_output, is_lookup_result
     from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, final_gmail_search_result, format_gmail_search_observation
@@ -75,11 +75,7 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         failure = owner_gmail_failure_message(item)
         if failure is None:
             has_private_result = True
-            unit = 'thread' if item['unit'] == 'threads' else 'message'
-            if item['count'] != 1:
-                unit += 's'
-            provider_reads.append(f"Gmail INBOX unread {unit}: {item['count']} (as of {item['observed_at']}). "
-                                      'This response covers the inbox count only.')
+            provider_reads.append(render_gmail_count(item))
         else:
             provider_reads.append(failure)
     for binding in bindings.values():

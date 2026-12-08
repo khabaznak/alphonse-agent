@@ -180,8 +180,8 @@ def test_conversation_cannot_draft_a_model_supplied_url(owner_worker):
     assert service.calls == []
 
 
-@pytest.mark.parametrize('revoke_before_pickup', [False, True])
-def test_home_assistant_read_is_bound_to_current_access(owner_worker, revoke_before_pickup):
+@pytest.mark.parametrize('revocation', ['none', 'before_pickup', 'before_ack'])
+def test_home_assistant_read_is_bound_to_current_access(owner_worker, revocation):
     provider = ScriptedProvider(owner_mcp.READ_TOOL, READ_ARGS)
     service = FixtureService(True)
     daemon, queue = owner_worker(provider, service)
@@ -190,18 +190,27 @@ def test_home_assistant_read_is_bound_to_current_access(owner_worker, revoke_bef
     assert service.calls == ['GetLiveContext']
 
     assert owner_mcp.READ_TOOL in provider.requests[0].prompt
-    if revoke_before_pickup:
+    if revocation == 'before_pickup':
         service.available = False
-        with pytest.raises((ValueError, RuntimeError, OwnerRecoveryUnavailable)):
+        with pytest.raises(ValueError, match='owner_desktop_sources_withheld'):
             daemon.take_owner_desktop_draft(message_id)
     else:
         pickup = daemon.take_owner_desktop_draft(message_id)
         assert pickup['private_mcp_read'] is True
         assert pickup['message'] == 'La sala está a 21.6 °C.'
-        daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
-        history = daemon.desktop_conversation_history(user=service.actor)
-        assert history[-1]['content'] == owner_mcp.READ_RECEIPT
-        assert '21.6' not in history[-1]['content']
+        if revocation == 'before_ack':
+            service.available = False
+            with pytest.raises(ValueError, match='owner_desktop_sources_withheld'):
+                daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
+        else:
+            daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
+            history = daemon.desktop_conversation_history(user=service.actor)
+            assert history[-1]['content'] == owner_mcp.READ_RECEIPT
+            assert '21.6' not in history[-1]['content']
+    if revocation != 'none':
+        payload = daemon.owner_message_status_payload(message_id)
+        assert payload['failure_recovery']['rows'] == [{'source': 'mcp', 'status': 'withheld'}]
+        assert '21.6' not in repr(payload)
     assert service.calls == ['GetLiveContext']
 
 

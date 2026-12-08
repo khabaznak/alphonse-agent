@@ -153,6 +153,61 @@ def execute_owner_gmail(arguments: dict[str, Any], *, context: Any) -> dict[str,
     return result
 
 
+def valid_gmail_receipt_scope(authority, fields):
+    return (isinstance(authority, dict)
+            and set(authority) == {'connection_id', 'connection_revision', 'credential_generation',
+                                   'grant_id', 'grant_revision', *fields}
+            and all(type(authority[key]) is int and authority[key] >= 1
+                    for key in ('connection_revision', 'credential_generation', 'grant_revision'))
+            and all(isinstance(authority[key], str) and bool(authority[key])
+                    for key in ('connection_id', 'grant_id')))
+
+
+def saved_gmail_count_receipt(arguments, payload):
+    try:
+        if (not isinstance(payload, dict) or set(payload) != {'schema_version', 'status', 'provider',
+                    'label_id', 'unit', 'count', 'observed_at', 'authority'}
+                or type(payload['schema_version']) is not int or payload['schema_version'] != 1
+                or payload['status'] != 'complete' or payload['provider'] != 'gmail'
+                or payload['label_id'] != 'INBOX' or payload['unit'] != owner_gmail_unit(arguments)
+                or type(payload['count']) is not int or payload['count'] < 0
+                or not isinstance(payload['observed_at'], str)):
+            return False
+        observed = datetime.fromisoformat(payload['observed_at'])
+        if observed.tzinfo is None or observed > datetime.now(timezone.utc):
+            return False
+        authority = payload['authority']
+        if valid_gmail_receipt_scope(authority, {'resource', 'operation'}):
+            return authority['resource'] == 'INBOX' and authority['operation'] == GMAIL_CONTENT_OPERATION
+        return (valid_gmail_receipt_scope(authority, {'resource'})
+                and authority['resource'] in ('INBOX', ALL_MAIL))
+    except (TypeError, ValueError):
+        return False
+
+
+def render_gmail_count_fact(payload):
+    unit = 'thread' if payload['unit'] == 'threads' else 'message'
+    if payload['count'] != 1:
+        unit += 's'
+    return f"Gmail INBOX unread {unit}: {payload['count']} (as of {payload['observed_at']})."
+
+
+def render_gmail_count(payload):
+    return render_gmail_count_fact(payload) + ' This response covers the inbox count only.'
+
+
+def valid_gmail_count_history(conn, actor, arguments, payload, *, presented_at):
+    if not saved_gmail_count_receipt(arguments, payload) or datetime.fromisoformat(payload['observed_at']) > presented_at:
+        return False
+    authority = payload['authority']
+    if authority.get('operation') == GMAIL_CONTENT_OPERATION:
+        from .owner_gmail_search import _binding
+
+        current, _ = _binding(conn, actor)
+        return current is not None and authority == {**current, 'resource': 'INBOX', 'operation': GMAIL_CONTENT_OPERATION}
+    return gmail_authority_locked(conn, actor) == authority
+
+
 def valid_owner_gmail(actor: str, arguments: dict[str, Any], payload: dict[str, Any], *, context: Any) -> bool:
     """Recheck authority and freshness without recontacting Gmail or refreshing credentials."""
     try:

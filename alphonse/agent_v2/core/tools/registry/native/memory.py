@@ -357,7 +357,8 @@ def _snapshot(context, requester: str, query: str, historical: bool, selected: s
     def conversation_hits():
         snapshot = getattr(conversations, "recall_items", None)
         if callable(snapshot):
-            items = snapshot(requester)
+            options = {'owner_queue': context.messages} if excluded is not None else {}
+            items = snapshot(requester, **options)
         else:
             events = conversations.search(owner_user_id=requester, query=query, limit=8)
             items = [item for event in events if (item := conversation_item(event, requester)) is not None]
@@ -507,13 +508,16 @@ def execute_read_memory_source(arguments: dict[str, Any], *, context: ToolExecut
                 return {"schema_version": 2, "status": "not_found", "items": []}
             if not callable(getattr(conversation_store, "read", None)):
                 return {"schema_version": 2, "status": "unavailable", "items": []}
-            event = conversation_store.read(event_id=source_id.removeprefix("conversation:"), requester_user_id=requester)
+            options = {'owner_queue': context.messages} if excluded is not None else {}
+            event = conversation_store.read(event_id=source_id.removeprefix("conversation:"), requester_user_id=requester,
+                                            **options)
             item = conversation_item(event, requester)
             if item and item.source.source_id == source_id:
                 anchor = SearchHit(source_id, kind, item)
                 reader = getattr(conversation_store, "read_neighbors", None)
                 if callable(reader):
-                    neighbor_items = reader(event_id=event.event_id, requester_user_id=requester, neighbors=neighbors)
+                    neighbor_items = reader(event_id=event.event_id, requester_user_id=requester, neighbors=neighbors,
+                                            **options)
         elif kind == "task_evidence":
             store = getattr(knowledge, "store", None)
             if not callable(getattr(store, "task_source", None)):

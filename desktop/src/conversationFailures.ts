@@ -45,6 +45,7 @@ export type PartialReportRow =
   | { source: "inventory"; status: "configured"; provider: string; count: number }
   | { source: "inventory"; status: "empty" | "withheld" }
   | { source: "web"; status: "confirmed" | "incomplete"; hostname: string; excerpt: string }
+  | { source: "outlook" | "mcp" | "conversation"; status: "withheld" }
   | { source: "conversation"; status: "incomplete"; scope: "search_matches" | "message"; checked: number; total: number }
   | { source: "conversation"; status: "incomplete"; scope: "message_context"; checked: number; total: number;
       omitted_ranges: [number, number][] }
@@ -84,6 +85,7 @@ function decodePartialReportRow(value: unknown): PartialReportRow | undefined {
     }
     return;
   }
+  if (status === "withheld" && (source === "outlook" || source === "mcp" || source === "conversation")) return { source, status };
   if (source === "conversation") {
     const { scope, checked, total, omitted_ranges } = value as Record<string, unknown>;
     if (status !== "incomplete" || !naturalNumber(checked) || !naturalNumber(total) || checked >= total) return;
