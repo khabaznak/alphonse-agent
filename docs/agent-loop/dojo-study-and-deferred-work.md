@@ -267,3 +267,24 @@ its current disposition. The model can associate the criterion with that ID
 and retains its existing responsibility for acceptance evidence. Result
 delivery revalidates the target independently. Missing evidence alone does
 not establish that an operation was unattempted.
+
+### Repair a rejected pause without losing the current task
+
+At `0da5008e`, configured inference proposed a 251-character description
+of the next check. The 240-character tool contract refused it, yet the
+runtime stopped with a generic failure. An independent process-replacement
+fixture reproduced the refusal on a future requested timestamp. A separate
+live control supplied a valid description, reached the second wake, and
+then relied on stale feedback saying a same-wake duplicate could add no
+evidence. The service had changed and the owner had authorized a fresh
+check of that exact URL at the new wake.
+
+The recovery exercise deliberately proposes overlong text and a past time
+after an unchanged, authorized status check. Both proposals record a typed
+refusal without another provider dispatch or a new pause. Planner can
+correct the inputs in the same task, keeping the original scope and work
+allowance. The subsequent authorized wake drops earlier same-wake cache
+feedback for this exact bound URL. Earlier snapshots remain available as
+dated evidence. A same-wake duplicate still reuses its receipt. A mismatched
+URL, expired authorization, and an unresolved device write gain no authority
+from the pause or the correction.

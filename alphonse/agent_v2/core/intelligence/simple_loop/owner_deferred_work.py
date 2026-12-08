@@ -19,6 +19,7 @@ from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, gmail_search_can_ref
 from .owner_integration_inventory import INVENTORY_TOOL_ID
 from .owner_mcp import WRITE_TOOL
 from .owner_tool_outcome import is_tool_outcome, status_only_read_field
+from .prerequisite import ActionRejected
 from .single_loop_candidate import CandidateState
 from .single_loop_checkpoint import CheckpointConflict, STATE_KEY
 from .task_budget import DIMENSIONS, TaskBudget
@@ -191,11 +192,14 @@ def pause_owner_work(atomic, *, decision, fingerprint, context, cancellation_che
     if (decision.get('kind') != 'tool' or decision.get('tool_id') != DEFER_TOOL_ID or not isinstance(args, dict)
             or set(args) != {'resume_at', 'condition'} or not isinstance(args['condition'], str)
             or not 1 <= len(args['condition'].strip()) <= 240 or not isinstance(args['resume_at'], str)):
-        raise ValueError('owner_defer_invalid')
-    requested = datetime.fromisoformat(args['resume_at'])
-    if requested.utcoffset() is None:
-        raise ValueError('owner_defer_invalid')
-    requested = requested.astimezone(timezone.utc)
+        raise ActionRejected('owner_defer_invalid')
+    try:
+        requested = datetime.fromisoformat(args['resume_at'])
+        if requested.utcoffset() is None:
+            raise ValueError
+        requested = requested.astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        raise ActionRejected('owner_defer_invalid') from None
 
     def release_lease(conn):
         if cancellation_checker() is not False:
@@ -214,10 +218,11 @@ def pause_owner_work(atomic, *, decision, fingerprint, context, cancellation_che
         now_ms = int(paused_at.timestamp() * 1000)
         resume_ms = ceil(requested.timestamp() * 1000)
         if (cancellation_checker() is not False or not _quiescent(metadata, state, budget)
-                or not now_ms < resume_ms or requested > paused_at + timedelta(days=366)
                 or metadata.get('owner_steering_pending_projection')
                 or not _matches_decision(metadata.get('owner_read_pending_decision'), atomic.receipt, decision, fingerprint)):
             raise CheckpointConflict('owner_defer_unavailable')
+        if not now_ms < resume_ms or requested > paused_at + timedelta(days=366):
+            raise ActionRejected('owner_defer_invalid')
         # Ensure the existing budget can fund a new decision after waking.
         # This probe is discarded. The resumption also checks the same budget.
         probe = type(budget).from_dict(budget.to_dict())
@@ -309,6 +314,12 @@ def wake_deferred_work(queue, store, message_id, *, lease_owner, now, cancellati
         target = _web_condition_target(previous['prompt'], pause['condition'])
         if target is not None:
             metadata[RESUMED_KEY][_WEB_CONDITION_TARGET_KEY] = target.id
+            reused = metadata['owner_read_observations'].get(state.reused_web_fetch_ref)
+            if (isinstance(reused, dict) and reused.get('tool_id') == 'native.web_fetch'
+                    and matches_deferred_web_url(target.url, reused.get('arguments', {}))):
+                # The earlier snapshot stays as evidence. Its same-wake reuse
+                # feedback must not carry over to this authorized fresh check.
+                state.reused_web_fetch_ref = ''
         del metadata[DEFERRED_KEY]
         saved = store._write(conn, row, raw, state, budget)
         changed = conn.execute('''UPDATE v2_inbound_messages SET lease_owner=?,claim_generation=?,
