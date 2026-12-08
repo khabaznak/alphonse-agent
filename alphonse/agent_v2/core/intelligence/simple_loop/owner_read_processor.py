@@ -2070,8 +2070,20 @@ class OwnerReadConversationProcessor:
             if calendar_edit_enabled:
                 context.owner_calendar_edit_service.discard_pending_conversation_review(actor, task.message_id)
 
+        revoked_mail_condition = (deferred_resume is not None and not candidate_state.working_checks
+            and all(tool in {OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_CLOCK_TOOL_ID} for tool, _, _ in observations.values())
+            and any(tool == OWNER_GMAIL_SEARCH_TOOL_ID and is_tool_outcome(payload) and payload['status'] == 'withheld'
+                    for tool, _, payload in observations.values()))
         try:
-            result = run_candidate(candidate_state, host)
+            if revoked_mail_condition and context.is_cancelled() is False:
+                # The restored condition has no authorized route. Publish its
+                # checked withdrawal without asking Planner to repeat the Inbox check.
+                candidate_state.status = 'blocked'
+                candidate_state.blocker = 'candidate_evidence_changed_or_revoked'
+                atomic.save_state(candidate_state)
+                result = candidate_state
+            else:
+                result = run_candidate(candidate_state, host)
         except Exception:
             discard_calendar_review()
             return self._failure(task, 'owner_read_execution_unavailable')
