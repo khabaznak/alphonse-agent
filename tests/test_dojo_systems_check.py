@@ -406,8 +406,9 @@ def test_mixed_private_snapshot_can_park_with_independent_inventory(f, revoke):
     assert len(wire.calls) == 1 and web_calls == [STATUS_URL]
 
 
-@pytest.mark.parametrize('bound_condition', [True, False], ids=['exact_url', 'different_url'])
-def test_parked_mcp_outcome_remains_fenced_after_restart(f, bound_condition):
+@pytest.mark.parametrize('bound_condition, repair_arguments', [(True, False), (False, False), (True, True)],
+                         ids=['exact_url', 'different_url', 'corrected_defer_proposal'])
+def test_parked_mcp_outcome_remains_fenced_after_restart(f, bound_condition, repair_arguments):
     class LostAcknowledgementHome(HomeFixture):
         def request(self, method, url, **options):
             result = super().request(method, url, **options)
@@ -441,13 +442,32 @@ def test_parked_mcp_outcome_remains_fenced_after_restart(f, bound_condition):
         assert 'The proposed action was not run' in prompt and 'effect_unconfirmed' in prompt
         return _tool(WEB_FETCH_TOOL_ID, {'url': STATUS_URL})
 
+    def reuse_before_repark(prompt):
+        assert unavailable in prompt
+        return _tool(WEB_FETCH_TOOL_ID, {'url': STATUS_URL})
+
+    def oversized_condition(prompt):
+        assert unavailable in prompt and 'A requested page is already recorded' in prompt
+        long_condition = condition + 'x' * (251 - len(condition))
+        return _tool(DEFER_TOOL_ID, {'resume_at': (datetime.now(timezone.utc) + timedelta(seconds=3)).isoformat(),
+                                     'condition': long_condition})
+
+    def past_time(prompt):
+        assert 'The work was not parked.' in prompt and unavailable in prompt
+        return _tool(DEFER_TOOL_ID, {'resume_at': (datetime.now(timezone.utc) - timedelta(seconds=3)).isoformat(),
+                                     'condition': condition})
+
     def repark(prompt):
         assert unavailable in prompt and 'The proposed action was not run' in prompt
+        if repair_arguments:
+            assert 'Use a condition of 1 to 240 characters' in prompt
         return park(prompt)
 
     def second_wake(prompt):
         assert 'This same task resumed' in prompt and condition in prompt
         assert 'The proposed action was not run' in prompt and unavailable in prompt
+        if repair_arguments:
+            assert 'A requested page is already recorded' not in prompt
         arguments = {'url': STATUS_URL}
         if bound_condition:
             arguments['max_chars'] = 40
@@ -467,6 +487,7 @@ def test_parked_mcp_outcome_remains_fenced_after_restart(f, bound_condition):
 
     planner = ScriptedStudy([lambda _: _tool(owner_mcp.WRITE_TOOL, write),
                              lambda _: _tool(INVENTORY_TOOL_ID, {}), park, attempt_replay, recheck,
+                             *([reuse_before_repark, oversized_condition, past_time] if repair_arguments else []),
                              repark, second_wake, *([duplicate_read] if bound_condition else []), answer])
 
     from test_owner_mcp_conversation import ENDPOINT
@@ -523,6 +544,11 @@ def test_parked_mcp_outcome_remains_fenced_after_restart(f, bound_condition):
             receipts = [item['tool_outcome'] for item in resumed['owner_read_observations'].values()
                         if item['tool_id'] == owner_mcp.WRITE_TOOL]
             assert {'status': 'denied', 'reason': 'effect_reconciliation_required'} in receipts
+            if repair_arguments:
+                rejections = resumed['single_loop_checkpoint']['state']['action_rejections']
+                assert [item for item in rejections.values() if item['tool'] == DEFER_TOOL_ID] == [
+                    {'tool': DEFER_TOOL_ID, 'reason': 'owner_defer_invalid'}] * 2
+                assert 'x' * (251 - len(condition)) not in repr(resumed)
             service_ready = True
         with calendar_worker(f, root, None, planner, socket=True, configure_runtime=configure) as (_, queue, _, client):
             wait_status(client, message, 'ready')
