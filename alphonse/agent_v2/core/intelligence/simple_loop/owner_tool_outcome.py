@@ -1,10 +1,15 @@
-"""Content-free outcomes for read attempts that provide no source data."""
+"""Content-free execution outcomes for the direct Desktop owner turn."""
 from __future__ import annotations
+
+from dataclasses import dataclass, field
 
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 
 
 _TOOL_OUTCOME_REASONS = {
+    'denied': frozenset({'not_dispatched'}),
+    'incomplete': frozenset({'invalid_result'}),
+    'unconfirmed': frozenset({'effect_unconfirmed'}),
     'failed': frozenset({'read_unavailable', 'invalid_result'}),
     'pending': frozenset({'pending'}),
     'withheld': frozenset({'evidence_unavailable'}),
@@ -46,3 +51,35 @@ def supports_tool_outcome(tool_id: str, context) -> bool:
     registry = getattr(context, 'tools', None)
     descriptor = registry.get(tool_id) if registry is not None else None
     return can_record_tool_outcome(descriptor) and descriptor.tool_id == tool_id
+
+
+@dataclass(frozen=True)
+class PendingOwnerRead:
+    """A private registered adapter's pending read reference.
+
+    The correlation is an operation identifier, never a credential.
+    """
+
+    correlation: str = field(repr=False)
+
+    def __post_init__(self):
+        if not valid_pending_correlation(self.correlation):
+            raise ValueError('owner_pending_correlation_invalid')
+
+
+def valid_pending_correlation(value: object) -> bool:
+    return (type(value) is str and 0 < len(value) <= 512
+            and value.isprintable() and bool(value.strip()))
+
+
+def accepts_pending_read(descriptor: ToolDescriptor | None) -> bool:
+    return (can_record_tool_outcome(descriptor) and descriptor.metadata.get('sensitive_content') is True
+            and descriptor.metadata.get('owner_pending_read') is True)
+
+
+def supports_execution_outcome(tool_id: str, status: str, context) -> bool:
+    from .owner_mcp import WRITE_TOOL
+
+    if tool_id == WRITE_TOOL:
+        return status in {'denied', 'unconfirmed'} and getattr(context, 'owner_mcp_service', None) is not None
+    return status != 'unconfirmed' and supports_tool_outcome(tool_id, context)

@@ -20,10 +20,10 @@ from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION
 from .owner_web import WEB_TOOL_IDS, is_web_failure_observation
-from .owner_tool_outcome import is_tool_outcome
+from .owner_tool_outcome import is_tool_outcome, valid_pending_correlation
 from .study import valid_study_checkpoint
 from .candidate_decision_policy import ACTIVITY_INTENTS
-from .prerequisite import QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL, QUESTION_REFUSALS
+from .prerequisite import QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL, QUESTION_REFUSALS, READ_NOT_DISPATCHED
 
 _LABELS = {
     'native.search_memory': 'Searched conversation history',
@@ -158,12 +158,32 @@ def _claim_matches_marker(claim: ClaimReceipt | None, marker: object) -> bool:
     return claim is not None and isinstance(marker, dict) and marker.get('claim_digest') == _claim_digest(claim)
 
 
-def _reported_pending(item: dict) -> bool:
+_SCOPED_OUTCOMES = {
+    'denied': ('not_dispatched', 'The tool did not run because its prerequisites or access checks did not pass'),
+    'pending': ('source_pending', 'Source reported a pending result'),
+    'failed': ('source_failed', 'The check failed'),
+    'incomplete': ('source_incomplete', 'The check returned an incomplete result'),
+    'unconfirmed': ('effect_unconfirmed', 'The action may have run. Its effect is unconfirmed'),
+    'withheld': ('source_withheld', 'Earlier evidence is unavailable'),
+}
+
+
+def _scoped_outcome(item: dict) -> str | None:
     outcome = item.get('tool_outcome')
-    return (isinstance(item.get('tool_id'), str) and item['tool_id'] in WEB_TOOL_IDS
-            and is_tool_outcome(outcome) and outcome['status'] == 'pending'
-            and set(item) == {'actor', 'tool_id', 'arguments', 'observation_sha256', 'tool_outcome'}
-            and isinstance(item['arguments'], dict) and item['observation_sha256'] == observation_digest(outcome))
+    if not (is_tool_outcome(outcome) and isinstance(item.get('arguments'), dict)
+            and item.get('observation_sha256') == observation_digest(outcome)):
+        return None
+    status = outcome['status']
+    fields = {'actor', 'tool_id', 'arguments', 'observation_sha256', 'tool_outcome'}
+    if status == 'pending' and valid_pending_correlation(item.get('pending_correlation')):
+        fields.add('pending_correlation')
+    if status == 'withheld':
+        fields.add('withheld_observation_sha256')
+    return status if set(item) == fields else None
+
+
+def _reported_pending(item: dict) -> bool:
+    return _scoped_outcome(item) == 'pending'
 
 
 def _recent_read_progress(refs: list, observations: dict, state: dict) -> str | None:
@@ -223,8 +243,12 @@ def _activity(actor: str, refs: list, observations: dict, pending: object, *,
         tool = item.get('tool_id')
         kind = _TOOL_KINDS.get(tool, 'other') if isinstance(tool, str) else 'other'
         outcome, effects = 'recorded', 'not_reported'
-        if _reported_pending(item):
-            outcome = 'source_pending'
+        scoped = _scoped_outcome(item)
+        if scoped:
+            outcome = _SCOPED_OUTCOMES[scoped][0]
+            if scoped == 'unconfirmed':
+                unconfirmed_effect_count += 1
+                effects = 'unconfirmed'
         elif tool == 'native.bash':
             unconfirmed_effect_count += 1
             effects, outcome = 'unconfirmed', 'unknown'
@@ -289,9 +313,9 @@ def _events(actor: str, refs: list, observations: dict, pending: object) -> list
         if not isinstance(item, dict) or item.get('actor') != actor:
             raise ValueError('owner_work_log_unavailable')
         tool = item.get('tool_id')
-        if _reported_pending(item):
-            label = 'Web source check' if tool == 'native.web_fetch' else 'Web search'
-            events.append({'label': label, 'outcome': 'Source reported a pending result'})
+        scoped = _scoped_outcome(item)
+        if scoped:
+            events.append({'label': _LABELS.get(tool, 'Tool action'), 'outcome': _SCOPED_OUTCOMES[scoped][1]})
             continue
         if tool == WRITE_TOOL:
             observation = item.get('mcp_observation')
@@ -398,6 +422,9 @@ def owner_work_log(queue, message_id: str) -> dict:
                                    and row.get('status') == 'settled' and row.get('outcome') == 'failure'
                                    and type(stage := row.get('parse_stage')) is str and stage in RESPONSE_PARSE_STAGES})
             rejections = state.get('action_rejections', {})
+            if any(isinstance(item, dict) and item.get('reason') == READ_NOT_DISPATCHED
+                   for item in rejections.values()):
+                events.append({'label': 'Tool action', 'outcome': _SCOPED_OUTCOMES['denied'][1]})
             question_reasons = {reason for item in rejections.values()
                 if isinstance(item, dict) and item.get('tool') == QUESTION_PROPOSAL
                 and isinstance(reason := item.get('reason'), str) and reason in QUESTION_REFUSALS}

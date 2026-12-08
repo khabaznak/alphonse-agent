@@ -18,12 +18,13 @@ const TOOL_LABELS: Record<string, string> = {
 };
 const OUTCOME_LABELS: Record<string, string> = {
   recorded: "an observation was recorded", source_pending: "the source reported a pending result", no_results: "no results were returned", source_failed: "could not be completed",
+  not_dispatched: "did not run", effect_unconfirmed: "the effect is unconfirmed", source_withheld: "earlier evidence is unavailable", source_incomplete: "returned incomplete information",
   partial: "returned partial results because some search engines failed",
   timed_out: "timed out", interrupted: "was interrupted", exit_zero: "ended; what it achieved is unknown", exit_nonzero: "ended with a nonzero status; what that means for this request is unknown", unknown: "outcome is unknown",
 };
 const PROGRESS_LABELS = {
-  en: { source_pending: "A source reported a pending result.", unchanged: "The latest check added no new evidence." },
-  es: { source_pending: "Una fuente informó que el resultado sigue pendiente.", unchanged: "La última comprobación no aportó evidencia nueva." },
+  en: { source_pending: "A source reported a pending result.", unchanged: "The latest check added no new evidence.", unconfirmed_effects: "The log cannot confirm the effects of some recorded actions." },
+  es: { source_pending: "Una fuente informó que el resultado sigue pendiente.", unchanged: "La última comprobación no aportó evidencia nueva.", unconfirmed_effects: "El registro no confirma el efecto de algunas acciones." },
 } as const;
 const COMMAND_OUTCOMES: Record<string, string> = {
   exit_zero: "reported a normal command exit", exit_nonzero: "returned a code that can indicate a problem",
@@ -184,7 +185,7 @@ export function ConversationWorkLog({ request, messageId, active, timezone = "UT
       {gmailSearchOrder && <p>Gmail search · {gmailSearchOrder}</p>}
       {latestLabel && latestOutcome && !latestIncludedInSearchOrder && progress !== "source_pending" && !(latest?.tool_kind === "local_command" && commandSummary) && <p>{latestLabel}{latestGmailLabel && ` · ${latestGmailLabel}`}: {latestOutcome}.{latestDetail && ` ${latestDetail}.`}</p>}
       {!review && Boolean(log.activity?.pending_tool) && <p>{intentLabel && `Alphonse says it plans to ${intentLabel}. `}A tool request was recorded; whether it ran is unconfirmed.</p>}
-      {Boolean(log.activity?.unconfirmed_effect_count) && <p>The log cannot confirm whether the recorded local commands changed anything.</p>}
+      {Boolean(log.activity?.unconfirmed_effect_count) && <p>{PROGRESS_LABELS[language].unconfirmed_effects}</p>}
       {(groups.length > 0 || parseStages.length > 0) && <details className="conversation-work-log-details">
         <summary>Technical details</summary>
         {groups.length > 0 && <ol>{groups.map(({ event, count: groupCount }, index) => <li key={index}>{event.label}{event.gmail_label && ` · ${event.gmail_label}`} · {event.outcome}{groupCount > 1 && ` (${groupCount} times)`}</li>)}</ol>}

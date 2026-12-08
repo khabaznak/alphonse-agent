@@ -59,7 +59,7 @@ from .dojo_bash_guard import valid_dojo_observation, valid_dojo_session
 from .owner_knowledge_snapshot import (OWNER_KNOWLEDGE_TOOL_ID, owner_knowledge_projection,
                                         snapshot_owner_knowledge)
 from .owner_private_knowledge_read import read_private_knowledge
-from .owner_tool_outcome import can_record_tool_outcome, is_tool_outcome
+from .owner_tool_outcome import is_tool_outcome, supports_execution_outcome
 from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
 from .study import REVISE_CHECKS_DESCRIPTOR, study_action_schema
 from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, pause_owner_work, restorable_deferred_observation
@@ -929,7 +929,7 @@ class OwnerReadConversationProcessor:
                   *, historical=False) -> bool:
             if is_tool_outcome(payload):
                 return (observe_tool_outcomes and actor_id == actor and self._authorized(task, context)
-                        and can_record_tool_outcome(context.tools.get(tool_id)))
+                        and supports_execution_outcome(tool_id, payload['status'], context))
             if tool_id == OWNER_REMINDER_CREATE_TOOL_ID:
                 if payload == REMINDER_REJECTION:
                     return bool(handoff_scope) and actor_id == actor and args == {} and self._authorized(task, context)
@@ -1090,7 +1090,9 @@ class OwnerReadConversationProcessor:
                 tool_id, args, payload = observations[ref]
                 if is_tool_outcome(payload):
                     return json.dumps({'tool': tool_id, **payload,
-                        'notice': 'This observation verifies no source content or effect.'}, sort_keys=True)
+                        'notice': ('An effect may have occurred. Obtain authorized verification before any repeat.'
+                                   if payload['status'] == 'unconfirmed'
+                                   else 'This observation verifies no source content or effect.')}, sort_keys=True)
                 if tool_id == INVENTORY_TOOL_ID:
                     return json.dumps({'tool': tool_id, **payload,
                         'notice': 'This establishes the enabled configuration scope only. '

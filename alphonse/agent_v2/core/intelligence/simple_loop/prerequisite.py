@@ -31,11 +31,18 @@ QUESTION_SKILL_LOOKUP = 'question_requires_named_skill_lookup'
 QUESTION_AUTHORITY_CHANGED = 'question_authority_changed'
 QUESTION_REFUSALS = frozenset({QUESTION_REJECTED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP})
 READ_NOT_DISPATCHED = 'read_not_dispatched'
+EFFECT_RECONCILIATION_REQUIRED = 'effect_reconciliation_required'
+PENDING_RESULT_OUTSTANDING = 'pending_result_outstanding'
 READ_ALREADY_PENDING = 'read_already_pending'
 READ_SCOPE_CHECKED = 'read_scope_already_checked'
 STUDY_READ_REFUSALS = frozenset({READ_ALREADY_PENDING, READ_SCOPE_CHECKED})
 
 REJECTION_FEEDBACK = {
+    PENDING_RESULT_OUTSTANDING: 'That source is still handling an equivalent request. No new operation was started. '
+                                'Use independent evidence or report the pending result.',
+    EFFECT_RECONCILIATION_REQUIRED: 'A recorded action may have changed external state. The proposed action '
+                                    'was not run. Use an independently authorized read to check the current '
+                                    'state, or report what remains unconfirmed. Continue independent reads.',
     READ_NOT_DISPATCHED: 'The proposed read was not run. Its arguments or current access did not satisfy the '
                          'host checks. Use the authorized evidence already available, correct the request if '
                          'possible, or report what could not be checked.',

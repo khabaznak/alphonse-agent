@@ -115,7 +115,8 @@ def prepare_owner_partial_report(atomic, *, authorized, cancelled):
             return None
         evidence = _report_evidence(conn, raw, state)
         endpoint = unattempted_endpoint_proof(raw, state)
-        if not evidence and (endpoint is None or not _open_checks(
+        denied = any(entry['reason'] == READ_NOT_DISPATCHED for entry in state.action_rejections.values())
+        if not evidence and not denied and (endpoint is None or not _open_checks(
                 state, set(), {}, owner_endpoint_check(raw['goal']))[1]):
             return None
 
@@ -187,8 +188,9 @@ def checkpoint_partial_report(conn, raw):
             tool = binding['tool_id']
             outcome = _saved_payload(binding, 'tool_outcome')
             if is_tool_outcome(outcome):
-                rows.append({'source': 'evidence', 'status': outcome['status']})
-                if outcome['status'] != 'withheld':
+                status = outcome['status']
+                rows.append({'source': 'evidence', 'status': status})
+                if status not in {'withheld', 'denied', 'unconfirmed'}:
                     visible_refs.add(ref)
             elif tool == INVENTORY_TOOL_ID:
                 inventory = _inventory_rows(conn, state.actor, binding)

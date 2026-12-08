@@ -1,0 +1,63 @@
+# Execution outcomes in the Desktop owner loop
+
+The disposable systems check asks Alphonse to check Google Calendar and establish
+which integrations are enabled. The Calendar adapter is simulated. In the denial
+control, the owner harness refuses the proposed Calendar scope after reserving
+it and before calling the adapter. Other controls return an exception, a result
+that cannot establish coverage, or a pending result with a private operation
+reference. The owner can still receive the independently verified inventory if
+inference becomes unavailable.
+
+Expected evidence from the daemon and owner IPC:
+
+- A proven undispatched action releases its reservation and calls the adapter
+  zero times. The original turn records that it did not run.
+- A failed or incomplete check leaves the Calendar criterion open. The recorded
+  reason never includes the adapter's raw diagnostics or unverified result.
+- Study can identify the pending condition from its observation. Planner may
+  read independent inventory. Repeating the identical correlated read is
+  refused. The correlation remains private in the checkpoint, and no
+  automatic poll or replay takes place. This fixture supplies an operation
+  reference for qualification. The Calendar adapter does not supply a polling
+  interface in production.
+- The verified inventory and the disposition remain on the original
+  Conversation turn after inference fails and the daemon restarts. A restored
+  history read cannot cause another Calendar call or expose the correlation.
+
+An independent synthetic Home Assistant provider applies one requested mutation
+and loses its acknowledgement. The same owner task then proposes the mutation
+with different wording. The harness records its refusal and allows the separate
+integration inventory check. The work log and answer preserve uncertainty and
+survive acknowledgement and restart. The provider records exactly one mutation.
+The normal MCP readback controls additionally check the returned device state
+independently. The resulting state alone cannot show that the original command
+caused it.
+
+## Decision trace
+
+- Decision 005. A proven undispatched action consumes no tool action. An
+  attempted provider operation remains charged when its result is pending,
+  failed, incomplete, or ambiguous. Provider watchdogs and owner limits still
+  apply to permitted calls.
+- Decision 006. A tool error affects that check. An inference outage affects
+  the next model decision. The report retains the scoped outcomes already
+  saved when inference became unavailable.
+- Decision 007. The harness checks the claim, cancellation, exact reservation,
+  and authorization at dispatch. Protected receipts carry only bounded
+  statuses into Study. An unresolved mutation prevents more MCP writes and
+  shell commands in that turn so aliases cannot replay the action. A lost
+  claim still requires the established, separately authorized recovery path.
+- Decision 008. Study reports what the pending condition leaves open. Planner
+  chooses an independent inventory read. The recorded source outcome does not
+  grant access, confirm an effect, or tell Planner that the task is complete.
+
+The Python tests use a scripted inference provider and local model profiles
+with simulated integrations and no provider spend. They exercise normal
+Desktop owner ingress, worker, status, verified history, and acknowledgement
+where applicable. They do not establish model-selected judgment or independently
+review the rendered Desktop interaction.
+
+```sh
+.venv/bin/python -m pytest --basetemp=/tmp/alphonse-320 \
+  tests/test_dojo_systems_check.py tests/test_owner_mcp_conversation.py
+```

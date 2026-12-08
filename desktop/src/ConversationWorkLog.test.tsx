@@ -20,7 +20,7 @@ it("summarizes recorded observations while preserving grouped technical details 
   expect(container.textContent).toContain("3 tool observations recorded.");
   expect(container.textContent).toContain("A tool request was recorded; whether it ran is unconfirmed.");
   expect(container.textContent).toContain("Web search: no results were returned.");
-  expect(container.textContent).toContain("The log cannot confirm whether the recorded local commands changed anything.");
+  expect(container.textContent).toContain("The log cannot confirm the effects of some recorded actions.");
   expect(container.textContent).toContain("Command returned exit code 1; effects are unconfirmed (2 times)");
   const technical = container.querySelector<HTMLDetailsElement>(".conversation-work-log-details")!;
   expect(technical.open).toBe(false);
@@ -190,7 +190,7 @@ it("opens recorded evidence when a model format failure is restored", async () =
   const workLog = container.querySelector<HTMLDetailsElement>(".conversation-work-log")!;
   expect(workLog.open).toBe(true);
   expect(workLog.textContent).toContain("1 timed out");
-  expect(workLog.textContent).toContain("cannot confirm whether the recorded local commands changed anything");
+  expect(workLog.textContent).toContain("cannot confirm the effects of some recorded actions");
   const technical = container.querySelector<HTMLDetailsElement>(".conversation-work-log-details")!;
   expect(technical.open).toBe(false);
   expect(technical.textContent).toContain("Tool arguments could not be decoded as JSON");
@@ -298,7 +298,7 @@ it("does not equate a command exit with the request's outcome", async () => {
     activity: { recorded_action_count: 1, unconfirmed_effect_count: 1, pending_tool: false, latest: { tool_kind: "local_command", outcome: "exit_nonzero", effects: "unconfirmed" } } })) as unknown as OwnerRequest;
   await act(async () => root.render(<ConversationWorkLog request={request} messageId={"2".repeat(32)} active />));
   expect(container.textContent).toContain("what that means for this request is unknown");
-  expect(container.textContent).toContain("cannot confirm whether the recorded local commands changed anything");
+  expect(container.textContent).toContain("cannot confirm the effects of some recorded actions");
   await act(async () => root.unmount());
 });
 
@@ -391,7 +391,7 @@ it("summarizes mixed command outcomes without interpreting their purpose or losi
       latest: { tool_kind: "local_command", outcome: "exit_zero", effects: "unconfirmed" } } })) as unknown as OwnerRequest;
   await act(async () => root.render(<ConversationWorkLog request={request} messageId={"9".repeat(32)} active />));
   expect(container.textContent).toContain("Local commands: 2 returned a code that can indicate a problem; 2 reported a normal command exit; 1 timed out; 1 had an unknown outcome. Some commands use these codes for other reasons. They do not establish what happened with your request.");
-  expect(container.textContent).toContain("cannot confirm whether the recorded local commands changed anything");
+  expect(container.textContent).toContain("cannot confirm the effects of some recorded actions");
   expect([...container.querySelectorAll(".conversation-work-log-details li")].map((item) => item.textContent)).toEqual(events.map((event) => `Local command · ${event.outcome}`));
   expect(container.textContent).not.toContain("request failed");
   await act(async () => root.unmount());
