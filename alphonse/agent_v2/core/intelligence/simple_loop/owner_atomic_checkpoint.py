@@ -806,6 +806,21 @@ class OwnerAtomicCheckpoint:
             result = self.store._write(conn, row, raw, state, budget)
         self.version = result.version
 
+    def retire_default_elapsed_after_restore(self, cancellation_checker) -> None:
+        from .owner_budget import retire_legacy_owner_elapsed
+
+        with self._transaction() as conn:
+            row, raw, state, budget = self._load(conn, self.version)
+            if (state.status != 'running' or state.inflight or budget.usage()['unknown_usage']
+                    or 'owner_read_pending_decision' in raw['metadata'] or cancellation_checker() is not False):
+                raise CheckpointConflict('owner_elapsed_policy_unavailable')
+            if not retire_legacy_owner_elapsed(budget):
+                return
+            result = self.store._write(conn, row, raw, state, budget)
+            if cancellation_checker() is not False:
+                raise CheckpointConflict('owner_elapsed_policy_unavailable')
+        self.version = result.version
+
     def save_state(self, state: CandidateState, *, consume_decision: bool = False,
                    selected_decision: dict | None = None, projection_fingerprint: str = '',
                    unprojected_conversation_gaps: dict | None = None) -> Checkpoint:

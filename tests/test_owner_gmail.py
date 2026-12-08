@@ -139,12 +139,19 @@ def test_telegram_owner_can_read_authorized_gmail_and_send_verified_count(f, tmp
             'message': {'message_id': 123, 'text': 'How many unread inbox messages?', 'from': {'id': 123},
                         'chat': {'id': 123, 'type': 'private'}}})
         deadline = time.monotonic() + 8
-        while time.monotonic() < deadline and not sent and daemon._owner_statuses.get(mid) != 'failed':
+        while time.monotonic() < deadline and daemon._owner_statuses.get(mid) not in {
+                'failed', 'telegram_provider_accepted'}:
             time.sleep(.02)
         if revoke_before_answer:
-            assert daemon._owner_statuses.get(mid) == 'failed'
-            assert not sent
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_handoff import _FAILURE_REPLY
+
+            # Current Telegram delivery reports the failure to the same chat
+            # after withholding the revoked source result.
+            assert daemon._owner_statuses.get(mid) == 'telegram_provider_accepted'
+            assert len(sent) == 1 and sent[0]['chat_id'] == '123' and sent[0]['text'] == _FAILURE_REPLY
             assert len(wire.calls) == 1
+            assert [row.content for row in conversation.list(owner_user_id='owner') if row.role == 'assistant'] == [
+                _FAILURE_REPLY]
             return
         assert sent and sent[0]['chat_id'] == '123'
         assert 'Gmail INBOX unread messages: 4' in sent[0]['text']

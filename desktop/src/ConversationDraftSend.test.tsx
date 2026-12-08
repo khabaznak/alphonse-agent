@@ -3,18 +3,19 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const service = vi.hoisted(() => ({ activeReadback: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn() }));
+const service = vi.hoisted(() => ({ activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn() }));
 vi.mock("./api", () => ({
   ensureDaemon: async () => {}, playAlertSound: async () => {}, showInFinder: async () => {}, stopDaemon: async () => {},
   optionalManagement: service.optionalManagement,
   daemonRequest: async (method: string, params: Record<string, unknown> = {}) => {
     if (method === "current_user") return { onboarded: true, workspace_configured: true, user: { user_id: "fixture", display_name: "Fixture", role: "admin", is_active: true } };
-    if (method === "desktop_poll") return { next_sequence: 0, next_ui_sequence: 0, daemon_id: "fixture", active_owner_readback_message_id: params.include_owner_readback === true ? service.activeReadback() : undefined, questions: [], events: [], deliveries: [], ui_events: [], status: { queue: { ready: 0, processing: 0 }, activity: { state: "idle" }, active_work: {} } };
+    if (method === "desktop_poll") return { next_sequence: 0, next_ui_sequence: 0, daemon_id: "fixture", active_owner_readback_message_id: params.include_owner_readback === true ? service.activeReadback() : undefined, active_owner_waiting_message_id: params.include_owner_waiting === true ? service.activeWaiting() : undefined, questions: [], events: [], deliveries: [], ui_events: [], status: { queue: { ready: 0, processing: 0 }, activity: { state: "idle" }, active_work: {} } };
     if (method === "experimental_owner_status") return params.message_id ? service.ownerStatus(params.message_id) : { processing_ready: true, owner_only: true, paused_legacy_requests: 0 };
     if (method === "experimental_owner_ingress") return service.ingress(params);
     if (method === "experimental_owner_take_draft") return service.takeDraft(params.message_id);
     if (method === "experimental_owner_ack_draft") return service.ackDraft(params);
     if (method === "experimental_owner_stop_readback") return service.stopReadback(params);
+    if (method === "experimental_owner_stop_conversation") return service.stopConversation(params);
     if (method === "experimental_owner_questions") return { questions: [] };
     if (method === "experimental_owner_followup_list") return service.followupList();
     if (method === "experimental_owner_recovery_list") return service.recoveryList();
@@ -54,7 +55,7 @@ describe("confirmed conversation sends", () => {
     service.followup.mockResolvedValue({ status: "queued" }); service.steer.mockResolvedValue({ status: "accepted" });
     service.ownerStatus.mockReset(); service.ownerStatus.mockResolvedValue({ status: "pending" });
     service.takeDraft.mockReset(); service.optionalManagement.mockReset();
-    service.activeReadback.mockReset(); service.ackDraft.mockReset(); service.stopReadback.mockReset();
+    service.activeReadback.mockReset(); service.activeWaiting.mockReset(); service.ackDraft.mockReset(); service.stopReadback.mockReset(); service.stopConversation.mockReset();
     service.ackDraft.mockResolvedValue({ status: "client_acknowledged" });
   });
   afterEach(() => vi.restoreAllMocks());
@@ -343,6 +344,77 @@ describe("confirmed conversation sends", () => {
     expect(panel.textContent).toContain("Request needs attention");
     expect(document.activeElement?.id).toBe(`owner-recovery-${id}`);
     await act(async () => root.unmount()); element.remove();
+  });
+
+  it("sends a separate chat only after the current request yields and keeps its follow-up action", async () => {
+    const original = "3".repeat(32);
+    const separate = "4".repeat(32);
+    service.ingress.mockResolvedValueOnce({ message_id: original }).mockResolvedValueOnce({ message_id: separate });
+    service.ownerStatus.mockImplementation(async (messageId: string) => messageId === original
+      ? { status: "pending", foreground_waiting: true, foreground_yielded: service.ingress.mock.calls.length === 1 }
+      : { status: "ready" });
+    service.stopConversation.mockResolvedValue({ status: "cancel_requested", active_task: { message_id: original } });
+    service.takeDraft.mockResolvedValue({ message_id: separate, message: "The nickname was Pip.",
+      acknowledgement_token: "a".repeat(64), delivery_status: "started_unconfirmed" });
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      const separateAction = () => [...element.querySelectorAll("button")]
+        .find((button) => button.textContent === "Ask separately using chat history");
+      expect(separateAction()).toBeUndefined();
+      await act(async () => typeValue(textarea, "Check the Calendar"));
+      await act(async () => { element.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click(); await flush(); });
+      expect(separateAction()?.disabled).toBe(true);
+      expect(element.querySelector('.conversation-send-active')?.textContent).toBe("Send after the waiting request");
+      await act(async () => typeValue(textarea, "What nickname did I use earlier?"));
+      await act(async () => { separateAction()!.click(); await flush(); });
+      expect(service.ingress.mock.calls).toEqual([
+        [{ prompt: "Check the Calendar" }],
+        [{ prompt: "What nickname did I use earlier?", separate_conversation: true }],
+      ]);
+      expect(service.followup).not.toHaveBeenCalled();
+      expect(service.steer).not.toHaveBeenCalled();
+      expect(service.takeDraft.mock.calls).toEqual([[separate]]);
+      expect(service.ackDraft).toHaveBeenCalledWith(expect.objectContaining({ message_id: separate }));
+      expect(element.textContent).toContain("The nickname was Pip.");
+      expect(element.querySelector('.conversation-send-active')?.textContent).toBe("Send after the waiting request");
+      const waiting = element.querySelector('[aria-label="Waiting for the source to respond."]')!;
+      expect(waiting?.textContent).toContain("Waiting for the source to respond.");
+      expect(separateAction()).toBeUndefined();
+      await act(async () => { waiting.querySelector<HTMLButtonElement>("button")!.click(); await flush(); });
+      expect(service.stopConversation.mock.calls).toEqual([[{ message_id: original }]]);
+      expect(waiting.textContent).toContain("Stop requested.");
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
+
+  it("restores the server-confirmed waiting turn on a fresh Desktop view", async () => {
+    const original = "3".repeat(32);
+    const date = new Date().toISOString();
+    service.activeWaiting.mockReturnValue(original);
+    service.ownerStatus.mockResolvedValue({ status: "pending", foreground_waiting: true, foreground_yielded: true });
+    service.history.mockResolvedValue({ messages: [
+      { id: original, role: "user", content: "Check the Calendar", created_at: date, project_id: "", source: "desktop" },
+      { id: `owner:${"4".repeat(32)}`, role: "assistant", content: "The nickname was Pip.",
+        created_at: date, project_id: "", source: "desktop" },
+    ] });
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      expect(service.ownerStatus).toHaveBeenCalledWith(original);
+      expect(element.querySelector('[aria-label="Waiting for the source to respond."] button')?.textContent).toBe("Stop this request");
+      expect(element.textContent).toContain("The nickname was Pip.");
+      expect(service.ingress).not.toHaveBeenCalled();
+      expect(service.takeDraft).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
   });
 
   it("keeps the live original-turn check after a separate ACK and opens the exact Spanish Stop control", async () => {

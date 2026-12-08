@@ -68,10 +68,9 @@ def localize_mcp_reply(checkpoint, *, router, review_copy, authorized, now_ms):
             return None
         canonical = state.response
         observed_at = now_ms()
-        remaining_ms = budget.limits.elapsed_ms - (
-            observed_at - budget.started_at_ms - budget.to_dict().get('excluded_pause_ms', 0)
-        )
-        deadline = monotonic() + min(10, remaining_ms / 1000)
+        remaining_ms = budget.remaining_elapsed_ms(observed_at, lane='final')
+        wait = 10 if remaining_ms is None else min(10, remaining_ms / 1000)
+        deadline = monotonic() + wait
 
         def stopped():
             try:

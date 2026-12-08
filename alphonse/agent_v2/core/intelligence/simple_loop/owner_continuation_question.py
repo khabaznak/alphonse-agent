@@ -27,11 +27,13 @@ def render_window_question(pause, window):
     if pause.get('schema_version') == 1:
         progress = ''
     model_allowance = f"{amounts['model_calls']} model calls, " if amounts['model_calls'] else ''
+    elapsed = window['elapsed_increment_ms']
+    output = f"{amounts['output_tokens']} output tokens"
+    tail = f"{output} and {elapsed // 1000} seconds of work" if elapsed else f"and {output}"
     return (progress + f"This request has reached a checkpoint after {pause['counter']} "
             f"{pause['metric'].replace('_', ' ')}. Increase this request’s work allowance by "
             f"{amounts['actions']} tool actions, {model_allowance}"
-            f"{amounts['input_tokens']} input tokens, {amounts['output_tokens']} output tokens "
-            f"and {window['elapsed_increment_ms'] // 1000} seconds of work?")
+            f"{amounts['input_tokens']} input tokens, {tail}?")
 
 
 def _check(checkpoint, expected_version, cancellation_checker):

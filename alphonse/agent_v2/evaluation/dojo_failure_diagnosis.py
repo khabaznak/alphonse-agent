@@ -15,6 +15,7 @@ import time
 
 from alphonse.agent_v2.conversations import SQLiteConversationStore
 from alphonse.agent_v2.core.inference.router import InferenceRouter
+from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import TaskBudget
 from alphonse.agent_v2.core.io.outbox import SQLiteOutboundStore
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.questions import SQLiteQuestionStore
@@ -86,11 +87,19 @@ def run(router: InferenceRouter, case: str, *, timeout: float = 30) -> dict:
                 owner_selected_draft_sink=lambda *_: None)
             candidate = runtime.processor.owner_read_candidate
             original_clock = candidate.now_ms
+            original_budget = candidate._new_task_budget
             if case == 'elapsed':
                 # Work-lane deadline is observed at the first reservation; no
                 # sleeping, provider call or household execution is involved.
                 values = iter((1_000_000, 1_170_000))
                 candidate.now_ms = lambda: next(values, 1_170_000)
+
+                def explicit_elapsed_budget():
+                    budget = original_budget()
+                    limits = replace(budget.limits, elapsed_ms=45000, final_reserve_ms=5000)
+                    return TaskBudget(limits, started_at_ms=budget.started_at_ms)
+
+                candidate._new_task_budget = explicit_elapsed_budget
             daemon = V2Daemon(runtime, daemon_id='dojo-diagnosis', experimental_owner_only=True)
             daemon.ipc = V2DaemonServer(daemon, socket_path=root / 'owner.sock', experimental_owner_ingress=True)
             daemon._acquire_single_instance_lock = lambda: None
@@ -103,9 +112,11 @@ def run(router: InferenceRouter, case: str, *, timeout: float = 30) -> dict:
                 first_status = _wait(client, first, timeout)
                 with sqlite3.connect(f'file:{db}?mode=ro', uri=True) as conn:
                     row = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (first,)).fetchone()
-                state = json.loads(row[0])['metadata']['single_loop_checkpoint']['state'] if row else {}
+                saved = json.loads(row[0])['metadata']['single_loop_checkpoint'] if row else {}
+                state = saved.get('state', {})
                 initial_phase = False
                 candidate.now_ms = original_clock
+                candidate._new_task_budget = original_budget
                 report = {'case': case, 'initial_ipc': first_status,
                           'initial_blocker': state.get('blocker'), 'followup_ipc': None,
                           'answer': None, 'acknowledgement': None, 'calls': calls,
@@ -118,6 +129,13 @@ def run(router: InferenceRouter, case: str, *, timeout: float = 30) -> dict:
                               'A scripted provider exercises plumbing only; real model responses require semantic review.',
                               'Provider behavior outside the host and client receipt by a human are not observed.',
                               'One attempt does not establish general reliability.']}
+                if case == 'elapsed' and 'budget' in saved:
+                    measured = TaskBudget.from_dict(saved['budget'])
+                    report['initial_elapsed'] = {
+                        'observed_ms': measured.elapsed_ms(),
+                        'limit_ms': measured.limits.elapsed_ms,
+                        'final_reserve_ms': measured.limits.final_reserve_ms,
+                    }
                 if case == 'work_log':
                     try:
                         report['work_log'] = client.request('experimental_owner_work_log', message_id=first)
