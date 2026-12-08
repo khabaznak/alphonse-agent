@@ -72,3 +72,29 @@ early disposition applies when the saved work contains no separate
 checked scope. Mixed tasks keep their independently supported work.
 The combined fixture advances the clock beyond the intact persisted lease
 under the real disposable daemon lock.
+
+**The Critic integrated PASS** at `6e17c203`. All 26 rendered scenarios
+passed across desktop and compact, with ten exact daemon tests and 154
+Desktop tests. Fresh checked Gmail history restored one named withdrawal
+and one open check on the original turn. It restored no private output
+or retry. The named withdrawal and an independent schedule correction
+coexisted. Checked Gmail acknowledgement retired only the matched refund
+question. The retained later-wake and targeted Stop controls remained
+bound to their original work. The protected exact IPC capture SHA-256 is
+`a745db015b73afbab0a8e88be30d38223b53c226d45ce605b7c9e0043a3bd098`.
+
+**The Tester integrated PASS (10/10)** at `6e17c203`. Fourteen focused
+authenticated local IPC checks passed, including two independent
+strengthenings. A Gmail-only paused task made one original search and
+no model or provider call after revocation. Fresh checked history
+retained the named open finding and no assistant result. Late pickup
+rebound the claim under a real exclusive lock. An invalid defer
+proposal could be corrected on the same task and left the exact
+later-wake URL and original uncertain device effect fenced. Two eligible
+wakes read false and true once each. Repeat acknowledgement yielded one
+durable result. The original lost-acknowledgement effect was never replayed.
+
+The final combined backend sweep passed 133 cases with eight observation
+or socket timeouts while local test load was high. All eight passed in
+the serial rerun on the identical product. The final 37 deferred and
+systems tests and all 469 Desktop tests passed with the production build.
