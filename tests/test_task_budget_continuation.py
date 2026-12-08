@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import pytest
 
-from alphonse.agent_v2.core.intelligence.simple_loop.owner_budget import owner_task_budget, retire_legacy_owner_elapsed
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_budget import owner_task_budget, retire_legacy_owner_budget
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetExhausted, BudgetLimits, TaskBudget
 
 
@@ -42,31 +42,31 @@ def test_uncapped_owner_continuation_tracks_pause_without_granting_time():
     budget = owner_task_budget(1000)
     with pytest.raises(ValueError, match='continuation_bounds'):
         resume(budget, increment=vector(actions=1))
-    resume(budget, increment=vector(actions=1), elapsed_increment_ms=0, elapsed_increment_cap_ms=0)
+    resume(budget, increment=vector(), elapsed_increment_ms=0, elapsed_increment_cap_ms=0)
     restored = TaskBudget.from_dict(budget.to_dict())
     assert restored.remaining_elapsed_ms() is None
     assert restored.elapsed_ms() == 20
     assert restored.elapsed_ms(now_ms=200000) == 198900
-    assert restored.remaining_work()['actions'] == 11
+    assert restored.remaining_work()['actions'] is None
 
 
 def test_legacy_owner_upgrade_preserves_grant_usage_and_elapsed_history():
     default = owner_task_budget(1000)
-    limits = BudgetLimits(default.limits.total, default.limits.final_reserve, 165000, 5000)
+    limits = BudgetLimits({**default.limits.total, 'actions': 10}, default.limits.final_reserve, 165000, 5000)
     budget = TaskBudget(limits, started_at_ms=1000)
     budget.reserve('first', kind='tool', amounts=vector(actions=1), now_ms=1010)
     budget.settle('first', outcome='success')
     resume(budget, increment=vector(actions=1), elapsed_increment_ms=165000,
            elapsed_increment_cap_ms=165000)
     before = budget.to_dict()
-    assert retire_legacy_owner_elapsed(budget)
+    assert retire_legacy_owner_budget(budget)
     restored = TaskBudget.from_dict(budget.to_dict())
     after = restored.to_dict()
     assert after['revision'] == before['revision'] + 1
     assert after['reservations'] == before['reservations']
     assert after['continuation_windows'] == before['continuation_windows']
     assert after['excluded_pause_ms'] == before['excluded_pause_ms']
-    assert after['limits']['total'] == before['limits']['total']
+    assert after['limits']['total'] == {**before['limits']['total'], 'actions': None}
     assert after['limits']['final_reserve'] == before['limits']['final_reserve']
     assert restored.elapsed_ms() == 20
     restored.reserve('late', kind='tool', amounts=vector(actions=1), now_ms=350000)
@@ -76,10 +76,20 @@ def test_explicit_elapsed_policy_is_preserved_when_legacy_bundle_does_not_match(
     limits = BudgetLimits(vector(2, 2, 100, 100), vector(0, 1, 10, 10), 165000, 5000)
     budget = TaskBudget(limits, started_at_ms=1000)
     before = budget.to_dict()
-    assert not retire_legacy_owner_elapsed(budget)
+    assert not retire_legacy_owner_budget(budget)
     assert budget.to_dict() == before
     with pytest.raises(BudgetExhausted, match='elapsed'):
         budget.reserve('late', kind='tool', amounts=vector(actions=1), now_ms=161000)
+
+
+def test_retiring_the_actions_default_respects_a_matching_explicit_cap():
+    default = owner_task_budget(1000)
+    limits = BudgetLimits({**default.limits.total, 'actions': 10}, default.limits.final_reserve, None, 0)
+    budget = TaskBudget(limits, started_at_ms=1000)
+    assert not retire_legacy_owner_budget(budget, explicit_action_limit=10)
+    assert budget.limits.total['actions'] == 10
+    assert retire_legacy_owner_budget(budget)
+    assert budget.limits.total['actions'] is None
 
 
 def test_running_time_is_not_excluded_and_clock_rollback_is_rejected():

@@ -26,7 +26,7 @@ from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from .router_candidate_chooser import RouterCandidateChooser
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateHost, CandidateState, run_candidate
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import SQLiteTaskBudgetStore, TaskBudget
-from .owner_budget import owner_task_budget
+from .owner_budget import apply_owner_action_limit, explicit_owner_action_limit, owner_task_budget
 from .single_loop_checkpoint import ExperimentalCheckpointStore
 from .owner_atomic_checkpoint import OwnerAtomicCheckpoint
 from .owner_read_recovery import restore_owner_read_observations
@@ -515,6 +515,10 @@ class OwnerReadConversationProcessor:
 
             def prepare_choice(projection: str, max_output_tokens: int, *, include_study=False,
                                offer_study=False, force_study=False, study_inputs=None):
+                if user_action_limit is not None:
+                    projection += (f"\nThe owner set a maximum of {user_action_limit} tool actions for this request. "
+                                   'Stay within the actual allowance. If it prevents further useful checks, '
+                                   'report the verified findings and what remains open.')
                 if separate:
                     projection += ('\nThe owner submitted this as a separate conversation while other work runs. '
                                    'Use only conversation history and the clock. If a provider or action is needed, '
@@ -525,7 +529,8 @@ class OwnerReadConversationProcessor:
                     time_left = work.remaining_elapsed_ms(self.now_ms())
                     if time_left is not None:
                         remaining['elapsed_ms'] = max(time_left, 0)
-                    projection += ('\nRemaining allowance for work before the final reporting reserve. '
+                    projection += (f"\nCounted tool actions so far: {work.usage()['charged']['actions']}. "
+                                   'Remaining allowance for work before the final reporting reserve. '
                                    'Use it to weigh the next step against what that step could establish.\n'
                                    + json.dumps(remaining, ensure_ascii=False))
                 if force_study:
@@ -671,6 +676,10 @@ class OwnerReadConversationProcessor:
                         args['skill_id'] = 'skill:' + name
                 return decision
             budget = self._new_task_budget()
+            host_action_limit = budget.limits.total['actions']
+            user_action_limit = explicit_owner_action_limit(task.metadata)
+            if user_action_limit is not None:
+                budget = apply_owner_action_limit(budget, user_action_limit)
             atomic = None
             candidate_state = CandidateState(task.task_id, actor, 'goal')
             restored_observations = {}
@@ -684,7 +693,7 @@ class OwnerReadConversationProcessor:
                     context.claim_receipt, clock=lambda: datetime.now(timezone.utc))
                 version = getattr(task, '_checkpoint_version', None)
                 if version is None:
-                    atomic.initialize(candidate_state, budget)
+                    atomic.initialize(candidate_state, budget, host_action_limit=host_action_limit)
                 else:
                     atomic.version = version
                     if getattr(context, 'owner_continuation_resume', False) is True:
@@ -700,8 +709,8 @@ class OwnerReadConversationProcessor:
                         atomic, context, expected_version=version)
                     candidate_state = recovered.state
                     atomic.version = recovered.version
-                    if recovered.budget.limits.elapsed_ms is not None:
-                        atomic.retire_default_elapsed_after_restore(context.is_cancelled)
+                    if user_action_limit is None and recovered.budget.limits.total['actions'] is not None:
+                        atomic.retire_default_budget_after_restore(context.is_cancelled)
                     if getattr(context, 'owner_continuation_recover_active', False) is True:
                         with atomic._transaction() as conn:
                             _, raw, _, _ = atomic._load(conn, atomic.version)
@@ -1639,8 +1648,12 @@ class OwnerReadConversationProcessor:
             current = (atomic.load(expected_version=atomic.version)[0].budget if atomic is not None
                        else self.budgets.load(task.task_id))
             remaining = current.remaining_work()
-            count = remaining['model_calls']
-            return remaining['actions'] <= 0 or (count is not None and count <= 1)
+            actions, model_calls = remaining['actions'], remaining['model_calls']
+            # The explicit cap is already in the Planner projection. Keep a
+            # proposed call admissible to the reservation check so any attempt
+            # beyond it is checked before dispatch and reported as an action limit.
+            host_action_limit_reached = user_action_limit is None and actions is not None and actions <= 0
+            return host_action_limit_reached or (model_calls is not None and model_calls <= 1)
 
         from .evidence_projection import observation_excerpt
 

@@ -52,10 +52,14 @@ def setup(tmp_path, request):
     zero = dict(actions=0, model_calls=0, input_tokens=0, output_tokens=0)
     started_at_ms = int(now.timestamp() * 1000)
     limits = BudgetLimits(vector, zero, 100000, 0)
-    if getattr(request, 'param', None) == 'legacy-default':
-        limits = replace(owner_task_budget(started_at_ms).limits, elapsed_ms=165000, final_reserve_ms=5000)
+    mode = getattr(request, 'param', None)
+    if mode in {'legacy-default', 'legacy-shaped-host'}:
+        default = owner_task_budget(started_at_ms).limits
+        limits = replace(default, total={**default.total, 'actions': 10},
+                         elapsed_ms=165000, final_reserve_ms=5000)
     initial = atomic.initialize(CandidateState(message_id, owner.user_id, 'goal'),
-                               TaskBudget(limits, started_at_ms=started_at_ms))
+                               TaskBudget(limits, started_at_ms=started_at_ms),
+                               host_action_limit=10 if mode == 'legacy-shaped-host' else None)
     return atomic, initial, ctx, conversations, owner
 
 
@@ -92,29 +96,33 @@ def test_recovery_reads_actor_bound_durable_source_and_returns_checkpoint(setup)
     assert 'observation_sha256' in stored
 
 
-@pytest.mark.parametrize('setup', ['legacy-default', 'explicit'], indirect=True)
-def test_verified_owner_restore_only_retires_the_legacy_default_elapsed_limit(setup):
+@pytest.mark.parametrize('setup', ['legacy-default', 'legacy-shaped-host', 'explicit'], indirect=True)
+def test_verified_owner_restore_only_retires_legacy_default_limits(setup):
     atomic, _, ctx, _, _ = setup
     saved = settled_read(setup)
     checkpoint, bindings = restore_owner_read_observations(atomic, ctx, expected_version=saved.version)
     atomic.version = checkpoint.version
 
-    with pytest.raises(CheckpointConflict, match='owner_elapsed_policy_unavailable'):
-        atomic.retire_default_elapsed_after_restore(lambda: True)
+    with pytest.raises(CheckpointConflict, match='owner_budget_policy_unavailable'):
+        atomic.retire_default_budget_after_restore(lambda: True)
     assert atomic.version == checkpoint.version
-    atomic.retire_default_elapsed_after_restore(ctx.is_cancelled)
+    atomic.retire_default_budget_after_restore(ctx.is_cancelled)
     restored, _ = atomic.load(expected_version=atomic.version)
     verified, revalidated = restore_owner_read_observations(atomic, ctx, expected_version=restored.version)
 
     assert revalidated == bindings
     assert verified.state.evidence_sources == checkpoint.state.evidence_sources
     assert verified.budget.usage() == checkpoint.budget.usage()
-    if checkpoint.budget.limits.elapsed_ms == 165000:
+    with atomic.queue._connect() as conn:
+        raw = json.loads(conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?',
+                                     (atomic.task.task_id,)).fetchone()[0])
+    if checkpoint.budget.limits.elapsed_ms == 165000 and 'owner_host_action_limit' not in raw['metadata']:
         assert verified.version == checkpoint.version + 1
         assert verified.budget.limits.elapsed_ms is None
+        assert verified.budget.limits.total['actions'] is None
     else:
         assert verified.version == checkpoint.version
-        assert verified.budget.limits.elapsed_ms == 100000
+        assert verified.budget.limits == checkpoint.budget.limits
 
 
 def test_owner_memory_excludes_current_request_from_search_read_and_neighbors(setup):
