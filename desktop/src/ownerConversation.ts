@@ -40,6 +40,32 @@ export function separateConversationCopy() {
     finished: "This request is no longer active.", stopUnconfirmed: "The stop could not be confirmed.",
   };
 }
+export function ownerActionLimitCopy() {
+  const { language } = separateConversationCopy();
+  return language === "es" ? {
+    language, label: "Límite de herramientas", field: "Máximo de llamadas a herramientas",
+    hint: "Solo para esta solicitud. Deja el campo vacío para no fijar un límite.",
+    invalid: "Escribe un número entero no negativo dentro del rango permitido.",
+    newRequest: "El límite de herramientas solo se puede aplicar a una solicitud nueva.",
+    unavailable: "No se pudo aplicar el límite de herramientas. Tu borrador se conserva.",
+    reached: "Alcancé el límite de herramientas antes de terminar.",
+  } : {
+    language, label: "Tool call limit", field: "Maximum tool calls",
+    hint: "For this request only. Leave blank to set no limit.",
+    invalid: "Enter a whole number of zero or more within the supported range.",
+    newRequest: "A tool call limit can only be set for a new request.",
+    unavailable: "The tool call limit could not be applied. Your draft is preserved.",
+    reached: "I reached the tool call limit before finishing.",
+  };
+}
+
+export function parseOwnerActionLimit(input: string): number | undefined | null {
+  const text = input.trim();
+  if (!text) return undefined;
+  const value = Number(text);
+  return /^[0-9]+$/.test(text) && Number.isSafeInteger(value) ? value : null;
+}
+
 type OwnerIngressReply = { message_id: string; accepted_at?: string };
 type OwnerAnswer = (
   messageId: string, answer: string, kind: "answer" | "question", effect?: CommittedEffect,
@@ -122,7 +148,7 @@ export function ownerFailureMessage(code?: string): string {
     action_unconfirmed: "An action may have happened. Check the relevant device or service before trying again.",
     source_incomplete: "A source could not be verified as complete.",
     unsupported_operation: "This request needs an operation that is not available in owner conversation mode.",
-    action_limit: "I reached the action limit before finishing.",
+    action_limit: ownerActionLimitCopy().reached,
     answer_unverified: "Alphonse could not verify its proposed answer. The specific reason was not recorded.",
     clarification_unverified: "The follow-up question could not be checked, so it was not sent.",
     clarification_review_unavailable: "The clarification check is unavailable, so the follow-up question was not sent.",
@@ -235,6 +261,7 @@ export class OwnerConversation {
 
   async send(
     prompt: string, replyToMessageId?: string, failedRequestMessageId?: string, separateFromMessageId?: string,
+    maxToolActions?: number,
   ): Promise<OwnerIngressReply> {
     const blocked = this.blockingState();
     if (separateFromMessageId !== undefined) {
@@ -252,6 +279,9 @@ export class OwnerConversation {
     if (failedRequestMessageId !== undefined && (!/^[0-9a-f]{32}$/.test(failedRequestMessageId) || replyToMessageId !== undefined)) {
       throw new Error("This failed request could not be selected for a reply.");
     }
+    if (maxToolActions !== undefined && (!Number.isSafeInteger(maxToolActions) || maxToolActions < 0)) {
+      throw new Error(ownerActionLimitCopy().invalid);
+    }
     this.submitting = true;
     let queued: OwnerIngressReply;
     try {
@@ -262,11 +292,16 @@ export class OwnerConversation {
           prompt, ...(replyToMessageId === undefined ? {} : { reply_to_message_id: replyToMessageId }),
           ...(failedRequestMessageId === undefined ? {} : { failed_request_message_id: failedRequestMessageId }),
           ...(separateFromMessageId === undefined ? {} : { separate_conversation: true }),
+          ...(maxToolActions === undefined ? {} : { max_tool_actions: maxToolActions }),
         });
       } catch (cause) {
         // This exact daemon rejection is issued before enqueue; transport failures remain uncertain.
         if (failedRequestMessageId && cause instanceof Error && cause.message === "ValueError: owner_failure_reference_unavailable") {
           throw new FailedReferenceUnavailableError();
+        }
+        if (maxToolActions !== undefined && cause instanceof Error
+            && ["ValueError: owner_action_limit_invalid", "ValueError: owner_ingress_payload_denied"].includes(cause.message)) {
+          throw new Error(ownerActionLimitCopy().unavailable);
         }
         this.submissionUncertain = true;
         throw new Error("Message submission could not be confirmed. Check the conversation before sending it again.");

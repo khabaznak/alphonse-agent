@@ -35,7 +35,7 @@ import remarkGfm from "remark-gfm";
 import { daemonRequest, ensureDaemon, playAlertSound, showInFinder, stopDaemon } from "./api";
 import { TrustedLocalBashSettings } from "./TrustedLocalBashSettings";
 import { ModelSettingsSection } from "./ModelSettingsSection";
-import { legacyNotificationReviewMessage, FailedReferenceUnavailableError, OwnerConversation, OwnerRequestFailed, ownerAcceptedAt, ownerBusyFor, ownerUnavailableMessage, type OwnerCapability } from "./ownerConversation";
+import { legacyNotificationReviewMessage, FailedReferenceUnavailableError, OwnerConversation, OwnerRequestFailed, ownerAcceptedAt, ownerActionLimitCopy, ownerBusyFor, ownerUnavailableMessage, parseOwnerActionLimit, type OwnerCapability } from "./ownerConversation";
 import { abandonOwnerRequest, listOwnerRecovery, stopOwnerReadback, type OwnerRecoveryItem } from "./ownerRecovery";
 import { focusConversationRequest, focusOwnerRecovery, OwnerRecovery } from "./OwnerRecoveryPanel";
 import { ownerReadbackCopy } from "./ownerReadbackCopy";
@@ -130,6 +130,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const recoveryReturnMessageId = useRef("");
   const [messages, setMessages] = useState<ChatMessage[]>([{ id: "welcome", role: "assistant", content: "Alphonse Desktop is connected locally." }]);
   const [prompt, setPrompt] = useState("");
+  const [toolActionLimit, setToolActionLimit] = useState("");
   const [composerProject, setComposerProject] = useState<{ id: string; name: string } | null>(null);
   const [connected, setConnected] = useState(false);
   const connectedRef = useRef(false);
@@ -380,7 +381,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       setOwnerRecoveryStopping("");
     }
   };
-  useEffect(() => { setComposerProject(null); }, [user]);
+  useEffect(() => { setComposerProject(null); setToolActionLimit(""); }, [user]);
   const { state: drawer, act: changeDrawer, saveFailed: drawerSaveFailed, reconcile: reconcileWidgets } = useAtHand(user);
   const [widgetContext, setWidgetContext] = useState<WidgetContext>();
   const [widgetItem, setWidgetItem] = useState<{ member: string; artifactId: string; itemId: string; family: CoordinationData["family"] }>();
@@ -937,6 +938,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
 
   const submitPrompt = async (mode: ConversationSendMode | "normal" | "separate", expectedActiveMessageId?: string) => {
     const draftSnapshot = prompt;
+    const limitSnapshot = toolActionLimit;
     const value = draftSnapshot.trim();
     if (!value) return;
     if (mode !== "separate" && value.startsWith("/") && !selectedFailure) {
@@ -958,6 +960,10 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         return;
       }
       if (matchingCommands(command).includes(command)) {
+        if (limitSnapshot.trim()) {
+          setError(ownerActionLimitCopy().newRequest);
+          return;
+        }
         setPrompt("");
         await runCommand(command);
         return;
@@ -971,6 +977,11 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       }
       const messagePrompt = value;
       if (ownerConversation) {
+        const maxToolActions = parseOwnerActionLimit(limitSnapshot);
+        if (maxToolActions === null) throw new Error(ownerActionLimitCopy().invalid);
+        if (maxToolActions !== undefined && (mode === "queue" || mode === "steer")) {
+          throw new Error(ownerActionLimitCopy().newRequest);
+        }
         if (composerProject) throw new Error("Project conversations are not available in this owner conversation path.");
         if (ownerReplyTarget && (ownerQuestionScope !== user || !ownerQuestions.some((item) => item.message_id === ownerReplyTarget))) {
           throw new Error("The selected question is no longer available. Choose it again before sending.");
@@ -1019,7 +1030,8 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         setOwnerConversationBusy(true);
         const submittedAt = new Date().toISOString();
         const queued = await ownerConversation.send(messagePrompt, ownerReplyTarget || undefined, selectedFailure?.id,
-          mode === "separate" ? expectedActiveMessageId : undefined);
+          mode === "separate" ? expectedActiveMessageId : undefined, maxToolActions);
+        setToolActionLimit((current) => current === limitSnapshot ? "" : current);
         setOwnerClarificationNotice("");
         setOwnerReplyTarget("");
         setFailedReference((current) => current === selectedFailure ? null : current);
@@ -1298,6 +1310,9 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           {selectedFailure && <FailedReferenceNotice id={selectedFailure.id} createdAt={selectedFailure.createdAt} timezone={timezone} unavailable={failedReferenceError === selectedFailure.id} removeRef={failedReferenceRemoveRef} onRemove={() => { setFailedReference(null); setFailedReferenceError(""); textareaRef.current?.focus(); }} />}
           </div>
           <ConversationComposer prompt={prompt} task={activeConversationMessageId}
+            actionLimit={ownerConversation && (!activeConversationMessageId || toolActionLimit.trim()
+              || ownerConversation.canSendSeparateRequest(activeConversationMessageId))
+              ? { value: toolActionLimit, onChange: setToolActionLimit } : undefined}
             waitingTask={waitingConversationMessageId !== undefined && waitingConversationMessageId === activeConversationMessageId}
             canSendSeparateRequest={connected && !ownerReplyTarget && !selectedFailure
               && ownerConversation?.canSendSeparateRequest(activeConversationMessageId)}
