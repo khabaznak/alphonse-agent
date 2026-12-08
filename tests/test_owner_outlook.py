@@ -382,7 +382,8 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
     grants = {'gmail': 'gmail-grant', 'outlook': 'grant-outlook'}
     question = 'Which dates should I check in Google Calendar?'
     reads = [OWNER_GMAIL_TOOL_ID, OWNER_OUTLOOK_TOOL_ID] if gmail_first else [OWNER_OUTLOOK_TOOL_ID, OWNER_GMAIL_TOOL_ID]
-    order = reads + [INVENTORY_TOOL_ID]
+    order = ([reads[0], INVENTORY_TOOL_ID, reads[1]] if case == 'question_outlook_denied'
+             else reads + [INVENTORY_TOOL_ID])
     after_first, release = Event(), Event()
 
     class Planner:
@@ -400,13 +401,16 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
                 return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
                                        usage={'input_tokens': 100, 'output_tokens': 20})
             catalog_text = request.prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0]
-            available = {row['tool_id'] for row in json.loads(catalog_text)}
+            catalog = json.loads(catalog_text)
+            available = {row['tool_id'] for row in catalog}
             step = len(self.catalogs)
             self.catalogs.append(available)
             assert not any(value in request.prompt for value in
                            (PRIVATE_MARKER, 'grant-outlook', 'gmail-grant', '"count": 4', str(COUNT)))
             if step:
                 assert available == set(order[step:])
+                assert all('independent_checks' not in entry['argument_schema'].get('properties', {})
+                           for entry in catalog)
             if step == len(order):
                 assert 'Revisit the entire current owner request' in request.prompt
                 assert 'return kind="question" and put the specific question in text' in request.prompt

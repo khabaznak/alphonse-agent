@@ -39,7 +39,9 @@ from .owner_gmail import OWNER_GMAIL_TOOL_ID, valid_owner_gmail, owner_gmail_uni
 from .owner_outlook import (
     OWNER_OUTLOOK_TOOL_ID, outlook_display_locale, valid_owner_outlook, validate_outlook_arguments,
 )
-from .owner_status_followup import INDEPENDENT_CHECKS, independent_checks, status_check_ids, status_plan
+from .owner_status_followup import (
+    INDEPENDENT_CHECKS, continuation_descriptor, independent_checks, status_check_ids, status_plan,
+)
 from .owner_private_read_followup import private_read_settings_plan, settings_requested
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, calendar_window, valid_owner_calendar
 from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID, calendar_edit_response, valid_calendar_edit_observation
@@ -621,11 +623,13 @@ class OwnerReadConversationProcessor:
                     return study_chooser.prepare(projection, max_output_tokens)
                 pending_status = pending_status_checks()
                 if pending_status is not None:
-                    available = tuple(item for item in descriptors if item.tool_id in pending_status)
-                    if pending_status:
-                        projection += ('\nContinue the separately requested Inbox counts and enabled Settings checks '
-                                       'using the available tools. An unavailable check leaves only its own result '
-                                       'unverified. The host will render the checked findings.')
+                    available = tuple(continuation_descriptor(item) for item in descriptors
+                                      if item.tool_id in pending_status)
+                    if available:
+                        projection += ('\nThe requested set of Inbox and Settings checks is already established. '
+                                       'Choose one of the remaining checks from the listed tools. Use its own '
+                                       'arguments with no independent_checks field. An unavailable check leaves '
+                                       'only its own result unverified. The host will render the checked findings.')
                     else:
                         projection += (
                             '\nThe requested Inbox and Settings checks have been attempted. The host will '
@@ -1714,7 +1718,10 @@ class OwnerReadConversationProcessor:
                 return False
             if not (text.strip() and self._authorized(task, context) and all(access(actor_id, ref) for ref in refs)):
                 return False
-            if pending_status_checks() is not None:
+            pending_status = pending_status_checks()
+            if pending_status is not None:
+                if any(item.tool_id in pending_status for item in descriptors):
+                    return False
                 return text == 'Inbox checks recorded.' or outlook_display_locale(text) is not None
             if gmail_search_observation() is not None:
                 # The private reply cannot cause an effect. The Inbox content

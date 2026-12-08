@@ -1,4 +1,6 @@
 """Scope an owner-requested continuation to inbox counts and Settings."""
+from dataclasses import replace
+
 from .owner_integration_inventory import INVENTORY_TOOL_ID
 
 INDEPENDENT_CHECKS = 'independent_checks'
@@ -26,6 +28,17 @@ def status_check_ids():
 
     return {OWNER_GMAIL_TOOL_ID: GMAIL_INBOX, OWNER_OUTLOOK_TOOL_ID: OUTLOOK_INBOX,
             INVENTORY_TOOL_ID: ENABLED_INTEGRATIONS}
+
+
+def continuation_descriptor(descriptor):
+    """Advertise a single check in an already established owner scope."""
+    schema = descriptor.argument_schema
+    properties = schema.get('properties', {})
+    if INDEPENDENT_CHECKS not in properties:
+        return descriptor
+    return replace(descriptor, argument_schema={
+        **schema, 'properties': {name: value for name, value in properties.items() if name != INDEPENDENT_CHECKS},
+    })
 
 
 def independent_checks(arguments, *, source):
