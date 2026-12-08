@@ -11,7 +11,7 @@ from .owner_atomic_checkpoint import (
     _claim_digest, _decision_digest, _matches_decision, observation_digest, valid_tool_outcome_binding,
 )
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _failure_message as calendar_failure_message
-from .owner_budget import owner_action_ceiling, respects_owner_action_limit, retire_legacy_owner_budget
+from .owner_budget import host_token_limits, owner_action_ceiling, respects_owner_budget_limits, retire_legacy_owner_budget
 from .owner_continuation_detached import _identity
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, gmail_search_can_refine
@@ -206,7 +206,7 @@ def _read_pause(conn, store, message_id):
     pause = metadata.get(DEFERRED_KEY)
     action_ceiling = owner_action_ceiling(task.metadata, metadata)
     if (not isinstance(pause, dict) or not _quiescent(metadata, state, budget)
-            or not respects_owner_action_limit(budget, action_ceiling)
+            or not respects_owner_budget_limits(budget, task.metadata, metadata)
             or 'owner_read_pending_decision' in metadata or metadata.get('owner_read_abandoned')
             or pause.get('claim_digest') != _claim_digest(acquired.claim_receipt)
             or type(pause.get('paused_ms')) is not int or type(pause.get('resume_at_ms')) is not int
@@ -259,8 +259,9 @@ def wake_deferred_work(queue, store, message_id, *, lease_owner, now, cancellati
         budget.apply_continuation_window(grant_id=_decision_digest(pause),
             pause_started_ms=pause['paused_ms'], resumed_ms=now_ms, increment=zero, increment_caps=zero,
             elapsed_increment_ms=0, elapsed_increment_cap_ms=0)
-        retire_legacy_owner_budget(budget, explicit_action_limit=action_limit)
         metadata = raw['metadata']
+        retire_legacy_owner_budget(budget, explicit_action_limit=action_limit,
+                                   explicit_token_limits=host_token_limits(metadata))
         metadata[RESUMED_KEY] = {'resume_at': pause['resume_at'], 'condition': pause['condition'],
                                  'evidence_refs': list(state.evidence_sources)}
         del metadata[DEFERRED_KEY]

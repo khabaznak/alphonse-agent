@@ -55,11 +55,13 @@ def setup(tmp_path, request):
     mode = getattr(request, 'param', None)
     if mode in {'legacy-default', 'legacy-shaped-host'}:
         default = owner_task_budget(started_at_ms).limits
-        limits = replace(default, total={**default.total, 'actions': 10},
+        limits = replace(default, total=dict(actions=10, model_calls=None, input_tokens=786432, output_tokens=196608),
                          elapsed_ms=165000, final_reserve_ms=5000)
     initial = atomic.initialize(CandidateState(message_id, owner.user_id, 'goal'),
                                TaskBudget(limits, started_at_ms=started_at_ms),
-                               host_action_limit=10 if mode == 'legacy-shaped-host' else None)
+                               host_action_limit=10 if mode == 'legacy-shaped-host' else None,
+                               token_limits={'input_tokens': 786432, 'output_tokens': 196608}
+                               if mode == 'legacy-shaped-host' else None)
     return atomic, initial, ctx, conversations, owner
 
 
@@ -119,7 +121,7 @@ def test_verified_owner_restore_only_retires_legacy_default_limits(setup):
     if checkpoint.budget.limits.elapsed_ms == 165000 and 'owner_host_action_limit' not in raw['metadata']:
         assert verified.version == checkpoint.version + 1
         assert verified.budget.limits.elapsed_ms is None
-        assert verified.budget.limits.total['actions'] is None
+        assert all(value is None for value in verified.budget.limits.total.values())
     else:
         assert verified.version == checkpoint.version
         assert verified.budget.limits == checkpoint.budget.limits
