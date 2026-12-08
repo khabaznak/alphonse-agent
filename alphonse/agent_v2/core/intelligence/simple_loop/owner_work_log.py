@@ -328,6 +328,10 @@ def _events(conn, actor: str, refs: list, observations: dict, pending: object) -
                 scoped = 'withheld'
             if tool == 'native.owner_calendar_agenda' or scoped in {'denied', 'withheld'}:
                 label = 'Google Calendar check' if source == 'calendar' else 'Tool action'
+            elif tool == 'native.web_fetch':
+                label = 'Web source check'
+            elif tool == 'native.web_search':
+                label = 'Web search'
             else:
                 label = _LABELS.get(tool, 'Tool action')
             events.append({'label': label, 'outcome': _SCOPED_OUTCOMES[scoped][1]})
