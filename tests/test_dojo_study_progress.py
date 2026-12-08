@@ -64,7 +64,8 @@ def _answer(text):
     return {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': text}
 
 
-def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', control=None, independent=False):
+def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', control=None,
+             independent=False, configure_daemon=None, prompt=None):
     path = tmp_path / 'fixture.sqlite'
     owners = V2UserStore(path)
     owner = owners.onboard(display_name='Fictional owner', users_root=tmp_path / 'users')
@@ -158,6 +159,8 @@ def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', c
     daemon = V2Daemon(runtime, daemon_id='dojo-study-progress', experimental_owner_only=True)
     monkeypatch.setattr(daemon, '_acquire_single_instance_lock', lambda: None)
     monkeypatch.setattr(daemon, '_release_single_instance_lock', lambda: None)
+    if configure_daemon is not None:
+        configure_daemon(daemon, queue)
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix='dojo-study-', dir='/private/tmp') as socket_dir:
         socket = os.path.join(socket_dir, 'owner.sock')
@@ -165,7 +168,8 @@ def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', c
         daemon.start()
         try:
             client = V2DaemonClient(socket)
-            receipt = client.request('experimental_owner_ingress', prompt=PROGRESS_GOAL if scenario == 'progress' else GOAL)
+            goal = prompt if prompt is not None else (PROGRESS_GOAL if scenario == 'progress' else GOAL)
+            receipt = client.request('experimental_owner_ingress', prompt=goal)
             message = receipt['message_id']
             status = client.request('experimental_owner_status', message_id=message)
             while status['status'] in {'pending', 'processing'} and time.monotonic() - started < timeout:
@@ -197,6 +201,7 @@ def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', c
                     'state': checkpoint.get('state'), 'elapsed': round(time.monotonic() - started, 3),
                     'async_jobs_started': len(jobs), 'async_job_ready': fixture_ready.is_set(),
                     'controls': control_results,
+                    'budget': checkpoint.get('budget'),
                     'usage': TaskBudget.from_dict(checkpoint['budget']).usage() if checkpoint else None}
         finally:
             daemon.stop()
