@@ -98,10 +98,20 @@ def test_gap_is_not_authorized_or_treated_as_complete(tmp_path):
     assert len(provider.requests) == 3
 
 
-def test_oversized_source_is_not_exposed_as_complete(tmp_path):
-    result, provider = _run(tmp_path, Pages, text='Willow picnic ' + 'private filler ' * 3000)
+def test_oversized_source_does_not_block_the_first_bounded_page(tmp_path):
+    class Large(Pages):
+        def generate_json(self, request):
+            if len(self.requests) < 2:
+                return super().generate_json(request)
+            self.requests.append(request)
+            assert '"next_offset": 12000' in request.prompt
+            assert 'private filler' not in request.prompt
+            return InferenceResult(json_value={'kind': 'answer', 'text': 'Unsupported answer.'},
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    result, provider = _run(tmp_path, Large, text='Willow picnic ' + 'private filler ' * 3000)
     assert result.status == ProcessingStatus.FAILED
-    assert len(provider.requests) == 2
+    assert len(provider.requests) >= 3
 
 
 def test_source_change_between_pages_stops_continuation(tmp_path):
