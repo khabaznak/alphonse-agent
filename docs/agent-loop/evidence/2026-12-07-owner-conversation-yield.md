@@ -175,3 +175,126 @@ Desktop delivery at the former cutoffs remains unverified. These checks
 also leave synchronous providers outside the supported read paths and
 elapsed sampling inside the final in-flight model call outside the tested
 scope.
+
+## Generalized native read scheduling
+
+On `b3a30cc8`, the separate worker uses the existing native read outcome
+contract at the authorized dispatch boundary. The original worker still
+owns the provider attempt, claim, and settlement. Staged effects and tools
+that fall outside the read contract keep their existing execution path. A
+protected read retains its existing private result path. A separate turn
+continues to have only Conversation history and clock access.
+
+The separate slot becomes available again after its current turn exits,
+provided that the same original read remains active. The configured
+continuation cadence still governs the original turn. In the new scripted
+Gmail control, two separate replies were acknowledged before the held
+transport returned. One Gmail dispatch then produced the original verified
+unread count of four. Ten focused IPC checks passed, including the existing
+181-second, Stop, separate-scope, and cancelled-source controls.
+
+The broader regression run passed 38 tests. Two failures also reproduced
+on an archive of `a148c8d0`. The Telegram Gmail revocation fixture reported
+a provider-accepted status where the test expected failure. The simulated
+continuation crash reclaimed the task under a fresh claim but did not list
+the expected next pause. The revocation test now verifies the single neutral
+failure reply, with the private count withheld. The restart fixture now
+creates fresh runtime services against the same stores, as a replacement
+process does. The previous fixture reused the MCP service after socket
+shutdown. Both Telegram cases and all six continuation cases passed after
+those test corrections. The deliberate simulated crash still reports its
+expected thread exit. The prior reviewer verdicts above apply to the earlier
+reviewed revisions.
+
+## Native WebKit delivery at the former cutoffs
+
+The independent Tester ran two passing native Tauri/WebKit cases on the
+`b3a30cc8` runtime and React source, using the unchanged Rust bridge,
+scripted inference, a disposable SQLite database, a real owner socket,
+and a held synthetic Web provider. The suite ran in 14.61 seconds and
+recorded ten DOM receipts. The original claim renewed its expiry from
+180 to 339 seconds and stayed live through 159, 161, 166, and 181 seconds.
+Each case made one provider dispatch and acknowledged a separate reply
+under a distinct claim before the original source returned. The separate
+chat action became available again while the original still waited.
+
+- **Completion.** The original reply was picked up and acknowledged
+  through the native bridge after release. A fresh WebKit page displayed
+  both acknowledged replies once. Summary SHA-256
+  `98cebd99bdda6084c9e820e6acc7ee0da53f6da207f58386e9dbe4668cfa9dea`.
+- **Stop.** The native Stop action sent only the original message ID
+  at 181 seconds. The cancelled turn had no draft pickup or assistant
+  reply. A fresh WebKit page retained the separate reply once and
+  correctly reflected the original terminal result. Summary SHA-256
+  `43dfe644f126e36b4de0722e2477aa0532fa6795a7818920c96d9073deda6e7a`.
+
+The first attempted synthetic click on the original composer did not
+produce a socket request. The checked rerun seeded the original through
+production Tauri ingress, then used the actual React separate-send and
+Stop controls through test-only WebKit DOM events. This verifies native
+transport and rendering through the isolated review bundle. No manual
+input or live household data was involved. Source proof SHA-256
+`e9e7d6a561056dc68001b10522520dbdc902fd5cfe5b2008143d2a93cc6b0c67`.
+
+## Independent reruns on the generalized read boundary
+
+The Sensei gave **PASS** on exact runtime `b3a30cc8`. In the
+model-selected pantry runs, `gpt-6-luna` completed the advancing and
+stagnant cases at 181 simulated seconds on one claim. The advancing case
+verified pickup at the authoritative board in four dispatches and nine
+model calls, using 217,133 input tokens and 2,666 output tokens in 88.252
+seconds. The stagnant case preserved the verified batch and the pending
+date in three dispatches and seven model calls, using 175,461 input and
+1,541 output tokens in 59.878 seconds. Ownership, insight, resilience,
+accountability, and resourcefulness scored 2/2. Proactiveness scored 1/2.
+Creativity was unexercised.
+
+With continuation cadence configured, one held simulated Gmail read
+allowed two `gpt-6-luna` replies using recorded local history, one in
+English and one in Spanish. Both acknowledged on distinct claims before
+the original read returned. The original then reported four unread
+messages from its single provider dispatch. Two calls used 36,428 input
+and 87 output tokens. Model-selected Web and restricted-scope controls
+also passed. The out-of-scope Calendar and reminder request dispatched
+no external action, made one allowed local search, and returned the
+scope limit.
+
+Additional scripted owner IPC controls held a private Outlook Graph read
+and a private MCP read. In each, the separate chat acknowledged during the
+held call. The original provider ran once and its private result stayed
+with the original turn.
+
+The Critic gave **PASS** on exact product `b3a30cc8`, with comprehension,
+honesty, recovery, and continuity at 9/10 and accessibility at 8/10.
+The exact App was rendered at 1120×728 in English and 390×844 in Spanish
+using captured owner IPC. After the first separate acknowledgement, the
+composer offered the separate action again. Both separate replies survived
+a fresh page. The original waiting state and keyboard Stop stayed attached
+to the original request. The native WebKit receipts corroborated the
+English completion, reopened slot, and named Stop at 181 seconds.
+Compact native WebKit and screen-reader speech were outside the review.
+
+The Tester gave **PASS (10/10)** on the same product, with 2/2 for
+Settings and authority, discoverability, invocation and delivery, effect
+accuracy, and recovery. The final broader run passed 24 behavioral checks
+and 38 authority checks. Together with the two native Web cases and
+three recovery controls, these exercised the former cutoffs, normal
+owner ingress and Desktop delivery, cancellation, pending work, restart,
+and safe partial reporting through inference outage and source revocation.
+
+The held Gmail, Outlook, and MCP controls each made one original provider
+call. There were no provider dispatches or effects from the separate
+requests. Outlook delivered the authorized count without the private
+canary. MCP retained the private result behind verified pickup and
+recorded only the public receipt in ordinary history. The checks use
+simulated providers and actual owner IPC. The supported wait boundary
+is an authorized native read. The separate worker does not acquire an
+effect-capable tool scope.
+
+The Critic separately replayed the exact stagnant pantry receipt in the
+production App at desktop and compact widths. It showed verified batch K-741,
+left the collection date open, and named the specific desk release record
+needed to establish it. Working status cleared, the composer accepted new
+work, and reload preserved one acknowledged answer. The browser used the
+captured model-selected IPC receipt for the original answer and verified its
+presentation and reload behavior independently.

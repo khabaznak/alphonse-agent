@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from threading import Event
 import time
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -12,6 +13,7 @@ from alphonse.agent_v2.core.inference.models import InferenceResult
 from alphonse.agent_v2.core.intelligence.simple_loop import owner_claim_continuity, owner_read_processor
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_calendar import OWNER_CALENDAR_TOOL_ID
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail import OWNER_GMAIL_TOOL_ID, OwnerGmailService
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_outlook import OWNER_OUTLOOK_TOOL_ID
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import TaskBudget
 from alphonse.agent_v2.core.messages import sqlite_queue
 from alphonse.agent_v2.core.tools.registry.native.web import WEB_FETCH_TOOL_ID, build_web_fetch_tool_definition
@@ -20,12 +22,15 @@ from test_calendar_acquisition import Wire
 from test_owner_calendar import CALENDAR_ID, PAGE, WINDOW, calendar_worker, connect_calendar, worker_status
 from test_gmail_adapter import Wire as GmailWire
 from test_gmail_unread import grant
+from test_graph_mail import Transport as GraphTransport
 from test_oauth_lifecycle import connect
 from test_owner_gmail import f
+from test_owner_outlook import connect_inbox, grant_inbox, graph_inbox, outlook_service
 
 
 CALENDAR_REQUEST = 'Check the fixture Calendar in the requested interval and report what it shows.'
 GMAIL_REQUEST = 'How many unread messages are in my fixture Gmail inbox?'
+OUTLOOK_REQUEST = 'How many unread messages are in my fixture Outlook inbox?'
 WEB_REQUEST = 'Check the fictional status endpoint at https://example.test/status.'
 STATUS_URL = 'https://example.test/status'
 WEB_RESULT = 'The fixture status endpoint is healthy.'
@@ -66,6 +71,7 @@ def _controlled_lease_and_budget_clock(daemon, monkeypatch):
     pytest.param('calendar', None, False, id='finish-read-calendar'),
     pytest.param('web', None, False, id='finish-read-web'),
     pytest.param('gmail', None, False, id='gmail-with-cadence-and-two-separate-turns'),
+    pytest.param('outlook', None, False, id='finish-private-outlook-read'),
     pytest.param('calendar', 'global', False, id='stop-read-calendar'),
     pytest.param('web', 'global', False, id='stop-read-web'),
     pytest.param('web', None, True, id='held-read-after-former-cutoffs'),
@@ -81,6 +87,11 @@ def test_held_owner_read_yields_to_a_separate_conversation(f, tmp_path, monkeypa
         grant(f, 'one', 'inbox-grant')
         wire = GmailWire({'id': 'INBOX', 'messagesUnread': 4})
         prompt, tool, arguments = GMAIL_REQUEST, OWNER_GMAIL_TOOL_ID, {'unit': 'messages'}
+    elif source == 'outlook':
+        connect_inbox(f)
+        grant_inbox(f)
+        wire = GraphTransport(graph_inbox(count=7))
+        prompt, tool, arguments = OUTLOOK_REQUEST, OWNER_OUTLOOK_TOOL_ID, {}
     else:
         wire = None
         prompt, tool, arguments = WEB_REQUEST, WEB_FETCH_TOOL_ID, {'url': STATUS_URL}
@@ -101,10 +112,14 @@ def test_held_owner_read_yields_to_a_separate_conversation(f, tmp_path, monkeypa
         wire.after = calendar_response
     elif source == 'gmail':
         wire.after = lambda: hold_provider(OWNER_GMAIL_TOOL_ID, wire.calls[-1][0])
+    elif source == 'outlook':
+        wire.after = lambda: hold_provider(OWNER_OUTLOOK_TOOL_ID, urlsplit(wire.calls[-1][0]).path)
 
     def configure(runtime):
         if source == 'gmail':
             runtime.owner_gmail_service = OwnerGmailService(f.accounts, lambda _: f.service, transport=wire)
+        elif source == 'outlook':
+            runtime.owner_outlook_service = outlook_service(f, wire)
         if source != 'web':
             return
 
@@ -142,7 +157,8 @@ def test_held_owner_read_yields_to_a_separate_conversation(f, tmp_path, monkeypa
                 assert not stop_original
                 if source == 'web':
                     assert WEB_RESULT in request.prompt
-                answer = {'web': WEB_RESULT, 'calendar': 'Calendar checked.', 'gmail': 'The inbox was checked.'}
+                answer = {'web': WEB_RESULT, 'calendar': 'Calendar checked.', 'gmail': 'The inbox was checked.',
+                          'outlook': 'Outlook Inbox check recorded.'}
                 value = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': answer[source]}
             return InferenceResult(json_value=value, raw_response=json.dumps(value),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
@@ -287,6 +303,9 @@ def test_held_owner_read_yields_to_a_separate_conversation(f, tmp_path, monkeypa
                 assert 'No events were returned' in draft['message']
             elif source == 'gmail':
                 assert 'Gmail INBOX unread messages: 4' in draft['message']
+            elif source == 'outlook':
+                assert '7' in draft['message'] and 'Outlook' in draft['message']
+                assert 'OUTLOOK_PRIVATE_SYNTHETIC_FIELD' not in json.dumps(draft)
             else:
                 assert draft['message'] == WEB_RESULT
 
@@ -308,7 +327,8 @@ def test_held_owner_read_yields_to_a_separate_conversation(f, tmp_path, monkeypa
             assert separate_replies == [SEPARATE_ANSWER]
     assert [task for task in planner.requests if task != original] == separate_ids
     expected_dispatch = {'calendar': ('list_events', CALENDAR_ID), 'web': (WEB_FETCH_TOOL_ID, STATUS_URL),
-                         'gmail': (OWNER_GMAIL_TOOL_ID, 'labels/INBOX')}
+                         'gmail': (OWNER_GMAIL_TOOL_ID, 'labels/INBOX'),
+                         'outlook': (OWNER_OUTLOOK_TOOL_ID, '/v1.0/me/mailFolders/inbox')}
     assert provider_calls == [expected_dispatch[source]]
 
 
