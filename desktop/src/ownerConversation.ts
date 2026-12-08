@@ -1,7 +1,7 @@
 /** Opt-in owner-conversation transport; the daemon remains the authority. */
 import type { CommittedEffect, McpSetupDraft, OutlookInboxOutcome, OutlookInboxResult, OutlookInboxStatus } from "./types";
 import { decodePrivateProviderSurface, type A2uiSurface } from "./a2ui";
-import { decodeFailureRecovery, decodePartialReport, type FailureRecovery, type PartialReport } from "./conversationFailures";
+import { decodeFailureRecovery, decodePartialReport, decodeScheduleFailure, type FailureRecovery, type PartialReport, type ScheduleFailure } from "./conversationFailures";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
 import { decodeOwnerDeferral } from "./ownerRecovery";
 export type OwnerRequest = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
@@ -19,7 +19,7 @@ type Pending = {
 };
 type Status = "pending" | "deferred" | "abandoned" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
 export type OwnerCapability = { owner_only?: boolean; processing_ready?: boolean; continuation_available?: boolean; blocking_reason?: string | null; paused_legacy_requests?: number };
-type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; background_readback?: unknown; foreground_yielded?: unknown; foreground_waiting?: unknown; resume_at?: unknown; condition?: unknown };
+type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; schedule_failure?: unknown; background_readback?: unknown; foreground_yielded?: unknown; foreground_waiting?: unknown; resume_at?: unknown; condition?: unknown };
 type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_a2ui?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true };
 export function separateConversationCopy() {
   const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es"
@@ -172,7 +172,7 @@ export class FailedReferenceUnavailableError extends Error {
 /** A confirmed failed request can be displayed beside its own message. */
 export class OwnerRequestFailed extends Error {
   constructor(readonly messageId: string, readonly failureCode?: string, readonly recovery?: FailureRecovery,
-    readonly partialReport?: PartialReport) {
+    readonly partialReport?: PartialReport, readonly scheduleFailure?: ScheduleFailure) {
     super(ownerFailureMessage(failureCode));
     this.name = "OwnerRequestFailed";
   }
@@ -388,7 +388,8 @@ export class OwnerConversation {
       if (state.status === "failed") this.pending.delete(pending.messageId);
       pending.pickupStarted = true;
       if (state.status === "failed") throw new OwnerRequestFailed(pending.messageId, state.failure_code,
-        decodeFailureRecovery(state.failure_recovery), decodePartialReport(state.failure_recovery));
+        decodeFailureRecovery(state.failure_recovery), decodePartialReport(state.failure_recovery),
+        state.failure_code === "prerequisite_unavailable" ? decodeScheduleFailure(state.schedule_failure) : undefined);
       throw new Error(state.status === "started_unconfirmed"
         ? "The answer could not be confirmed. It will not be fetched again automatically."
         : "This conversation needs attention; its result may be unavailable or unconfirmed.");

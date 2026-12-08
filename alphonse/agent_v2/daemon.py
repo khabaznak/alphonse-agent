@@ -1584,12 +1584,15 @@ class V2Daemon:
         if status in {'pending', 'failed', 'unavailable'}:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
             recovery = stored_owner_failure_recoveries(self.runtime.queue, message_id=message_id,
-                                                       include_partial=True).get(message_id)
+                                                       include_partial=True,
+                                                       include_schedule_refusal=True).get(message_id)
             if recovery is not None and (status == 'unavailable'
                     or result.get('failure_code') == recovery['failure_code']
-                    or status == 'pending' and recovery['failure_recovery'].get('kind') == 'partial'):
+                    or status == 'pending' and (
+                        'schedule_failure' in recovery or recovery.get('failure_recovery', {}).get('kind') == 'partial')):
                 result.update(recovery, status='failed')
             if status != 'pending' and self._unconfirmed_owner_mcp_action(message_id):
+                result.pop('schedule_failure', None)
                 result.update(status='failed', failure_code='action_unconfirmed')
         return result
 
@@ -3358,7 +3361,8 @@ class V2Daemon:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
             recoveries = stored_owner_failure_recoveries(self.runtime.queue, actor=normalized_user,
                 start=start.isoformat(), end=end.isoformat(),
-                include_partial=include_verified_private_cards and user == normalized_user)
+                include_partial=include_verified_private_cards and user == normalized_user,
+                include_schedule_refusal=include_verified_private_cards and user == normalized_user)
         messages: dict[str, dict[str, Any]] = {}
         for event in timeline:
             # Older stores may contain both an outbound question and its
@@ -3393,6 +3397,7 @@ class V2Daemon:
             if event.role == 'user' and event.source == 'desktop' and message_id in recoveries:
                 messages[message_id].update(recoveries[message_id])
             if unconfirmed_history.get(message_id) == event.event_id:
+                messages[message_id].pop('schedule_failure', None)
                 messages[message_id]['failure_code'] = 'action_unconfirmed'
             if event.event_id in private_cards:
                 messages[message_id]['private_card'] = private_cards[event.event_id]

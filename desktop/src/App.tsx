@@ -18,7 +18,7 @@ import { SkillMascot, SkillAppearanceSettings, SkillAppearancePreview, MascotIma
 import { BASE_CONTEXT, type AppearanceContext, type SkillAppearance } from "./skillAppearances";
 import { HouseholdWorkspace } from "./HouseholdWorkspace";
 import { ConversationTimelineEntry } from "./ConversationTimelineEntry";
-import { decodePartialReport, readConversationFailures, saveConversationFailures, type ConversationFailureRecord } from "./conversationFailures";
+import { decodePartialReport, decodeScheduleFailure, readConversationFailures, saveConversationFailures, type ConversationFailureRecord } from "./conversationFailures";
 import { ConversationActivity } from "./ConversationActivity";
 import { WorkOverview } from "./WorkOverview";
 import { ProjectActivityDialog } from "./ProjectActivityDialog";
@@ -700,11 +700,15 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           if (ownerConversationRef.current !== ownerConversation) return;
           setOwnerConversationBusy(ownerConversation.hasPending());
           if (cause instanceof OwnerRequestFailed) {
-            updateOwnerFailures((current) => [...current.filter((item) => item.messageId !== cause.messageId),
-              { messageId: cause.messageId, failureCode: cause.failureCode || "", dismissed: false, recovery: cause.recovery }]);
-            if (cause.partialReport) {
+            updateOwnerFailures((current) => {
+              const other = current.filter((item) => item.messageId !== cause.messageId);
+              return cause.scheduleFailure ? other : [...other, { messageId: cause.messageId,
+                failureCode: cause.failureCode || "", dismissed: false, recovery: cause.recovery }];
+            });
+            if (cause.partialReport || cause.scheduleFailure) {
               setMessages((current) => current.map((message) => message.id === cause.messageId
-                ? { ...message, failure_code: cause.failureCode, failure_recovery: cause.partialReport } : message));
+                ? { ...message, failure_code: cause.failureCode, failure_recovery: cause.partialReport,
+                  schedule_failure: cause.scheduleFailure } : message));
               setConversationHasUnseenMessages(true);
             }
             ownerConversationNotice.current = "";
@@ -883,9 +887,13 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
 
   useEffect(() => {
     if (connected && isAdmin && user) setConversationHasUnseenMessages(true);
-    if (!connected) setMessages((current) => current.some((message) => decodePartialReport(message.failure_recovery))
-      ? current.map((message) => decodePartialReport(message.failure_recovery) ? { ...message, failure_recovery: undefined } : message)
-      : current);
+    if (!connected) setMessages((current) => {
+      const hasProtectedFailure = (message: ChatMessage) =>
+        decodePartialReport(message.failure_recovery) || decodeScheduleFailure(message.schedule_failure);
+      return current.some(hasProtectedFailure) ? current.map((message) => hasProtectedFailure(message)
+        ? { ...message, failure_recovery: decodePartialReport(message.failure_recovery) ? undefined : message.failure_recovery,
+          schedule_failure: undefined } : message) : current;
+    });
   }, [connected, isAdmin, user]);
 
   useEffect(() => {
@@ -1050,7 +1058,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         conversationDayRef.current = acceptedDay;
         setConversationDay(acceptedDay);
         appendMessage({ id: queued.message_id, role: "user", content: messagePrompt,
-          created_at: acceptedAt, project_id: "" });
+          created_at: acceptedAt, project_id: "", source: "desktop" });
         setActivity("doing");
         await Promise.all([poll(), ownerReplyTarget ? refreshOwnerQuestions() : undefined]);
         return;

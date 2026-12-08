@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { ConversationPartialReport } from "./ConversationPartialReport";
-import { ConversationFailure, ConversationFailureRecovery, ConversationReadbackStatus, ConversationUnconfirmedAction } from "./ConversationFailure";
+import { ConversationFailure, ConversationFailureRecovery, ConversationReadbackStatus, ConversationScheduleFailure, ConversationUnconfirmedAction } from "./ConversationFailure";
 import { ConversationWorkLog, focusRequestWorkLog } from "./ConversationWorkLog";
 import { ConversationTimelineMessage } from "./ConversationTimelineMessage";
-import { decodeFailureRecovery, decodePartialReport, type ConversationFailureRecord } from "./conversationFailures";
+import { decodeFailureRecovery, decodePartialReport, decodeScheduleFailure, type ConversationFailureRecord } from "./conversationFailures";
 import { ownerFailureMessage, separateConversationCopy, type OwnerRequest } from "./ownerConversation";
 import type { ChatMessage, McpSetupDraft, Question } from "./types";
 import type { McpServer } from "./McpIntegrations";
@@ -34,6 +34,8 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   const isDesktopRequest = message.role === "user" && (!message.source || message.source === "desktop") && /^[0-9a-f]{32}$/.test(message.id);
   const partial = showPartialReport && isDesktopRequest ? decodePartialReport(message.failure_recovery) : undefined;
   const recovery = showFailureRecovery && isDesktopRequest ? decodeFailureRecovery(message.failure_recovery) ?? failure?.recovery : undefined;
+  const scheduleFailure = showFailureRecovery && !active && isDesktopRequest && message.source === "desktop"
+    && message.failure_code === "prerequisite_unavailable" ? decodeScheduleFailure(message.schedule_failure) : undefined;
   const mcpDraft = message.role === "assistant" && message.private_reply_owner === user
     ? message.private_mcp_setup_draft : undefined;
   const mcpStatus = mcpDraft && mcpConnectionStatus;
@@ -54,6 +56,8 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
     return <>{messageView}<ConversationUnconfirmedAction recoveryTriggerId={`owner-recovery-trigger-${message.id}`}
       onReviewRecovery={onReviewRecovery ? () => onReviewRecovery(message.id) : undefined} />{workLog}</>;
   }
+  if (scheduleFailure) return <>{messageView}<ConversationScheduleFailure reason={scheduleFailure}
+    onViewWorkLog={workLogRequest ? () => focusRequestWorkLog(message.id) : undefined} />{workLog}</>;
   return <>
     {messageView}
     {mcpStatus && onManageMcp && <div className="mcp-conversation-actions">

@@ -909,7 +909,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 if not _is_fresh(host, state, fingerprint, compact_limit):
                     return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
                 if not state.note_recovery_refusal(exc.code, tool_id, recovery_scope):
-                    return _terminal(host, state, 'blocked', 'candidate_prerequisite_unavailable')
+                    blocker = ('candidate_schedule_time_unavailable' if
+                               tool_id == 'native.scheduled_task' and exc.code == 'owner_schedule_time'
+                               else 'candidate_prerequisite_unavailable')
+                    return _terminal(host, state, 'blocked', blocker)
                 state.prerequisite_feedback = exc.code
                 state.prerequisite_retries = min(state.prerequisite_retries + 1, 2)
                 _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)

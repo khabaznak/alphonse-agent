@@ -45,7 +45,7 @@ def answer(text):
     return {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': text}
 
 
-def run_fixture(root, monkeypatch, *, goal, plan, earlier_messages=(), sources=PROOF):
+def run_fixture(root, monkeypatch, *, goal, plan, earlier_messages=(), sources=PROOF, inspect=None):
     db = root / 'owner.sqlite'
     users = V2UserStore(db)
     users.set_workspace_root(root / 'workspace')
@@ -105,6 +105,8 @@ def run_fixture(root, monkeypatch, *, goal, plan, earlier_messages=(), sources=P
             with queue._connect() as conn:
                 raw, = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (message,)).fetchone()
             assert PRIVATE_REJECTED_BYTES not in raw
+            if inspect is not None:
+                inspect(V2DaemonClient(socket), daemon, owner.user_id, message, json.loads(raw))
             checkpoint = json.loads(raw)['metadata']['single_loop_checkpoint']
             return (status, log, draft, acknowledged, calls, dispatches, checkpoint,
                     runtime.owner_schedule_store.list_tasks(owner_user_id=owner.user_id))
@@ -173,8 +175,97 @@ def test_schedule_prerequisite_recovers_without_dispatching_rejected_effects(tmp
         assert dispatches == [SOURCE_A, SOURCE_B]
         assert len(schedules) == 1 and schedules[0].next_run_at == due.isoformat()
     else:
-        assert status == {'status': 'failed', 'failure_code': 'prerequisite_unavailable'}
+        assert status == {'status': 'failed', 'failure_code': 'prerequisite_unavailable',
+                          'schedule_failure': 'supplied_time_unusable'}
         assert not dispatches and not schedules and draft is None
+
+
+@pytest.mark.parametrize('kind', ['explicit', 'relative', 'missing', 'unresolved', 'prior_read', 'already_supplied'])
+def test_schedule_refusal_or_reviewed_clarification_is_durable_and_scoped(tmp_path, monkeypatch, kind):
+    due = (datetime.now(timezone.utc) + timedelta(hours=6)).replace(microsecond=0).isoformat()
+    goals = {
+        'explicit': f'A las {due}, comprueba el inventario ficticio.',
+        'relative': 'Comprueba el inventario ficticio mañana a las nueve.',
+        'missing': 'Programa una comprobación única del inventario ficticio.',
+        'unresolved': 'Schedule a one-time check of the fictional pantry stock.',
+        'prior_read': f'Check the catalog and schedule a pantry check for {due}.',
+        'already_supplied': f'A las {due}, comprueba el inventario ficticio.',
+    }
+    goal = goals[kind]
+    question = '¿Qué fecha y hora quieres que use para programar la comprobación?'
+    plan = [tool('native.scheduled_task', request_quote=goal, run_at=f'invalid fixture time {index}')
+            for index in range(2)]
+    expected = 'supplied_time_unusable' if kind in {'explicit', 'already_supplied'} else 'time_unresolved'
+    clarification = {'kind': 'question', 'tool_id': None, 'arguments': None, 'text': question}
+    if kind == 'missing':
+        plan[1:] = [clarification, {'supported': True}]
+    if kind == 'already_supplied':
+        plan[1:1] = [clarification, {'supported': False}]
+    if kind == 'prior_read':
+        plan.insert(0, tool(WEB_FETCH_TOOL_ID, url=SOURCE_A))
+
+    def inspect(client, daemon, owner, message, raw):
+        day = datetime.fromisoformat(daemon.runtime.conversation_store.event_for_source_message_id(
+            owner_user_id=owner, source_message_id=f'inbound:{message}').created_at).date().isoformat()
+        public_history = client.request('desktop_conversation_history', user=owner, local_date=day)
+        assert all('schedule_failure' not in row for row in public_history['messages'])
+        with pytest.raises(RuntimeError, match='desktop_private_history_unavailable'):
+            client.request('desktop_conversation_history', user='another-member',
+                           local_date=day, include_private_cards=True)
+        checked = client.request('desktop_conversation_history', user=owner, local_date=day,
+                                 include_private_cards=True)
+        assert checked['private_cards_checked'] is True
+        original, = [row for row in checked['messages'] if row['id'] == message]
+        assert original['content'] == goal
+        assert all('invalid fixture time' not in json.dumps(visible) for visible in (checked, raw))
+        if kind == 'missing':
+            assert 'schedule_failure' not in original
+            assert any(row['role'] == 'assistant' and row['content'] == question for row in checked['messages'])
+            return
+        if kind == 'prior_read':
+            assert 'schedule_failure' not in original
+            assert 'owner_schedule_failure' not in raw['metadata']
+            return
+        assert original['schedule_failure'] == expected
+        assert [row['id'] for row in checked['messages'] if 'schedule_failure' in row] == [message]
+        # The status and fresh history are sourced from the checkpoint, not the
+        # daemon's volatile status map or a Desktop profile’s local storage.
+        with daemon._owner_status_lock:
+            daemon._owner_statuses.pop(message, None)
+            daemon._owner_failure_codes.pop(message, None)
+        restored = client.request('experimental_owner_status', message_id=message)
+        assert restored == {'status': 'failed', 'failure_code': 'prerequisite_unavailable',
+                            'schedule_failure': expected}
+        if kind == 'explicit':
+            # A copied checkpoint with different owner text cannot lend its
+            # otherwise qualifying notice to the original history event.
+            raw['goal'] += ' Different owner request.'
+            with daemon.runtime.queue._connect() as conn:
+                conn.execute('UPDATE v2_task_checkpoints SET task_state_json=? WHERE task_id=?',
+                             (json.dumps(raw), message))
+            after_mismatch = client.request('desktop_conversation_history', user=owner, local_date=day,
+                                            include_private_cards=True)
+            assert all('schedule_failure' not in row for row in after_mismatch['messages'])
+            assert 'schedule_failure' not in client.request('experimental_owner_status', message_id=message)
+
+    status, log, draft, ack, calls, dispatches, checkpoint, schedules = run_fixture(
+        tmp_path, monkeypatch, goal=goal, plan=plan, inspect=inspect)
+    assert len(calls) == len(plan)
+    assert not schedules
+    budget = TaskBudget.from_dict(checkpoint['budget'])
+    assert budget.usage()['unknown_usage'] == budget.usage()['in_flight'] == []
+    assert budget.usage()['charged'] == {
+        'actions': 1 if kind == 'prior_read' else 0, 'model_calls': len(plan),
+        'input_tokens': 100 * len(plan), 'output_tokens': 20 * len(plan),
+    }
+    if kind == 'missing':
+        assert ack == 'client_acknowledged'
+        assert draft['kind'] == 'question' and draft['message'] == question
+        assert 'owner has not already supplied' in calls[-1]
+    else:
+        assert status['status'] == 'failed' and draft is None
+        assert status.get('schedule_failure') == (None if kind == 'prior_read' else expected)
+    assert dispatches == ([SOURCE_A] if kind == 'prior_read' else [])
 
 
 def test_a_new_authorized_page_reopens_an_unsupported_answer(tmp_path, monkeypatch):

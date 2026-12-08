@@ -119,6 +119,7 @@ def public_failure_code(error: object, *, cancelled: bool = False) -> str:
         'candidate_model_empty_response': 'model_empty_response',
         'candidate_model_response_invalid': 'model_response_invalid',
         'candidate_prerequisite_unavailable': 'prerequisite_unavailable',
+        'candidate_schedule_time_unavailable': 'prerequisite_unavailable',
         'candidate_action_proposal_unchanged': 'unsupported_operation',
         'candidate_input_reservation_too_small': 'input_reservation_limit',
         'candidate_output_reservation_too_small': 'output_reservation_limit',

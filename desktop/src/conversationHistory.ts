@@ -1,12 +1,19 @@
 import type { ChatMessage } from "./types";
 import { decodePrivateProviderSurface } from "./a2ui";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
+import { decodeScheduleFailure } from "./conversationFailures";
 
 type HistoryMessage = ChatMessage & { private_card?: { provider?: unknown; envelopes?: unknown; draft?: unknown } };
 export type HistoryResponse = { messages: HistoryMessage[]; private_cards_checked?: boolean };
 
 export function desktopHistoryMessages(history: HistoryResponse, owner: string): ChatMessage[] {
-  return history.messages.map(({ private_card: card, ...message }) => {
+  return history.messages.map(({ private_card: card, schedule_failure, ...message }) => {
+    if (history.private_cards_checked === true && owner && message.role === "user"
+      && message.source === "desktop" && /^[0-9a-f]{32}$/.test(message.id)
+      && message.failure_code === "prerequisite_unavailable") {
+      const refusal = decodeScheduleFailure(schedule_failure);
+      if (refusal) return { ...message, schedule_failure: refusal };
+    }
     if (history.private_cards_checked !== true || !owner || message.role !== "assistant" || message.source !== "desktop"
       || !/^owner:[0-9a-f]{32}$/.test(message.id)) return message;
     if (card?.provider === "mcp_setup") {

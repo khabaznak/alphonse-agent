@@ -1690,7 +1690,16 @@ class OwnerReadConversationProcessor:
             evidence = {'owner_request': task.goal, 'proposed_reply': decision['text']}
             if name:
                 evidence['requested_skill_status'] = skill_status
-            return reason_about(decision, fingerprint, 'question', REPLY_INSTRUCTIONS, evidence)
+            instructions = REPLY_INSTRUCTIONS
+            if (candidate_state.prerequisite_feedback == 'owner_schedule_time'
+                    and not candidate_state.evidence_sources and clarification is None and followup is None
+                    and task.metadata.get('owner_failed_request') is None and not scheduled_origin
+                    and atomic is not None and not atomic.telegram_origin and not atomic.steering_context()):
+                instructions += (' If this is a clarification about scheduling time, also check that it asks '
+                                 'only for an essential date, time or timezone that the owner has not '
+                                 'already supplied. Consider relative dates and times in the original '
+                                 'request. Reject an unnecessary request to repeat available information.')
+            return reason_about(decision, fingerprint, 'question', instructions, evidence)
 
         def defer_identical_failed_read(actor_id, tool_id, args, refs):
             if actor_id != actor or tool_id not in WEB_TOOL_IDS or not refs:
@@ -1977,6 +1986,7 @@ class OwnerReadConversationProcessor:
                 from .owner_authority_bridge import context_authority_active
                 from .owner_failure_recovery import LIMIT_REASONS, compose_owner_failure_recovery
                 from .owner_partial_report import prepare_owner_partial_report
+                from .owner_schedule_failure import prepare_owner_schedule_failure
 
                 def authorized_recovery():
                     return self._authorized(task, context) and context_authority_active(context)
@@ -1984,6 +1994,9 @@ class OwnerReadConversationProcessor:
                 try:
                     publish = prepare_owner_partial_report(
                         atomic, authorized=authorized_recovery, cancelled=context.is_cancelled)
+                    if publish is None and result.blocker == 'candidate_schedule_time_unavailable':
+                        publish = prepare_owner_schedule_failure(
+                            atomic, authorized=authorized_recovery, cancelled=context.is_cancelled)
                     at_limit = result.blocker in LIMIT_REASONS
                     if publish is None and (result.blocker == 'candidate_read_denied' or
                                             (at_limit and not private_provider_observed())):

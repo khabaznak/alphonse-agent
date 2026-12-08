@@ -1,5 +1,5 @@
 import ReactMarkdown from "react-markdown";
-import type { FailureRecovery } from "./conversationFailures";
+import type { FailureRecovery, ScheduleFailure } from "./conversationFailures";
 import { ownerReadbackCopy } from "./ownerReadbackCopy";
 import { ownerActionLimitCopy } from "./ownerConversation";
 
@@ -57,6 +57,34 @@ export function ConversationUnconfirmedAction({ recoveryTriggerId, onReviewRecov
 }
 
 /** Dismissal collapses the notice without changing the request or recovery state. */
+export function ConversationScheduleFailure({ reason, onViewWorkLog }: {
+  reason: ScheduleFailure;
+  onViewWorkLog?: () => void;
+}) {
+  const locale = typeof navigator === "undefined" ? "en" : navigator.language;
+  const language = locale?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
+  const copy = language === "es" ? {
+    title: "No se programó la tarea",
+    supplied: "Tu solicitud incluye una fecha y una hora. No pude programar la tarea con esos datos.",
+    unresolved: "No pude confirmar una fecha y una hora válidas para esta tarea.",
+    activity: "Revisar la actividad registrada",
+  } : {
+    title: "Task wasn’t scheduled",
+    supplied: "Your request includes a date and time. I couldn’t form a valid schedule from it.",
+    unresolved: "I couldn’t verify a valid date and time for this task.",
+    activity: "Review recorded activity",
+  };
+  return <section className="conversation-failure" aria-label={copy.title} lang={language}>
+    <div role="status">
+      <strong>{copy.title}</strong>
+      <p>{reason === "supplied_time_unusable" ? copy.supplied : copy.unresolved}</p>
+    </div>
+    {onViewWorkLog && <div className="conversation-failure-actions">
+      <button type="button" onClick={onViewWorkLog}>{copy.activity}</button>
+    </div>}
+  </section>;
+}
+
 export function ConversationFailure({ message, dismissed, onDismissedChange, onReviewRecovery, onOpenModelSettings, onDraftQuestion, onViewWorkLog, recoveryTriggerId, hasWorkLog = false }: {
   message: string; dismissed: boolean; onDismissedChange: (dismissed: boolean) => void;
   onReviewRecovery?: () => void;

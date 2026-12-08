@@ -19,8 +19,11 @@ FEEDBACK = {
                    'Use the available clock tool, then reconsider the request and the action.',
     'owner_schedules': 'The previous action was not executed because a current schedule list is required. '
                        'Use owner_schedules to identify the intended task; ask if it is ambiguous.',
-    'owner_schedule_time': 'The previous action was not executed because its scheduled time was invalid or not in the future. '
-                           'Use the clock and supply an actual ISO datetime with an explicit offset, or ask if the requested time is unclear.',
+    'owner_schedule_time': 'The previous action was not executed because its proposed time was invalid or not in the future. '
+                           'Check the date and time in the owner request and authorized context. If they establish the requested '
+                           'time, correct the proposal using the clock if needed and an ISO datetime with an explicit offset. '
+                           'If an essential date or time is missing, ask a focused question for that detail in the owner’s language. '
+                           'Do not invent a time or ask the owner to repeat a time already established.',
 }
 
 

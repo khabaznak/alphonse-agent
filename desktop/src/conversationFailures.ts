@@ -1,6 +1,12 @@
 /** Locally observed terminal failures; these never authorize a retry or change daemon state. */
 export type FailureRecovery = { reply: string; language: string; activity?: { label: string; detail: string } };
 export type ConversationFailureRecord = { messageId: string; failureCode: string; dismissed: boolean; recovery?: FailureRecovery };
+export type ScheduleFailure = "supplied_time_unusable" | "time_unresolved";
+
+export function decodeScheduleFailure(value: unknown): ScheduleFailure | undefined {
+  if (value === "supplied_time_unusable" || value === "time_unresolved") return value;
+}
+
 const storageKey = (user: string) => `alphonse.desktop.conversationFailures.${encodeURIComponent(user)}`;
 
 function boundedText(value: unknown, max: number): value is string {

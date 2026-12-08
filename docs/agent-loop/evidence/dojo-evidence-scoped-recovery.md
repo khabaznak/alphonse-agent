@@ -57,6 +57,53 @@ The scripted provider reports its own synthetic usage. These runs incur no
 configured model cost. Model-selected behavior and independent Desktop usability are pending. The Sensei, The Critic, and The
 Tester gates remain open.
 
+## Scheduling notice and authenticated reload
+
+The scheduling follow-up starts from integration `bd872377`, where the same
+generic notice appeared for both invalid proposals and missing timing. This
+exercise uses the production Desktop owner IPC, claim, checkpoint, scheduling
+validation, and history readback. A scripted provider selects the actions and
+reviews the clarifying question. Chromium and acceptance review are separate
+from these fixture and React checks.
+
+- **Supplied timestamp.** A Spanish request contains one future ISO timestamp
+  with an explicit offset. Two invalid proposals produce a fixed notice that
+  acknowledges the supplied date and time and says the task was not scheduled.
+  A control first proposes asking the owner to repeat the time. The normal
+  question review withholds it, and the rejected text is not delivered.
+- **Genuinely missing time.** Following one invalid proposal, Planner asks
+  which date and time to use. The existing review accepts the Spanish question.
+  Desktop picks it up, acknowledges it, and restores it from history.
+- **Insufficient proof of missing time.** Repeated invalid proposals after a
+  relative timing request or an English request without a time produce the
+  neutral timing refusal. Neither proposal proves what the owner omitted.
+- **Prior activity and readback.** A prior authorized web read retains its
+  accounting and suppresses the zero-tool scheduling receipt. In the zero-tool
+  cases, no schedule row is created and no tool reservation survives. The
+  internally checked clock can roll back with the rejected transaction. The
+  reader restores the notice only when the terminal checkpoint is bound to
+  the verified original Desktop event. A separate client can read it with
+  authenticated owner history or status after the daemon’s volatile cache is
+  cleared. The unverified history request, a different user, and a mismatched
+  checkpoint fail the disclosure checks. Recovery neither dispatches a retry
+  nor returns rejected argument bytes.
+
+The zero-tool fixtures settle two to four scripted model calls, with 100 input
+and 20 output tokens each. The existing question review accounts for one call
+when Planner chooses clarification. Projecting or reloading the notice uses no
+inference. The product path adds no provider, no evidence source, and no new
+grant. Only receipts bound to the current owner claim can publish, and replay
+or effect claims still use the existing fences. Planner retains responsibility
+for using the time or asking for a missing detail, and Study is unchanged.
+
+The focused IPC file passed all 12 tests. The four Desktop suites passed 93
+tests, including a live original-turn notice and reload with empty local
+storage. The production Desktop build passed. The broader owner regression
+run passed 243 of 249 tests. The same six cases in
+`test_owner_failure_recovery.py` fail on the clean `bd872377` archive as well.
+Those fixture providers reject the extra Planner decision after a denied
+source, before the existing recovery composer runs.
+
 ## Decisions 005–008
 
 - **005.** Scoped recovery keeps the real call, token, action, and time

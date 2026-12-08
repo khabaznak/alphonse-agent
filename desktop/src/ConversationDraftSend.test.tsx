@@ -130,6 +130,43 @@ describe("confirmed conversation sends", () => {
       element.remove();
     }
   });
+  it("shows a verified scheduling refusal on the live turn and after clearing local history state", async () => {
+    const id = "9".repeat(32);
+    const prompt = "At 2099-12-07T10:00:00Z, schedule the pantry check.";
+    const refusal = { failure_code: "prerequisite_unavailable", schedule_failure: "supplied_time_unusable" };
+    const accepted = new Date().toISOString();
+    service.ingress.mockResolvedValue({ message_id: id, accepted_at: accepted });
+    service.ownerStatus.mockResolvedValue({ status: "failed", ...refusal });
+    const element = document.body.appendChild(document.createElement("div"));
+    let root = createRoot(element);
+    const mount = () => act(async () => { root.render(<App />); await flush(); });
+    const notice = () => element.querySelector('[aria-label="Task wasn’t scheduled"]');
+    try {
+      await mount();
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      await act(async () => typeValue(textarea, prompt));
+      await act(async () => { textarea.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
+      expect(notice()?.previousElementSibling?.textContent).toContain(prompt);
+      expect(notice()?.textContent).toContain("Your request includes a date and time.");
+      expect(element.textContent).not.toContain("effects may be unconfirmed");
+
+      await act(async () => root.unmount());
+      window.localStorage.clear();
+      service.history.mockResolvedValue({ private_cards_checked: true, messages: [
+        { id, role: "user", content: prompt, created_at: accepted, source: "desktop", ...refusal },
+      ] });
+      root = createRoot(element);
+      await mount();
+      expect(notice()?.previousElementSibling?.textContent).toContain(prompt);
+      expect(notice()?.textContent).toContain("Review recorded activity");
+      expect(service.ingress).toHaveBeenCalledTimes(1);
+      expect(service.takeDraft).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
+
   it("reopens the historical report and focuses Gmail settings and the return control", async () => {
     const messageId = "f".repeat(32);
     service.history.mockResolvedValue({ private_cards_checked: true, messages: [{
