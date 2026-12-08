@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from alphonse.agent_v2.core.inference.models import InferencePurpose, InferenceRequest
@@ -9,7 +10,8 @@ from alphonse.agent_v2.core.inference.models import InferencePurpose, InferenceR
 ACTIVITY_INTENTS = frozenset({'find_information', 'check_state', 'make_change', 'other'})
 
 
-def action_schema(*, fixture_sources: tuple[str, ...] | None = None, include_activity_intent: bool = False) -> dict[str, Any]:
+def action_schema(*, fixture_sources: tuple[str, ...] | None = None, include_activity_intent: bool = False,
+                  include_reply_language: bool = False) -> dict[str, Any]:
     """Build the shared wire schema with an optional fixture source constraint."""
     arguments: dict[str, Any] = {'type': ['object', 'null']}
     if fixture_sources is not None:
@@ -21,10 +23,19 @@ def action_schema(*, fixture_sources: tuple[str, ...] | None = None, include_act
         'tool_id': {'type': ['string', 'null']}, 'arguments': arguments,
         'text': {'type': ['string', 'null']},
     }
+    if include_reply_language:
+        properties['reply_language'] = {'type': ['string', 'null'],
+                                        'description': 'BCP 47 language tag for replying to the current owner request.'}
     if include_activity_intent:
         properties['activity_intent'] = {'type': ['string', 'null'],
                                          'enum': ['find_information', 'check_state', 'make_change', 'other', None]}
     return {'type': 'object', 'properties': properties, 'required': list(properties), 'additionalProperties': False}
+
+
+def reply_language_tag(value: Any) -> str | None:
+    if isinstance(value, str) and re.fullmatch(r'[A-Za-z]{2,8}(?:-[A-Za-z0-9]{1,8}){0,4}', value):
+        return value.lower()
+    return None
 
 
 def validate_source_progress(progress: Any) -> dict[str, list[str]]:
@@ -52,6 +63,12 @@ def make_request(*, projection: str, catalog: list[dict[str, Any]], cancellation
     oracle or an authorization decision. Hosts decide whether it is available.
     """
     action_fields = 'Always include kind, tool_id, arguments, and text; use null for fields not needed. '
+    if 'reply_language' in output_schema.get('properties', {}):
+        action_fields += (
+            'Select reply_language from the current owner request before choosing the action. '
+            'Use its language or the language it explicitly requests. Return the BCP 47 tag '
+            'regardless of the action, or null if its language is unclear. '
+        )
     if 'activity_intent' in output_schema.get('properties', {}):
         action_fields += (
             'Include activity_intent as the intended purpose of a tool action: '

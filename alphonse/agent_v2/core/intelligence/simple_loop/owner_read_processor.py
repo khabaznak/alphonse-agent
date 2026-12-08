@@ -526,6 +526,12 @@ class OwnerReadConversationProcessor:
                 mail_refinement_chooser = RouterCandidateChooser(router=context.inference, task=task,
                     tools=(refinement_descriptor,), max_input_tokens=65536, cancellation_checker=context.is_cancelled)
 
+            known_reply_language = None
+
+            def note_reply_language(language):
+                nonlocal known_reply_language
+                known_reply_language = language
+
             def prepare_choice(projection: str, max_output_tokens: int, *, include_study=False,
                                offer_study=False, force_study=False, study_inputs=None):
                 if user_action_limit is not None:
@@ -633,7 +639,10 @@ class OwnerReadConversationProcessor:
                         additions += (DEFER_DESCRIPTOR,)
                     if additions:
                         selected = coordinator_chooser(descriptors + additions)
-                generate = selected.prepare(projection, max_output_tokens)
+                language_sink = (note_reply_language if token_limits and atomic is not None
+                                 and known_reply_language is None and not observations
+                                 and not scheduled_origin and not telegram_origin else None)
+                generate = selected.prepare(projection, max_output_tokens, reply_language_sink=language_sink)
                 return lambda: finish_decision(generate())
 
             def chooser(projection: str, max_output_tokens: int) -> dict:
@@ -1995,7 +2004,8 @@ class OwnerReadConversationProcessor:
                             atomic, router=context.inference, cancelled=context.is_cancelled, now_ms=self.now_ms,
                             authorized=lambda: authorized_recovery() and (
                                 not at_limit or all(access(actor, ref) for ref in result.evidence_sources)),
-                            read_evidence=lambda ref, limit: observation_excerpt(load(actor, ref), limit))
+                            read_evidence=lambda ref, limit: observation_excerpt(load(actor, ref), limit),
+                            reply_language=known_reply_language)
                     context._owner_failure_recovery_publish = publish
                 except Exception:
                     # Failure reporting cannot replace the interruption itself.

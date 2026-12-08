@@ -20,20 +20,29 @@ PARTIAL = (
 )
 
 
-@pytest.mark.parametrize('limited', [False, True])
-def test_owner_token_usage_over_ordinary_desktop_ingress(tmp_path, monkeypatch, limited):
+@pytest.mark.parametrize('mode', ['unlimited', 'finite', 'wrong_language'])
+def test_owner_token_usage_over_ordinary_desktop_ingress(tmp_path, monkeypatch, mode):
+    limited = mode != 'unlimited'
+    chosen_language = []
+
     class MeteredFixture(ScriptedPlanner):
         def generate_json(self, request):
             if request.metadata.get('owner_failure_recovery') is True:
                 assert limited
                 assert list(request.output_schema['properties']) == ['language', 'reply']
+                assert request.output_schema['properties']['language']['enum'] == ['en']
                 assert request.prompt.index(json.dumps(GOAL)) < request.prompt.index('"recorded_observations"')
                 assert 'working input token limit' in request.prompt
                 assert all(f'{entry} g' in request.prompt for entry in ('A=16', 'B=42', 'C=31'))
                 assert 'D=11 g' not in request.prompt
-                return _checked_result({'reply': PARTIAL, 'language': 'en'})
+                language = 'es' if mode == 'wrong_language' else 'en'
+                return _checked_result({'reply': PARTIAL, 'language': language})
             result = super().generate_json(request)
             assert isinstance(result, InferenceResult)
+            if 'reply_language' in request.output_schema['properties']:
+                assert limited and not chosen_language
+                chosen_language.append('en')
+                result = _checked_result({**result.json_value, 'reply_language': 'en'})
             return replace(result, usage={'input_tokens': 40_000, 'output_tokens': 8_000})
 
     if limited:
@@ -60,12 +69,16 @@ def test_owner_token_usage_over_ordinary_desktop_ingress(tmp_path, monkeypatch, 
 
     if limited:
         assert [url for _, url, _ in result['dispatches']] == RECORD_URLS[:3]
-        assert result['status'] == {'status': 'failed', 'failure_code': 'input_budget_limit',
-                                    'failure_recovery': {'reply': PARTIAL, 'language': 'en'}}
+        expected_status = {'status': 'failed', 'failure_code': 'input_budget_limit'}
+        if mode == 'finite':
+            expected_status['failure_recovery'] = {'reply': PARTIAL, 'language': 'en'}
+        assert result['status'] == expected_status
+        assert chosen_language == ['en']
         assert result['ack'] is None and result['assistant_history'] == []
         assert charged['input_tokens'] == 240_100
         assert budget.within_total_limits()
     else:
+        assert not chosen_language
         assert [url for _, url, _ in result['dispatches']] == RECORD_URLS
         assert charged == {'actions': 12, 'model_calls': 25,
                            'input_tokens': 1_000_000, 'output_tokens': 200_000}
