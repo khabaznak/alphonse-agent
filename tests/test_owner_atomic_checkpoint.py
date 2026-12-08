@@ -63,6 +63,29 @@ def reserve_selected_tool(atomic, start, tool_id, arguments):
         tool_id=tool_id, arguments=arguments, selected_decision=decision, projection_fingerprint=projection)
 
 
+def test_recovery_refusal_is_bound_to_the_settled_model_scope(setup):
+    from alphonse.agent_v2.core.intelligence.simple_loop.prerequisite import ANSWER_NOT_VERIFIED
+
+    _, _, _, _, _, task, _, atomic = setup
+    start = atomic.initialize(CandidateState(task.task_id, task.user, 'goal'), make_budget())
+    projection, verified_scope = 'a' * 64, 'b' * 64
+    draft = {'kind': 'answer', 'text': 'Unverified synthetic answer'}
+    reserved = atomic.reserve(expected_version=start.version, reservation_id='candidate', kind='model',
+        amounts={'actions': 0, 'model_calls': 1, 'input_tokens': 100, 'output_tokens': 50}, now_ms=101)
+    settled = atomic.settle_model(expected_version=reserved.version, reservation_id='candidate', outcome='success',
+        input_tokens=10, output_tokens=10, decision=draft, projection_fingerprint=projection,
+        recovery_scope=verified_scope)
+    state = CandidateState.restore(settled.state.snapshot())
+    state.note_recovery_refusal(ANSWER_NOT_VERIFIED, 'proposed answer', 'c' * 64)
+    with pytest.raises(CheckpointConflict, match='owner_atomic_action_rejection_unbound'):
+        atomic.save_state(state, consume_decision=True, selected_decision=draft, projection_fingerprint=projection)
+    state = CandidateState.restore(settled.state.snapshot())
+    state.note_recovery_refusal(ANSWER_NOT_VERIFIED, 'proposed answer', verified_scope)
+    accepted = atomic.save_state(state, consume_decision=True, selected_decision=draft, projection_fingerprint=projection)
+    assert accepted.state.action_rejections == state.action_rejections
+    assert draft['text'] not in json.dumps(accepted.state.snapshot())
+
+
 def test_gmail_batch_accounting_keeps_owner_read_open_and_preserves_final_reserve(setup):
     _, _, _, _, _, task, _, atomic = setup
     tool = 'native.owner_gmail_search'

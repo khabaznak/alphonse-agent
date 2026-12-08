@@ -1702,11 +1702,13 @@ class OwnerReadConversationProcessor:
                 # target. A different fetch size does not change that target.
                 scope = args.get('url') if tool == 'native.web_fetch' else args
                 value = (tool, scope, payload)
-            elif tool == 'native.web_search' and (payload.get('results') or payload.get('answers')):
-                # Query wording alone is not a new finding if the provider
-                # returns exactly the same facts and scope indicators. Keep
-                # empty search scopes distinct, as the query affects coverage.
+            elif tool in {'native.web_search', SEARCH_MEMORY_TOOL_ID} and (payload.get('results') or payload.get('answers')):
+                # Use the underlying verified search page. Earlier partial
+                # memory pages can share the same current coverage summary,
+                # even as the search has traversed distinct records.
                 value = (tool, {key: item for key, item in payload.items() if key != 'query'})
+            elif tool == READ_MEMORY_SOURCE_TOOL_ID:
+                value = (tool, payload)
             else:
                 return None
             return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()

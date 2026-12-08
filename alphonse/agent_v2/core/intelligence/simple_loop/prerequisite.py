@@ -35,8 +35,19 @@ READ_ALREADY_PENDING = 'read_already_pending'
 READ_SCOPE_CHECKED = 'read_scope_already_checked'
 READ_RETRY_UNCHANGED = 'read_retry_unchanged'
 STUDY_READ_REFUSALS = frozenset({READ_ALREADY_PENDING, READ_SCOPE_CHECKED})
+DECISION_FORMAT_INVALID = 'decision_format_invalid'
+ANSWER_NOT_VERIFIED = 'answer_not_verified'
+PARSE_REPAIR_EFFECT_WITHHELD = 'parse_repair_effect_withheld'
+DUPLICATE_PROPOSAL_WITHHELD = 'duplicate_proposal_withheld'
+RECOVERY_REFUSALS = frozenset({DECISION_FORMAT_INVALID, ANSWER_NOT_VERIFIED,
+                              PARSE_REPAIR_EFFECT_WITHHELD, DUPLICATE_PROPOSAL_WITHHELD, *FEEDBACK})
 
 REJECTION_FEEDBACK = {
+    **FEEDBACK,
+    DECISION_FORMAT_INVALID: 'The next decision could not be read or validated. Its contents were not used.',
+    ANSWER_NOT_VERIFIED: 'The proposed answer did not pass grounding checks and was not delivered.',
+    PARSE_REPAIR_EFFECT_WITHHELD: 'The proposed action was withheld because repair can only check evidence.',
+    DUPLICATE_PROPOSAL_WITHHELD: 'The same already refused action was not executed. Correct it or pursue a different route.',
     READ_RETRY_UNCHANGED: 'The failed read still has the same arguments and conditions. The immediate '
                           'repeat was not dispatched. Use a different authorized source or explain the gap.',
     READ_NOT_DISPATCHED: 'The proposed read was not run. Its arguments or current access did not satisfy the '
@@ -90,6 +101,23 @@ class ActionRejected(Exception):
             raise ValueError('unknown_action_rejection')
         self.code = code
         super().__init__(code)
+
+
+def recovery_key(reason: str, subject: str, scope: str) -> str:
+    return hashlib.sha256(json.dumps([reason, subject, scope]).encode('utf-8')).hexdigest()
+
+
+def recovery_subject(decision: dict, reason: str) -> str | None:
+    kind = decision.get('kind')
+    if reason == DECISION_FORMAT_INVALID and kind not in ('tool', 'answer', 'question'):
+        return 'model decision'
+    if reason == ANSWER_NOT_VERIFIED and kind == 'answer':
+        return 'proposed answer'
+    if reason == PARSE_REPAIR_EFFECT_WITHHELD and kind == 'tool':
+        return 'proposed tool'
+    if reason in (*FEEDBACK, READ_NOT_DISPATCHED, DUPLICATE_PROPOSAL_WITHHELD) and kind == 'tool':
+        return decision.get('tool_id')
+    return None
 
 
 def proposal_key(decision: dict, *, reason: str = '', scope_key: str = '') -> str:

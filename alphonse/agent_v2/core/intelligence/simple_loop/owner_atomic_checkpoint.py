@@ -70,9 +70,14 @@ def _decision_digest(decision: Any) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+_DECISION_BINDING_KEYS = frozenset({'reservation_id', 'claim_digest', 'decision_sha256', 'projection_sha256'})
+
+
 def _matches_decision(marker: Any, receipt: Any, decision: Any, fingerprint: str) -> bool:
-    return bool(isinstance(marker, dict) and set(marker) == {
-        'reservation_id', 'claim_digest', 'decision_sha256', 'projection_sha256'}
+    return bool(isinstance(marker, dict)
+        and set(marker) in (_DECISION_BINDING_KEYS, _DECISION_BINDING_KEYS | {'recovery_scope'})
+        and ('recovery_scope' not in marker or (isinstance(marker['recovery_scope'], str)
+                                                and re.fullmatch(r'[0-9a-f]{64}', marker['recovery_scope'])))
         and marker['claim_digest'] == _claim_digest(receipt)
         and isinstance(fingerprint, str) and re.fullmatch(r'[0-9a-f]{64}', fingerprint)
         and marker['projection_sha256'] == fingerprint
@@ -863,31 +868,42 @@ class OwnerAtomicCheckpoint:
                         or state.study_assessment['assessment'] != assessment):
                     raise CheckpointConflict('owner_atomic_study_update_unbound')
             if state.action_rejections != previous.action_rejections:
-                from .prerequisite import (QUESTION_PROPOSAL, QUESTION_REFUSALS, READ_RETRY_UNCHANGED,
-                                           STUDY_READ_REFUSALS, proposal_key)
+                from .prerequisite import (DUPLICATE_PROPOSAL_WITHHELD, PARSE_REPAIR_EFFECT_WITHHELD,
+                                           QUESTION_PROPOSAL, QUESTION_REFUSALS, READ_NOT_DISPATCHED, READ_RETRY_UNCHANGED,
+                                           RECOVERY_REFUSALS, STUDY_READ_REFUSALS, proposal_key,
+                                           recovery_key, recovery_subject)
                 if (not consume_decision or state.status != 'running' or state.inflight
-                        or not isinstance(selected_decision, dict) or selected_decision.get('kind') not in ('tool', 'question')
+                        or not isinstance(selected_decision, dict)
                         or not _matches_decision(marker, self.receipt, selected_decision, projection_fingerprint)):
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
-                question = selected_decision['kind'] == 'question'
-                proposal = QUESTION_PROPOSAL if question else selected_decision['tool_id']
                 added = state.action_rejections.keys() - previous.action_rejections.keys()
                 if len(added) != 1:
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
                 key, = added
                 rejected = state.action_rejections[key]
                 scope_key = rejected.get('scope_key', '')
-                prior_scope = previous.study_assessment.get('scope_key', previous.study_assessment.get('condition_key'))
-                if rejected['reason'] == READ_RETRY_UNCHANGED:
-                    expected_scope = (hashlib.sha256(previous.evidence_sources[-1].encode()).hexdigest()
-                                      if previous.evidence_sources else None)
-                    if expected_scope is None or scope_key != expected_scope:
-                        raise CheckpointConflict('owner_atomic_action_rejection_unbound')
-                if (rejected['tool'] != proposal or (rejected['reason'] in QUESTION_REFUSALS) != question
-                        or (rejected['reason'] in STUDY_READ_REFUSALS and (not scope_key or scope_key != prior_scope))
-                        or key != proposal_key(selected_decision, reason=rejected['reason'] if question else '',
-                                               scope_key=scope_key)
-                        or state.action_rejections != {**previous.action_rejections, key: rejected}):
+                reason = rejected['reason']
+                if reason in RECOVERY_REFUSALS or (reason == READ_NOT_DISPATCHED and scope_key):
+                    subject = recovery_subject(selected_decision, reason)
+                    valid = (subject == rejected['tool'] and scope_key == marker.get('recovery_scope')
+                             and key == recovery_key(reason, subject, scope_key))
+                    if reason == DUPLICATE_PROPOSAL_WITHHELD:
+                        valid = valid and proposal_key(selected_decision) in previous.action_rejections
+                    if reason == PARSE_REPAIR_EFFECT_WITHHELD:
+                        valid = valid and previous.parse_repair_pending
+                else:
+                    kind = selected_decision.get('kind')
+                    question = kind == 'question'
+                    proposal = QUESTION_PROPOSAL if question else selected_decision.get('tool_id')
+                    prior_scope = previous.study_assessment.get('scope_key', previous.study_assessment.get('condition_key'))
+                    latest = previous.evidence_sources[-1] if previous.evidence_sources else None
+                    valid = (kind in ('tool', 'question') and rejected['tool'] == proposal
+                             and (reason in QUESTION_REFUSALS) == question
+                             and (reason not in STUDY_READ_REFUSALS or bool(scope_key and scope_key == prior_scope))
+                             and (reason != READ_RETRY_UNCHANGED
+                                  or latest is not None and scope_key == hashlib.sha256(latest.encode()).hexdigest())
+                             and key == proposal_key(selected_decision, reason=reason if question else '', scope_key=scope_key))
+                if not valid or state.action_rejections != {**previous.action_rejections, key: rejected}:
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
             if state.status in {'completed', 'waiting_user'}:
                 if budget.usage()['unknown_usage'] or not budget.within_work_limits():
@@ -1024,7 +1040,9 @@ class OwnerAtomicCheckpoint:
                     del raw['metadata']['owner_read_pending_decision']
                     from .owner_mcp import WRITE_TOOL
                     if tool_id == WRITE_TOOL:
-                        raw['metadata'][_MCP_WRITE_DECISION] = pending_decision
+                        raw['metadata'][_MCP_WRITE_DECISION] = {
+                            key: pending_decision[key] for key in _DECISION_BINDING_KEYS
+                        }
                 if kind == 'model' and conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_steering'").fetchone():
                     steer_rows = conn.execute('''SELECT id,content,content_digest FROM v2_owner_steering
                         WHERE message_id=? AND owner_id=? ORDER BY sequence''', (self.task.message_id, self.task.user)).fetchall()
@@ -1060,7 +1078,8 @@ class OwnerAtomicCheckpoint:
                             'claim_digest': _claim_digest(self.receipt),
                             'decision_sha256': _decision_digest(selected_decision),
                             'projection_sha256': projection_fingerprint, 'intent': intent,
-                            'usage': deepcopy(usage), 'selection': deepcopy(pending_decision),
+                            'usage': deepcopy(usage),
+                            'selection': {key: pending_decision[key] for key in _DECISION_BINDING_KEYS},
                         }
                 result = self.store._write(conn, row, raw, state, budget)
         if result is not None:
@@ -1073,7 +1092,7 @@ class OwnerAtomicCheckpoint:
     def settle_model(self, *, expected_version: int, reservation_id: str, outcome: str,
                      input_tokens: int | None, output_tokens: int | None, decision: Any = None,
                      projection_fingerprint: str = '', parse_stage: str | None = None,
-                     reviewed_decision: dict | None = None) -> Checkpoint:
+                     reviewed_decision: dict | None = None, recovery_scope: str = '') -> Checkpoint:
         if outcome not in {'success', 'failure', 'timeout'}:
             raise ValueError('owner_atomic_outcome_invalid')
         decision_digest = _decision_digest(decision)
@@ -1123,15 +1142,20 @@ class OwnerAtomicCheckpoint:
                         or projection_marker['steering_ids'] != [item['id'] for item in steering if item['reservation_id'] != reservation_id]
                         or projection_marker['steering_sha256'] != _decision_digest([[item['id'], item['content_digest']] for item in included])):
                     raise CheckpointConflict('owner_steering_projection_unavailable')
-            retry_parse = parse_stage is not None and state.request_parse_repair(budget)
+            if recovery_scope and not (isinstance(recovery_scope, str) and re.fullmatch(r'[0-9a-f]{64}', recovery_scope)):
+                raise ValueError('owner_atomic_recovery_scope_invalid')
+            if parse_stage is not None and recovery_scope and not stale:
+                state.request_parse_repair(budget, recovery_scope)
             if stale:
                 raw['metadata'].pop('owner_read_pending_decision', None)
                 raw['metadata'].pop('owner_steering_pending_projection', None)
-            elif not retry_parse and reviewed_decision is None:
+            elif parse_stage is None and reviewed_decision is None:
                 raw['metadata']['owner_read_pending_decision'] = {
                     'reservation_id': reservation_id, 'claim_digest': _claim_digest(self.receipt),
                     'decision_sha256': decision_digest, 'projection_sha256': projection_fingerprint,
                 }
+                if recovery_scope:
+                    raw['metadata']['owner_read_pending_decision']['recovery_scope'] = recovery_scope
                 if projection_marker is not None:
                     raw['metadata']['owner_steering_pending_projection'] = projection_marker
             result = self.store._write(conn, row, raw, state, budget)

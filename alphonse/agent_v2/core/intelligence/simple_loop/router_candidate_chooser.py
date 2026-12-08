@@ -152,17 +152,21 @@ class RouterCandidateChooser:
             raise ValueError('candidate_router_cancelled')
         if (self._task.task_id, self._task.user, self._task.project_id) != self._identity:
             raise ValueError('candidate_router_task_identity_changed')
-        if not isinstance(result, InferenceResult) or not isinstance(result.json_value, dict):
+        if not isinstance(result, InferenceResult):
             raise ValueError('candidate_router_result_invalid')
+        usage = result.usage if isinstance(result.usage, dict) else {}
+        raw = result.raw_response if isinstance(result.raw_response, str) else ''
+        if len(raw.encode('utf-8')) > max_output_tokens:
+            raise ValueError('candidate_router_output_exceeds_reservation')
+        if not isinstance(result.json_value, dict):
+            raise ModelResponseParseError('outer_object', usage)
         try:
             rendered = json.dumps(result.json_value, ensure_ascii=False, allow_nan=False)
         except (ValueError, TypeError):
-            raise ValueError('candidate_router_result_invalid') from None
-        raw = result.raw_response if isinstance(result.raw_response, str) else ''
-        if max(len(rendered.encode('utf-8')), len(raw.encode('utf-8'))) > max_output_tokens:
+            raise ModelResponseParseError('outer_object', usage) from None
+        if len(rendered.encode('utf-8')) > max_output_tokens:
             raise ValueError('candidate_router_output_exceeds_reservation')
         decision = normalize_action(result.json_value, self._tool_ids)
-        usage = result.usage if isinstance(result.usage, dict) else {}
         decision['usage'] = {key: usage.get(key) if type(usage.get(key)) is int and usage[key] >= 0 else None
                              for key in ('input_tokens', 'output_tokens')}
         return decision

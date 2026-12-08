@@ -967,8 +967,8 @@ def test_unsupported_recovery_is_bounded_and_no_answer_delivered(fixture):
         remaining_advertised_evidence=lambda actor, refs: True, input_reservation=1024)
     result = run_candidate(fixture.state, host)
     assert (result.status, result.blocker, result.response) == ('blocked', 'candidate_answer_unsupported', '')
-    assert result.unsupported_retries == 2
-    assert fixture.host.budgets.load('task').usage()['charged']['model_calls'] == 3
+    assert result.unsupported_retries == 1
+    assert fixture.host.budgets.load('task').usage()['charged']['model_calls'] == 2
     assert fixture.calls == []
 
 
@@ -1008,8 +1008,8 @@ def test_recovery_limit_persists_after_restart(fixture):
         run_candidate(fixture.state, host)
     restored = CandidateState.restore(snapshots[-1])
     result = run_candidate(restored, replace(host, checkpoint=fixture.snapshots.append))
-    assert (result.status, result.blocker, result.unsupported_retries) == ('blocked', 'candidate_answer_unsupported', 2)
-    assert fixture.host.budgets.load('task').usage()['charged']['model_calls'] == 3
+    assert (result.status, result.blocker, result.unsupported_retries) == ('blocked', 'candidate_answer_unsupported', 1)
+    assert fixture.host.budgets.load('task').usage()['charged']['model_calls'] == 2
 
 
 def test_recovery_eligibility_exception_fails_closed(fixture):
