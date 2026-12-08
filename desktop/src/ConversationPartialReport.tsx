@@ -6,6 +6,10 @@ const words = {
     heading: "What I could verify",
     interrupted: "I couldn’t finish this request.",
     model: "I couldn’t get a model response to finish this request.",
+    conversationSourceChanged: "A Conversation source changed or became unavailable before I could verify the requested detail.",
+    conversationInputLimit: "There was too much information to check this message in one pass.",
+    conversationUnverified: "I can’t confirm the part of the answer that depends on the unchecked material.",
+    conversationNext: "If you have the relevant passage or another source you can share, include it in a new message.",
     time: "This request reached its time limit before I could finish.",
     gmail: "Gmail", calendar: "Google Calendar",
     configuredOne: "enabled connection in settings",
@@ -20,6 +24,7 @@ const words = {
       `I checked the first ${checked} of ${total} Conversation search matches. The remaining matches could contain an update or correction. I couldn’t confirm the latest information.`,
     messageCoverage: (checked: string, total: string) =>
       `I read the first ${checked} of ${total} characters of a past message. The unread part could change the answer.`,
+    noMessageChecked: (total: string) => "No part of the " + total + "-character message could be checked.",
     modelCoverage: (total: string, ranges: string) =>
       `I retrieved a past message of ${total} characters. The model input omitted characters ${ranges}. Those passages could change the answer.`,
     failed: "The check couldn’t be verified.",
@@ -46,6 +51,10 @@ const words = {
     heading: "Lo que pude verificar",
     interrupted: "No pude terminar esta solicitud.",
     model: "No pude obtener una respuesta del modelo para terminar la solicitud.",
+    conversationSourceChanged: "Una fuente de Conversación cambió o dejó de estar disponible antes de que pudiera verificar el dato que pediste.",
+    conversationInputLimit: "Había demasiada información para revisar este mensaje de una sola vez.",
+    conversationUnverified: "No puedo confirmar la parte de la respuesta que depende del contenido sin revisar.",
+    conversationNext: "Si tienes el fragmento pertinente u otra fuente que puedas compartir, añade esa información a un mensaje nuevo.",
     time: "La solicitud alcanzó su límite de tiempo antes de que pudiera terminarla.",
     gmail: "Gmail", calendar: "Calendario de Google",
     configuredOne: "conexión habilitada en Ajustes",
@@ -60,6 +69,7 @@ const words = {
       `Revisé las primeras ${checked} de ${total} coincidencias en la conversación. En las demás podría haber una actualización o corrección. No pude confirmar la información más reciente.`,
     messageCoverage: (checked: string, total: string) =>
       `Leí los primeros ${checked} de ${total} caracteres de un mensaje anterior. Lo que falta por leer podría cambiar la respuesta.`,
+    noMessageChecked: (total: string) => "No pude revisar ninguna parte del mensaje de " + total + " caracteres.",
     modelCoverage: (total: string, ranges: string) =>
       `Recuperé un mensaje anterior de ${total} caracteres. Quedaron fuera del contexto del modelo los caracteres ${ranges}. Esos pasajes podrían cambiar la respuesta.`,
     failed: "No pude verificar el resultado de la comprobación.",
@@ -87,6 +97,7 @@ const words = {
 function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.NumberFormat) {
   if (row.source === "conversation") {
     if (row.scope === "message_context") {
+      if (row.checked === 0) return copy.noMessageChecked(number.format(row.total));
       const ranges = row.omitted_ranges.map(([start, end]) =>
         start + 1 === end ? number.format(end) : `${number.format(start + 1)}–${number.format(end)}`);
       return copy.modelCoverage(number.format(row.total), ranges.join(", "));
@@ -125,7 +136,10 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
   const gmailAction = report.next_action === "open_gmail_settings" && onOpenGmail;
   const openSettings = gmailAction || (report.next_action && onOpenIntegrations);
   const actionLimit = report.interruption === "action_limit" ? ownerActionLimitCopy(language) : undefined;
-  const reason = report.interruption === "model_unavailable" || report.interruption === "model_timeout" ? copy.model
+  const conversationGap = report.rows.some(row => row.source === "conversation");
+  const reason = conversationGap && report.interruption === "source_changed" ? copy.conversationSourceChanged
+    : conversationGap && report.interruption === "input_reservation_limit" ? copy.conversationInputLimit
+    : report.interruption === "model_unavailable" || report.interruption === "model_timeout" ? copy.model
     : report.interruption === "time_limit" ? copy.time : actionLimit?.reached ?? copy.interrupted;
   return <article className="message assistant conversation-message conversation-failure-recovery conversation-partial-report" aria-label={copy.heading} lang={language}>
     <div className="conversation-failure-speaker" aria-hidden="true">Alphonse</div>
@@ -140,6 +154,10 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
           : <li key={item.sources.join(",")}>{list.format(item.sources.map(source => copy.criterion[source]))}</li>)}</ul>
       </>}
       {otherChecks > 0 && <p>{report.open_criteria.length ? copy.openOther : copy.open} · {number.format(otherChecks)}</p>}
+      {conversationGap && <>
+        <p>{copy.conversationUnverified}</p>
+        <p>{copy.conversationNext}</p>
+      </>}
       {report.unresolved_action && <p>{copy.uncertain}</p>}
       {actionLimit && report.open_checks > 0 && <p>{actionLimit.continueChecks}</p>}
     </div>
