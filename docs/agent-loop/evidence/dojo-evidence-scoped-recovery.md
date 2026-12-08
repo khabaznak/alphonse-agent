@@ -138,6 +138,35 @@ input and 40 output tokens. The notice and the due-stage check make no model
 calls. The exercised relative timing is a next-day morning time in UTC and
 America/Mexico_City.
 
+## Linked schedule confirmation and timing correction
+
+The Desktop review of `6552d07a` observed the correct due occurrence with an
+English time-only confirmation, a consumed timing question still offered for
+reply, and generic failure notices for ambiguous, duplicate and stale replies.
+The follow-up reuses the existing metered scope review to return a bounded
+disposition and the reply language. The host builds the confirmation from the
+verified original task and the saved owner-local time. The English and Spanish
+pickup receipts and checked history match exactly and identify the requested
+work on card B-271. A separate due-stage check still verifies the underlying
+prompt and UTC instant after confirmation.
+
+The owner question list removes a question only when the schedule origin
+proves that same owner’s question produced a schedule. An ambiguous answer
+keeps the exact question selectable. The correction control focuses the draft
+with the question selected and does not send it. A verified correction removes
+the question from selection and leaves its history intact. Duplicate and stale
+replies have distinct zero-dispatch notices. A changed task or an already
+supplied valid timestamp cannot acquire a missing-time correction from the
+specialized notice. Fresh authorized history restores only the confirmed
+notice, and only exposes a correction target while the bound question is
+still available.
+
+The fixture providers were scripted and the per-success reservation remains
+two model calls at 200 input and 40 output tokens, plus the existing clock and
+schedule actions. The repair adds no inference call. The Desktop regression
+covers keyboard focus and empty local storage in an app fixture. Independent
+browser review and configured-model behavior are separate acceptance checks.
+
 ## Decisions 005–008
 
 - **005.** Scoped recovery keeps the real call, token, action, and time

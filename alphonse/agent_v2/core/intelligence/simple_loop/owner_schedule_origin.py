@@ -144,6 +144,16 @@ def verified_schedule_origin_locked(conn, schedule_id):
         'clarification_reply_sha256': hashlib.sha256(exchange.owner_reply.encode('utf-8')).hexdigest()}
 
 
+def consumed_schedule_question_locked(conn, owner, message_id):
+    """A timing question is consumed only by its verified same-owner schedule."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_schedule_clarifications'").fetchone():
+        return False
+    record = conn.execute('''SELECT c.scheduled_task_id FROM v2_owner_schedule_clarifications c
+        JOIN v2_owner_schedule_origins o ON o.scheduled_task_id=c.scheduled_task_id
+        WHERE c.prior_message_id=? AND o.owner_id=?''', (message_id, owner)).fetchone()
+    return record is not None and verified_schedule_origin_locked(conn, record['scheduled_task_id']) is not None
+
+
 def verified_telegram_schedule_destination_locked(conn, schedule_id):
     """Resolve a currently authorized Telegram schedule's original private chat."""
     table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_schedule_telegram_origins'").fetchone()

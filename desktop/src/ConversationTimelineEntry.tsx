@@ -3,10 +3,11 @@ import { ConversationPartialReport } from "./ConversationPartialReport";
 import { ConversationFailure, ConversationFailureRecovery, ConversationReadbackStatus, ConversationScheduleFailure, ConversationUnconfirmedAction } from "./ConversationFailure";
 import { ConversationWorkLog, focusRequestWorkLog } from "./ConversationWorkLog";
 import { ConversationTimelineMessage } from "./ConversationTimelineMessage";
-import { decodeFailureRecovery, decodePartialReport, decodeScheduleFailure, type ConversationFailureRecord } from "./conversationFailures";
+import { decodeFailureRecovery, decodePartialReport, decodeScheduleNotice, type ConversationFailureRecord } from "./conversationFailures";
 import { ownerFailureMessage, separateConversationCopy, type OwnerRequest } from "./ownerConversation";
 import type { ChatMessage, McpSetupDraft, Question } from "./types";
 import type { McpServer } from "./McpIntegrations";
+import type { OwnerQuestion } from "./ownerQuestions";
 import "./mcpConversation.css";
 
 const OUTLOOK_RECOVERY = new Set([
@@ -14,7 +15,7 @@ const OUTLOOK_RECOVERY = new Set([
 ]);
 
 /** Keep a locally observed failure directly after the matching conversation message. */
-export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, workLogHistoryRevision, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery, showPartialReport, checkingAction, waitingForSource }: {
+export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, workLogHistoryRevision, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery, showPartialReport, checkingAction, waitingForSource, availableOwnerQuestions, onReplyToScheduleQuestion, onReviewSchedules }: {
   message: ChatMessage; questions: Question[]; user: string; timezone: string; onDone: () => Promise<void>;
   projectName: string; memoize: boolean; renderMarkdown: boolean; failures: ConversationFailureRecord[];
   onFailureDismissedChange: (messageId: string, dismissed: boolean) => void;
@@ -22,6 +23,9 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   showPartialReport?: boolean;
   checkingAction?: boolean;
   waitingForSource?: boolean;
+  availableOwnerQuestions?: OwnerQuestion[];
+  onReplyToScheduleQuestion?: (messageId: string) => void;
+  onReviewSchedules?: () => void;
   workLogRequest?: OwnerRequest; workLogHistoryRevision?: number; active?: boolean; onReviewRecovery?: (messageId: string) => void; onOpenModelSettings?: () => void; onDraftQuestion?: (messageId: string, content: string, createdAt?: string) => void; onActiveLogUpdate?: () => void;
   onOpenOutlookSettings?: () => void;
   onOpenGmailSettings?: () => void;
@@ -34,8 +38,10 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   const isDesktopRequest = message.role === "user" && (!message.source || message.source === "desktop") && /^[0-9a-f]{32}$/.test(message.id);
   const partial = showPartialReport && isDesktopRequest ? decodePartialReport(message.failure_recovery) : undefined;
   const recovery = showFailureRecovery && isDesktopRequest ? decodeFailureRecovery(message.failure_recovery) ?? failure?.recovery : undefined;
-  const scheduleFailure = showFailureRecovery && !active && isDesktopRequest && message.source === "desktop"
-    && message.failure_code === "prerequisite_unavailable" ? decodeScheduleFailure(message.schedule_failure) : undefined;
+  const scheduleNotice = showFailureRecovery && !active && isDesktopRequest && message.source === "desktop"
+    ? decodeScheduleNotice(message.failure_code, message.schedule_failure, message.schedule_reply_to) : undefined;
+  const scheduleReply = scheduleNotice?.replyTo;
+  const canReplyWithTime = scheduleReply && availableOwnerQuestions?.some((question) => question.message_id === scheduleReply);
   const mcpDraft = message.role === "assistant" && message.private_reply_owner === user
     ? message.private_mcp_setup_draft : undefined;
   const mcpStatus = mcpDraft && mcpConnectionStatus;
@@ -56,7 +62,9 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
     return <>{messageView}<ConversationUnconfirmedAction recoveryTriggerId={`owner-recovery-trigger-${message.id}`}
       onReviewRecovery={onReviewRecovery ? () => onReviewRecovery(message.id) : undefined} />{workLog}</>;
   }
-  if (scheduleFailure) return <>{messageView}<ConversationScheduleFailure reason={scheduleFailure}
+  if (scheduleNotice) return <>{messageView}<ConversationScheduleFailure reason={scheduleNotice.reason}
+    onReplyWithTime={canReplyWithTime && onReplyToScheduleQuestion ? () => onReplyToScheduleQuestion(scheduleReply) : undefined}
+    onReviewSchedules={scheduleNotice.reason === "reply_question_consumed" ? onReviewSchedules : undefined}
     onViewWorkLog={workLogRequest ? () => focusRequestWorkLog(message.id) : undefined} />{workLog}</>;
   return <>
     {messageView}

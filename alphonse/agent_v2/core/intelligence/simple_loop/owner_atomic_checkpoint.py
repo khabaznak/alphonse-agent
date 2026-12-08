@@ -2027,7 +2027,7 @@ class OwnerAtomicCheckpoint:
         return state, ref, effect
 
     def commit_owner_schedule(self, *, context, decision, projection_fingerprint, now_ms,
-                              reviewed_clarification=None):
+                              reviewed_clarification=None, confirmation_language=None):
         """Commit one owner-origin schedule, provenance and response together.
 
         This method is dormant until a trusted scheduled execution path exists.
@@ -2037,8 +2037,9 @@ class OwnerAtomicCheckpoint:
         from .owner_clock import OWNER_CLOCK_TOOL_ID, execute_owner_clock, valid_clock_observation
         from .prerequisite import ActionRejected, MissingPrerequisite
         from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
-        from .owner_schedule_create import (SCHEDULED_TASK_TOOL_ID, format_reminder_confirmation,
-            owner_schedule_timezone_locked, telegram_reminder_arguments, validate_schedule_request, valid_schedule_locked)
+        from .owner_schedule_create import (SCHEDULED_TASK_TOOL_ID, format_linked_schedule_confirmation,
+            format_reminder_confirmation, owner_schedule_timezone_locked, telegram_reminder_arguments,
+            validate_schedule_request, valid_schedule_locked)
         from .owner_schedule_clarification import schedule_clarification
         from .owner_schedule_origin import create_schedule_origin_locked
 
@@ -2059,7 +2060,7 @@ class OwnerAtomicCheckpoint:
             exchange = None
             if self.task.metadata.get('owner_clarification') is not None:
                 candidate = schedule_clarification(conn, self.task, args)
-                if candidate != reviewed_clarification:
+                if candidate != reviewed_clarification or confirmation_language not in ('en', 'es'):
                     raise ActionRejected('owner_schedule_clarification_unverified')
                 exchange = candidate.exchange
             work = self.task.goal if exchange is None else exchange.prior_user_message
@@ -2111,6 +2112,8 @@ class OwnerAtomicCheckpoint:
             observation = {'id': effect.scheduled_task_id, 'run_at': due, 'prompt': work}
             if reminder:
                 observation['reminder'] = reminder['message']
+            elif exchange is not None:
+                observation['clarification_language'] = confirmation_language
             if context.is_cancelled() is not False or not valid_schedule_locked(conn, state.actor, args, observation, task=self.task):
                 raise CheckpointConflict('owner_schedule_unavailable')
             ref = 'owner-schedule:' + effect.scheduled_task_id
@@ -2122,6 +2125,8 @@ class OwnerAtomicCheckpoint:
             state.status = 'completed'
             if reminder:
                 state.response = format_reminder_confirmation(reminder, due, zone)
+            elif exchange is not None:
+                state.response = format_linked_schedule_confirmation(work, due, zone, confirmation_language)
             else:
                 state.response = f"Task scheduled for {datetime.fromisoformat(due).astimezone(ZoneInfo(zone)).isoformat()} ({zone})."
             budget.settle(reservation, outcome='success')

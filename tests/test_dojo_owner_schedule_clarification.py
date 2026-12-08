@@ -13,18 +13,18 @@ from test_dojo_evidence_scoped_recovery import run_fixture, tool
 
 PHRASES = {
     'en': {
-        'goal': 'Schedule a one-time check of the fictional pantry stock.',
+        'goal': 'Schedule a one-time check of the fictional pantry card B-271.',
         'question': 'Which date and time should I use for the pantry stock check?',
         'short': 'At {due}.',
         'natural': 'Tomorrow at nine in the morning.',
-        'full': 'At {due}, schedule a one-time check of the fictional pantry stock.',
+        'full': 'At {due}, schedule a one-time check of the fictional pantry card B-271.',
     },
     'es': {
-        'goal': 'Programa una comprobación única del inventario ficticio.',
+        'goal': 'Programa una comprobación única del tarjeta ficticia B-271.',
         'question': '¿Qué fecha y hora uso para la comprobación del inventario?',
         'short': 'A las {due}.',
         'natural': 'Mañana a las nueve de la mañana.',
-        'full': 'A las {due}, programa una comprobación única del inventario ficticio.',
+        'full': 'A las {due}, programa una comprobación única del tarjeta ficticia B-271.',
     },
 }
 SCHEDULE_TOOL = 'native.scheduled_task'
@@ -51,7 +51,7 @@ def test_reviewed_question_plus_targeted_time_preserves_executable_task(tmp_path
         {'kind': 'question', 'tool_id': None, 'arguments': None, 'text': question},
         {'supported': True},
         tool(SCHEDULE_TOOL, request_quote=reply, run_at=due.isoformat()),
-        {'supported': True},
+        {'status': 'confirmed', 'language': locale},
     ]
     if reply_mode != 'natural':
         plan.insert(0, tool(SCHEDULE_TOOL, request_quote=original, run_at='fixture-time-not-supplied'))
@@ -70,6 +70,16 @@ def test_reviewed_question_plus_targeted_time_preserves_executable_task(tmp_path
         assert ready['status'] == 'ready', ready
         draft = client.request('experimental_owner_take_draft', message_id=target)
         assert draft['kind'] == 'answer'
+        local_due = utc_due.astimezone(owner_zone)
+        assert all(value in draft['message'] for value in (original, 'B-271', local_due.strftime('%H:%M'), owner_zone.key))
+        if locale == 'es':
+            assert 'Programé esta tarea para el' in draft['message']
+            assert local_due.strftime('%d/%m/%Y') in draft['message']
+        else:
+            assert 'I scheduled this task for' in draft['message']
+            assert f'{local_due:%B} {local_due.day}, {local_due.year}' in draft['message']
+        assert 'Host clock' not in draft['message']
+        assert not any(item['message_id'] == message for item in client.request('experimental_owner_questions')['questions'])
         assert client.request('experimental_owner_ack_draft', message_id=target,
                               acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
         rows = daemon.runtime.owner_schedule_store.list_tasks(owner_user_id=owner)
@@ -83,7 +93,9 @@ def test_reviewed_question_plus_targeted_time_preserves_executable_task(tmp_path
         checked = client.request('desktop_conversation_history', user=owner, include_private_cards=True)
         assert checked['private_cards_checked'] is True
         assert sum(row['role'] == 'assistant' and row['content'] == question for row in checked['messages']) == 1
-        assert sum(row['id'] == 'owner:' + target for row in checked['messages']) == 1
+        confirmation, = [row for row in checked['messages'] if row['id'] == 'owner:' + target]
+        assert confirmation['content'] == draft['message']
+        assert not any(item['message_id'] == message for item in client.request('experimental_owner_questions')['questions'])
         queue = daemon.runtime.queue
         # Use the actual due-occurrence staging function. Roll back before the
         # running disposable daemon can claim the occurrence. No provider or task runs here.
@@ -156,7 +168,7 @@ def checkpoint_for(daemon, message_id):
 
 
 @pytest.mark.parametrize('case', [
-    'generic', 'changed_task', 'different_instant', 'ambiguous_time', 'ambiguous_fold',
+    'generic', 'changed_task', 'different_instant', 'ambiguous_time', 'already_supplied', 'ambiguous_fold',
     'timezone_changed', 'stale', 'cancelled', 'duplicate',
 ])
 def test_a_linked_reply_cannot_broaden_replay_or_commit_after_losing_authority(tmp_path, monkeypatch, case):
@@ -188,9 +200,10 @@ def test_a_linked_reply_cannot_broaden_replay_or_commit_after_losing_authority(t
     if case != 'generic':
         initial.insert(0, tool(SCHEDULE_TOOL, request_quote=original, run_at='fixture-time-not-supplied'))
     if case in {'stale', 'timezone_changed', 'cancelled', 'duplicate'}:
-        decisions = initial + [proposal, {'supported': True}]
-    elif case in {'generic', 'changed_task', 'ambiguous_time'}:
-        decisions = initial + [proposal, {'supported': False}, proposal, proposal]
+        decisions = initial + [proposal, {'status': 'confirmed', 'language': 'en'}]
+    elif case in {'generic', 'changed_task', 'ambiguous_time', 'already_supplied'}:
+        judgment = 'time_unresolved' if case in {'ambiguous_time', 'already_supplied'} else 'scope_unverified'
+        decisions = initial + [proposal, {'status': judgment, 'language': 'en'}, proposal, proposal]
     else:
         decisions = initial + [proposal, proposal, proposal]
     if case in {'duplicate', 'timezone_changed'}:
@@ -227,14 +240,37 @@ def test_a_linked_reply_cannot_broaden_replay_or_commit_after_losing_authority(t
         checkpoint = checkpoint_for(daemon, target)
         assert TaskBudget.from_dict(checkpoint['budget']).usage()['charged']['actions'] == 0
         reasons = {item['reason'] for item in checkpoint['state'].get('action_rejections', {}).values()}
-        if case in {'generic', 'changed_task', 'ambiguous_time'}:
+        if case in {'generic', 'changed_task', 'already_supplied'}:
             assert 'owner_schedule_clarification_unverified' in reasons
+        if case == 'ambiguous_time':
+            assert 'owner_schedule_reply_time_unresolved' in reasons
         if case == 'timezone_changed':
             assert status['failure_code'] == 'source_changed'
         if case in {'different_instant', 'ambiguous_fold'}:
             assert 'owner_schedule_time' in reasons
         if case == 'duplicate':
             assert 'owner_schedule_clarification_already_used' in reasons
+        reason = {'ambiguous_time': 'reply_time_unresolved', 'duplicate': 'reply_question_consumed',
+                  'stale': 'reply_question_stale'}.get(case)
+        assert status.get('schedule_failure') == reason
+        assert status.get('schedule_reply_to') == (prior if case == 'ambiguous_time' else None)
+        questions = client.request('experimental_owner_questions')['questions']
+        if case == 'ambiguous_time':
+            offered, = [item for item in questions if item['message_id'] == prior]
+            assert offered['waiting_for_reply'] is False
+        elif case in {'duplicate', 'stale'}:
+            assert all(item['message_id'] != prior for item in questions)
+        checked = client.request('desktop_conversation_history', user=owner, include_private_cards=True)
+        row, = [item for item in checked['messages'] if item['id'] == target]
+        assert row.get('schedule_failure') == reason
+        assert row.get('schedule_reply_to') == status.get('schedule_reply_to')
+        if reason:
+            plain = client.request('desktop_conversation_history', user=owner)
+            assert all('schedule_failure' not in item and 'schedule_reply_to' not in item for item in plain['messages'])
+        if case in {'ambiguous_time', 'duplicate'}:
+            work_log = client.request('experimental_owner_work_log', message_id=target)
+            assert ('owner_schedule_reply_time_unresolved' if case == 'ambiguous_time'
+                    else 'owner_schedule_clarification_already_used') in work_log['recovery_refusals']
         assert len(daemon.runtime.owner_schedule_store.list_tasks(owner_user_id=owner)) == (case == 'duplicate')
 
     status, log, draft, ack, calls, dispatches, checkpoint, schedules = run_fixture(
@@ -244,3 +280,37 @@ def test_a_linked_reply_cannot_broaden_replay_or_commit_after_losing_authority(t
     scope_reviews = [call for call in calls if 'Verify that the original owner message' in call]
     assert len(scope_reviews) == (0 if case in {'different_instant', 'ambiguous_fold'} else 1)
     assert len(schedules) == (case == 'duplicate')
+
+
+def test_owner_can_correct_an_ambiguous_reply_and_consumes_only_the_matching_question(tmp_path, monkeypatch):
+    words = PHRASES['es']
+    due = supplied_time().isoformat()
+    late = 'En algún momento mañana.'
+    precise = words['short'].format(due=due)
+    first = tool(SCHEDULE_TOOL, request_quote=late, run_at=due)
+    plan = [
+        {'kind': 'question', 'tool_id': None, 'arguments': None, 'text': words['question']}, {'supported': True},
+        first, {'status': 'time_unresolved', 'language': 'es'}, first, first,
+        tool(SCHEDULE_TOOL, request_quote=precise, run_at=due), {'status': 'confirmed', 'language': 'es'},
+    ]
+
+    def verify(client, daemon, owner, prior, raw):
+        ambiguous = client.request('experimental_owner_ingress', prompt=late, reply_to_message_id=prior)['message_id']
+        blocked = _wait(client, ambiguous, 10)
+        assert blocked['schedule_failure'] == 'reply_time_unresolved' and blocked['schedule_reply_to'] == prior
+        assert not daemon.runtime.owner_schedule_store.list_tasks(owner_user_id=owner)
+        reply = client.request('experimental_owner_ingress', prompt=precise, reply_to_message_id=prior)['message_id']
+        assert _wait(client, reply, 10)['status'] == 'ready'
+        confirmation = client.request('experimental_owner_take_draft', message_id=reply)
+        assert 'B-271' in confirmation['message']
+        assert client.request('experimental_owner_ack_draft', message_id=reply,
+                              acknowledgement_token=confirmation['acknowledgement_token'])['status'] == 'client_acknowledged'
+        rows = client.request('desktop_conversation_history', user=owner, include_private_cards=True)['messages']
+        original_failure, = [item for item in rows if item['id'] == ambiguous]
+        assert original_failure['schedule_failure'] == 'reply_time_unresolved'
+        assert 'schedule_reply_to' not in original_failure
+        assert not any(item['message_id'] == prior for item in client.request('experimental_owner_questions')['questions'])
+
+    *_, schedules = run_fixture(tmp_path, monkeypatch, goal=words['goal'], plan=plan,
+                               inspect=verify, owner_timezone='America/Mexico_City')
+    assert len(schedules) == 1 and schedules[0].prompt == words['goal']

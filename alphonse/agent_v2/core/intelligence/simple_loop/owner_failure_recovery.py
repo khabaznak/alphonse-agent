@@ -358,8 +358,8 @@ def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start
                     if SCHEDULE_FAILURE_KEY in raw['metadata']:
                         refusal = checkpoint_schedule_failure(conn, raw) if include_schedule_refusal else None
                         if refusal is not None:
-                            replies[request_id] = {'failure_code': 'prerequisite_unavailable',
-                                                   'schedule_failure': refusal}
+                            blocker = raw['metadata'][STATE_KEY]['state']['blocker']
+                            replies[request_id] = {'failure_code': public_failure_code(blocker), **refusal}
                         continue
                     if PARTIAL_REPORT_KEY in raw['metadata']:
                         copy = checkpoint_partial_report(conn, raw) if include_partial else None

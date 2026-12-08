@@ -1327,6 +1327,7 @@ class V2Daemon:
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import (
             owner_question_has_reply, owner_question_is_dismissed, resolve_owner_question,
         )
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_origin import consumed_schedule_question_locked
         from alphonse.agent_v2.monitor import list_monitor_questions_locked
         if not self.experimental_owner_only:
             raise ValueError('owner_question_context_unavailable')
@@ -1352,7 +1353,8 @@ class V2Daemon:
                         _, question, digest = resolve_owner_question(conn, actor, row['task_id'])
                     except ValueError:
                         continue
-                    if owner_question_is_dismissed(conn, actor, row['task_id'], digest):
+                    if (owner_question_is_dismissed(conn, actor, row['task_id'], digest)
+                            or consumed_schedule_question_locked(conn, actor, row['task_id'])):
                         continue
                     result.append({'message_id': row['task_id'], 'question': question,
                                    'waiting_for_reply': not owner_question_has_reply(conn, actor, row['task_id'], digest)})
@@ -1593,6 +1595,7 @@ class V2Daemon:
                 result.update(recovery, status='failed')
             if status != 'pending' and self._unconfirmed_owner_mcp_action(message_id):
                 result.pop('schedule_failure', None)
+                result.pop('schedule_reply_to', None)
                 result.update(status='failed', failure_code='action_unconfirmed')
         return result
 
@@ -3400,6 +3403,7 @@ class V2Daemon:
                 messages[message_id].update(recoveries[message_id])
             if unconfirmed_history.get(message_id) == event.event_id:
                 messages[message_id].pop('schedule_failure', None)
+                messages[message_id].pop('schedule_reply_to', None)
                 messages[message_id]['failure_code'] = 'action_unconfirmed'
             if event.event_id in private_cards:
                 messages[message_id]['private_card'] = private_cards[event.event_id]

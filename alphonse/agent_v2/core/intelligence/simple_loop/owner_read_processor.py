@@ -1632,25 +1632,31 @@ class OwnerReadConversationProcessor:
                 observations[effect_ref] = (SCHEDULED_TASK_TOOL_ID, deepcopy(decision['arguments']), deepcopy(effect))
                 return saved_state
             reviewed_clarification = None
+            confirmation_language = None
             if clarification is not None:
                 from .owner_schedule_clarification import SCHEDULE_CLARIFICATION_INSTRUCTIONS, schedule_clarification
+                from .owner_schedule_create import explicit_schedule_instant
                 from .prerequisite import ActionRejected
                 with atomic._transaction() as conn:
                     candidate = schedule_clarification(conn, task, decision['arguments'])
                 exchange = candidate.exchange
-                if reason_about(decision, fingerprint, 'schedule_clarification', SCHEDULE_CLARIFICATION_INSTRUCTIONS, {
+                review = reason_about(decision, fingerprint, 'schedule_clarification', SCHEDULE_CLARIFICATION_INSTRUCTIONS, {
                     'original_owner_request': exchange.prior_user_message,
                     'acknowledged_question': exchange.assistant_question,
                     'current_owner_reply': exchange.owner_reply,
                     'reply_received_local_time': candidate.received_local_time,
                     'owner_timezone': candidate.timezone_name,
                     'proposed_run_at': candidate.run_at,
-                }) is not True:
+                })
+                if review['status'] == 'time_unresolved' and explicit_schedule_instant(exchange.owner_reply) is None:
+                    raise ActionRejected('owner_schedule_reply_time_unresolved')
+                if review['status'] != 'confirmed':
                     raise ActionRejected('owner_schedule_clarification_unverified')
                 reviewed_clarification = candidate
+                confirmation_language = review['language']
             return context.owner_effect_commit(lambda: atomic.commit_owner_schedule(
                 context=context, decision=decision, projection_fingerprint=fingerprint, now_ms=self.now_ms(),
-                reviewed_clarification=reviewed_clarification))
+                reviewed_clarification=reviewed_clarification, confirmation_language=confirmation_language))
 
         def commit_monitor(state, decision, fingerprint):
             from alphonse.agent_v2.monitor import active_monitor_question_locked
@@ -2048,7 +2054,11 @@ class OwnerReadConversationProcessor:
                 try:
                     publish = prepare_owner_partial_report(
                         atomic, authorized=authorized_recovery, cancelled=context.is_cancelled)
-                    if publish is None and result.blocker == 'candidate_schedule_time_unavailable':
+                    if publish is None and (
+                            result.blocker == 'candidate_schedule_time_unavailable'
+                            or clarification is not None and result.blocker in {
+                                'candidate_action_proposal_unchanged', 'candidate_evidence_changed_or_revoked',
+                            }):
                         publish = prepare_owner_schedule_failure(
                             atomic, authorized=authorized_recovery, cancelled=context.is_cancelled)
                     at_limit = result.blocker in LIMIT_REASONS

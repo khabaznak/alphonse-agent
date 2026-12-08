@@ -452,7 +452,10 @@ def owner_work_log(queue, message_id: str, *, mcp_service=None) -> dict:
                 and isinstance(reason := item.get('reason'), str) and reason in QUESTION_REFUSALS}
             recovery_refusals = sorted({reason for item in rejections.values()
                 if isinstance(item, dict) and isinstance(reason := item.get('reason'), str)
-                and reason in RECOVERY_REFUSALS})
+                and (reason in RECOVERY_REFUSALS or (
+                    item.get('tool') == 'native.scheduled_task' and reason in {
+                        'owner_schedule_reply_time_unresolved', 'owner_schedule_clarification_already_used',
+                    }))})
             if state.get('blocker') == QUESTION_AUTHORITY_CHANGED:
                 question_reasons.add(QUESTION_AUTHORITY_CHANGED)
             return {'status': status, 'failure_code': failure, 'events': events, 'activity': activity,

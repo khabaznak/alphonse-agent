@@ -313,3 +313,29 @@ it.each([
     vi.unstubAllGlobals();
   }
 });
+
+
+it.each([
+  ["en-US", "reply_question_consumed", "unsupported_operation", "This question already led to a schedule", "Review schedules"],
+  ["es-MX", "reply_question_stale", "source_changed", "Ya no puedes responder a esta pregunta", "solicitud completa"],
+] as const)("restores the verified %s linked scheduling outcome", (locale, reason, code, title, guidance) => {
+  vi.stubGlobal("navigator", { language: locale });
+  try {
+    const id = "2".repeat(32);
+    const targeted = { id, role: "user" as const, content: "Exact linked owner reply", source: "desktop",
+      failure_code: code, schedule_failure: reason, schedule_reply_to: "3".repeat(32) };
+    const [message] = desktopHistoryMessages({ private_cards_checked: true, messages: [targeted] }, "owner");
+    expect(message.schedule_reply_to).toBeUndefined();
+    const html = renderToStaticMarkup(<ConversationTimelineEntry message={message} questions={[]} user="owner" timezone="UTC"
+      onDone={async () => {}} projectName="" memoize={false} renderMarkdown={false} failures={[]}
+      onFailureDismissedChange={() => {}} onReviewSchedules={() => {}} showFailureRecovery />);
+    expect(html).toContain(title);
+    expect(html).toContain(guidance);
+    expect(html).not.toMatch(/effects may be unconfirmed|Reintentar|Retry|Reply with a date and time/);
+    expect(desktopHistoryMessages({ messages: [targeted] }, "owner")[0].schedule_failure).toBeUndefined();
+    expect(desktopHistoryMessages({ private_cards_checked: true, messages: [{ ...targeted, failure_code: "cancel_requested" }] },
+      "owner")[0].schedule_failure).toBeUndefined();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

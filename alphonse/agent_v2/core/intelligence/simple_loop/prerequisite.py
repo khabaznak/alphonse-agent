@@ -88,6 +88,9 @@ REJECTION_FEEDBACK = {
                                     'to check the outcome, then continue with the remaining work.',
     'owner_reminder_time_expired': 'The reminder became due before it could be saved. '
                                    'Check what time the owner wanted and ask if a different time is needed.',
+    'owner_schedule_reply_time_unresolved': 'No task was scheduled. The exact earlier task still needs a timing '
+                                            'detail. If the owner needs to supply it, use an answer to explain the '
+                                            'missing detail and point back to the original question for the reply.',
     'owner_schedule_clarification_unverified': 'No task was scheduled. The targeted reply did not establish a '
                                                'time for the exact earlier task. Recheck the owner’s intent.',
     'owner_schedule_clarification_already_used': 'This specific scheduling clarification already has a saved task. '

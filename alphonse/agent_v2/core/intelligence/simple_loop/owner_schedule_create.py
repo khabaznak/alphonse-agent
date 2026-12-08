@@ -75,6 +75,19 @@ def explicit_schedule_instant(message):
     return None
 
 
+def format_linked_schedule_confirmation(work, due, timezone_name, language):
+    local = datetime.fromisoformat(due).astimezone(ZoneInfo(timezone_name))
+    time = local.strftime('%H:%M:%S' if local.second or local.microsecond else '%H:%M')
+    if local.microsecond:
+        time += f'.{local.microsecond:06d}'.rstrip('0')
+    quoted = re.sub(r'([\\`*_\[\]<>!])', r'\\\1', work)
+    if language == 'es':
+        return (f'Programé esta tarea para el {local:%d/%m/%Y} a las {time} ({timezone_name}).'
+                f'\n\n**Solicitud original**\n\n{quoted}')
+    return (f'I scheduled this task for {local:%B} {local.day}, {local.year} at {time} ({timezone_name}).'
+            f'\n\n**Original request**\n\n{quoted}')
+
+
 def owner_schedule_timezone_locked(conn, owner):
     zone = conn.execute('SELECT timezone FROM v2_user_timezones WHERE user_id=?', (owner,)).fetchone()
     if zone and zone[0]:
@@ -109,6 +122,10 @@ def valid_schedule_locked(conn, actor, arguments, observation, *, task):
         from .owner_schedule_origin import verified_schedule_origin_locked
         reminder = telegram_reminder_arguments(arguments)
         fields = {'id', 'run_at', 'prompt'} | ({'reminder'} if reminder else set())
+        if isinstance(observation, dict) and 'clarification_language' in observation:
+            if reminder is not None or observation['clarification_language'] not in ('en', 'es'):
+                return False
+            fields.add('clarification_language')
         if (not isinstance(observation, dict) or set(observation) != fields
                 or arguments.get('request_quote') != task.goal):
             return False
@@ -120,7 +137,7 @@ def valid_schedule_locked(conn, actor, arguments, observation, *, task):
         if isinstance(row, dict) and 'clarification_reply_sha256' in row:
             if row['clarification_reply_sha256'] != hashlib.sha256(task.goal.encode('utf-8')).hexdigest():
                 return False
-        elif row['prompt'] != task.goal:
+        elif row['prompt'] != task.goal or 'clarification_language' in fields:
             return False
         schedule = json.loads(row['schedule_json'])
         if (schedule.get('kind') != 'once'

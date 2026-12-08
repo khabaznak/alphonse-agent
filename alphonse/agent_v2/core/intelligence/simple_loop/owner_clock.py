@@ -106,7 +106,8 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         return '\n\n'.join(provider_reads)
     # A stored reminder confirmation already contains the verified local due time.
     # Older receipts retain their original rendering for provenance checks.
-    if any('reminder' in binding.get('schedule_observation', {}) for binding in bindings.values()):
+    if any({'reminder', 'clarification_language'}.intersection(binding.get('schedule_observation', {}))
+           for binding in bindings.values()):
         return response
     clocks = [binding['clock_observation'] for binding in bindings.values()
               if binding.get('tool_id') == OWNER_CLOCK_TOOL_ID]
