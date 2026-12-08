@@ -629,6 +629,8 @@ describe("confirmed conversation sends", () => {
       if (spanish) {
         const review = [...visible().querySelectorAll("button")].find(button => button.textContent === "Revisar acceso al contenido de Recibidos")!;
         await click(review);
+        expect([...visible().querySelectorAll("select option")].map(option => option.textContent)).toEqual(
+          expect.arrayContaining(["Hasta revocarlo", "Elegir fecha de vencimiento"]));
       }
       const confirm = [...visible().querySelectorAll("button")].find(button => button.textContent === (spanish ? "Autorizar acceso al contenido de Recibidos" : "Refresh access"))!;
       await click(confirm);

@@ -654,9 +654,12 @@ class OwnerReadConversationProcessor:
                         'A response may establish provider contact while leaving the count unverified. '
                         'Keep an unresolved count open. A repeated result can justify a partial report or '
                         'another relevant authorized check, without repeating this Inbox probe in this turn. '
-                        'If the current receipt has a supported owner action, explain the one action that '
-                        'addresses the current blocker. Otherwise report the gap without directing the owner '
-                        'to change Settings. Acknowledge a relevant earlier attempt or maintenance receipt '
+                        'Describe the blocker in plain language. The Desktop action beside the reply handles '
+                        'the exact Settings operation when owner_action_available is true. Do not repeat its '
+                        'directions in prose unless the owner asks how to resolve the blocker. If asked, use '
+                        'owner_action_kind: grant_access means enable Inbox access, renew_access means use '
+                        'Refresh access on the existing account, and reconnect means reconnect the account. '
+                        'Acknowledge a relevant earlier attempt or maintenance receipt '
                         'in the language of the current request and corrections. The host supplies verified '
                         'counts separately. Return no numerical Inbox count in authored prose.')
                 if force_study and not scoped_private:
@@ -1034,7 +1037,10 @@ class OwnerReadConversationProcessor:
                 return None
             if not include_count:
                 diagnostic.pop('count', None)
-            diagnostic['owner_action_available'] = 'action' in payload['diagnostic']
+            action = payload['diagnostic'].get('action')
+            diagnostic['owner_action_available'] = action is not None
+            if action is not None:
+                diagnostic['owner_action_kind'] = action
             return diagnostic
 
         def current_gmail_diagnostic():

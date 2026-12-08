@@ -417,7 +417,8 @@ function OwnerGrantExpiry({ expiry, recovery = false }: { expiry: ReturnType<typ
   return <>
     {allowStanding && <><label htmlFor={`${id}-mode`}>{recovery ? copy.duration : "Access duration"}</label>
       <select id={`${id}-mode`} value={untilRevoked ? "standing" : "date"} onChange={e => setUntilRevoked(e.target.value === "standing")}>
-        <option value="standing">Until revoked</option><option value="date">Choose an end date</option>
+        <option value="standing">{recovery ? copy.standing : "Until revoked"}</option>
+        <option value="date">{recovery ? copy.timed : "Choose an end date"}</option>
       </select></>}
     {!untilRevoked && <><label htmlFor={`${id}-date`}>{recovery ? copy.expires : "Access expires (local time)"}</label>
       <input id={`${id}-date`} type="datetime-local" required value={date} onChange={e => setDate(e.target.value)} /></>}

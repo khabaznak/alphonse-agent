@@ -163,7 +163,8 @@ def run(router, case, *, timeout=100):
         value = result.json_value if isinstance(result.json_value, dict) else {}
         decisions.append({'status': 'returned', 'kind': value.get('kind'), 'tool_id': value.get('tool_id'),
                           'review': request.metadata.get('owner_reasoning_review'),
-                          'supported': value.get('supported'), 'usage': dict(result.usage or {})})
+                          'supported': value.get('supported'), 'draft': value.get('text'),
+                          'usage': dict(result.usage or {})})
         return result
 
     router.generate_json = observe_decision

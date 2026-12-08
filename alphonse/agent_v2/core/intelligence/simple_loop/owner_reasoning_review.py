@@ -25,14 +25,14 @@ REPLY_INSTRUCTIONS = (
     'original language. This review does not decide whether the user needs a follow-up.'
 )
 INTEGRATION_DIAGNOSTIC_REPLY_INSTRUCTIONS = (
-    'Verify the Inbox diagnostic assertions in this proposed reply. Require the response to use '
-    'the language of the current request and any explicit correction. An unavailable Inbox result '
-    'must be reported as unverified. Reject any numerical Inbox count, unsupported claim about '
-    'whether the provider was contacted, or cause stronger than the current diagnostic. A matching '
-    'prior Settings receipt can credit maintenance; it cannot verify the Inbox. Reject any owner '
-    'instruction to change Settings unless the current diagnostic marks a supported action and its '
-    'disposition supports that specific step. Allow an honest report of temporary or unclear results. '
-    'This review does not establish facts about separate checks.'
+    'Check the proposed explanation of the Inbox attempt. A valid reply reports that the count could '
+    'not be verified, and may mention the observed blocker. Accept ordinary paraphrases in the language '
+    'of the request or its latest explicit correction. The Desktop card supplies any supported owner '
+    'action. The reply can leave out the Settings steps. If it gives an instruction, match the typed '
+    'owner_action_kind: grant_access permits granting Inbox access, renew_access permits using Refresh '
+    'access for the existing connection, and reconnect permits signing in again to reconnect it. '
+    'Reject a numerical Inbox count or unsupported cause, provider contact, or completed operation. '
+    'A matching prior Settings receipt can establish maintenance only. Ignore separate checks for this review.'
 )
 CONVERSATION_SCOPE_INSTRUCTIONS = (
     'Decide whether the proposed reply answers the owner’s request using the completed alternatives shown. '
