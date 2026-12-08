@@ -213,3 +213,66 @@ it("keeps a recorded provider quota distinct from a configured request budget", 
   expect(request).toContain("presupuesto de entrada configurado para esta solicitud");
   expect(request).not.toContain("cuota de uso");
 });
+
+it("shows the scope and consequence of incomplete Conversation coverage", () => {
+  const report = decodePartialReport({ kind: "partial", interruption: "source_unavailable", rows: [
+    { source: "conversation", status: "incomplete", scope: "search_matches", checked: 90, total: 91,
+      source_id: "PRIVATE_SOURCE_ID" },
+    { source: "conversation", status: "incomplete", scope: "message", checked: 4000, total: 8400 },
+    { source: "conversation", status: "incomplete", scope: "search_matches", checked: 91, total: 90 },
+  ], open_checks: 0, open_criteria: [], unresolved_action: false, next_action: null });
+  expect(report?.rows).toHaveLength(2);
+  const english = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="en" />);
+  expect(english).toContain("first 90 of 91 Conversation search matches");
+  expect(english).toContain("I couldn’t confirm the latest information.");
+  expect(english).toContain("first 4,000 of 8,400 characters of a past message");
+  expect(english).not.toContain("PRIVATE_SOURCE_ID");
+  const spanish = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="es-MX" />);
+  expect(spanish).toContain("primeras 90 de 91 coincidencias");
+  expect(spanish).toContain("No pude confirmar la información más reciente.");
+});
+
+
+it("distinguishes raw message retrieval from exact model context omissions", () => {
+  const report = decodePartialReport({ kind: "partial", interruption: "model_unavailable", rows: [
+    { source: "conversation", status: "incomplete", scope: "message_context", checked: 21058, total: 26058,
+      omitted_ranges: [[12000, 17000]] },
+    { source: "conversation", status: "incomplete", scope: "message_context", checked: 21058, total: 26058,
+      omitted_ranges: [[12000, 18000], [17000, 18100]] },
+  ], open_checks: 0, open_criteria: [], unresolved_action: false, next_action: null });
+  expect(report?.rows).toHaveLength(1);
+  const html = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="en" />);
+  expect(html).toContain("retrieved a past message of 26,058 characters");
+  expect(html).toContain("omitted characters 12,001–17,000");
+  expect(html).toContain("Those passages could change the answer.");
+});
+
+it("explains an unreadable Conversation source and a safe way to verify the answer", () => {
+  const report = decodePartialReport({
+    kind: "partial", interruption: "source_changed",
+    rows: [{ source: "conversation", status: "incomplete", scope: "message_context",
+      checked: 11, total: 50, omitted_ranges: [[5, 44]], source_id: "PRIVATE_SOURCE" }],
+    open_checks: 0, open_criteria: [], unresolved_action: false, next_action: null,
+  })!;
+  const english = renderToStaticMarkup(<ConversationPartialReport report={report} locale="en" />);
+  expect(english).toContain("A Conversation source changed or became unavailable");
+  expect(english).toContain("I can’t confirm the part of the answer that depends on the unchecked material.");
+  expect(english).toContain("another source you can share");
+  expect(english).not.toContain("PRIVATE_SOURCE");
+  const spanish = renderToStaticMarkup(<ConversationPartialReport report={report} locale="es-MX" />);
+  expect(spanish).toContain("cambió o dejó de estar disponible");
+  expect(spanish).toContain("añade esa información a un mensaje nuevo");
+});
+
+it("makes clear that no characters were checked when model input was refused", () => {
+  const report = decodePartialReport({
+    kind: "partial", interruption: "input_reservation_limit",
+    rows: [{ source: "conversation", status: "incomplete", scope: "message_context",
+      checked: 0, total: 1200, omitted_ranges: [[0, 1200]] }],
+    open_checks: 0, open_criteria: [], unresolved_action: false, next_action: null,
+  })!;
+  const text = renderToStaticMarkup(<ConversationPartialReport report={report} locale="en" />);
+  expect(text).toContain("There was too much information to check this message in one pass.");
+  expect(text).toContain("No part of the 1,200-character message could be checked.");
+  expect(text).not.toContain("retrieved a past message");
+});
