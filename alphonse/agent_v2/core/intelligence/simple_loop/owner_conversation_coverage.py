@@ -3,14 +3,15 @@ from __future__ import annotations
 
 import json
 
-from .evidence_projection import observation_excerpt
-
 from alphonse.agent_v2.core.tools.registry.native.memory import (
     READ_MEMORY_SOURCE_TOOL_ID,
     SEARCH_MEMORY_TOOL_ID,
     complete_conversation_read,
     complete_conversation_search,
+    conversation_search_scope,
 )
+
+MODEL_VIEW_KEY = 'owner_conversation_model_view'
 
 _WINDOW_TOOLS = {SEARCH_MEMORY_TOOL_ID: 'search_matches', READ_MEMORY_SOURCE_TOOL_ID: 'message'}
 
@@ -58,17 +59,92 @@ def compact_conversation_read(content, limit):
     if len(content.encode('utf-8')) <= limit:
         return content
     document = json.loads(content)
-    if document.get('status') != 'message_range':
-        return observation_excerpt(content, limit)
-    excerpt = document['content']
-    document.pop('notice')
-    document.update(content='', excerpted=True)
-    available = limit - len(json.dumps(document, ensure_ascii=False).encode('utf-8'))
-    # JSON escapes can consume more bytes than the source excerpt itself.
-    document['content'] = observation_excerpt(excerpt, max(0, available // 2))
-    if len(json.dumps(document, ensure_ascii=False).encode('utf-8')) > limit:
-        document['content'] = ''
+    if 'range' not in document:
+        return content
+    start, end = document['range']
+    text = document['content']
+    document.pop('notice', None)
+    source = document.pop('source', None)
+    if source is not None:
+        document['speaker'] = source.get('role')
+    document['notice'] = ('Part of this message was omitted to fit the model input. '
+                          'Read a smaller range using the same source ID and a character offset in the omitted range.')
+    document.update(status='message_range', range=[start, start], omitted_range=[start, end], content='')
+    overhead = len(json.dumps(document, ensure_ascii=False).encode('utf-8'))
+    body = text.encode('utf-8')[:max(0, limit - overhead)].decode('utf-8', errors='ignore')
+    # Account for quotes, control characters and digits introduced by the range.
+    while body:
+        document.update(range=[start, start + len(body)], omitted_range=[start + len(body), end], content=body)
+        result = json.dumps(document, ensure_ascii=False)
+        extra = len(result.encode('utf-8')) - limit
+        if extra <= 0:
+            return result
+        body = body[:-extra]
+    document.update(range=[start, start], omitted_range=[start, end], content='')
     return json.dumps(document, ensure_ascii=False)
+
+
+def conversation_projection_gaps(projection, observations, sequences):
+    """Compare fully acquired messages with exact ranges in the selected projection."""
+    displayed = {}
+    records = projection.manifest['records'] if projection is not None else ()
+    for record in records:
+        ref = record['source_id']
+        if (ref not in observations or observations[ref][0] != READ_MEMORY_SOURCE_TOOL_ID
+                or record['status'] != 'included'):
+            continue
+        bounds = record['input_range']
+        text = projection.text[bounds['start_char']:bounds['end_char']].partition('\n')[2]
+        document = json.loads(text)
+        if 'range' in document:
+            displayed.setdefault(document['source_id'], []).append(document['range'])
+    omissions = {}
+    for source, pages in sequences.items():
+        ref, _, last = pages[-1]
+        if last['next_offset'] is not None:
+            continue  # The independently recorded forward cursor is still open.
+        total = last['items'][0]['total_chars']
+        omitted = []
+        position = 0
+        for start, end in sorted(displayed.get(source, ())):
+            if start == end:
+                continue
+            if position < start:
+                omitted.append([position, start])
+            position = max(position, end)
+        if position < total:
+            omitted.append([position, total])
+        if omitted:
+            omissions[ref] = {'total': total, 'omitted_ranges': omitted}
+    return omissions
+
+
+def valid_projection_gaps(omissions, bindings, state):
+    """Check numeric bounds and bind each omission to a completed read receipt."""
+    if not isinstance(omissions, dict):
+        return False
+    for ref, gap in omissions.items():
+        binding = bindings.get(ref, {})
+        window = binding.get('conversation_window')
+        if (ref not in state.evidence_sources or binding.get('actor') != state.actor
+                or binding.get('tool_id') != READ_MEMORY_SOURCE_TOOL_ID
+                or not isinstance(gap, dict) or set(gap) != {'total', 'omitted_ranges'}
+                or type(gap['total']) is not int or gap['total'] <= 0
+                or (window is not None and (not isinstance(window, dict) or window.get('scope') != 'message'
+                                            or window.get('end') != gap['total']
+                                            or window.get('total') != gap['total']))):
+            return False
+        ranges = gap['omitted_ranges']
+        if not isinstance(ranges, list) or not ranges:
+            return False
+        previous_end = -1
+        for interval in ranges:
+            if (not isinstance(interval, list) or len(interval) != 2
+                    or any(type(value) is not int for value in interval)
+                    or not previous_end < interval[0] < interval[1] <= gap['total']):
+                return False
+            previous_end = interval[1]
+    return True
 
 
 def conversation_window(actor, tool_id, arguments, observation):
@@ -91,34 +167,42 @@ def conversation_coverage_gaps(bindings, state):
     Only prior scoped read activity appears here. Queries, source IDs, omitted
     content, and any claims about current availability stay out of the report.
     """
-    search = None
+    searches = {}
+    latest_search = None
     reads = {}
     for ref in state.evidence_sources:
         binding = bindings.get(ref, {})
         tool = binding.get('tool_id')
         scope = _WINDOW_TOOLS.get(tool)
-        window = binding.get('conversation_window')
-        if scope is None or binding.get('actor') != state.actor or not isinstance(window, dict):
+        if scope is None or binding.get('actor') != state.actor:
             continue
         args = binding['arguments']
+        window = binding.get('conversation_window')
+        if not isinstance(window, dict):
+            if tool == SEARCH_MEMORY_TOOL_ID and 'tool_outcome' in binding:
+                prior = searches.get(conversation_search_scope(args))
+                if (prior is not None and prior[0]['end'] == args.get('offset', 0)
+                        and prior[0]['end'] < prior[0]['total']):
+                    latest_search = prior
+            continue
         start, end, total = (window.get(key) for key in ('start', 'end', 'total'))
         if (set(window) != {'scope', 'start', 'end', 'total'} or window['scope'] != scope
                 or any(type(value) is not int for value in (start, end, total))
                 or start != args.get('offset', 0) or not 0 <= start <= end <= total):
             continue
         if tool == SEARCH_MEMORY_TOOL_ID:
-            filters = {key: value for key, value in args.items() if key != 'offset'}
-            if start == 0 or (search is not None and search[1]['end'] == start
-                              and search[1]['total'] == total and search[0] == filters):
-                search = (filters, window, ref)
+            scope = conversation_search_scope(args)
+            previous, _ = searches.get(scope, ({}, None))
+            if start == 0 or (previous.get('end') == start and previous['total'] == total):
+                latest_search = searches[scope] = (window, ref)
         else:
             source_id = args['source_id']
             prior = reads.get(source_id)
             if start == 0 or (prior is not None and prior[0]['end'] == start and prior[0]['total'] == total):
                 reads[source_id] = (window, ref)
     windows = list(reads.values())
-    if search is not None:
-        windows.append(search[1:])
+    if latest_search is not None:
+        windows.append(latest_search)
     return {ref: {'source': 'conversation', 'status': 'incomplete', 'scope': window['scope'],
                   'checked': window['end'], 'total': window['total']}
             for window, ref in windows if window['end'] < window['total']}

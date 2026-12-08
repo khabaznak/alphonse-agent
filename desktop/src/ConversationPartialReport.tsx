@@ -16,9 +16,11 @@ const words = {
     pending: "The check was pending when work stopped.",
     incomplete: "The check returned limited results.",
     searchCoverage: (checked: string, total: string) =>
-      `I checked the first ${checked} of ${total} Conversation search matches. The remaining matches could change the answer.`,
+      `I checked the first ${checked} of ${total} Conversation search matches. The remaining matches could contain an update or correction. I couldn’t confirm the latest information.`,
     messageCoverage: (checked: string, total: string) =>
       `I read the first ${checked} of ${total} characters of a past message. The unread part could change the answer.`,
+    modelCoverage: (total: string, ranges: string) =>
+      `I retrieved a past message of ${total} characters. The model input omitted characters ${ranges}. Those passages could change the answer.`,
     failed: "The check couldn’t be verified.",
     confirmed: "The read completed.",
     busy: "Calendar credentials were busy when I checked.",
@@ -54,9 +56,11 @@ const words = {
     pending: "La comprobación seguía pendiente cuando se interrumpió el trabajo.",
     incomplete: "La comprobación devolvió resultados limitados.",
     searchCoverage: (checked: string, total: string) =>
-      `Revisé las primeras ${checked} de ${total} coincidencias en la conversación. Las demás podrían cambiar la respuesta.`,
+      `Revisé las primeras ${checked} de ${total} coincidencias en la conversación. En las demás podría haber una actualización o corrección. No pude confirmar la información más reciente.`,
     messageCoverage: (checked: string, total: string) =>
       `Leí los primeros ${checked} de ${total} caracteres de un mensaje anterior. Lo que falta por leer podría cambiar la respuesta.`,
+    modelCoverage: (total: string, ranges: string) =>
+      `Recuperé un mensaje anterior de ${total} caracteres. Quedaron fuera del contexto del modelo los caracteres ${ranges}. Esos pasajes podrían cambiar la respuesta.`,
     failed: "No pude verificar el resultado de la comprobación.",
     confirmed: "La lectura se completó.",
     busy: "Las credenciales del calendario estaban ocupadas cuando hice la comprobación.",
@@ -81,6 +85,11 @@ const words = {
 
 function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.NumberFormat) {
   if (row.source === "conversation") {
+    if (row.scope === "message_context") {
+      const ranges = row.omitted_ranges.map(([start, end]) =>
+        start + 1 === end ? number.format(end) : `${number.format(start + 1)}–${number.format(end)}`);
+      return copy.modelCoverage(number.format(row.total), ranges.join(", "));
+    }
     const coverage = row.scope === "search_matches" ? copy.searchCoverage : copy.messageCoverage;
     return coverage(number.format(row.checked), number.format(row.total));
   }

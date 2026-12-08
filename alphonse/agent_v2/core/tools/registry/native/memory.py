@@ -16,8 +16,6 @@ from alphonse.agent_v2.core.tools.registry import ToolDefinition
 SEARCH_MEMORY_TOOL_ID = "native.search_memory"
 SEARCH_MEMORY_TOOL_NAME = "search_memory"
 READ_MEMORY_SOURCE_TOOL_ID = "native.read_memory_source"
-# Larger messages project as individual source ranges, without one giant joined record.
-OWNER_CONVERSATION_ASSEMBLY_CHARS = 36000
 _NEIGHBOR_EXCERPT_CHARS = 1000
 
 
@@ -205,67 +203,81 @@ def revalidate_conversation_observation(
         return False
 
 
-def conversation_search_sequences(actor: str, observations: dict[str, tuple[str, dict, dict]]) -> list[list[tuple[str, dict, dict]]]:
-    """Group sequential searches, rejecting gaps, changed snapshots and mixed filters."""
-    groups: list[list[tuple[str, dict, dict]]] = []
-    source_ids = set()
+def conversation_search_scope(arguments):
+    return json.dumps({key: value for key, value in arguments.items() if key != 'offset'}, sort_keys=True)
+
+
+def conversation_search_sequences(actor, observations):
+    """Track the newest independently fenced search run for each exact filter set."""
+    groups = []
+    current = {}
     for ref, (tool, args, payload) in observations.items():
         if tool != SEARCH_MEMORY_TOOL_ID:
             continue
         if not complete_conversation_search(actor, tool, args, payload, allow_excerpt_truncation=True,
                                             allow_search_pages=True):
             raise ValueError('owner_search_sequence_invalid')
+        scope = conversation_search_scope(args)
         offset = args.get('offset', 0)
         page_ids = {item['source_id'] for item in payload['results']}
         if len(page_ids) != len(payload['results']):
             raise ValueError('owner_search_sequence_invalid')
         if offset == 0:
-            source_ids = page_ids
-            groups.append([(ref, args, payload)])
+            pages = [(ref, args, payload)]
+            groups.append(pages)
+            current[scope] = (pages, page_ids)
             continue
-        if not groups:
+        if scope not in current:
             raise ValueError('owner_search_sequence_invalid')
-        pages = groups[-1]
-        first_args, first = pages[0][1:]
-        previous = pages[-1][2]
-        filters = lambda a: {k: v for k, v in a.items() if k != 'offset'}
-        if (previous['next_offset'] != offset or filters(args) != filters(first_args)
-                or payload['snapshot'] != first['snapshot'] or payload['total_matches'] != first['total_matches']
-                or source_ids.intersection(page_ids)):
+        pages, source_ids = current[scope]
+        first, previous = pages[0][2], pages[-1][2]
+        if (previous['next_offset'] != offset or payload['snapshot'] != first['snapshot']
+                or payload['total_matches'] != first['total_matches'] or source_ids.intersection(page_ids)):
             raise ValueError('owner_search_sequence_invalid')
         pages.append((ref, args, payload))
         source_ids.update(page_ids)
     return groups
 
 
-def conversation_read_sequences(actor: str, observations: dict[str, tuple[str, dict, dict]]) -> dict[str, list[tuple[str, dict, dict]]]:
-    """Validate contiguous owner-read prefixes and group them by source.
-
-    Prefixes may be incomplete, but gaps, overlaps, changed source metadata or
-    inconsistent lengths are rejected. Callers must independently revalidate
-    every page against the currently authorized source before exposing content.
-    """
-    groups: dict[str, list[tuple[str, dict, dict]]] = {}
+def conversation_read_sequences(actor, observations, *, expansions=None):
+    """Validate forward acquisition and optional rereads of fully acquired ranges."""
+    groups = {}
     for ref, (tool, args, payload) in observations.items():
         if tool != READ_MEMORY_SOURCE_TOOL_ID:
             continue
         if not complete_conversation_read(actor, tool, args, payload, allow_chunks=True):
             raise ValueError('owner_read_sequence_invalid')
-        groups.setdefault(args['source_id'], []).append((ref, args, payload))
-    for pages in groups.values():
-        pages.sort(key=lambda entry: entry[1].get('offset', 0))
-        offset = 0
-        source = None
-        total = None
-        for _, args, payload in pages:
-            item = payload['items'][0]
-            if (args.get('offset', 0) != offset or (total is not None and total != item['total_chars'])
-                    or (source is not None and json.dumps(source, sort_keys=True, allow_nan=False)
-                        != json.dumps(item['source'], sort_keys=True, allow_nan=False))):
+        item = payload['items'][0]
+        pages = groups.setdefault(args['source_id'], [])
+        start, end, total = (item[key] for key in ('start_char', 'end_char', 'total_chars'))
+        if not pages:
+            if start != 0:
                 raise ValueError('owner_read_sequence_invalid')
-            offset = item['end_char']
-            total, source = item['total_chars'], item['source']
+        else:
+            previous = pages[-1][2]['items'][0]
+            if item['source'] != previous['source'] or total != previous['total_chars']:
+                raise ValueError('owner_read_sequence_invalid')
+            if previous['end_char'] == total:
+                if start == end or item['content'] != _read_range(pages, start, end):
+                    raise ValueError('owner_read_sequence_invalid')
+                if expansions is not None:
+                    expansions[ref] = item
+                continue
+            if start != previous['end_char']:
+                raise ValueError('owner_read_sequence_invalid')
+        pages.append((ref, args, payload))
     return groups
+
+
+def _read_range(pages, start, end):
+    pieces = []
+    for _, _, payload in pages:
+        item = payload['items'][0]
+        lower = max(start, item['start_char'])
+        upper = min(end, item['end_char'])
+        if lower < upper:
+            pieces.append(item['content'][lower - item['start_char']:upper - item['start_char']])
+    return ''.join(pieces)
 
 
 def _identity(context):

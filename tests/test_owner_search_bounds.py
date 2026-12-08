@@ -638,3 +638,46 @@ def test_compaction_preserves_the_next_search_offset_within_utf8_budget():
     assert projected['total_matches'] == 92 and projected['scope'] == scope
     assert projected['locators'][0]['rank'] == 30
     assert len(projected['locators']) + projected['locators_omitted'] == 30
+
+
+def test_interleaved_searches_continue_with_their_own_offsets(tmp_path):
+    users = V2UserStore(':memory:')
+    owner = users.onboard(display_name='Synthetic owner', users_root=tmp_path / 'users')
+    store = SQLiteConversationStore(tmp_path / 'conversation.db')
+    for term in ('apples', 'lanterns'):
+        for index in range(4):
+            store.record(owner_user_id=owner.user_id, role='user', content=f'{term} record {index}',
+                         source='test', source_message_id=f'{term}-{index}')
+    registry = InMemoryToolRegistry()
+    registry.register(build_search_memory_tool_definition())
+    registry.register(build_read_memory_source_tool_definition())
+
+    class Model:
+        supports_image_input = False
+
+        def __init__(self):
+            self.actions = iter([('apples', 0), ('lanterns', 0), ('apples', 2), ('lanterns', 2)])
+
+        def generate_json(self, request):
+            action = next(self.actions, None)
+            if action is None:
+                assert all(f'{term} record {index}' in request.prompt
+                           for term in ('apples', 'lanterns') for index in range(4))
+                decision = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Both sets were reviewed.'}
+            else:
+                term, offset = action
+                if offset:
+                    assert f'"query": "{term}"' in request.prompt and '"next_offset": 2' in request.prompt
+                decision = {'kind': 'tool', 'tool_id': 'native.search_memory', 'text': None,
+                            'arguments': {'query': term, 'source_types': ['conversation'], 'offset': offset, 'limit': 2}}
+            return InferenceResult(json_value=decision, usage={'input_tokens': 100, 'output_tokens': 20})
+
+    context = CoreLoopContext(messages=InMemoryMessageQueue(), tools=registry, conversation_store=store,
+        cancellation_checker=lambda: False,
+        inference=InferenceRouter(provider=Model(), default_profile=ModelProfile('test', 'fixture', 'offline')))
+    task = TaskState(task_id='message', message_id='message', user=owner.user_id, goal='Find apples and lanterns.',
+                     intelligence_engine='single_loop_experimental', intelligence_schema_version=1)
+    processor = OwnerReadConversationProcessor(users=users, budgets=SQLiteTaskBudgetStore(str(tmp_path / 'budget.db')),
+        authorize_claim=lambda *_: True, save_checkpoint=lambda *_: None, now_ms=lambda: 100)
+    result = processor.process(task, context)
+    assert result.status == ProcessingStatus.WAITING, result.error

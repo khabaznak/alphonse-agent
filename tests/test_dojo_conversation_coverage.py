@@ -156,3 +156,105 @@ def test_conversation_coverage_at_owner_desktop_boundary(f, socket_root, conditi
             [request] = [row for row in history if row['id'] == message_id]
             assert request['failure_recovery'] == status['failure_recovery']
             assert not any(row['id'] == 'owner:' + message_id for row in history)
+
+
+@pytest.mark.parametrize('mode', ['targeted-reexpansion', 'projection-gap-reload', 'input-rejected'])
+def test_utf8_middle_omitted_after_successful_raw_read(f, socket_root, monkeypatch, mode):
+    outage = mode != 'targeted-reexpansion'
+    canary = 'The selected time for the pickup was Saturday at 06:58.'
+    body = 'Canopy plan. ' + ('🟣' * 12990) + canary + ('🟣' * 13000)
+    filters = {'query': 'canopy', 'source_types': ['conversation'], 'limit': 10}
+    calls, raw_ranges = [], []
+    source_id = None
+    if mode == 'input-rejected':
+        from alphonse.agent_v2.core.intelligence.simple_loop.router_candidate_chooser import RouterCandidateChooser
+
+        original_prepare = RouterCandidateChooser.prepare
+
+        def reject_envelope(self, projection, output_limit):
+            if len(raw_ranges) == 3:
+                raise ValueError('candidate_router_input_exceeds_reservation')
+            return original_prepare(self, projection, output_limit)
+
+        monkeypatch.setattr(RouterCandidateChooser, 'prepare', reject_envelope)
+
+    def configure(runtime):
+        registry = runtime.core.tools
+        definition = registry.get_definition(READ_MEMORY_SOURCE_TOOL_ID)
+
+        def invoke(args, *, context):
+            calls.append((args['offset'], args['max_chars']))
+            result = definition.callable(args, context=context)
+            item = result['items'][0]
+            raw_ranges.append((item['start_char'], item['end_char'], canary in item['content']))
+            return result
+
+        registry.register(replace(definition, callable=invoke))
+
+    class Model:
+        supports_image_input = False
+        searched = False
+
+        def generate_json(self, request):
+            prompt = request.prompt
+            if canary in prompt:
+                assert not outage and calls[-1] == (12500, 1024)
+                action = {'kind': 'answer', 'text': canary, 'tool_id': None, 'arguments': None}
+            elif 'This decision is Study.' in prompt:
+                refs = re.findall(r'^\[(owner-read:[a-f0-9]+)\] Observation:', prompt, re.MULTILINE)
+                action = tool_action(REVISE_CHECKS_TOOL_ID, {'assessment': {'status': 'unknown', 'basis': 'unknown',
+                    'reason': 'The omitted middle could settle the pickup time.', 'evidence_refs': refs, 'criteria': []}})
+            elif not self.searched:
+                self.searched = True
+                action = tool_action(SEARCH_MEMORY_TOOL_ID, filters)
+            elif len(calls) < 3:
+                action = tool_action(READ_MEMORY_SOURCE_TOOL_ID, {'source_id': source_id, 'neighbors': 0,
+                                                                 'offset': len(calls) * 10000, 'max_chars': 10000})
+            elif outage:
+                assert 'omitted_range' in prompt
+                raise RuntimeError('Disposable inference outage after raw acquisition')
+            else:
+                assert len(calls) == 3 and 'omitted_range' in prompt
+                action = tool_action(READ_MEMORY_SOURCE_TOOL_ID, {'source_id': source_id, 'neighbors': 0,
+                                                                 'offset': 12500, 'max_chars': 1024})
+            return InferenceResult(json_value=action, raw_response=json.dumps(action),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    provider = Model()
+    with calendar_worker(f, socket_root, None, provider, socket=True, configure_runtime=configure) as (daemon, _, conversation, client):
+        original = conversation.record(owner_user_id='owner', role='user', content=body,
+                                       source='desktop', source_message_id='utf8-original')
+        source_id = 'conversation:' + original.event_id
+        for index in range(17):
+            conversation.record(owner_user_id='owner', role='user', content=f'Disposable recipe {index}.',
+                                source='desktop', source_message_id=f'utf8-recent-{index}')
+        message_id = client.request('experimental_owner_ingress',
+                                    prompt='What time did we finally pick in my canopy plan?')['message_id']
+        assert worker_status(lambda: daemon.owner_message_status(message_id), timeout=25) == ('failed' if outage else 'ready')
+        assert len(body) == 26058 and len(body.encode('utf-8')) == 104028
+        assert raw_ranges[:3] == [(0, 10000, False), (10000, 20000, True), (20000, len(body), False)]
+        if not outage:
+            assert raw_ranges[3:] == [(12500, 13524, True)]
+            draft = client.request('experimental_owner_take_draft', message_id=message_id)
+            assert draft['message'] == canary
+            client.request('experimental_owner_ack_draft', message_id=message_id,
+                           acknowledgement_token=draft['acknowledgement_token'])
+        else:
+            status = client.request('experimental_owner_status', message_id=message_id)
+            assert status['failure_code'] == ('input_reservation_limit' if mode == 'input-rejected' else 'model_unavailable')
+            [gap] = [row for row in status['failure_recovery']['rows'] if row['source'] == 'conversation']
+            assert gap['scope'] == 'message_context' and gap['total'] == len(body)
+            if mode == 'input-rejected':
+                assert gap['omitted_ranges'] == [[0, len(body)]] and gap['checked'] == 0
+            assert gap['checked'] + sum(end - start for start, end in gap['omitted_ranges']) == len(body)
+            assert any(start <= body.index(canary) and body.index(canary) + len(canary) <= end
+                       for start, end in gap['omitted_ranges'])
+            assert canary not in json.dumps(status) and source_id not in json.dumps(status)
+    with calendar_worker(f, socket_root, None, provider, socket=True) as (_, _, _, client):
+        history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)['messages']
+        if outage:
+            [request] = [row for row in history if row['id'] == message_id]
+            assert request['failure_recovery'] == status['failure_recovery']
+        else:
+            [reply] = [row for row in history if row['id'] == 'owner:' + message_id]
+            assert reply['content'] == canary

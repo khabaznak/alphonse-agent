@@ -65,3 +65,22 @@ context-limit assertions that expect the retired model-call limit. Those three
 failures reproduced on the unchanged `cf7b72c6` baseline. An initial run without
 Unix socket access could not start the test daemon. The recorded socket results
 use only disposable local sockets with that access enabled.
+
+
+## Independent review regression
+
+The Tester found a 26,058-character message whose UTF-8 encoding occupied
+104,028 bytes. The native worker had acquired all three ranges, but the model
+could not see the middle and the host refused a narrower reread. A separate
+model-selected attempt saw an advertised cursor for an earlier search, then
+could not execute it after the Planner began another search.
+
+The revised fixture puts the Saturday 06:58 correction in the omitted UTF-8
+range. It verifies that an authorized reread at offset 12,500 with a 1,024-character
+limit recovers the correction without moving the forward cursor. A separate
+inference-outage run verifies that the history report preserves the exact omitted
+ranges and distinguishes model input coverage from completed source acquisition.
+An input-rejection control verifies that a rejected envelope contributes no model
+coverage. The interleaved-search control resumes each currently advertised cursor
+with its original filters and snapshot. The status copy identifies the possible
+missing update and the consequence that the latest information remains unconfirmed.

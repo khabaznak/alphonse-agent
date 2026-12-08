@@ -209,10 +209,25 @@ it("shows the scope and consequence of incomplete Conversation coverage", () => 
   expect(report?.rows).toHaveLength(2);
   const english = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="en" />);
   expect(english).toContain("first 90 of 91 Conversation search matches");
-  expect(english).toContain("The remaining matches could change the answer.");
+  expect(english).toContain("I couldn’t confirm the latest information.");
   expect(english).toContain("first 4,000 of 8,400 characters of a past message");
   expect(english).not.toContain("PRIVATE_SOURCE_ID");
   const spanish = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="es-MX" />);
   expect(spanish).toContain("primeras 90 de 91 coincidencias");
-  expect(spanish).toContain("Las demás podrían cambiar la respuesta.");
+  expect(spanish).toContain("No pude confirmar la información más reciente.");
+});
+
+
+it("distinguishes raw message retrieval from exact model context omissions", () => {
+  const report = decodePartialReport({ kind: "partial", interruption: "model_unavailable", rows: [
+    { source: "conversation", status: "incomplete", scope: "message_context", checked: 21058, total: 26058,
+      omitted_ranges: [[12000, 17000]] },
+    { source: "conversation", status: "incomplete", scope: "message_context", checked: 21058, total: 26058,
+      omitted_ranges: [[12000, 18000], [17000, 18100]] },
+  ], open_checks: 0, open_criteria: [], unresolved_action: false, next_action: null });
+  expect(report?.rows).toHaveLength(1);
+  const html = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="en" />);
+  expect(html).toContain("retrieved a past message of 26,058 characters");
+  expect(html).toContain("omitted characters 12,001–17,000");
+  expect(html).toContain("Those passages could change the answer.");
 });
