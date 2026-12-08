@@ -6,6 +6,8 @@ import pytest
 
 from test_owner_atomic_checkpoint import setup  # shared disposable owner queue fixture
 from alphonse.agent_v2.core.core import CoreLoopContext
+from alphonse.agent_v2.core.intelligence.task_state import TaskState
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_activation import activate_held_same_claim
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_grant import issue_grant, prepare_handoff
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_question import (
@@ -14,6 +16,7 @@ from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_question
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_checkpoint import CheckpointConflict
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetLimits, TaskBudget
+from alphonse.agent_v2.core.messages.queue import MessageSelector
 from alphonse.agent_v2.daemon import V2Daemon
 
 
@@ -26,7 +29,9 @@ def prepare(setup, *, mode='actions', total_calls=3, window=None):
     now = datetime.now(timezone.utc)
     atomic.clock = lambda: now
     ms = int(now.timestamp() * 1000)
-    budget = TaskBudget(BudgetLimits(vec(3, total_calls, 1000, 300), vec(0, 1, 100, 50), 100000, 0), started_at_ms=ms-20)
+    action_limit = task.metadata.get('max_tool_actions', 3)
+    budget = TaskBudget(BudgetLimits(vec(action_limit, total_calls, 1000, 300),
+                                    vec(0, 1, 100, 50), 100000, 0), started_at_ms=ms-20)
     start = atomic.initialize(CandidateState(task.task_id, task.user, 'goal'), budget)
     args = {'source_id': 'conversation:fixture'}
     decision = {'kind': 'tool', 'tool_id': 'native.read_memory_source', 'arguments': args}
@@ -105,6 +110,36 @@ def test_owner_call_check_in_extends_work_without_adding_a_call_ceiling(setup, m
     assert restored.limits.elapsed_ms == 100000 + window['elapsed_increment_ms']
     assert restored.usage()['charged']['model_calls'] == 1
     assert restored.to_dict()['continuation_windows'][0]['increment']['model_calls'] == 0
+
+
+@pytest.mark.parametrize('attempted_extension', [False, True])
+def test_cadence_grant_preserves_the_immutable_owner_action_cap(setup, monkeypatch, attempted_extension):
+    path, users, owner, queue, _, _, store, _ = setup
+    message_id = queue.enqueue_trusted_local_owner(prompt='Read one note.', peer_uid=os.getuid(), max_tool_actions=2)
+    acquired = queue.claim_next(selector=MessageSelector(message_id=message_id))
+    task = TaskState.from_message(acquired.message, message_id=message_id)
+    task.task_id = message_id
+    atomic = OwnerAtomicCheckpoint(queue, store, task, acquired.claim_receipt,
+                                 clock=lambda: datetime.now(timezone.utc))
+    window = V2Daemon._owner_continuation_window('actions', 1, count_limited=False,
+                                                extend_actions=attempted_extension)
+    _, _, _, version, now = prepare((path, users, owner, queue, acquired, task, store, atomic),
+                                    total_calls=None, window=window)
+    monkeypatch.setattr('alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery.restore_owner_read_observations',
+                        lambda *args, **kwargs: None)
+    context = CoreLoopContext(messages=queue, claim_receipt=atomic.receipt, cancellation_checker=lambda: False)
+    context.owner_continuation_budget_window = window
+    atomic.clock = lambda: now + timedelta(milliseconds=30)
+
+    if attempted_extension:
+        with pytest.raises(CheckpointConflict, match='owner_continuation_activation_unavailable'):
+            activate_held_same_claim(atomic, expected_version=version, context=context, cancellation_checker=lambda: False)
+        assert atomic.version == version
+    else:
+        result = activate_held_same_claim(atomic, expected_version=version, context=context, cancellation_checker=lambda: False)
+        assert result.budget.limits.total['actions'] == 2
+        assert result.budget.remaining_work()['actions'] == 1
+        assert result.budget.to_dict()['continuation_windows'][0]['increment']['actions'] == 0
 
 
 def test_activation_fails_if_source_revalidation_fails(setup):

@@ -168,6 +168,50 @@ describe("confirmed conversation sends", () => {
       element.remove();
     }
   });
+  it("binds the selected tool call limit to one new request and preserves invalid drafts", async () => {
+    service.ingress.mockResolvedValueOnce({ message_id: "a".repeat(32) })
+      .mockResolvedValueOnce({ message_id: "b".repeat(32) });
+    service.ownerStatus.mockResolvedValue({ status: "ready" });
+    service.takeDraft.mockImplementation(async (messageId: string) => ({
+      message_id: messageId, message: "Done.", acknowledgement_token: "1".repeat(48),
+      delivery_status: "started_unconfirmed",
+    }));
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      const menu = () => element.querySelector<HTMLDetailsElement>(".composer-action-limit")!;
+      const limit = () => menu().querySelector("input")!;
+      const submit = () => textarea.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      const enterLimit = (value: string) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(limit(), value);
+        limit().dispatchEvent(new Event("input", { bubbles: true }));
+      };
+      await act(async () => {
+        typeValue(textarea, "Use the information already here.");
+        menu().querySelector("summary")!.click();
+        enterLimit("1.5");
+      });
+      await act(async () => { submit(); await flush(); });
+      expect(service.ingress).not.toHaveBeenCalled();
+      expect(limit().getAttribute("aria-invalid")).toBe("true");
+      expect(textarea.value).toBe("Use the information already here.");
+      await act(async () => enterLimit("0"));
+      expect(element.textContent).not.toContain("Enter a whole number of zero or more");
+      expect(limit().getAttribute("aria-invalid")).toBe("false");
+      await act(async () => { submit(); await flush(); });
+      expect(service.ingress).toHaveBeenNthCalledWith(1, { prompt: "Use the information already here.", max_tool_actions: 0 });
+      expect(limit().value).toBe("");
+      await act(async () => typeValue(textarea, "A separate new message."));
+      await act(async () => { submit(); await flush(); });
+      expect(service.ingress).toHaveBeenNthCalledWith(2, { prompt: "A separate new message." });
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
+  });
+
   it("clears the exact whitespace-padded draft after confirmed send", async () => {
     let confirm!: (value: unknown) => void;
     service.ingress.mockImplementation(() => new Promise((resolve) => { confirm = resolve; }));

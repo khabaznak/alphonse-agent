@@ -153,10 +153,12 @@ def recover_quiescent_owner_claim(queue, store, *, lease_owner, clock):
                         or now < _time(datetime.fromisoformat(binding['renewed_at']))):
                     continue
                 metadata = raw['metadata']
-                if set(metadata) != set(task.metadata) | {STATE_KEY, 'owner_read_observations'}:
+                from .owner_budget import HOST_ACTION_LIMIT_KEY, owner_action_ceiling, respects_owner_action_limit
+                if set(metadata) - {HOST_ACTION_LIMIT_KEY} != set(task.metadata) | {STATE_KEY, 'owner_read_observations'}:
                     continue
                 state, budget = store._decode(raw, message_id, task.user)
-                if not _quiescent(metadata, state, budget) or _has_other_work(conn, message_id):
+                if (not _quiescent(metadata, state, budget) or _has_other_work(conn, message_id)
+                        or not respects_owner_action_limit(budget, owner_action_ceiling(task.metadata, metadata))):
                     continue
                 _rebind(conn, prior, task, lease_owner, now)
                 queued = conn.execute('SELECT * FROM v2_inbound_messages WHERE message_id=?', (message_id,)).fetchone()
@@ -178,6 +180,7 @@ def _has_other_work(conn, message_id):
 def rebind_expired_owner_draft(queue, store, message_id, *, lease_owner, clock):
     """Give an expired, proven unpicked Desktop draft a fresh generation."""
     from .owner_atomic_checkpoint import _decision_digest
+    from .owner_budget import HOST_ACTION_LIMIT_KEY, owner_action_ceiling, respects_owner_action_limit
     from .single_loop_candidate import CandidateState
     from .task_budget import TaskBudget
 
@@ -190,7 +193,7 @@ def rebind_expired_owner_draft(queue, store, message_id, *, lease_owner, clock):
         prior, row, old, task, raw = current
         metadata = raw['metadata']
         allowed = set(task.metadata) | {STATE_KEY, 'owner_read_observations', 'owner_read_selected_draft',
-                                         'owner_read_ready_handoff', RESUMED_KEY}
+                                         'owner_read_ready_handoff', RESUMED_KEY, HOST_ACTION_LIMIT_KEY}
         if set(metadata) - allowed or _has_other_work(conn, message_id):
             return
         envelope = metadata.get(STATE_KEY)
@@ -199,6 +202,8 @@ def rebind_expired_owner_draft(queue, store, message_id, *, lease_owner, clock):
             return
         state = CandidateState.restore(envelope['state'])
         budget = TaskBudget.from_dict(envelope['budget'])
+        if not respects_owner_action_limit(budget, owner_action_ceiling(task.metadata, metadata)):
+            return
         selected = metadata.get('owner_read_selected_draft')
         marker = metadata.get('owner_read_ready_handoff')
         observations = metadata.get('owner_read_observations')

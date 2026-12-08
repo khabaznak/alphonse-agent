@@ -147,7 +147,8 @@ def test_owner_default_measures_elapsed_without_capping_work_or_final_lane():
         state = roundtrip(state)
         assert state.elapsed_ms() == elapsed
     assert state.elapsed_ms(now_ms=200000) == 199000
-    assert state.remaining_work()['actions'] == 7
+    assert state.remaining_work()['actions'] is None
+    assert state.usage()['charged']['actions'] == 3
     with pytest.raises(ValueError, match='clock'):
         state.elapsed_ms(now_ms=181000)
     state.reserve('final', kind='model', amounts=model(100, 30), now_ms=200000, lane='final')

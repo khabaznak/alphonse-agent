@@ -43,7 +43,7 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   if (partial) return <>{messageView}<ConversationPartialReport report={partial} onOpenIntegrations={onManageMcp} onOpenGmail={onOpenGmailSettings} recoveryButtonId={"partial-report-recovery-" + message.id} />{workLog}</>;
   if (recovery) {
     const failureCode = message.failure_code ?? failure?.failureCode;
-    return <>{messageView}<ConversationFailureRecovery recovery={recovery} />{failureCode && failureCode !== "source_unavailable" && workLog}</>;
+    return <>{messageView}<ConversationFailureRecovery recovery={recovery} actionLimitReached={failureCode === "action_limit"} />{failureCode && failureCode !== "source_unavailable" && workLog}</>;
   }
   if (showFailureRecovery && isDesktopRequest && message.source === "desktop" && checkingAction) {
     return <>{messageView}<ConversationReadbackStatus recoveryTriggerId={`owner-recovery-trigger-${message.id}`}
