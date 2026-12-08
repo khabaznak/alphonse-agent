@@ -45,7 +45,6 @@ MAX_LOOKBACK_DAYS = 365
 DEFAULT_LOOKBACK_DAYS = 90
 GMAIL_SEARCH_SECONDS = 40
 GMAIL_INTERACTIVE_REVIEW_SECONDS = 90
-MAX_SEARCH_ATTEMPTS = 3
 MAX_PLANNER_LABELS = 32
 MAX_MIME_BYTES = 512 * 1024
 MAX_SEARCH_BYTES = 2 * 1024 * 1024
@@ -533,7 +532,8 @@ def owner_gmail_planner_labels(actor, *, context):
 
 
 def gmail_search_can_refine(results):
-    return 0 < len(results) < MAX_SEARCH_ATTEMPTS and all(_empty_gmail_search(result) for result in results)
+    # Dispatch still requires a distinct, currently authorized query or scope.
+    return bool(results) and all(_empty_gmail_search(result) for result in results)
 
 
 def _empty_gmail_search(payload):

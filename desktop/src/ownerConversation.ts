@@ -1,9 +1,9 @@
 /** Opt-in owner-conversation transport; the daemon remains the authority. */
 import type { CommittedEffect, McpSetupDraft, OutlookInboxOutcome, OutlookInboxResult, OutlookInboxStatus, OutlookIndependentFindings } from "./types";
 import { decodePrivateProviderSurface, type A2uiSurface } from "./a2ui";
-import { decodeFailureRecovery, decodePartialReport, type FailureRecovery, type PartialReport } from "./conversationFailures";
+import { decodeFailureRecovery, decodePartialReport, decodeScheduleNotice, type FailureRecovery, type PartialReport, type ScheduleNotice } from "./conversationFailures";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
-import { decodeOwnerDeferral } from "./ownerRecovery";
+import { decodeOwnerDeferral, sameOwnerDeferral, type OwnerDeferral } from "./ownerRecovery";
 import { decodePrivateCardCompanion } from "./conversationHistory";
 export type OwnerRequest = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
 
@@ -14,6 +14,7 @@ type Pending = {
   background?: boolean;
   foregroundYielded?: boolean;
   foregroundWaiting?: boolean;
+  deferral?: OwnerDeferral;
   acknowledgementToken?: string;
   acknowledgementInFlight?: boolean;
   acknowledgementRetryAttempted?: boolean;
@@ -21,7 +22,7 @@ type Pending = {
 };
 type Status = "pending" | "deferred" | "abandoned" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
 export type OwnerCapability = { owner_only?: boolean; processing_ready?: boolean; continuation_available?: boolean; blocking_reason?: string | null; paused_legacy_requests?: number };
-type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; background_readback?: unknown; foreground_yielded?: unknown; foreground_waiting?: unknown; resume_at?: unknown; condition?: unknown };
+type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; schedule_failure?: unknown; schedule_reply_to?: unknown; background_readback?: unknown; foreground_yielded?: unknown; foreground_waiting?: unknown; resume_at?: unknown; condition?: unknown };
 type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_gmail_count?: true; private_history_read?: true; status_question?: true; private_a2ui?: unknown; private_card_companion?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true; action_recovery?: unknown };
 export function separateConversationCopy() {
   const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es"
@@ -205,6 +206,9 @@ export function ownerFailureMessage(code?: string): string {
     action_unconfirmed: "An action may have happened. Check the relevant device or service before trying again.",
     source_incomplete: "A source could not be verified as complete.",
     unsupported_operation: "This request needs an operation that is not available in owner conversation mode.",
+    prerequisite_unavailable: separateConversationCopy().language === "es"
+      ? "Faltaba una comprobación necesaria. Consulta el registro para ver qué se pudo verificar."
+      : "A required check was still missing. Review the Work Log to see what could be verified.",
     action_limit: ownerActionLimitCopy().reached,
     answer_unverified: "Alphonse could not verify its proposed answer. The specific reason was not recorded.",
     clarification_unverified: "The follow-up question could not be checked, so it was not sent.",
@@ -223,10 +227,20 @@ export class FailedReferenceUnavailableError extends Error {
   }
 }
 
+export class OwnerQuestionUnavailableError extends Error {
+  constructor() {
+    const spanish = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es";
+    super(spanish
+      ? "Ya no puedes responder a esta pregunta. Quita la referencia y añade la solicitud completa a tu borrador antes de enviarlo."
+      : "You can no longer reply to this question. Remove the reference and add the full request to your draft before sending.");
+    this.name = "OwnerQuestionUnavailableError";
+  }
+}
+
 /** A confirmed failed request can be displayed beside its own message. */
 export class OwnerRequestFailed extends Error {
   constructor(readonly messageId: string, readonly failureCode?: string, readonly recovery?: FailureRecovery,
-    readonly partialReport?: PartialReport) {
+    readonly partialReport?: PartialReport, readonly scheduleNotice?: ScheduleNotice) {
     super(ownerFailureMessage(failureCode));
     this.name = "OwnerRequestFailed";
   }
@@ -240,6 +254,11 @@ export class OwnerRequestFailed extends Error {
 export function ownerBusyFor(snapshot: { conversation: OwnerConversation | null; busy: boolean }, current: OwnerConversation | null): boolean {
   return current !== null && snapshot.conversation === current && snapshot.busy;
 }
+
+type OwnerPollEvents = {
+  onDeferral?: (messageId: string, work: OwnerDeferral | undefined, changed: boolean) => void;
+  onAcknowledged?: () => void;
+};
 
 export class OwnerConversation {
   private pending = new Map<string, Pending>();
@@ -358,6 +377,9 @@ export class OwnerConversation {
         if (failedRequestMessageId && cause instanceof Error && cause.message === "ValueError: owner_failure_reference_unavailable") {
           throw new FailedReferenceUnavailableError();
         }
+        if (replyToMessageId && cause instanceof Error && cause.message === "ValueError: owner_question_context_unavailable") {
+          throw new OwnerQuestionUnavailableError();
+        }
         if (maxToolActions !== undefined && cause instanceof Error
             && ["ValueError: owner_action_limit_invalid", "ValueError: owner_ingress_payload_denied"].includes(cause.message)) {
           throw new Error(ownerActionLimitCopy().unavailable);
@@ -376,12 +398,12 @@ export class OwnerConversation {
     }
   }
 
-  async poll(onAnswer: OwnerAnswer): Promise<boolean> {
+  async poll(onAnswer: OwnerAnswer, events?: OwnerPollEvents): Promise<boolean> {
     let acknowledgementRecovered = false;
     let failure: { cause: unknown } | undefined;
     for (const pending of [...this.pending.values()]) {
       try {
-        acknowledgementRecovered = await this.pollRequest(pending, onAnswer) || acknowledgementRecovered;
+        acknowledgementRecovered = await this.pollRequest(pending, onAnswer, events) || acknowledgementRecovered;
       } catch (cause) {
         // Keep polling independent work while the affected request retains its original delivery guards.
         failure ??= { cause };
@@ -391,7 +413,7 @@ export class OwnerConversation {
     return acknowledgementRecovered;
   }
 
-  private async pollRequest(pending: Pending, onAnswer: OwnerAnswer): Promise<boolean> {
+  private async pollRequest(pending: Pending, onAnswer: OwnerAnswer, events?: OwnerPollEvents): Promise<boolean> {
     if (!this.pending.has(pending.messageId)) return false;
     if (pending.pickupStarted) {
       // Only the exact-token acknowledgement is retryable. Never ask for
@@ -402,6 +424,7 @@ export class OwnerConversation {
       this.stopForWithheldSources(pending, state);
       if (state.status === "client_acknowledged") {
         this.pending.delete(pending.messageId);
+        events?.onAcknowledged?.();
         return true;
       }
       // A daemon restart loses its in-memory status cache even when the
@@ -419,7 +442,7 @@ export class OwnerConversation {
       // A bounded same-token retry cannot start another pickup. Repeated
       // failures need explicit recovery rather than an endless retry loop.
       pending.acknowledgementRetryAttempted = true;
-      await this.acknowledge(pending);
+      await this.acknowledge(pending, events?.onAcknowledged);
       return true;
     }
     const state = await this.request<StatusReply>("experimental_owner_status", { message_id: pending.messageId });
@@ -429,9 +452,17 @@ export class OwnerConversation {
     pending.foregroundYielded = state.status === "pending" && state.foreground_yielded === true;
     pending.foregroundWaiting = state.status === "pending" && state.foreground_waiting === true;
     if (state.status === "deferred") {
-      if (!decodeOwnerDeferral(state)) throw new Error("The deferred request could not be confirmed.");
+      const confirmed = decodeOwnerDeferral(state);
+      if (!confirmed) throw new Error("The deferred request could not be confirmed.");
+      const changed = !sameOwnerDeferral(pending.deferral, confirmed);
+      pending.deferral = confirmed;
       pending.background = true;
+      events?.onDeferral?.(pending.messageId, confirmed, changed);
       return false;
+    }
+    if (pending.deferral) {
+      pending.deferral = undefined;
+      events?.onDeferral?.(pending.messageId, undefined, true);
     }
     if (state.status === "pending" || state.status === "continuation_accepted" || state.status === "continuation_paused") {
       if (state.status === "pending" && state.background_readback === true) pending.background = true;
@@ -443,7 +474,8 @@ export class OwnerConversation {
       if (state.status === "failed") this.pending.delete(pending.messageId);
       pending.pickupStarted = true;
       if (state.status === "failed") throw new OwnerRequestFailed(pending.messageId, state.failure_code,
-        decodeFailureRecovery(state.failure_recovery), decodePartialReport(state.failure_recovery));
+        decodeFailureRecovery(state.failure_recovery), decodePartialReport(state.failure_recovery),
+        decodeScheduleNotice(state.failure_code, state.schedule_failure, state.schedule_reply_to));
       throw new Error(state.status === "started_unconfirmed"
         ? "The answer could not be confirmed. It will not be fetched again automatically."
         : "This conversation needs attention; its result may be unavailable or unconfirmed.");
@@ -495,7 +527,7 @@ export class OwnerConversation {
       || pickup.private_gmail_count === true || pickup.private_mcp_read === true || pickup.private_history_read === true;
     // The daemon checks these sources again during acknowledgement. Hold the
     // private contents until it confirms the history write.
-    if (pending.privateDraftPending) await this.acknowledge(pending);
+    if (pending.privateDraftPending) await this.acknowledge(pending, events?.onAcknowledged);
     if (provider) {
       const surface = decodePrivateProviderSurface(pickup.private_a2ui, pending.messageId, provider);
       const companion = surface ? decodePrivateCardCompanion(pickup.private_card_companion) : undefined;
@@ -515,7 +547,7 @@ export class OwnerConversation {
       onAnswer(pending.messageId, pickup.message, "answer", undefined, undefined, undefined, undefined, undefined, pickup.action_recovery);
     }
     else onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer");
-    if (!pending.privateDraftPending) await this.acknowledge(pending);
+    if (!pending.privateDraftPending) await this.acknowledge(pending, events?.onAcknowledged);
     return false;
   }
 
@@ -544,7 +576,7 @@ export class OwnerConversation {
     return !this.pending.has(pending.messageId);
   }
 
-  private async acknowledge(pending: Pending): Promise<void> {
+  private async acknowledge(pending: Pending, onAcknowledged?: () => void): Promise<void> {
     if (!pending.acknowledgementToken || pending.acknowledgementInFlight) return;
     pending.acknowledgementInFlight = true;
     try {
@@ -560,5 +592,6 @@ export class OwnerConversation {
     } finally {
       pending.acknowledgementInFlight = false;
     }
+    onAcknowledged?.();
   }
 }

@@ -99,6 +99,16 @@ def _scope_review(value, evidence):
     return True if not eligible else None
 
 
+_SCHEDULE_CLARIFICATION_SCHEMA = {
+    'type': 'object',
+    'properties': {
+        'status': {'type': 'string', 'enum': ['confirmed', 'time_unresolved', 'scope_unverified']},
+        'language': {'type': 'string', 'enum': ['en', 'es']},
+    },
+    'required': ['status', 'language'], 'additionalProperties': False,
+}
+
+
 def review_owner_proposal(atomic, *, router, decision, fingerprint, purpose, instructions,
                           evidence, cancelled, now_ms):
     """Review without dispatching tools or granting authority for an effect."""
@@ -107,11 +117,17 @@ def review_owner_proposal(atomic, *, router, decision, fingerprint, purpose, ins
     task = atomic.task
     reminder = purpose == 'reminder'
     scope_review = purpose == 'conversation_scope'
-    schema = _CONVERSATION_SCOPE_SCHEMA if scope_review else _REMINDER_SCHEMA if reminder else _SCHEMA
+    schedule_clarification = purpose == 'schedule_clarification'
+    schema = _SCHEMA
     if scope_review:
+        schema = _CONVERSATION_SCOPE_SCHEMA
         response_instruction = 'Return only supported and resolutions.'
     elif reminder:
+        schema = _REMINDER_SCHEMA
         response_instruction = 'Return only supported and completes_request.'
+    elif schedule_clarification:
+        schema = _SCHEDULE_CLARIFICATION_SCHEMA
+        response_instruction = 'Return only status and language.'
     else:
         response_instruction = 'Return only the boolean supported.'
     request = InferenceRequest(
@@ -137,6 +153,11 @@ def review_owner_proposal(atomic, *, router, decision, fingerprint, purpose, ins
                     and len((result.raw_response or '').encode('utf-8')) <= _AMOUNTS['output_tokens']):
                 if scope_review:
                     choice = _scope_review(value, evidence)
+                elif schedule_clarification:
+                    if (isinstance(value, dict) and set(value) == set(schema['required'])
+                            and value['status'] in schema['properties']['status']['enum']
+                            and value['language'] in schema['properties']['language']['enum']):
+                        choice = value
                 elif (isinstance(value, dict) and set(value) == set(schema['required'])
                       and all(type(item) is bool for item in value.values())):
                     choice = value if reminder else value['supported']

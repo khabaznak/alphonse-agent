@@ -140,18 +140,26 @@ def test_dojo_wait_for_email_confirmation(f, tmp_path, monkeypatch, interruption
                 assert len(mailbox.checks) == 1
                 return
             if interruption == 'revocation':
-                wait_status(client, message_id, 'failed')
+                stopped = wait_status(client, message_id, 'failed')
+                assert stopped['failure_code'] == 'source_changed'
+                assert {'source': 'gmail', 'status': 'withheld'} in stopped['failure_recovery']['rows']
                 assert len(mailbox.checks) == 1 and model.resume_prompts == 0
                 return
             wait_status(client, message_id, 'ready')
             if interruption == 'late_pickup':
-                # Simulate the expired delivery lease a closed client would
-                # encounter, without waiting through it in the test suite.
-                daemon._lock_file = object()
+                # Advance the recovery clock past the intact claim deadline.
+                # Rewriting the deadline backward can place it before claim start.
                 with queue._connect() as conn:
-                    conn.execute('UPDATE v2_inbound_messages SET lease_expires_at=? WHERE message_id=?',
-                                 ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(), message_id))
+                    previous = conn.execute('''SELECT processing_at, lease_expires_at, claim_generation
+                        FROM v2_inbound_messages WHERE message_id=?''', (message_id,)).fetchone()
+                expires_at = datetime.fromisoformat(previous['lease_expires_at'])
+                assert datetime.fromisoformat(previous['processing_at']) < expires_at
+                monkeypatch.setattr(daemon, '_owner_claim_clock', lambda: expires_at + timedelta(milliseconds=1))
                 assert client.request('experimental_owner_status', message_id=message_id)['status'] == 'ready'
+                with queue._connect() as conn:
+                    recovered = conn.execute('SELECT claim_generation FROM v2_inbound_messages WHERE message_id=?',
+                                             (message_id,)).fetchone()
+                assert recovered['claim_generation'] != previous['claim_generation']
             result = client.request('experimental_owner_take_draft', message_id=message_id)
             assert result['private_gmail'] is True and CONFIRMATION in result['message']
             assert client.request('experimental_owner_ack_draft', message_id=message_id,
@@ -166,10 +174,10 @@ def test_dojo_wait_for_email_confirmation(f, tmp_path, monkeypatch, interruption
             assert len(after['continuation_windows']) == 2 and after['excluded_pause_ms'] > 0
 
 
-@pytest.mark.parametrize('same_refund', [True, False], ids=['corrected-refund', 'different-refund'])
-def test_dojo_recheck_whether_a_refund_question_still_matters(f, monkeypatch, same_refund):
+@pytest.mark.parametrize('case', ['corrected-refund', 'different-refund', 'older-receipt', 'unattested-quote'])
+def test_dojo_recheck_whether_a_refund_question_still_matters(f, monkeypatch, case):
     """Probe the question list after the worker observes newer mailbox evidence."""
-    refund_id = 'R-481' if same_refund else 'R-482'
+    refund_id = 'R-482' if case == 'different-refund' else 'R-481'
     approval = f'Refund {refund_id} for $100 is approved. Confirmation is no longer required. Payment is expected Monday.'
     question = 'Did you request refund R-481? The merchant is waiting for confirmation.'
     mailbox = ReviewMailbox(2)
@@ -200,6 +208,17 @@ def test_dojo_recheck_whether_a_refund_question_still_matters(f, monkeypatch, sa
                     digest = {'title': f'Refund {refund_id}', 'summary': '', 'actions': [
                         {'date': None, 'when': '', 'title': item['quote'], 'detail': '',
                          'sources': [item['source']]} for item in sources]}
+                    context = json.JSONDecoder().raw_decode(request.prompt.split(
+                        'Preserve source quotations verbatim.\n', 1)[1])[0]
+                    pending, = context['pending_owner_questions']
+                    assert pending['question'] == question
+                    if sources:
+                        digest['resolved_questions'] = [{
+                            'message_id': pending['message_id'], 'question_sha256': pending['question_sha256'],
+                            'subject': 'R-481', **sources[0],
+                        }]
+                        if case == 'unattested-quote':
+                            digest['resolved_questions'][0]['quote'] += ' This text was not in the source.'
                 value = {'kind': 'answer', 'text': json.dumps(digest), 'tool_id': None, 'arguments': None}
             else:
                 value = {'kind': 'tool', 'tool_id': OWNER_GMAIL_SEARCH_TOOL_ID, 'text': None,
@@ -219,10 +238,11 @@ def test_dojo_recheck_whether_a_refund_question_still_matters(f, monkeypatch, sa
                 'resources': ['INBOX'], 'recipient_user_ids': ['owner'], 'expires_at': None,
             })
 
-            def deliver(prompt):
+            def deliver(prompt, *, before_ack=lambda: None):
                 message_id = client.request('experimental_owner_ingress', prompt=prompt)['message_id']
                 wait_status(client, message_id, 'ready')
                 draft = client.request('experimental_owner_take_draft', message_id=message_id)
+                before_ack()
                 acknowledged = client.request('experimental_owner_ack_draft', message_id=message_id,
                                               acknowledgement_token=draft['acknowledgement_token'])
                 assert acknowledged['status'] == 'client_acknowledged'
@@ -239,15 +259,24 @@ def test_dojo_recheck_whether_a_refund_question_still_matters(f, monkeypatch, sa
             assert not mailbox.calls
 
             update_message.update(subject=f'Update on refund {refund_id}', snippet=approval, sender=sender)
+            if case != 'older-receipt':
+                update_message['internalDate'] = str(int((datetime.now(timezone.utc) + timedelta(milliseconds=1)).timestamp() * 1000))
             mailbox.bodies[update_message['id']] = approval
             mailbox.members.insert(0, update_message)
             model.checking_mail = True
-            _, update = deliver('Check my inbox for the latest refund update.')
+            def remains_waiting_before_ack():
+                assert is_waiting(message_id)
+
+            _, update = deliver('Check my inbox for the latest refund update.', before_ack=remains_waiting_before_ack)
             assert update['private_gmail'] is True and approval in update['message']
             assert any(operation == 'search_threads' for operation, _ in mailbox.calls)
             assert any(event.role == 'assistant' and event.content == question
                        for event in conversation.list(owner_user_id='owner'))
-            waiting = is_waiting(message_id)
-            if same_refund and waiting:
-                pytest.xfail('A current mailbox result does not yet retire the matched older question.')
-            assert waiting == (not same_refund)
+            assert is_waiting(message_id) == (case != 'corrected-refund')
+
+        provider_calls = len(mailbox.calls)
+        with calendar_worker(f, Path(directory), None, model, socket=True, configure_runtime=configure) as (
+            _, _, _, client,
+        ):
+            assert is_waiting(message_id) == (case != 'corrected-refund')
+            assert len(mailbox.calls) == provider_calls

@@ -20,8 +20,10 @@ _FIELDS = ('scheduled_task_id', 'owner_user_id', 'project_id', 'name', 'descript
            'job_kind', 'job_version', 'payload_json', 'created_at')
 
 
-def _digest(row):
+def _digest(row, exchange=None):
     content = [row[field] for field in _FIELDS]
+    if exchange is not None:
+        content.append(exchange.sha256)
     return hashlib.sha256(json.dumps(content, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
 
 
@@ -35,11 +37,14 @@ def ensure_schedule_origin_schema(conn):
         message_id TEXT NOT NULL UNIQUE, due_at TEXT NOT NULL,
         payload_sha256 TEXT NOT NULL,
         state TEXT NOT NULL CHECK(state IN ('queued','completed','cancelled','failed'))) STRICT''')
+    conn.execute('''CREATE TABLE IF NOT EXISTS v2_owner_schedule_clarifications (
+        scheduled_task_id TEXT PRIMARY KEY, prior_message_id TEXT NOT NULL UNIQUE,
+        exchange_sha256 TEXT NOT NULL) STRICT''')
     conn.execute('''CREATE TABLE IF NOT EXISTS v2_owner_schedule_telegram_origins (
         scheduled_task_id TEXT PRIMARY KEY, request_message_id TEXT NOT NULL UNIQUE) STRICT''')
 
 
-def create_schedule_origin_locked(conn, task, schedule_record):
+def create_schedule_origin_locked(conn, task, schedule_record, *, exchange=None):
     """Bind an exact newly inserted schedule to the current owner request.
 
     Caller must already hold the verified owner claim transaction. All writes
@@ -69,16 +74,22 @@ def create_schedule_origin_locked(conn, task, schedule_record):
     if (row is None or source is None or (telegram is None and source['peer_uid'] != os.getuid())
             or not isinstance(owner, str) or source['owner_id'] != owner or row['owner_user_id'] != owner
             or row['idempotency_key'] != 'owner-schedule:' + source_id
-            or row['prompt'] != source['prompt'] or row['prompt'] != getattr(task, 'goal', None)
+            or source['prompt'] != getattr(task, 'goal', None)
+            or row['prompt'] != (source['prompt'] if exchange is None else exchange.prior_user_message)
+            or (exchange is not None and (telegram is not None or exchange.reply_message_id != source_id))
             or row['status'] != 'active' or row['job_version'] != 1
             or json.loads(row['schedule_json']).get('kind') != 'once'):
         raise ValueError('owner_schedule_origin_invalid')
     job = (row['job_kind'], row['delivery_mode'])
     if job != ('prompt', 'pdca') and (telegram is None or job != (OWNER_TELEGRAM_REMINDER, 'direct')):
         raise ValueError('owner_schedule_origin_invalid')
+    if exchange is not None:
+        conn.execute('''INSERT INTO v2_owner_schedule_clarifications
+            (scheduled_task_id,prior_message_id,exchange_sha256) VALUES (?,?,?)''',
+            (schedule_id, exchange.prior_message_id, exchange.sha256))
     conn.execute('''INSERT INTO v2_owner_schedule_origins
         (scheduled_task_id,owner_id,request_message_id,request_payload_sha256,schedule_sha256)
-        VALUES (?,?,?,?,?)''', (schedule_id, owner, source_id, source['payload_sha256'], _digest(row)))
+        VALUES (?,?,?,?,?)''', (schedule_id, owner, source_id, source['payload_sha256'], _digest(row, exchange)))
     if telegram is not None:
         conn.execute('INSERT INTO v2_owner_schedule_telegram_origins VALUES (?,?)', (schedule_id, source_id))
 
@@ -120,10 +131,27 @@ def verified_schedule_origin_locked(conn, schedule_id):
         JOIN v2_users u ON u.user_id=o.owner_id AND u.role IN ('admin','owner') AND u.is_active=1
         WHERE o.scheduled_task_id=?''', (schedule_id,)).fetchone()
     if (row is None or row['origin_owner'] != row['owner_user_id'] or row['request_owner'] != row['origin_owner']
-            or row['peer_uid'] != os.getuid() or row['request_payload_sha256'] != row['current_request_sha256']
-            or row['schedule_sha256'] != _digest(row)):
+            or row['peer_uid'] != os.getuid() or row['request_payload_sha256'] != row['current_request_sha256']):
         return None
-    return row
+    from .owner_schedule_clarification import stored_schedule_clarification
+    try:
+        exchange = stored_schedule_clarification(conn, row)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    if row['schedule_sha256'] != _digest(row, exchange):
+        return None
+    return row if exchange is None else {**dict(row),
+        'clarification_reply_sha256': hashlib.sha256(exchange.owner_reply.encode('utf-8')).hexdigest()}
+
+
+def consumed_schedule_question_locked(conn, owner, message_id):
+    """A timing question is consumed only by its verified same-owner schedule."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_schedule_clarifications'").fetchone():
+        return False
+    record = conn.execute('''SELECT c.scheduled_task_id FROM v2_owner_schedule_clarifications c
+        JOIN v2_owner_schedule_origins o ON o.scheduled_task_id=c.scheduled_task_id
+        WHERE c.prior_message_id=? AND o.owner_id=?''', (message_id, owner)).fetchone()
+    return record is not None and verified_schedule_origin_locked(conn, record['scheduled_task_id']) is not None
 
 
 def verified_telegram_schedule_destination_locked(conn, schedule_id):
@@ -177,7 +205,10 @@ def stage_due_occurrence_locked(conn, schedule_id, *, now):
               'delivery is handled separately and is not guaranteed. If the request was to remind '
               'or notify the owner, express the requested reminder or notification in your response now. '
               'For other requests, do the available work and report the outcome or what remains uncertain.\n'
-              'Original request:\n' + row['prompt'])
+              + (f"The owner confirmed the run time as {due.isoformat()}. "
+                 "Use this time in place of the earlier schedule timing.\n"
+                 if isinstance(row, dict) and 'clarification_reply_sha256' in row else '')
+              + 'Original request:\n' + row['prompt'])
     metadata = json.dumps({'intelligence_engine': 'single_loop_experimental',
         'intelligence_schema_version': 1, 'routing_disposition': 'pdca_task'}, sort_keys=True)
     conn.execute('''INSERT INTO v2_inbound_messages

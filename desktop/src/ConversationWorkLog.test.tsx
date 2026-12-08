@@ -480,6 +480,32 @@ it("clears read status when switching the original turn before the next poll ret
 });
 
 it.each([
+  ["en-US", "Steps that could not proceed", "The change needed a current clock check."],
+  ["es-MX", "Pasos que no pudieron continuar", "El cambio requería comprobar la hora actual."],
+])("shows grouped safe recovery reasons in %s without losing other work", async (locale, heading, clock) => {
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const language = vi.spyOn(navigator, "language", "get").mockReturnValue(locale);
+  const request = vi.fn(async () => ({ status: "completed", failure_code: null, notice: "May be incomplete.",
+    events: [{ label: "Clock check", outcome: "Observation recorded" }],
+    recovery_refusals: ["owner_clock", "owner_clock", "private-model-text", "answer_not_verified"],
+  })) as unknown as OwnerRequest;
+  try {
+    await act(async () => root.render(<ConversationWorkLog request={request} messageId={"8".repeat(32)} active />));
+    const recovery = container.querySelector("section")!;
+    expect(recovery.getAttribute("aria-label")).toBe(heading);
+    expect(recovery.querySelectorAll("li")).toHaveLength(2);
+    expect(recovery.textContent).toContain(clock);
+    expect(container.textContent).toContain("Observation recorded");
+    expect(container.textContent).not.toContain("private-model-text");
+  } finally {
+    await act(async () => root.unmount());
+    language.mockRestore();
+    container.remove();
+  }
+});
+
+it.each([
   ["en-US", "Check the device’s current state before deciding whether to repeat the action.", "en"],
   ["es-MX", "Revisa el estado actual del dispositivo antes de decidir si repites la acción.", "es"],
 ])("shows the authorized device-state check outside the collapsed work log in %s", async (locale, instruction, language) => {

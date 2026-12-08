@@ -5,6 +5,7 @@ type WorkEvent = { label: string; outcome: string; gmail_label?: string };
 type WorkLog = {
   status: string; failure_code: string | null; notice: string; events: WorkEvent[];
   model_parse_stages?: string[];
+  recovery_refusals?: unknown;
   gmail_review?: unknown;
   action_recovery?: "check_device_state";
   activity?: { recorded_action_count: number; unconfirmed_effect_count: number; pending_tool: boolean; progress?: "source_pending" | "unchanged"; pending_intent?: string | null; outcome_counts?: { tool_kind: string; outcome: string; count: number }[]; latest?: { tool_kind: string; outcome: string; effects: string; detail?: string | null; gmail_label?: string } | null };
@@ -46,6 +47,38 @@ const PARSE_STAGE_LABELS: Record<string, string> = {
   arguments_invalid_json: "Tool arguments could not be decoded as JSON",
   arguments_not_object: "Tool arguments did not decode to an object",
 };
+
+
+const RECOVERY_LABELS = {
+  en: {
+    heading: "Steps that could not proceed",
+    owner_clock: "The change needed a current clock check.",
+    owner_schedules: "The change needed a current schedule check.",
+    owner_schedule_time: "The proposed schedule needed a valid future time.",
+    owner_schedule_reply_time_unresolved: "The timing reply needed a specific date and time.",
+    owner_schedule_clarification_already_used: "This question already led to a schedule.",
+    decision_format_invalid: "Alphonse could not read one of its proposed steps.",
+    answer_not_verified: "Alphonse held back an answer it could not verify.",
+    parse_repair_effect_withheld: "Alphonse held back a change while checking how to recover.",
+    duplicate_proposal_withheld: "Alphonse held back a repeated proposal.",
+  },
+  es: {
+    heading: "Pasos que no pudieron continuar",
+    owner_clock: "El cambio requería comprobar la hora actual.",
+    owner_schedules: "El cambio requería revisar la programación vigente.",
+    owner_schedule_time: "La programación propuesta requería una hora futura válida.",
+    owner_schedule_reply_time_unresolved: "La respuesta requería una fecha y una hora concretas.",
+    owner_schedule_clarification_already_used: "Esta pregunta ya dio lugar a una tarea programada.",
+    decision_format_invalid: "Alphonse no pudo leer uno de los pasos propuestos.",
+    answer_not_verified: "Alphonse retuvo una respuesta que no pudo verificar.",
+    parse_repair_effect_withheld: "Alphonse retuvo un cambio mientras comprobaba cómo continuar.",
+    duplicate_proposal_withheld: "Alphonse retuvo una propuesta repetida.",
+  },
+} as const;
+type RecoveryRefusal = Exclude<keyof typeof RECOVERY_LABELS.en, "heading">;
+function validRecoveryRefusal(value: unknown): value is RecoveryRefusal {
+  return typeof value === "string" && value !== "heading" && Object.hasOwn(RECOVERY_LABELS.en, value);
+}
 
 function validGmailLabel(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value === value.trim() && Array.from(value).length <= 256;
@@ -173,6 +206,9 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
   const review = active && log?.status === "running" ? gmailReview(log.gmail_review) : undefined;
   const progress = active && log?.status === "running" ? log.activity?.progress : undefined;
   const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
+  const refusals = Array.isArray(log?.recovery_refusals)
+    ? [...new Set(log.recovery_refusals.filter(validRecoveryRefusal))] : [];
+  const recoveryCopy = RECOVERY_LABELS[language];
   const progressLabel = progress === "source_pending" || progress === "unchanged"
     ? PROGRESS_LABELS[language][progress] : undefined;
   const checkDeviceState = actionRecovery === "check_device_state" || active && log?.action_recovery === "check_device_state";
@@ -190,6 +226,10 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
       {count ? <p>{count} tool {count === 1 ? "observation" : "observations"} recorded.</p>
         : count === undefined && log.events.length > 0 ? <p>Recorded work is available in technical details.</p>
         : !review && <p>No tool observations recorded yet.</p>}
+      {refusals.length > 0 && <section lang={language} aria-label={recoveryCopy.heading}>
+        <p>{recoveryCopy.heading}</p>
+        <ul>{refusals.map(reason => <li key={reason}>{recoveryCopy[reason]}</li>)}</ul>
+      </section>}
       {commandSummary && <p>Local commands: {commandSummary}. Some commands use these codes for other reasons. They do not establish what happened with your request.</p>}
       {gmailSearchOrder && <p>Gmail search · {gmailSearchOrder}</p>}
       {latestLabel && latestOutcome && !latestIncludedInSearchOrder && progress !== "source_pending" && !(latest?.tool_kind === "local_command" && commandSummary) && <p>{latestLabel}{latestGmailLabel && ` · ${latestGmailLabel}`}: {latestOutcome}.{latestDetail && ` ${latestDetail}.`}</p>}

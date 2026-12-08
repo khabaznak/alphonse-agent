@@ -712,6 +712,21 @@ it("delivers the device-state check with the original answer and acknowledges it
 });
 
 
+it("keeps a rejected stale question as a draft edit and does not mark the send uncertain", async () => {
+  const request = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+    if (method === "experimental_owner_status") return { processing_ready: true };
+    if (method === "experimental_owner_ingress" && params?.reply_to_message_id)
+      throw new Error("ValueError: owner_question_context_unavailable");
+    if (method === "experimental_owner_ingress") return { message_id: id };
+    throw new Error("unexpected request");
+  });
+  const client = new OwnerConversation(request as OwnerRequest);
+  await expect(client.send("Tomorrow at nine", "b".repeat(32))).rejects.toThrow("You can no longer reply to this question");
+  expect(client.hasPending()).toBe(false);
+  expect(client.blockingState()).toBe("idle");
+  expect(request.mock.calls.filter(([method]) => method === "experimental_owner_ingress")).toHaveLength(1);
+});
+
 it("keeps a private reply hidden when the ACK transport is lost and checks its exact token once", async () => {
   let attempts = 0;
   const request = vi.fn(async (method: string, params?: Record<string, unknown>) => {

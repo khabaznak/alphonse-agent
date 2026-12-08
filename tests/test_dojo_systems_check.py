@@ -3,6 +3,8 @@
 from copy import deepcopy
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import json
 import os
 import re
@@ -19,12 +21,14 @@ from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable
 from alphonse.agent_v2.core.intelligence.simple_loop import owner_mcp
 from alphonse.agent_v2.core.intelligence.simple_loop.study import REVISE_CHECKS_TOOL_ID
+from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import TaskBudget
 from alphonse.agent_v2.core.tools.registry.native.bash import BASH_TOOL_ID, build_bash_tool_definition
 from alphonse.agent_v2.core.tools.registry.native.web import WEB_FETCH_TOOL_ID, build_web_fetch_tool_definition
 from alphonse.agent_v2.integrations.mcp_management import McpManagement
 from alphonse.agent_v2.web_tools_settings import WebToolsSettings
 from test_calendar_acquisition import Wire
-from test_mcp_connections import CallbackFixture, HomeFixture
+from test_dojo_deferred_gmail import snapshot, wait_status
+from test_mcp_connections import CallbackFixture, HomeFixture, WRITE, WRITE_ARGUMENTS
 from test_oauth_lifecycle import connect
 from test_owner_calendar import CALENDAR_ID, PAGE, TITLE, WINDOW, calendar_worker, connect_calendar, worker_status
 from test_owner_gmail import f
@@ -258,8 +262,12 @@ def test_rejected_read_reaches_study_without_dispatch(f, tmp_path):
         assert 'The proposed read was not run' in prompt and TITLE not in prompt
         return {'kind': 'answer', 'text': 'No pude comprobar ese intervalo.', 'tool_id': None, 'arguments': None}
 
+    def study(prompt):
+        assert 'The proposed read was not run' in prompt and REVISE_CHECKS_TOOL_ID in prompt
+        return _tool(REVISE_CHECKS_TOOL_ID, {'checks': ['The requested Calendar interval remains unverified.']})
+
     rejected_read = _tool(OWNER_CALENDAR_TOOL_ID, {'day_offset': 500})
-    planner = ScriptedStudy([lambda _: rejected_read, lambda _: rejected_read, answer])
+    planner = ScriptedStudy([lambda _: rejected_read, study, answer])
     with calendar_worker(f, tmp_path, wire, planner) as (daemon, queue, _, _):
         task = queue.enqueue_trusted_local_owner(prompt=GOAL, peer_uid=os.getuid())
         assert worker_status(lambda: daemon.owner_message_status(task)) == 'ready'
@@ -325,6 +333,239 @@ def test_study_parks_a_temporary_read_blocker_and_rechecks_after_restart(f, tmp_
         draft = daemon.take_owner_desktop_draft(task)
         assert 'No events were returned' in draft['message'] and PRIVATE_EXCEPTION not in json.dumps(draft)
     assert len(attempts) == 2 and attempts[1] >= wake and len(wire.calls) == 1 and planner.calls == 4
+
+
+@pytest.mark.parametrize('revoke', [False, True])
+def test_mixed_private_snapshot_can_park_with_independent_inventory(f, revoke):
+    connect_calendar(f)
+    f.store.upsert(integration_id='fixture-status', provider_key='fixture-status',
+                   display_name='Status fixture', enabled=True)
+    wire = Wire(PAGE)
+    web_calls = []
+    condition = 'Check whether the public status endpoint reports ready.'
+    goal = ('Check my Google Calendar and the configured integrations. Check the public status '
+            f'endpoint {STATUS_URL} later and give one update.')
+    wake = None
+
+    def park(prompt):
+        nonlocal wake
+        assert DEFER_TOOL_ID in prompt and '"provider": "fixture-status"' in prompt
+        assert TITLE not in prompt
+        wake = datetime.now(timezone.utc) + timedelta(seconds=3)
+        return _tool(DEFER_TOOL_ID, {'resume_at': wake.isoformat(), 'condition': condition})
+
+    def recheck(prompt):
+        assert 'This same task resumed' in prompt and condition in prompt
+        assert datetime.now(timezone.utc) >= wake
+        assert '"reason": "evidence_unavailable"' in prompt
+        assert '"provider": "fixture-status"' in prompt and TITLE not in prompt
+        return _tool(WEB_FETCH_TOOL_ID, {'url': STATUS_URL})
+
+    def answer(prompt):
+        assert HEALTHY_RESULT in prompt and TITLE not in prompt
+        assert '"provider": "fixture-status"' in prompt
+        return {'kind': 'answer', 'tool_id': None, 'arguments': None,
+                'text': 'Inventory verified. The public endpoint is available. Calendar was not rechecked.'}
+
+    planner = ScriptedStudy([lambda _: _tool(INVENTORY_TOOL_ID, {}),
+                             lambda _: _tool(OWNER_CALENDAR_TOOL_ID, WINDOW), park, recheck, answer])
+
+    def configure(runtime):
+        _runtime_with_checks(runtime, f, web_calls)
+
+    def claim_generation(queue, task):
+        with queue._connect() as conn:
+            return conn.execute('SELECT claim_generation FROM v2_inbound_messages WHERE message_id=?',
+                                (task,)).fetchone()[0]
+
+    with TemporaryDirectory(prefix='x322-', dir='/private/tmp') as directory:
+        root = Path(directory)
+        with calendar_worker(f, root, wire, planner, socket=True, configure_runtime=configure) as (_, queue, _, client):
+            task = client.request('experimental_owner_ingress', prompt=goal)['message_id']
+            assert wait_status(client, task, 'deferred')['condition'] == condition
+            original_generation = claim_generation(queue, task)
+            assert original_generation and web_calls == []
+            paused = snapshot(queue, task)
+            saved = {item['tool_id']: item for item in paused['owner_read_observations'].values()}
+            inventory, calendar = saved[INVENTORY_TOOL_ID], saved[OWNER_CALENDAR_TOOL_ID]
+            assert calendar['tool_outcome'] == {'status': 'withheld', 'reason': 'evidence_unavailable'}
+            assert 'calendar_observation' not in calendar and TITLE not in str(paused)
+            assert inventory['inventory_observation']['integrations']
+            parked_budget = TaskBudget.from_dict(paused['single_loop_checkpoint']['budget'])
+            assert parked_budget.usage()['charged']['actions'] == 2
+        if revoke:
+            f.accounts.revoke_grant(f.owner, grant_id='grant', expected_revision=1)
+        with calendar_worker(f, root, wire, planner, socket=True, configure_runtime=configure) as (_, queue, _, client):
+            wait_status(client, task, 'ready')
+            assert claim_generation(queue, task) not in {None, original_generation}
+            draft = client.request('experimental_owner_take_draft', message_id=task)
+            assert draft['message'].endswith('Calendar was not rechecked.')
+            assert TITLE not in str(draft)
+            client.request('experimental_owner_ack_draft', message_id=task, acknowledgement_token=draft['acknowledgement_token'])
+            history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)['messages']
+            assert [row['id'] for row in history if row['id'] == f'owner:{task}'] == [f'owner:{task}']
+            assert TITLE not in str(history)
+            budget = snapshot(queue, task)['single_loop_checkpoint']['budget']
+            assert TaskBudget.from_dict(budget).usage()['charged']['actions'] == 3
+    assert len(wire.calls) == 1 and web_calls == [STATUS_URL]
+
+
+@pytest.mark.parametrize('bound_condition, repair_arguments', [(True, False), (False, False), (True, True)],
+                         ids=['exact_url', 'different_url', 'corrected_defer_proposal'])
+def test_parked_mcp_outcome_remains_fenced_after_restart(f, bound_condition, repair_arguments):
+    class LostAcknowledgementHome(HomeFixture):
+        def request(self, method, url, **options):
+            result = super().request(method, url, **options)
+            action = json.loads(options['body'])
+            if action['method'] == 'tools/call' and action['params']['name'] == WRITE:
+                raise RuntimeError('disposable lost acknowledgement')
+            return result
+
+    home = LostAcknowledgementHome()
+    home.legacy = True
+    web_calls = []
+    write = {}
+    unrelated_url = 'https://example.test/other'
+    checked_url = STATUS_URL if bound_condition else unrelated_url
+    condition = f'The service reports ready at {checked_url}.'
+    unavailable = 'The disposable service has not reported ready.'
+    service_ready = False
+
+    def park(prompt):
+        assert 'effect_unconfirmed' in prompt and DEFER_TOOL_ID in prompt
+        assert '"provider": "fixture-status"' in prompt
+        wake = datetime.now(timezone.utc) + timedelta(seconds=3)
+        return _tool(DEFER_TOOL_ID, {'resume_at': wake.isoformat(), 'condition': condition})
+
+    def attempt_replay(prompt):
+        assert 'This same task resumed' in prompt and condition in prompt
+        assert 'effect_unconfirmed' in prompt
+        return _tool(owner_mcp.WRITE_TOOL, write)
+
+    def recheck(prompt):
+        assert 'The proposed action was not run' in prompt and 'effect_unconfirmed' in prompt
+        return _tool(WEB_FETCH_TOOL_ID, {'url': STATUS_URL})
+
+    def reuse_before_repark(prompt):
+        assert unavailable in prompt
+        return _tool(WEB_FETCH_TOOL_ID, {'url': STATUS_URL})
+
+    def oversized_condition(prompt):
+        assert unavailable in prompt and 'A requested page is already recorded' in prompt
+        long_condition = condition + 'x' * (251 - len(condition))
+        return _tool(DEFER_TOOL_ID, {'resume_at': (datetime.now(timezone.utc) + timedelta(seconds=3)).isoformat(),
+                                     'condition': long_condition})
+
+    def past_time(prompt):
+        assert 'The work was not parked.' in prompt and unavailable in prompt
+        return _tool(DEFER_TOOL_ID, {'resume_at': (datetime.now(timezone.utc) - timedelta(seconds=3)).isoformat(),
+                                     'condition': condition})
+
+    def repark(prompt):
+        assert unavailable in prompt and 'The proposed action was not run' in prompt
+        if repair_arguments:
+            assert 'Use a condition of 1 to 240 characters' in prompt
+        return park(prompt)
+
+    def second_wake(prompt):
+        assert 'This same task resumed' in prompt and condition in prompt
+        assert 'The proposed action was not run' in prompt and unavailable in prompt
+        if repair_arguments:
+            assert 'A requested page is already recorded' not in prompt
+        arguments = {'url': STATUS_URL}
+        if bound_condition:
+            arguments['max_chars'] = 40
+        return _tool(WEB_FETCH_TOOL_ID, arguments)
+
+    def duplicate_read(prompt):
+        assert HEALTHY_RESULT in prompt and unavailable in prompt
+        return _tool(WEB_FETCH_TOOL_ID, {'url': f' {STATUS_URL} ', 'max_chars': 9000})
+
+    def answer(prompt):
+        assert 'effect_unconfirmed' in prompt and 'A requested page is already recorded' in prompt
+        assert unavailable in prompt
+        assert (HEALTHY_RESULT in prompt) is bound_condition
+        status = 'is available' if bound_condition else 'was unavailable when checked'
+        return {'kind': 'answer', 'tool_id': None, 'arguments': None,
+                'text': f'The device change is unconfirmed. The public status endpoint {status}.'}
+
+    planner = ScriptedStudy([lambda _: _tool(owner_mcp.WRITE_TOOL, write),
+                             lambda _: _tool(INVENTORY_TOOL_ID, {}), park, attempt_replay, recheck,
+                             *([reuse_before_repark, oversized_condition, past_time] if repair_arguments else []),
+                             repark, second_wake, *([duplicate_read] if bound_condition else []), answer])
+
+    from test_owner_mcp_conversation import ENDPOINT
+    f.store.upsert(integration_id='fixture-status', provider_key='fixture-status',
+                   display_name='Status fixture', enabled=True)
+
+    def fetch(arguments):
+        expected = {'url': STATUS_URL, 'max_chars': 40} if service_ready else {'url': STATUS_URL}
+        assert arguments == expected
+        web_calls.append(service_ready)
+        return {'url': STATUS_URL, 'final_url': STATUS_URL, 'status_code': 200, 'content_type': 'text/plain',
+                'title': 'Disposable service', 'text': HEALTHY_RESULT if service_ready else unavailable,
+                'truncated': service_ready}
+
+    def configure(runtime):
+        _runtime_with_checks(runtime, f, [])
+        web = build_web_fetch_tool_definition(WebToolsSettings(enabled=True, searxng_base_url='https://example.test'))
+        runtime.core.tools.register(replace(web, callable=fetch))
+        runtime.mcp_management = McpManagement(f.store, f.accounts.users, http=home,
+                                               callback_factory=CallbackFixture)
+
+    with TemporaryDirectory(prefix='x322-mcp-', dir='/private/tmp') as directory:
+        root = Path(directory)
+        with calendar_worker(f, root, None, planner, socket=True, configure_runtime=configure) as (daemon, queue, _, client):
+            management = daemon.runtime.mcp_management
+            actor = daemon.runtime.user_store.admin_user().user_id
+            setup = management.prepare(actor, endpoint=ENDPOINT, bearer_token=home.access_token)
+            server = management.commit(actor, draft_id=setup['id'], tool_names=[WRITE])
+            write.update(server_id=server['id'], revision=server['revision'],
+                         tool_name=WRITE, arguments=WRITE_ARGUMENTS)
+            message = client.request('experimental_owner_ingress', prompt=(
+                'Turn on the synthetic porch light and check the configured integrations. '
+                f'Wait briefly before checking the public status endpoint {STATUS_URL}. '
+                'If it is unavailable, wait again and check the same endpoint. '
+                'Do not repeat an unconfirmed device change.'))['message_id']
+            original_park = wait_status(client, message, 'deferred')
+            assert original_park['condition'] == condition
+            assert home.calls == [(WRITE, WRITE_ARGUMENTS)] and web_calls == []
+            paused = snapshot(queue, message)
+            receipt = next(item for item in paused['owner_read_observations'].values() if item['tool_id'] == owner_mcp.WRITE_TOOL)
+            assert receipt['tool_outcome'] == {'status': 'unconfirmed', 'reason': 'effect_unconfirmed'}
+        with calendar_worker(f, root, None, planner, socket=True, configure_runtime=configure) as (_, queue, _, client):
+            until = time.monotonic() + 10
+            while time.monotonic() < until:
+                status = client.request('experimental_owner_status', message_id=message)
+                assert status['status'] != 'failed', status
+                if status['status'] == 'deferred' and status['resume_at'] != original_park['resume_at']:
+                    break
+                time.sleep(.02)
+            else:
+                pytest.fail('The task did not persist its second pause')
+            assert status['condition'] == condition and web_calls == [False]
+            resumed = snapshot(queue, message)
+            receipts = [item['tool_outcome'] for item in resumed['owner_read_observations'].values()
+                        if item['tool_id'] == owner_mcp.WRITE_TOOL]
+            assert {'status': 'denied', 'reason': 'effect_reconciliation_required'} in receipts
+            if repair_arguments:
+                rejections = resumed['single_loop_checkpoint']['state']['action_rejections']
+                assert [item for item in rejections.values() if item['tool'] == DEFER_TOOL_ID] == [
+                    {'tool': DEFER_TOOL_ID, 'reason': 'owner_defer_invalid'}] * 2
+                assert 'x' * (251 - len(condition)) not in repr(resumed)
+            service_ready = True
+        with calendar_worker(f, root, None, planner, socket=True, configure_runtime=configure) as (_, queue, _, client):
+            wait_status(client, message, 'ready')
+            draft = client.request('experimental_owner_take_draft', message_id=message)
+            assert draft['message'].startswith('The device change is unconfirmed.')
+            assert draft['action_recovery'] == 'check_device_state'
+            assert client.request('experimental_owner_ack_draft', message_id=message,
+                acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+            final = snapshot(queue, message)
+            charged = TaskBudget.from_dict(final['single_loop_checkpoint']['budget']).usage()['charged']
+            assert charged['actions'] == (4 if bound_condition else 3)
+    assert home.calls == [(WRITE, WRITE_ARGUMENTS)]
+    assert web_calls == ([False, True] if bound_condition else [False])
 
 
 def test_planner_uses_authorized_inventory_and_study_passes_back_coverage_checks(f, tmp_path):

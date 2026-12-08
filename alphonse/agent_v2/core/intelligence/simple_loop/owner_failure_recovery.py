@@ -341,11 +341,12 @@ def checkpoint_failure_recovery(raw):
         return None
 
 
-def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start=None, end=None, include_partial=False,
-                                    mcp_service=None):
-    """Read contextual copy and safe guidance for matching local-owner history."""
+def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start=None, end=None,
+                                    include_partial=False, include_schedule_refusal=False, mcp_service=None):
+    """Read contextual copy only for versioned, matching local-owner history."""
     from .owner_failure_diagnostics import public_failure_code
     from .owner_partial_report import PARTIAL_REPORT_KEY, checkpoint_partial_report
+    from .owner_schedule_failure import SCHEDULE_FAILURE_KEY, checkpoint_schedule_failure
     from .owner_tool_outcome import device_state_guidance
 
     if message_id is not None:
@@ -368,15 +369,23 @@ def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start
                 WHERE o.peer_uid=? AND o.history_version=1 AND e.role='user' AND e.source='desktop'
                 AND (instr(c.task_state_json, '"owner_failure_recovery":')>0
                     OR (? AND instr(c.task_state_json, '"owner_partial_report":')>0)
+                    OR (? AND instr(c.task_state_json, '"owner_schedule_failure":')>0)
                     OR (? AND (instr(c.task_state_json, '"effect_unconfirmed"')>0
                         OR instr(c.task_state_json, '"effect_reconciliation_required"')>0))) '''
-                + filter_sql, (os.getuid(), include_partial, mcp_service is not None, *params))
+                + filter_sql, (os.getuid(), include_partial, include_schedule_refusal,
+                               mcp_service is not None, *params))
             for row in rows:
                 try:
                     request_id, owner = row['message_id'], row['owner_id']
                     raw = json.loads(row['task_state_json'])
                     if (raw.get('message_id') != request_id or raw.get('task_id') != request_id
                             or not finalized_owner_history_matches(conn, request_id, owner, raw)):
+                        continue
+                    if SCHEDULE_FAILURE_KEY in raw['metadata']:
+                        refusal = checkpoint_schedule_failure(conn, raw) if include_schedule_refusal else None
+                        if refusal is not None:
+                            blocker = raw['metadata'][STATE_KEY]['state']['blocker']
+                            replies[request_id] = {'failure_code': public_failure_code(blocker), **refusal}
                         continue
                     if PARTIAL_REPORT_KEY in raw['metadata']:
                         copy = checkpoint_partial_report(conn, raw) if include_partial else None
