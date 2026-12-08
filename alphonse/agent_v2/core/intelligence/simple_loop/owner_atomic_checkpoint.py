@@ -65,11 +65,9 @@ def valid_tool_outcome_binding(binding: object, actor: str, context: Any) -> boo
     keys = {'actor', 'tool_id', 'arguments', 'observation_sha256', 'tool_outcome'}
     if outcome['status'] == 'withheld':
         keys.add('withheld_observation_sha256')
-        previous_digest = binding.get('withheld_observation_sha256')
-        if ((withdrawable_read_field(tool_id) is None and not owner_history_read_binding(tool_id))
-                or not isinstance(previous_digest, str)
-                or not re.fullmatch(r'[0-9a-f]{64}', previous_digest)
-                or previous_digest == binding.get('observation_sha256')):
+        from .owner_tool_outcome import withdrawn_read_source
+
+        if withdrawn_read_source(binding) is None:
             return False
     if 'source_scope_sha256' in binding:
         keys.add('source_scope_sha256')
@@ -599,7 +597,7 @@ class OwnerAtomicCheckpoint:
             from .owner_calendar_edit import (OWNER_CALENDAR_EDIT_TOOL_ID, calendar_edit_response,
                                                valid_calendar_edit_observation)
             from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
-            from .owner_private_history import render_private_card
+            from .owner_private_history import private_card_companion, render_private_card
             from . import owner_mcp
             from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, valid_reminder_locked
             from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID, valid_schedule_locked
@@ -702,6 +700,9 @@ class OwnerAtomicCheckpoint:
                     provider, envelopes = card
                     response['private_' + provider] = True
                     response['private_a2ui'] = envelopes
+                    companion = private_card_companion(source_bindings)
+                    if companion is not None:
+                        response['private_card_companion'] = companion
                 for binding in source_bindings.values():
                     if owner_history_read_binding(binding.get('tool_id')):
                         response['private_history_read'] = True

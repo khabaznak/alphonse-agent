@@ -423,7 +423,7 @@ def test_gmail_source_withdrawal_preserves_independent_report_over_ipc(f, tmp_pa
             assert reply['failure_code'] == 'source_changed'
             report = reply['failure_recovery']
             assert {'source': 'inventory', 'status': 'configured', 'provider': 'fixture-status', 'count': 1} in report['rows']
-            assert {'source': 'evidence', 'status': 'withheld'} in report['rows']
+            assert {'source': 'gmail', 'status': 'withheld'} in report['rows']
             assert 'message' not in reply and 'acknowledgement_token' not in reply
             history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
             assert [row['failure_recovery'] for row in history['messages'] if row['id'] == task] == [report]
@@ -474,12 +474,19 @@ def test_checked_desktop_history_revalidates_the_acknowledged_gmail_count(f, tmp
         assert worker_status(lambda: client.request('experimental_owner_status', message_id=task)['status']) == 'ready'
         draft = client.request('experimental_owner_take_draft', message_id=task)
         assert str(count) in draft['message']
+        if mixed:
+            assert str(count) in draft['private_card_companion']
+        else:
+            assert 'private_card_companion' not in draft
         assert client.request('experimental_owner_ack_draft', message_id=task,
                               acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
         checked_text = history(client)[f'owner:{task}']
         assert str(count) in checked_text
         if mixed:
             assert checked_text.endswith(calendar_receipt)
+            rows = client.request('desktop_conversation_history', user='owner', include_private_cards=True)['messages']
+            card = next(row['private_card'] for row in rows if row['id'] == f'owner:{task}')
+            assert card['provider'] == 'calendar' and card['companion'] == draft['private_card_companion']
         else:
             assert checked_text == draft['message']
         unrelated = conversation.record(owner_user_id='owner', role='assistant', content=checked_text,
@@ -494,6 +501,15 @@ def test_checked_desktop_history_revalidates_the_acknowledged_gmail_count(f, tmp
                 expected += '\n\n' + calendar_receipt
             assert rows[f'owner:{task}'] == expected
             assert rows['owner:' + '0' * 32] == checked_text
+        rows = client.request('desktop_conversation_history', user='owner', include_private_cards=True)['messages']
+        restored = next(row for row in rows if row['id'] == f'owner:{task}')
+        if mixed:
+            card = restored['private_card']
+            assert card['provider'] == 'calendar' and card['envelopes']
+            assert card['companion'] == 'The earlier Gmail Inbox count is unavailable.'
+            assert str(count) not in repr(restored)
+        else:
+            assert 'private_card' not in restored
         original = conversation.event_for_source_message_id(owner_user_id='owner', source_message_id=f'outbound:owner:{task}')
         assert original.content == checked_text
         assert client.request('experimental_owner_ack_draft', message_id=task,

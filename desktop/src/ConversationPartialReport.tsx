@@ -18,7 +18,9 @@ const words = {
     conversationNext: "If you have the relevant passage or another source you can share, include it in a new message.",
     time: "This request reached its time limit before I could finish.",
     sourceChanged: "A source changed or access was revoked before I could finish this request.",
-    gmail: "Gmail", calendar: "Google Calendar",
+    gmail: "Gmail", calendar: "Google Calendar", outlook: "Outlook / Hotmail",
+    mcp: "Approved integration", conversation: "Conversation",
+    sourceUnavailable: "The earlier result is unavailable.",
     configuredOne: "enabled connection in settings",
     configured: "enabled connections in settings",
     empty: "I found no enabled integrations in settings.",
@@ -71,7 +73,9 @@ const words = {
     conversationNext: "Si tienes el fragmento pertinente u otra fuente que puedas compartir, añade esa información a un mensaje nuevo.",
     time: "La solicitud alcanzó su límite de tiempo antes de que pudiera terminarla.",
     sourceChanged: "Una fuente cambió o se revocó el acceso antes de que pudiera terminar la solicitud.",
-    gmail: "Gmail", calendar: "Calendario de Google",
+    gmail: "Gmail", calendar: "Calendario de Google", outlook: "Outlook / Hotmail",
+    mcp: "Integración autorizada", conversation: "Conversación",
+    sourceUnavailable: "El resultado anterior no está disponible.",
     configuredOne: "conexión habilitada en Ajustes",
     configured: "conexiones habilitadas en Ajustes",
     empty: "No encontré integraciones habilitadas en Ajustes.",
@@ -115,6 +119,11 @@ function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.
     return <><span>{copy.webExcerpt} · <strong>{row.hostname}</strong></span>{" "}
       <q dir="auto">{row.excerpt}</q>{row.status === "incomplete" && <> {copy.webIncomplete}</>}</>;
   }
+  if (row.status === "withheld") {
+    if (row.source === "inventory") return copy.inventoryChanged;
+    if (row.source === "evidence") return copy.withheld;
+    return <><strong>{copy[row.source]}</strong> · {copy.sourceUnavailable}</>;
+  }
   if (row.source === "conversation") {
     if (row.scope === "message_context") {
       if (row.checked === 0) return copy.noMessageChecked(number.format(row.total));
@@ -130,7 +139,6 @@ function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.
     return <><strong>{provider}</strong> · {number.format(row.count)} {row.count === 1 ? copy.configuredOne : copy.configured}</>;
   }
   if (row.status === "empty") return copy.empty;
-  if (row.status === "withheld") return row.source === "inventory" ? copy.inventoryChanged : copy.withheld;
   const source = row.source === "calendar" ? copy.calendar : row.source === "gmail" ? copy.gmail : undefined;
   const detail = row.status === "failed" && row.reason === "credential_busy" ? copy.busy
     : row.status === "failed" && row.reason === "renewal_required" ? copy.renewal

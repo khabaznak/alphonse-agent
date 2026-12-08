@@ -209,7 +209,7 @@ def test_home_assistant_read_is_bound_to_current_access(owner_worker, revocation
             assert '21.6' not in history[-1]['content']
     if revocation != 'none':
         payload = daemon.owner_message_status_payload(message_id)
-        assert payload['failure_recovery']['rows'] == [{'source': 'evidence', 'status': 'withheld'}]
+        assert payload['failure_recovery']['rows'] == [{'source': 'mcp', 'status': 'withheld'}]
         assert '21.6' not in repr(payload)
     assert service.calls == ['GetLiveContext']
 

@@ -10,7 +10,7 @@ from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID
 from alphonse.agent_v2.interfaces.private_provider_a2ui import calendar_agenda_surface, gmail_summary_surface
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, valid_calendar_card_history
-from .owner_gmail import OWNER_GMAIL_TOOL_ID, render_gmail_count, valid_gmail_count_history
+from .owner_gmail import OWNER_GMAIL_TOOL_ID, render_gmail_count, render_gmail_count_fact, valid_gmail_count_history
 from . import owner_mcp
 from .owner_integration_inventory import INVENTORY_TOOL_ID
 from .owner_tool_outcome import owner_history_read_deleted, owner_history_source_ids
@@ -37,19 +37,33 @@ def render_private_card(message_id, response, observations, timezone_name):
     return None
 
 
-def _gmail_history_replacement(conn, owner, bindings, content, *, presented_at):
+_GMAIL_COUNT_UNAVAILABLE = 'The earlier Gmail Inbox count is unavailable.'
+
+
+def _gmail_count_binding(bindings):
     counts = [binding for binding in bindings.values() if binding.get('tool_id') == OWNER_GMAIL_TOOL_ID
               and 'gmail_observation' in binding]
-    if not counts or counts[-1]['gmail_observation'].get('status') != 'complete':
+    if counts and counts[-1]['gmail_observation'].get('status') == 'complete':
+        return counts[-1]
+    return None
+
+
+def private_card_companion(bindings):
+    binding = _gmail_count_binding(bindings)
+    return render_gmail_count_fact(binding['gmail_observation']) if binding is not None else None
+
+
+def _gmail_history_replacement(conn, owner, bindings, content, *, presented_at):
+    binding = _gmail_count_binding(bindings)
+    if binding is None:
         return None
-    binding = counts[-1]
     payload = binding['gmail_observation']
     if valid_gmail_count_history(conn, owner, binding['arguments'], payload, presented_at=presented_at):
         return None
     # Only the typed count may be replaced independently of other rendered sources.
     rendered = render_gmail_count(payload)
     if content == rendered or content.startswith(rendered + '\n\n'):
-        return 'The earlier Gmail Inbox count is unavailable.' + content[len(rendered):]
+        return _GMAIL_COUNT_UNAVAILABLE + content[len(rendered):]
     return None
 
 
@@ -173,7 +187,6 @@ def redactions_for_desktop_history(queue, *, owner, events, connection=None):
                 and re.fullmatch(r'outbound:owner:[0-9a-f]{32}', event.source_message_id)]
     if not eligible:
         return {}
-    gmail_unavailable = 'The earlier Gmail Inbox count is unavailable.'
     history_unavailable = 'The earlier Conversation source is unavailable.'
     replacements = {}
     with (queue._connect() if connection is None else nullcontext(connection)) as conn:
@@ -188,7 +201,7 @@ def redactions_for_desktop_history(queue, *, owner, events, connection=None):
                     (f'"{READ_MEMORY_SOURCE_TOOL_ID}"', f'"{SEARCH_MEMORY_TOOL_ID}"', message_id, owner)).fetchone()
             if row is None or (not row['gmail'] and not row['conversation']):
                 continue
-            placeholder = history_unavailable if row['conversation'] else gmail_unavailable
+            placeholder = history_unavailable if row['conversation'] else _GMAIL_COUNT_UNAVAILABLE
             try:
                 finalized = _finalized_owner_reply(conn, message_id, owner=owner)
                 if finalized is None:
@@ -268,11 +281,22 @@ def private_cards_for_desktop_history(queue, *, owner, events, timezone_name):
                             cards[event.event_id] = {'provider': 'mcp_setup', 'draft': owner_mcp.setup_card(draft)}
                             continue
                     source_unavailable = owner_history_bindings_unavailable(conn, owner, observations.values())
-                    guidance = '' if source_unavailable else state.response
+                    count = _gmail_count_binding(observations)
+                    count_withdrawn = count is not None and not valid_gmail_count_history(
+                        conn, owner, count['arguments'], count['gmail_observation'], presented_at=presented_at)
+                    guidance = '' if source_unavailable or count_withdrawn else state.response
                     rendered = render_private_card(message_id, guidance, observations, timezone_name)
                     if rendered is not None:
                         provider, envelopes = rendered
+                        if source_unavailable:
+                            companion = _conversation_history_replacement(conn, owner, observations)
+                        elif count_withdrawn:
+                            companion = _GMAIL_COUNT_UNAVAILABLE
+                        else:
+                            companion = private_card_companion(observations)
                         cards[event.event_id] = {'provider': provider, 'envelopes': envelopes}
+                        if companion is not None:
+                            cards[event.event_id]['companion'] = companion
             except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
                 # A pruned, invalid, or revoked snapshot leaves its original receipt.
                 continue

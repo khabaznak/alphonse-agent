@@ -189,7 +189,7 @@ def test_revoked_calendar_source_retains_independent_report_at_desktop_boundary(
         assert status['failure_code'] == 'source_changed'
         report = status['failure_recovery']
         assert report['kind'] == 'partial' and report['open_checks'] >= 1
-        assert {'source': 'evidence', 'status': 'withheld'} in report['rows']
+        assert {'source': 'calendar', 'status': 'withheld'} in report['rows']
         assert {'source': 'inventory', 'status': 'configured', 'provider': 'fixture-status', 'count': 1} in report['rows']
         assert TITLE not in repr(status) and model_text not in repr(status)
         history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
@@ -198,7 +198,7 @@ def test_revoked_calendar_source_retains_independent_report_at_desktop_boundary(
         assert not any(item['id'] == f'owner:{task}' for item in history['messages'])
         log = client.request('experimental_owner_work_log', message_id=task)
         assert TITLE not in repr((history, log)) and model_text not in repr((history, log))
-        assert any(event['outcome'] == 'Earlier evidence is unavailable' for event in log['events'])
+        assert {'label': 'Google Calendar check', 'outcome': 'Earlier evidence is unavailable'} in log['events']
 
     def assert_pickup_withheld(client, task, *, specific=True):
         if not specific:
@@ -351,7 +351,7 @@ def test_deleted_direct_owner_history_preserves_an_independent_finding(f, tmp_pa
             assert reply['status'] == ('failed' if boundary == 'before_pickup' else 'started_unconfirmed')
             assert reply['failure_code'] == 'source_changed'
             rows = reply['failure_recovery']['rows']
-            assert {'source': 'evidence', 'status': 'withheld'} in rows
+            assert {'source': 'conversation', 'status': 'withheld'} in rows
             assert {'source': 'inventory', 'status': 'configured', 'provider': 'fixture-status', 'count': 1} in rows
             history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
             assert confidential not in repr((history, reply))
@@ -429,7 +429,13 @@ def test_deleted_conversation_note_withdraws_an_explicit_chain_of_replies(f, tmp
         second = take(client, 'Check the specific earlier response.')
         if deleted_after_ack:
             assert acknowledge(client, second)['status'] == 'client_acknowledged'
+        changed_before = client.request('desktop_poll', user='owner', include_owner_waiting=True)
+        assert changed_before['conversation_deletion_revision'] == ''
         assert conversation.delete(event_id=note.event_id, owner_user_id='owner')
+        changed_after = client.request('desktop_poll', user='owner', include_owner_waiting=True)
+        assert changed_after['conversation_deletion_revision']
+        assert 'conversation_deletion_revision' not in client.request('desktop_poll', user='owner')
+        assert marker not in repr(changed_after)
         if not deleted_after_ack:
             blocked = acknowledge(client, second)
             assert blocked['status'] == 'started_unconfirmed' and blocked['failure_code'] == 'source_changed'

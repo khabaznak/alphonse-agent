@@ -124,6 +124,7 @@ export type ChatMessage = {
   private_reply_owner?: string;
   private_reply_plain_text?: boolean;
   private_reply_surface?: A2uiSurface;
+  private_card_companion?: string;
   private_outlook_inbox?: OutlookInboxOutcome;
   private_mcp_setup_draft?: McpSetupDraft;
 };

@@ -367,7 +367,7 @@ def test_exclusive_restart_restores_only_confirmed_unpicked_draft(tmp_path, monk
             assert status == 'ready'
             report = replacement.request('experimental_owner_take_draft', message_id=message_id)
             assert report['status'] == 'failed' and report['failure_code'] == 'source_changed'
-            assert {'source': 'evidence', 'status': 'withheld'} in report['failure_recovery']['rows']
+            assert {'source': 'conversation', 'status': 'withheld'} in report['failure_recovery']['rows']
             history = replacement.request('desktop_conversation_history', user=owner.user_id, include_private_cards=True)
             assert 'Synthetic apples.' not in str(history) and 'Synthetic answer.' not in str(history)
             assert provider.calls == expected_calls

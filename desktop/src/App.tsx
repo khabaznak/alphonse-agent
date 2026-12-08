@@ -55,7 +55,7 @@ import { OwnerQuestionSelector } from "./OwnerQuestionSelector";
 import { dismissOwnerQuestion, listOwnerQuestions, type OwnerQuestion } from "./ownerQuestions";
 import { SKILL_NAME_MAX_LENGTH, SKILL_DESCRIPTION_MAX_LENGTH, skillTextLength, limitSkillText } from "./skillFormat";
 import { DESKTOP_COMMANDS, matchingCommands } from "./commands";
-import { desktopHistoryMessages, mergeFreshConversationHistory, type HistoryResponse } from "./conversationHistory";
+import { desktopHistoryMessages, mergeFreshConversationHistory, refreshCheckedConversationHistory, type HistoryResponse } from "./conversationHistory";
 import { projectTaskProgress } from "./taskProgress";
 import { buildConversationTimeline } from "./conversationTimeline";
 import { useConversationScroll } from "./useConversationScroll";
@@ -85,6 +85,7 @@ type PollResponse = {
   deliveries: Array<{ outbox_message_id: string; attempt_count?: number; message: string; task_id?: string; project_id: string; created_at: string; conversation_sequence: number; conversation_id?: string; conversation_created_at?: string }>;
   questions: Question[];
   conversation_has_unseen_messages?: boolean;
+  conversation_deletion_revision?: string;
   active_owner_readback_message_id?: unknown;
   active_owner_waiting_message_id?: unknown;
   legacy_notification_review?: { owner_scoped: number; ambiguous: number; unassigned: number } | null;
@@ -114,6 +115,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const daemonId = useRef("");
   const delivered = useRef(new Set<string>());
   const conversationHistoryRequestRef = useRef(0);
+  const conversationDeletionRevision = useRef("");
   const conversationHistoryLoadingRef = useRef(0);
   const messagesDuringHistoryRefresh = useRef<ChatMessage[] | null>(null);
   const messagesDuringConversationReloadRef = useRef(new Map<number, ChatMessage[]>());
@@ -515,6 +517,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     if (!isCurrent()) return;
     if (polledMember.current !== user) {
       polledMember.current = user;
+      conversationDeletionRevision.current = "";
       sequence.current = 0;
       uiSequence.current = 0;
       daemonId.current = "";
@@ -597,7 +600,11 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         const projectName = contextProjects.find((item) => item.project_id === question.project_id)?.name || "";
         if (desktopNotifications.questions) void desktopNotifierRef.current.notify(notificationForQuestion(question, projectName), desktopNotifications);
       });
-      setConversationHasUnseenMessages((mustRefreshRecovery && isAdmin) || Boolean(response.conversation_has_unseen_messages));
+      const revision = response.conversation_deletion_revision;
+      const conversationDeleted = typeof revision === "string" && revision !== conversationDeletionRevision.current;
+      if (conversationDeleted) conversationDeletionRevision.current = revision;
+      setConversationHasUnseenMessages((current) => current || conversationDeleted
+        || (mustRefreshRecovery && isAdmin) || Boolean(response.conversation_has_unseen_messages));
       const polledAt = Date.now();
       const historyMemberChanged = historyMemberRef.current !== user;
       historyMemberRef.current = user;
@@ -703,7 +710,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           }
           if (!isCurrent()) return;
           let sawQuestion = false;
-          const acknowledgementRecovered = await ownerConversation.poll((messageId, answer, kind, committedEffect, privateReply, privateSurface, outlookInbox, mcpDraft, actionRecovery) => {
+          const acknowledgementRecovered = await ownerConversation.poll((messageId, answer, kind, committedEffect, privateReply, privateSurface, outlookInbox, mcpDraft, actionRecovery, privateCardCompanion) => {
             // Pickup belongs to the conversation owner. appendMessage checks
             // the currently displayed day if the view changed during pickup.
             if (ownerConversationRef.current !== ownerConversation) return;
@@ -719,6 +726,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
               private_reply_owner: privateReply ? user : undefined,
               private_reply_plain_text: privateReply === "gmail" || privateReply === "outlook" || privateReply === "mcp" || undefined,
               private_reply_surface: privateSurface,
+              private_card_companion: privateCardCompanion,
               private_outlook_inbox: outlookInbox,
               private_mcp_setup_draft: mcpDraft,
             });
@@ -897,6 +905,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   useEffect(() => {
     if (!user) return;
     const request = ++conversationHistoryRequestRef.current;
+    const deletionRevision = conversationDeletionRevision.current;
     conversationHistoryLoadingRef.current = request;
     messagesDuringConversationReloadRef.current.set(request, []);
     setMessages([]);
@@ -904,13 +913,15 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       .then(async (history) => {
         if (conversationHistoryRequestRef.current !== request) return;
         const pending = messagesDuringConversationReloadRef.current.get(request) || [];
-        const refreshed = mergeFreshConversationHistory(desktopHistoryMessages(history, isAdmin ? user : ""), pending);
+        const refreshed = mergeFreshConversationHistory(desktopHistoryMessages(history, isAdmin ? user : ""), pending,
+          history.private_cards_checked === true);
         setMessages(refreshed);
-        if (history.private_cards_checked === true) setWorkLogHistoryRevision((revision) => revision + 1);
         conversationHistoryLoadingRef.current = 0;
         messagesDuringConversationReloadRef.current.delete(request);
         await daemonRequest("desktop_mark_conversation_seen", { user, local_date: conversationDay });
-        if (conversationHistoryRequestRef.current === request) setConversationHasUnseenMessages(false);
+        if (conversationHistoryRequestRef.current !== request) return;
+        if (history.private_cards_checked === true) setWorkLogHistoryRevision((revision) => revision + 1);
+        setConversationHasUnseenMessages(conversationDeletionRevision.current !== deletionRevision);
       })
       .catch((cause: unknown) => { if (conversationHistoryRequestRef.current === request) setError(cause instanceof Error ? cause.message : "Conversation history could not be loaded"); })
       .finally(() => { if (conversationHistoryRequestRef.current === request) { conversationHistoryLoadingRef.current = 0; messagesDuringConversationReloadRef.current.delete(request); } });
@@ -920,6 +931,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     if (!connected || !user || !conversationHasUnseenMessages || messagesDuringHistoryRefresh.current
         || conversationHistoryLoadingRef.current) return;
     const request = conversationHistoryRequestRef.current;
+    const deletionRevision = conversationDeletionRevision.current;
     const pending: ChatMessage[] = [];
     messagesDuringHistoryRefresh.current = pending;
     void daemonRequest<HistoryResponse>("desktop_conversation_history", { user, local_date: conversationDay, limit: 500, include_private_cards: isAdmin })
@@ -927,15 +939,15 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         if (conversationHistoryRequestRef.current !== request) return;
         setMessages((current) => {
           const messages = desktopHistoryMessages(history, isAdmin ? user : "");
-          // A checked history is authoritative for earlier private cards. Retain
-          // reply pickups raced by this refresh and local non-card timeline entries.
-          return mergeFreshConversationHistory(messages, history.private_cards_checked === true
-            ? [...current.filter((message) => !message.private_reply_surface && !message.private_mcp_setup_draft), ...pending]
-            : current);
+          return history.private_cards_checked === true
+            ? refreshCheckedConversationHistory(messages, current, pending)
+            : mergeFreshConversationHistory(messages, current);
         });
-        if (history.private_cards_checked === true) setWorkLogHistoryRevision((revision) => revision + 1);
         await daemonRequest("desktop_mark_conversation_seen", { user, local_date: conversationDay });
-        if (conversationHistoryRequestRef.current === request) setConversationHasUnseenMessages(false);
+        if (conversationHistoryRequestRef.current !== request) return;
+        messagesDuringHistoryRefresh.current = null;
+        if (history.private_cards_checked === true) setWorkLogHistoryRevision((revision) => revision + 1);
+        setConversationHasUnseenMessages(conversationDeletionRevision.current !== deletionRevision);
       })
       .catch((cause: unknown) => { if (conversationHistoryRequestRef.current === request) setError(cause instanceof Error ? cause.message : "Conversation history could not be refreshed"); })
       .finally(() => {

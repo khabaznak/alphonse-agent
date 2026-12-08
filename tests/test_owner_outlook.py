@@ -379,7 +379,7 @@ def test_outlook_revocation_withholds_result_and_history_through_desktop_ipc(f, 
         status = client.request('experimental_owner_status', message_id=task)
         assert rejected == status
         assert status['status'] == ('started_unconfirmed' if after_pickup else 'failed')
-        assert status['failure_recovery']['rows'] == [{'source': 'evidence', 'status': 'withheld'}]
+        assert status['failure_recovery']['rows'] == [{'source': 'outlook', 'status': 'withheld'}]
         history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
         [turn] = [row for row in history['messages'] if row['id'] == task]
         assert turn['failure_recovery'] == status['failure_recovery']

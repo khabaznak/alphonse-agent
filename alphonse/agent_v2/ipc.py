@@ -539,6 +539,8 @@ class V2DaemonServer:
                         result['active_owner_readback_message_id'] = self.daemon.active_owner_readback_id(actor.user_id)
                     if request['params'].get('include_owner_waiting') is True:
                         result['active_owner_waiting_message_id'] = self.daemon.active_owner_waiting_id(actor.user_id)
+                        result['conversation_deletion_revision'] = self.daemon.runtime.conversation_store.latest_deletion(
+                            owner_user_id=actor.user_id)
                 else:
                     result = self._dispatch(request)
                 response = {"version": PROTOCOL_VERSION, "request_id": _request_id(request), "ok": True, "result": result}

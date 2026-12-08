@@ -213,6 +213,12 @@ class SQLiteConversationStore:
             ).fetchall()
         return [_event(row) for row in rows]
 
+    def latest_deletion(self, *, owner_user_id: str) -> str:
+        with self._connect() as conn:
+            row = conn.execute('SELECT deleted_at FROM v2_conversation_tombstones WHERE owner_user_id=? ORDER BY rowid DESC LIMIT 1',
+                               (owner_user_id,)).fetchone()
+        return row[0] if row is not None else ''
+
     def list_after(self, *, owner_user_id: str, after_sequence: int = 0, limit: int = 16) -> list[ConversationEvent]:
         """Bounded chronological processing across optional project associations."""
         with self._connect() as conn:

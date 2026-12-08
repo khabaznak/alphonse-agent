@@ -185,12 +185,15 @@ def saved_gmail_count_receipt(arguments, payload):
         return False
 
 
-def render_gmail_count(payload):
+def render_gmail_count_fact(payload):
     unit = 'thread' if payload['unit'] == 'threads' else 'message'
     if payload['count'] != 1:
         unit += 's'
-    return (f"Gmail INBOX unread {unit}: {payload['count']} (as of {payload['observed_at']}). "
-            'This response covers the inbox count only.')
+    return f"Gmail INBOX unread {unit}: {payload['count']} (as of {payload['observed_at']})."
+
+
+def render_gmail_count(payload):
+    return render_gmail_count_fact(payload) + ' This response covers the inbox count only.'
 
 
 def valid_gmail_count_history(conn, actor, arguments, payload, *, presented_at):

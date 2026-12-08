@@ -4,6 +4,7 @@ import { decodePrivateProviderSurface, type A2uiSurface } from "./a2ui";
 import { decodeFailureRecovery, decodePartialReport, type FailureRecovery, type PartialReport } from "./conversationFailures";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
 import { decodeOwnerDeferral } from "./ownerRecovery";
+import { decodePrivateCardCompanion } from "./conversationHistory";
 export type OwnerRequest = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
 
 type Pending = {
@@ -21,7 +22,7 @@ type Pending = {
 type Status = "pending" | "deferred" | "abandoned" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
 export type OwnerCapability = { owner_only?: boolean; processing_ready?: boolean; continuation_available?: boolean; blocking_reason?: string | null; paused_legacy_requests?: number };
 type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; background_readback?: unknown; foreground_yielded?: unknown; foreground_waiting?: unknown; resume_at?: unknown; condition?: unknown };
-type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_gmail_count?: true; private_history_read?: true; private_a2ui?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true; action_recovery?: unknown };
+type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_gmail_count?: true; private_history_read?: true; private_a2ui?: unknown; private_card_companion?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true; action_recovery?: unknown };
 export function separateConversationCopy() {
   const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es"
     ? "es" : "en";
@@ -87,7 +88,7 @@ type OwnerIngressReply = { message_id: string; accepted_at?: string };
 type OwnerAnswer = (
   messageId: string, answer: string, kind: "answer" | "question", effect?: CommittedEffect,
   privateReply?: "calendar" | "gmail" | "outlook" | "mcp", privateSurface?: A2uiSurface,
-  outlookInbox?: OutlookInboxOutcome, mcpDraft?: McpSetupDraft, actionRecovery?: "check_device_state",
+  outlookInbox?: OutlookInboxOutcome, mcpDraft?: McpSetupDraft, actionRecovery?: "check_device_state", privateCardCompanion?: string,
 ) => void;
 const OUTLOOK_INBOX_STATUSES: ReadonlySet<OutlookInboxStatus> = new Set([
   "complete", "inbox_access_required", "account_ambiguous", "paused", "refresh_required",
@@ -453,7 +454,11 @@ export class OwnerConversation {
     if (pending.privateDraftPending) await this.acknowledge(pending);
     if (provider) {
       const surface = decodePrivateProviderSurface(pickup.private_a2ui, pending.messageId, provider);
-      onAnswer(pending.messageId, pickup.message, "answer", pickup.committed_effect, provider, surface);
+      const companion = surface ? decodePrivateCardCompanion(pickup.private_card_companion) : undefined;
+      if (companion) {
+        onAnswer(pending.messageId, pickup.message, "answer", pickup.committed_effect, provider, surface,
+          undefined, undefined, undefined, companion);
+      } else onAnswer(pending.messageId, pickup.message, "answer", pickup.committed_effect, provider, surface);
     }
     else if (outlookInbox) {
       onAnswer(pending.messageId, pickup.message, "answer", undefined, "outlook", undefined, outlookInbox);

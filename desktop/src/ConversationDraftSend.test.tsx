@@ -753,4 +753,29 @@ describe("confirmed conversation sends", () => {
     await act(async () => root.unmount()); element.remove();
   });
 
+  it("refreshes checked history when deletion is the only Conversation change", async () => {
+    vi.useFakeTimers();
+    const created_at = new Date().toISOString();
+    const source = { id: "deleted-source", role: "user", source: "desktop", content: "Sensitive note fixture", sequence: 1, created_at };
+    const independent = { id: "retained-source", role: "user", source: "desktop", content: "Independent note", sequence: 2, created_at };
+    let revision = "";
+    service.pollState.mockImplementation(() => ({ conversation_deletion_revision: revision }));
+    service.history.mockImplementation(async () => ({
+      private_cards_checked: true, messages: revision ? [independent] : [source, independent],
+    }));
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await vi.advanceTimersByTimeAsync(850); });
+      expect(element.textContent).toContain(source.content);
+      revision = created_at;
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
+      expect(element.textContent).not.toContain(source.content);
+      expect(element.textContent).toContain(independent.content);
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      vi.useRealTimers();
+    }
+  });
 });

@@ -345,8 +345,9 @@ def checkpoint_partial_report(conn, raw):
         if proof is not None and proof == unattempted_endpoint_proof(raw, state):
             endpoint = owner_endpoint_check(raw['goal'])
         open_checks, open_criteria = _open_checks(state, visible_refs, scopes, endpoint)
-        if 'calendar' in unverified_sources and not any(
-                'calendar' in criterion.get('sources', ()) for criterion in open_criteria):
+        if ('calendar' in unverified_sources
+                and any(row['source'] == 'calendar' and row['status'] != 'withheld' for row in rows)
+                and not any('calendar' in criterion.get('sources', ()) for criterion in open_criteria)):
             open_criteria.append({'sources': ['calendar']})
         open_checks = max(open_checks, len(open_criteria), int(bool(unverified_sources)))
         connection_issues = [row for row in rows if row.get('reason') in {'renewal_required', 'reconnect_required'}]

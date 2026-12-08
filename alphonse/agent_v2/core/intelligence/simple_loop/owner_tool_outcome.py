@@ -200,8 +200,28 @@ def valid_calendar_outcome_scope(tool_id, value):
     return tool_id == OWNER_CALENDAR_TOOL_ID and isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value) is not None
 
 
+def withdrawn_read_source(binding):
+    """Return the fixed source family of a previously verified read."""
+    tool_id = binding.get('tool_id')
+    previous = binding.get('withheld_observation_sha256')
+    if (not isinstance(tool_id, str) or not isinstance(previous, str)
+            or not re.fullmatch(r'[0-9a-f]{64}', previous)
+            or previous == binding.get('observation_sha256')):
+        return None
+    if owner_history_read_binding(tool_id):
+        return 'conversation'
+    field = withdrawable_read_field(tool_id)
+    return field.partition('_')[0] if field else None
+
+
 def scoped_read_source(conn, actor, binding):
     """Return a fixed label, generic evidence, or the loss of an attested source."""
+    from .owner_atomic_checkpoint import observation_digest
+
+    outcome = binding.get('tool_outcome')
+    if (binding.get('actor') == actor and is_tool_outcome(outcome) and outcome['status'] == 'withheld'
+            and binding.get('observation_sha256') == observation_digest(outcome)):
+        return withdrawn_read_source(binding) or 'evidence'
     scope = binding.get('source_scope_sha256')
     if scope is None:
         return 'evidence'
