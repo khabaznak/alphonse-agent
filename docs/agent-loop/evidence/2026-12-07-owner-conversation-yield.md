@@ -205,3 +205,33 @@ shutdown. Both Telegram cases and all six continuation cases passed after
 those test corrections. The deliberate simulated crash still reports its
 expected thread exit. The prior reviewer verdicts above apply to the earlier
 reviewed revisions.
+
+## Native WebKit delivery at the former cutoffs
+
+The independent Tester ran two passing native Tauri/WebKit cases on the
+`b3a30cc8` runtime and React source, using the unchanged Rust bridge,
+scripted inference, a disposable SQLite database, a real owner socket,
+and a held synthetic Web provider. The suite ran in 14.61 seconds and
+recorded ten DOM receipts. The original claim renewed its expiry from
+180 to 339 seconds and stayed live through 159, 161, 166, and 181 seconds.
+Each case made one provider dispatch and acknowledged a separate reply
+under a distinct claim before the original source returned. The separate
+chat action became available again while the original still waited.
+
+- **Completion.** The original reply was picked up and acknowledged
+  through the native bridge after release. A fresh WebKit page displayed
+  both acknowledged replies once. Summary SHA-256
+  `98cebd99bdda6084c9e820e6acc7ee0da53f6da207f58386e9dbe4668cfa9dea`.
+- **Stop.** The native Stop action sent only the original message ID
+  at 181 seconds. The cancelled turn had no draft pickup or assistant
+  reply. A fresh WebKit page retained the separate reply once and
+  correctly reflected the original terminal result. Summary SHA-256
+  `43dfe644f126e36b4de0722e2477aa0532fa6795a7818920c96d9073deda6e7a`.
+
+The first attempted synthetic click on the original composer did not
+produce a socket request. The checked rerun seeded the original through
+production Tauri ingress, then used the actual React separate-send and
+Stop controls through test-only WebKit DOM events. This verifies native
+transport and rendering through the isolated review bundle. No manual
+input or live household data was involved. Source proof SHA-256
+`e9e7d6a561056dc68001b10522520dbdc902fd5cfe5b2008143d2a93cc6b0c67`.
