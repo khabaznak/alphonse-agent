@@ -175,3 +175,33 @@ Desktop delivery at the former cutoffs remains unverified. These checks
 also leave synchronous providers outside the supported read paths and
 elapsed sampling inside the final in-flight model call outside the tested
 scope.
+
+## Generalized native read scheduling
+
+On `b3a30cc8`, the separate worker uses the existing native read outcome
+contract at the authorized dispatch boundary. The original worker still
+owns the provider attempt, claim, and settlement. Staged effects and tools
+that fall outside the read contract keep their existing execution path. A
+protected read retains its existing private result path. A separate turn
+continues to have only Conversation history and clock access.
+
+The separate slot becomes available again after its current turn exits,
+provided that the same original read remains active. The configured
+continuation cadence still governs the original turn. In the new scripted
+Gmail control, two separate replies were acknowledged before the held
+transport returned. One Gmail dispatch then produced the original verified
+unread count of four. Ten focused IPC checks passed, including the existing
+181-second, Stop, separate-scope, and cancelled-source controls.
+
+The broader regression run passed 38 tests. Two failures also reproduced
+on an archive of `a148c8d0`. The Telegram Gmail revocation fixture reported
+a provider-accepted status where the test expected failure. The simulated
+continuation crash reclaimed the task under a fresh claim but did not list
+the expected next pause. The revocation test now verifies the single neutral
+failure reply, with the private count withheld. The restart fixture now
+creates fresh runtime services against the same stores, as a replacement
+process does. The previous fixture reused the MCP service after socket
+shutdown. Both Telegram cases and all six continuation cases passed after
+those test corrections. The deliberate simulated crash still reports its
+expected thread exit. The prior reviewer verdicts above apply to the earlier
+reviewed revisions.
