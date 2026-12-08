@@ -30,8 +30,8 @@ from test_owner_calendar import PAGE, TITLE, WINDOW, Wire, connect_calendar
 from test_owner_gmail import f  # noqa: F401
 
 
-@pytest.mark.parametrize('disposition', ['source_revoked', 'owner_revoked', 'cancelled'])
-def test_running_recovery_withdraws_only_the_revoked_source(f, disposition):
+@pytest.mark.parametrize('disposition', ['source_revoked', 'source_revoked_during_restore', 'owner_revoked', 'cancelled'])
+def test_running_recovery_withdraws_only_the_revoked_source(f, monkeypatch, disposition):
     connect_calendar(f)
     path = f.accounts.users.db_path
     f.store.upsert(integration_id='fixture-status', provider_key='fixture-status', display_name='Status fixture',
@@ -81,10 +81,30 @@ def test_running_recovery_withdraws_only_the_revoked_source(f, disposition):
             tool_id=tool, arguments=args, evidence_ref=source_id, observation=observation, read_context=context)
     assert TITLE in json.dumps(observation)
 
-    f.accounts.revoke_grant(f.owner, grant_id='grant', expected_revision=1)
+    def revoke_calendar():
+        f.accounts.revoke_grant(f.owner, grant_id='grant', expected_revision=1)
+
+    if disposition == 'source_revoked_during_restore':
+        from alphonse.agent_v2.core.intelligence.simple_loop import owner_read_recovery
+
+        validate = owner_read_recovery.valid_owner_calendar
+        revoked = False
+
+        def validate_then_revoke(*args, **kwargs):
+            nonlocal revoked
+            valid = validate(*args, **kwargs)
+            if not revoked:
+                assert valid
+                revoke_calendar()
+                revoked = True
+            return valid
+
+        monkeypatch.setattr(owner_read_recovery, 'valid_owner_calendar', validate_then_revoke)
+    else:
+        revoke_calendar()
     restarted = OwnerAtomicCheckpoint(queue, checkpoint.store, task, claimed.claim_receipt, clock=clock)
     restarted.version = saved.version
-    if disposition != 'source_revoked':
+    if disposition in {'owner_revoked', 'cancelled'}:
         if disposition == 'owner_revoked':
             f.accounts.users.update_user(task.user, is_active=False)
         else:
