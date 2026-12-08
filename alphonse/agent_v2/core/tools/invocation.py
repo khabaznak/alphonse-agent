@@ -53,7 +53,8 @@ class ToolInvocationService:
             if sensitive:
                 raise RuntimeError("sensitive_tool_failed") from None
             raise
-        self._emit_tool_telemetry(tool_id, arguments, result, started, "success", "", sensitive=sensitive)
+        self._emit_tool_telemetry(tool_id, arguments, result, started, "success", "",
+                                  sensitive=sensitive or protect_diagnostics)
         return result
 
     def _emit_tool_telemetry(
@@ -124,7 +125,9 @@ class ToolInvocationService:
             outcome = {"call_id": call_id, "tool_id": tool_id, "status": outcome["status"],
                        "result": {"redacted": True} if outcome["status"] != "failed" else None,
                        "error": {"code": "sensitive_tool_failed", "message": "sensitive_tool_failed"} if outcome["status"] == "failed" else None}
-        redact_outcome = sensitive or protect_diagnostics and outcome["status"] in {"failed", "waiting"}
+        # A direct owner caller still has to validate the response. Do not publish
+        # untrusted return fields through the generic event sink in the meantime.
+        redact_outcome = sensitive or protect_diagnostics
         event_outcome = ({"call_id": call_id, "tool_id": tool_id, "status": outcome["status"], "redacted": True}
                          if redact_outcome else outcome)
         if actor:

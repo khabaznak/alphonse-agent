@@ -961,9 +961,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     or not _is_fresh(host, state, fingerprint, compact_limit)):
                 return _terminal(host, state, 'blocked', 'candidate_read_denied')
             action_key = proposal_key(decision)
-            if action_key in state.action_rejections:
+            if scoped_mcp_write and action_key in state.action_rejections:
                 return _terminal(host, state, 'blocked', 'candidate_read_denied')
-            state.action_rejections[action_key] = {'tool': tool_id, 'reason': READ_NOT_DISPATCHED}
+            state.action_rejections.setdefault(action_key, {'tool': tool_id, 'reason': READ_NOT_DISPATCHED})
             _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
             continue
         if _cancelled(host):
