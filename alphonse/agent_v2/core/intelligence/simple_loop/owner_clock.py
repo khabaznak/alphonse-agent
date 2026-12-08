@@ -63,7 +63,9 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
     from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, final_gmail_search_result, format_gmail_search_observation
     from .owner_mcp_inventory import settings_reply
     from .owner_status_followup import status_report, ENABLED_INTEGRATIONS, UNAVAILABLE
+    from .owner_private_read_followup import private_read_settings_reply
 
+    settings = private_read_settings_reply(bindings)
     report = status_report(bindings)
     observed_tools = {binding.get('tool_id') for binding in bindings.values()}
     bindings = {ref: binding for ref, binding in bindings.items() if 'tool_outcome' not in binding}
@@ -85,7 +87,9 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
             provider_reads.append(failure)
     for binding in bindings.values():
         if binding.get('tool_id') == READ_TOOL:
-            return response if private_desktop or binding['mcp_observation']['status'] == 'unavailable' else READ_RECEIPT
+            unavailable = binding['mcp_observation']['status'] == 'unavailable'
+            content = response if private_desktop or unavailable else READ_RECEIPT
+            return content + '\n\n' + settings if settings is not None else content
         if binding.get('tool_id') == WRITE_TOOL and is_lookup_result(binding['mcp_observation']):
             return response if private_desktop else READ_RECEIPT
         if binding.get('tool_id') == WRITE_TOOL and 'output' in binding['mcp_observation']:
@@ -103,6 +107,10 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         has_private_result = True
         provider_reads.append(format_gmail_search_observation(final_gmail_search_result(searches), response,
             private_delivery=private_desktop, searches=searches))
+    if settings is not None:
+        if not provider_reads:
+            provider_reads.append('The private read could not be verified.')
+        return '\n\n'.join([*provider_reads, settings])
     if report is not None:
         provider_reads.extend(UNAVAILABLE[check] for check, binding in sorted(report.items())
                               if check != ENABLED_INTEGRATIONS and (binding is None or 'tool_outcome' in binding))

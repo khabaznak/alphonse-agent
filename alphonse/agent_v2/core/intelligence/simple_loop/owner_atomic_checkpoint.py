@@ -721,7 +721,7 @@ class OwnerAtomicCheckpoint:
                     provider, envelopes = card
                     response['private_' + provider] = True
                     response['private_a2ui'] = envelopes
-                    companion = private_card_companion(source_bindings)
+                    companion = private_card_companion(report_sources)
                     if companion is not None:
                         response['private_card_companion'] = companion
                 for binding in source_bindings.values():
@@ -889,6 +889,16 @@ class OwnerAtomicCheckpoint:
             if withheld:
                 result = self._withhold_desktop_draft(conn, row, raw, state, budget, withheld, context, picked_up=True)
             else:
+                from .owner_private_read_followup import private_read_settings_plan
+
+                if private_read_settings_plan((item['tool_id'], item['arguments'])
+                                              for item in observations.values()):
+                    inventory = next((item for item in observations.values()
+                                      if item['tool_id'] == INVENTORY_TOOL_ID), None)
+                    if (inventory is not None and not valid_tool_outcome_binding(inventory, state.actor, context)
+                            and (not inventory_available(context)
+                                 or inventory.get('inventory_observation') != inventory_locked(conn, state.actor))):
+                        raise CheckpointConflict('owner_integration_inventory_unavailable')
                 origin = conn.execute('''SELECT history_version,history_event_id FROM v2_trusted_owner_ingress
                     WHERE message_id=? AND owner_id=?''', (self.task.message_id, self.task.user)).fetchone()
                 if origin is None:

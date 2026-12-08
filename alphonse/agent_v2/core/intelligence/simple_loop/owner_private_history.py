@@ -49,8 +49,12 @@ def _gmail_count_binding(bindings):
 
 
 def private_card_companion(bindings):
+    from .owner_private_read_followup import private_read_settings_reply
+
     binding = _gmail_count_binding(bindings)
-    return render_gmail_count_fact(binding['gmail_observation']) if binding is not None else None
+    if binding is not None:
+        return render_gmail_count_fact(binding['gmail_observation'])
+    return private_read_settings_reply(bindings)
 
 
 def _gmail_history_replacement(conn, owner, bindings, content, *, presented_at):

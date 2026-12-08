@@ -17,6 +17,8 @@ from alphonse.agent_v2.integrations.home_assistant_context import (
 )
 from alphonse.agent_v2.integrations.mcp_client import McpError, canonical_url
 
+from .owner_private_read_followup import INDEPENDENT_CHECKS, SETTINGS_CHECK_SCHEMA, settings_requested
+
 SETUP_TOOL = 'native.owner_mcp_setup'
 READ_TOOL = 'native.owner_mcp_read'
 WRITE_TOOL = 'native.owner_mcp_write'
@@ -89,6 +91,9 @@ _TOOL_SCHEMA = {
                    'query': {'type': 'string', 'minLength': 1, 'maxLength': 128},
                    POWER_FOLLOWUP_TOOL: {'type': 'string', 'minLength': 1, 'maxLength': 128}},
 }
+_READ_SCHEMA = {**_TOOL_SCHEMA, 'properties': {
+    **_TOOL_SCHEMA['properties'], INDEPENDENT_CHECKS: SETTINGS_CHECK_SCHEMA,
+}}
 _CATALOG_SCHEMA = {
     'type': 'object', 'additionalProperties': False,
     'properties': {'query': {'type': 'string', 'maxLength': 128},
@@ -164,7 +169,8 @@ def _execute_setup(arguments, *, context):
 
 
 def grant_valid(service, actor, arguments, *, tool_id=READ_TOOL):
-    if service is None or not _valid_argument_keys(arguments):
+    if (service is None or not _valid_argument_keys(arguments)
+            or tool_id != READ_TOOL and INDEPENDENT_CHECKS in arguments):
         return False
     grant = service.valid_write_grant if tool_id == WRITE_TOOL else service.valid_read_grant
     return grant(actor, server_id=arguments['server_id'],
@@ -172,11 +178,13 @@ def grant_valid(service, actor, arguments, *, tool_id=READ_TOOL):
 
 
 def _valid_argument_keys(arguments):
-    return (isinstance(arguments, dict) and _TOOL_PROPERTIES.keys() <= arguments.keys() <= _TOOL_SCHEMA['properties'].keys()
+    return (isinstance(arguments, dict) and _TOOL_PROPERTIES.keys() <= arguments.keys() <= _READ_SCHEMA['properties'].keys()
             and ('query' not in arguments or isinstance(arguments.get('tool_name'), str)
                  and is_live_context(arguments['tool_name']) and isinstance(arguments['query'], str)
                  and 0 < len(arguments['query'].strip()) <= 128)
-            and (POWER_FOLLOWUP_TOOL not in arguments or planned_lookup_power(arguments) is not None))
+            and (POWER_FOLLOWUP_TOOL not in arguments or planned_lookup_power(arguments) is not None)
+            and (INDEPENDENT_CHECKS not in arguments
+                 or POWER_FOLLOWUP_TOOL not in arguments and settings_requested(arguments)))
 
 
 def planned_lookup_power(lookup):
@@ -241,7 +249,8 @@ def valid_binding_locked(connection, tool_id, arguments, observation, task, cont
             return False
     if not valid_tool_result(tool_id, observation, arguments=arguments) or not _valid_argument_keys(arguments):
         return False
-    return _observation_grant(service, task.user, tool_id, arguments, observation, connection=connection)
+    return (not (INDEPENDENT_CHECKS in arguments and (telegram or tool_id != READ_TOOL))
+            and _observation_grant(service, task.user, tool_id, arguments, observation, connection=connection))
 
 
 def _observation_grant(service, actor, tool_id, arguments, observation, *, connection=None):
@@ -357,7 +366,8 @@ def report_sources(bindings, selected):
     return {ref: item for ref, item in bindings.items() if not (
         item.get('tool_id') in {READ_TOOL, WRITE_TOOL} and is_lookup_result(item.get('mcp_observation')) and (
             planned_lookup_power(item['arguments']) is not None
-            or selected.get('report_unavailable_lookup') is True and unavailable_lookup(item['mcp_observation'])))}
+            or selected.get('report_unavailable_lookup') is True and unavailable_lookup(item['mcp_observation'])
+               and not settings_requested(item['arguments'])))}
 
 
 def lookup_evidence_text(observation):
@@ -499,6 +509,9 @@ def _execute_read(arguments, *, context):
     actor = context.task.user
     service = context.owner_mcp_service
     channel = invocation_channel(context.task, context)
+    if INDEPENDENT_CHECKS in arguments and channel != 'desktop':
+        raise PermissionError('mcp_read_authority_unavailable')
+
     def guard():
         if (channel is None or invocation_channel(context.task, context) != channel
                 or not grant_valid(service, actor, arguments)):
@@ -641,7 +654,7 @@ def build_tool_definitions():
         'Read current information using an explicitly enabled MCP tool. For Home Assistant GetLiveContext, '
         'put the entity name, identifier, or area the user asked about in the optional top-level query field. '
         'Keep query separate from the remote arguments. For approximate names, prefer the whole snapshot '
-        'over an exact remote name filter.' + power_lookup_guidance, _TOOL_SCHEMA, read_only=True,
+        'over an exact remote name filter.' + power_lookup_guidance, _READ_SCHEMA, read_only=True,
         metadata={'sensitive_content': True})
     write = ToolDescriptor(WRITE_TOOL, 'owner_mcp_write', ToolKind.NATIVE,
         'Call one individually approved MCP tool that may change a device or data. Use only when the '
@@ -659,7 +672,7 @@ def build_tool_definitions():
         'This only reads existing Settings approvals and never contacts a server.', _CATALOG_SCHEMA,
         read_only=True, metadata={'sensitive_content': True})
     return (ToolDefinition(setup, _execute_setup, _SETUP_SCHEMA, accepts_context=True),
-            ToolDefinition(read, _execute_read, _TOOL_SCHEMA, accepts_context=True),
+            ToolDefinition(read, _execute_read, _READ_SCHEMA, accepts_context=True),
             ToolDefinition(write, _reject_direct_write, _TOOL_SCHEMA),
             ToolDefinition(catalog, _execute_catalog, _CATALOG_SCHEMA, accepts_context=True))
 
@@ -712,7 +725,7 @@ def permitted_arguments(descriptor, arguments):
     if descriptor is None or not _valid_argument_keys(arguments):
         return False
     try:
-        ToolInvocationService._validate(_TOOL_SCHEMA, arguments)
+        ToolInvocationService._validate(_READ_SCHEMA if descriptor.tool_id == READ_TOOL else _TOOL_SCHEMA, arguments)
         grant = descriptor.metadata['approved_invocation_schemas'][arguments['server_id']]
         if grant['revision'] != arguments['revision']:
             return False
