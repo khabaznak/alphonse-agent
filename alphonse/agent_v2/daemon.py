@@ -3370,8 +3370,12 @@ class V2Daemon:
                 self.runtime.queue, owner=normalized_user, events=timeline, timezone_name=zone.key)
             unconfirmed_history = self._unconfirmed_owner_mcp_actions(history_events=timeline)
         recoveries = {}
+        redactions = {}
         if self.experimental_owner_only:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_private_history import gmail_count_redactions_for_desktop_history
+
+            redactions = gmail_count_redactions_for_desktop_history(self.runtime.queue, owner=normalized_user, events=timeline)
             recoveries = stored_owner_failure_recoveries(self.runtime.queue, actor=normalized_user,
                 start=start.isoformat(), end=end.isoformat(),
                 include_partial=include_verified_private_cards and user == normalized_user,
@@ -3402,7 +3406,7 @@ class V2Daemon:
             messages[message_id] = {
                 "id": message_id,
                 "role": event.role,
-                "content": event.content,
+                "content": redactions.get(event.event_id, event.content),
                 "source": event.source,
                 "created_at": event.created_at,
                 "project_id": event.project_id,

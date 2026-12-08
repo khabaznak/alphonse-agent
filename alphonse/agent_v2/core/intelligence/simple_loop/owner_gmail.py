@@ -185,6 +185,26 @@ def saved_gmail_count_receipt(arguments, payload):
         return False
 
 
+def render_gmail_count(payload):
+    unit = 'thread' if payload['unit'] == 'threads' else 'message'
+    if payload['count'] != 1:
+        unit += 's'
+    return (f"Gmail INBOX unread {unit}: {payload['count']} (as of {payload['observed_at']}). "
+            'This response covers the inbox count only.')
+
+
+def valid_gmail_count_history(conn, actor, arguments, payload, *, presented_at):
+    if not saved_gmail_count_receipt(arguments, payload) or datetime.fromisoformat(payload['observed_at']) > presented_at:
+        return False
+    authority = payload['authority']
+    if authority.get('operation') == GMAIL_CONTENT_OPERATION:
+        from .owner_gmail_search import _binding
+
+        current, _ = _binding(conn, actor)
+        return current is not None and authority == {**current, 'resource': 'INBOX', 'operation': GMAIL_CONTENT_OPERATION}
+    return gmail_authority_locked(conn, actor) == authority
+
+
 def valid_owner_gmail(actor: str, arguments: dict[str, Any], payload: dict[str, Any], *, context: Any) -> bool:
     """Recheck authority and freshness without recontacting Gmail or refreshing credentials."""
     try:

@@ -99,6 +99,12 @@ are not evidence of scoped withdrawal. Public Web snapshots have no comparable
 account grant to withdraw. Retained Web evidence remains subject to its
 existing validity and registry checks and is never re-fetched for pickup.
 
+The acknowledged Gmail-count exercise also reloads Conversation after revoking
+the original grant. The exact finalized count is hidden by a fixed message,
+the saved transcript remains intact, and an independently recorded reply
+remains available. Confirming the same acknowledgement token again does not
+re-run acquisition or change what the current grant permits.
+
 - [Decision 005](../decisions.md#decision-005--user-directed-effort-and-accountable-limits) governs effort. Source revalidation adds no task limit and the
   checkpoint keeps its existing usage and effect receipts.
 - [Decision 006](../decisions.md#decision-006--failure-categories-and-handling) governs the classification. A current source check can invalidate a

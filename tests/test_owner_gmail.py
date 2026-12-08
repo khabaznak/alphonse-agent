@@ -430,3 +430,75 @@ def test_gmail_source_withdrawal_preserves_independent_report_over_ipc(f, tmp_pa
             assert not any(row['id'] == f'owner:{task}' for row in history['messages'])
             assert str(count) not in repr((reply, history)) and selected_text not in repr((reply, history))
         assert len(wire.calls) == 1
+
+
+
+@pytest.mark.parametrize('mixed', [False, True])
+def test_checked_desktop_history_revalidates_the_acknowledged_gmail_count(f, tmp_path, mixed):
+    from test_owner_calendar import (
+        OWNER_CALENDAR_TOOL_ID, PAGE, WINDOW, ScriptedProvider, Wire as CalendarWire,
+        calendar_worker, connect_calendar, worker_status,
+    )
+
+    if mixed:
+        connect_calendar(f)
+    connect(f, connection='gmail-count')
+    grant(f, 'gmail-count', 'gmail-count-grant')
+    count = 58271917
+    wire = Wire({'id': 'INBOX', 'messagesUnread': count})
+    calendar_wire = CalendarWire(PAGE) if mixed else None
+    calendar_receipt = 'Google Calendar results were displayed privately in Desktop.'
+
+    class Model(ScriptedProvider):
+        def generate_json(self, request):
+            self.requests.append(request)
+            decision = ({'kind': 'tool', 'tool_id': 'native.owner_gmail_unread', 'arguments': {}, 'text': None}
+                        if len(self.requests) == 1 else {'kind': 'answer', 'tool_id': None, 'arguments': None,
+                                                         'text': 'This model text is not historical Gmail evidence.'})
+            if mixed and len(self.requests) == 2:
+                decision = {'kind': 'tool', 'tool_id': OWNER_CALENDAR_TOOL_ID, 'arguments': WINDOW, 'text': None}
+            return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    model = Model()
+
+    def configure(runtime):
+        runtime.owner_gmail_service = OwnerGmailService(f.accounts, lambda _: f.service, transport=wire)
+
+    def history(client, *, checked=True):
+        rows = client.request('desktop_conversation_history', user='owner', include_private_cards=checked)['messages']
+        return {row['id']: row['content'] for row in rows}
+
+    with calendar_worker(f, tmp_path, calendar_wire, model, socket=True, configure_runtime=configure) as (_, _, conversation, client):
+        task = client.request('experimental_owner_ingress', prompt='Check my Gmail Inbox unread count and Google Calendar.')['message_id']
+        assert worker_status(lambda: client.request('experimental_owner_status', message_id=task)['status']) == 'ready'
+        draft = client.request('experimental_owner_take_draft', message_id=task)
+        assert str(count) in draft['message']
+        assert client.request('experimental_owner_ack_draft', message_id=task,
+                              acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+        checked_text = history(client)[f'owner:{task}']
+        assert str(count) in checked_text
+        if mixed:
+            assert checked_text.endswith(calendar_receipt)
+        else:
+            assert checked_text == draft['message']
+        unrelated = conversation.record(owner_user_id='owner', role='assistant', content=checked_text,
+                                        source='desktop', source_message_id='outbound:owner:' + '0' * 32)
+        assert unrelated is not None
+    f.accounts.revoke_grant(f.owner, grant_id='gmail-count-grant', expected_revision=1)
+    with calendar_worker(f, tmp_path, calendar_wire, model, socket=True, configure_runtime=configure) as (_, _, conversation, client):
+        for checked in (True, False):
+            rows = history(client, checked=checked)
+            expected = 'The earlier Gmail Inbox count is unavailable.'
+            if mixed:
+                expected += '\n\n' + calendar_receipt
+            assert rows[f'owner:{task}'] == expected
+            assert rows['owner:' + '0' * 32] == checked_text
+        original = conversation.event_for_source_message_id(owner_user_id='owner', source_message_id=f'outbound:owner:{task}')
+        assert original.content == checked_text
+        assert client.request('experimental_owner_ack_draft', message_id=task,
+                              acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+
+    assert len(model.requests) == (3 if mixed else 2) and len(wire.calls) == 1
+    if mixed:
+        assert len(calendar_wire.calls) == 1
