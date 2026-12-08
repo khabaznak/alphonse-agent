@@ -29,6 +29,7 @@ const words = {
       `I retrieved a past message of ${total} characters. The model input omitted characters ${ranges}. Those passages could change the answer.`,
     failed: "The check couldn’t be verified.",
     confirmed: "The read completed.",
+    unconfirmed: "An action may have run. Check its effect before retrying.",
     busy: "Calendar credentials were busy when I checked.",
     renewal: "Access needed renewal when I checked.",
     reconnect: "Access needed to be reconnected when I checked.",
@@ -74,6 +75,7 @@ const words = {
       `Recuperé un mensaje anterior de ${total} caracteres. Quedaron fuera del contexto del modelo los caracteres ${ranges}. Esos pasajes podrían cambiar la respuesta.`,
     failed: "No pude verificar el resultado de la comprobación.",
     confirmed: "La lectura se completó.",
+    unconfirmed: "Es posible que una acción se haya ejecutado. Verifica su efecto antes de volver a intentarla.",
     busy: "Las credenciales del calendario estaban ocupadas cuando hice la comprobación.",
     renewal: "El acceso necesitaba renovarse cuando hice la comprobación.",
     reconnect: "El acceso necesitaba volver a conectarse cuando hice la comprobación.",
@@ -111,7 +113,6 @@ function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.
   }
   if (row.status === "empty") return copy.empty;
   if (row.status === "withheld") return row.source === "inventory" ? copy.inventoryChanged : copy.withheld;
-  if (row.status === "denied") return copy.denied;
   const source = row.source === "calendar" ? copy.calendar : row.source === "gmail" ? copy.gmail : undefined;
   const detail = row.status === "failed" && row.reason === "credential_busy" ? copy.busy
     : row.status === "failed" && row.reason === "renewal_required" ? copy.renewal

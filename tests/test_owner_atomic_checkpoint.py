@@ -867,7 +867,7 @@ def test_real_owner_processor_checkpoints_history_reads_with_clipped_neighbors_o
         assert 'owner_read_pending_action' not in raw['metadata']
         assert set(observations) == set(state['evidence_sources']) and len(observations) == 2
         assert observations[state['evidence_sources'][-1]]['tool_outcome'] == {
-            'status': 'failed', 'reason': 'invalid_result',
+            'status': 'incomplete', 'reason': 'invalid_result',
         }
         assert len(provider.requests) == 3 and 'invalid_result' in provider.requests[-1].prompt
         assert len(delivered_to_server) == 1

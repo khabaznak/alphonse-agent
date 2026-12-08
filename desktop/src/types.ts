@@ -119,6 +119,7 @@ export type ChatMessage = {
   sequence?: number;
   failure_code?: string;
   failure_recovery?: unknown;
+  action_recovery?: "check_device_state";
   committed_effect?: CommittedEffect;
   private_reply_owner?: string;
   private_reply_plain_text?: boolean;

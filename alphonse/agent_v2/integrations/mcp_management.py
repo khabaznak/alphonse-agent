@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from hashlib import sha256
 import json
 import os
 import re
@@ -532,6 +533,13 @@ class McpManagement:
         except (OSError, TypeError, ValueError, sqlite3.Error):
             return False
         return True
+
+    def effect_endpoint_digest_locked(self, connection, actor, *, server_id, revision, tool_name, read_only):
+        """Bind a dispatch fence to the endpoint under a live operation grant."""
+        if not self._valid_grant_locked(connection, actor, server_id, revision, tool_name, read_only=read_only):
+            return None
+        endpoint = self._server(connection, actor, server_id, revision)["endpoint"]
+        return sha256(endpoint.encode()).hexdigest()
 
     def valid_reconnect_receipt(self, actor, *, server_id, revision, tool_name, connection=None):
         """An auth/schema failure can be reported to the same admin after it invalidates its grant."""

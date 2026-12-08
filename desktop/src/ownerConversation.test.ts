@@ -666,3 +666,20 @@ it("uses the supplied stable id for follow-up submissions and reports a late rac
     active_message_id: id, prompt: "Add apples", request_id: token,
   });
 });
+
+it("delivers the device-state check with the original answer and acknowledges it once", async () => {
+  const request = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+    if (method === "experimental_owner_status") return params?.message_id ? { status: "ready" } : { processing_ready: true };
+    if (method === "experimental_owner_ingress") return { message_id: id };
+    if (method === "experimental_owner_take_draft") return { message_id: id, message: "The effect is unconfirmed.",
+      kind: "answer", acknowledgement_token: token, delivery_status: "started_unconfirmed", action_recovery: "check_device_state" };
+    return { status: "client_acknowledged" };
+  });
+  const client = new OwnerConversation(request as OwnerRequest);
+  const seen = vi.fn();
+  await client.send("Turn on the fixture device.");
+  await client.poll(seen);
+  await client.poll(seen);
+  expect(seen.mock.calls.map((args) => [args[0], args[8]])).toEqual([[id, "check_device_state"]]);
+  expect(request.mock.calls.filter(([method]) => method === "experimental_owner_ack_draft")).toHaveLength(1);
+});

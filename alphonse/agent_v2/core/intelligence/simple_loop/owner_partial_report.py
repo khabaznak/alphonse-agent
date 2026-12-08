@@ -14,7 +14,7 @@ from .owner_check_targets import owner_endpoint_check, unattempted_endpoint_proo
 from .owner_conversation_coverage import MODEL_VIEW_KEY, conversation_coverage_gaps, valid_projection_gaps
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, gmail_authority_locked, owner_gmail_failure_message
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_locked
-from .owner_tool_outcome import is_tool_outcome
+from .owner_tool_outcome import denied_read_sources, is_tool_outcome, scoped_read_source
 from .prerequisite import READ_NOT_DISPATCHED
 from .single_loop_candidate import CandidateState
 from .single_loop_checkpoint import STATE_KEY
@@ -134,7 +134,8 @@ def prepare_owner_partial_report(atomic, *, authorized, cancelled):
             return None
         evidence = _report_evidence(conn, raw, state)
         endpoint = unattempted_endpoint_proof(raw, state)
-        if not evidence and (endpoint is None or not _open_checks(
+        denied = any(entry['reason'] == READ_NOT_DISPATCHED for entry in state.action_rejections.values())
+        if not evidence and not denied and (endpoint is None or not _open_checks(
                 state, set(), {}, owner_endpoint_check(raw['goal']))[1]):
             return None
 
@@ -165,9 +166,12 @@ def _open_checks(state, visible_refs, scopes, endpoint):
     criteria = criteria_for_refs(state, visible_refs) if callable(criteria_for_refs) else ()
     if not criteria:
         assessment = getattr(state, 'study_assessment', {}).get('assessment')
-        # When source access changes, even a previously satisfied criterion
-        # is unverified here. Count the work without reusing any old labels.
-        return len(assessment['criteria'] if assessment else state.working_checks), []
+        # Losing one citation does not reopen an independently supported check.
+        # Keep the count without reusing the stale assessment’s labels.
+        if assessment:
+            return sum(item['status'] == 'open' or not set(item['evidence_refs']) <= visible_refs
+                       for item in assessment['criteria']), []
+        return len(state.working_checks), []
 
     pending = [item for item in criteria if item['status'] == 'open']
     named = {}
@@ -195,6 +199,7 @@ def checkpoint_partial_report(conn, raw):
         rows = []
         visible_refs = set()
         scopes = {}
+        unverified_sources = set()
         withheld = marker['withheld'] is True
         coverage_gaps = conversation_coverage_gaps(metadata['owner_read_observations'], state)
         projection_gaps = _conversation_model_gaps(metadata, state)
@@ -218,9 +223,18 @@ def checkpoint_partial_report(conn, raw):
             elif ref in coverage_gaps:
                 rows.append(coverage_gaps[ref])
             elif is_tool_outcome(outcome):
-                rows.append({'source': 'evidence', 'status': outcome['status']})
-                if outcome['status'] != 'withheld':
+                status = outcome['status']
+                source = scoped_read_source(conn, state.actor, binding)
+                if source == 'withheld':
+                    withheld = True
+                    unverified_sources.add('evidence')
+                    continue
+                rows.append({'source': source, 'status': status})
+                unverified_sources.add(source)
+                if status not in {'withheld', 'denied', 'unconfirmed'}:
                     visible_refs.add(ref)
+                    if source == 'calendar':
+                        scopes[ref] = source
             elif tool == INVENTORY_TOOL_ID:
                 inventory = _inventory_rows(conn, state.actor, binding)
                 rows.extend(inventory)
@@ -236,6 +250,13 @@ def checkpoint_partial_report(conn, raw):
                         scopes[ref] = result[0]['source']
                 else:
                     withheld = True
+        for source in denied_read_sources(conn, state.actor, state.action_rejections):
+            if source == 'withheld':
+                withheld = True
+                unverified_sources.add('evidence')
+            else:
+                rows.append({'source': source, 'status': 'denied'})
+                unverified_sources.add(source)
         if withheld:
             rows.append({'source': 'evidence', 'status': 'withheld'})
         endpoint = None
@@ -243,8 +264,10 @@ def checkpoint_partial_report(conn, raw):
         if proof is not None and proof == unattempted_endpoint_proof(raw, state):
             endpoint = owner_endpoint_check(raw['goal'])
         open_checks, open_criteria = _open_checks(state, visible_refs, scopes, endpoint)
-        if any(entry['reason'] == READ_NOT_DISPATCHED for entry in state.action_rejections.values()):
-            rows.append({'source': 'evidence', 'status': 'denied'})
+        if 'calendar' in unverified_sources and not any(
+                'calendar' in criterion.get('sources', ()) for criterion in open_criteria):
+            open_criteria.append({'sources': ['calendar']})
+        open_checks = max(open_checks, len(open_criteria), int(bool(unverified_sources)))
         connection_issues = [row for row in rows if row.get('reason') in {'renewal_required', 'reconnect_required'}]
         if any(row['source'] == 'gmail' for row in connection_issues):
             next_action = 'open_gmail_settings'

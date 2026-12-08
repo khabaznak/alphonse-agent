@@ -1088,3 +1088,89 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
         release.set()
         release_readback.set()
         release_foreground.set()
+
+
+def test_unconfirmed_mcp_effect_keeps_independent_work_and_refuses_repeat(owner_worker):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory import INVENTORY_TOOL_ID
+
+    secret = 'private-unknown-mutation-acknowledgement'
+    reported = 'I could not confirm what the light command changed. Home Assistant is enabled in settings.'
+
+    class LostAcknowledgementHome(HomeFixture):
+        def request(self, method, url, **options):
+            result = super().request(method, url, **options)
+            request = json.loads(options['body'])
+            if request['method'] == 'tools/call' and request['params']['name'] == WRITE:
+                assert self.lamp_on
+                raise RuntimeError(secret)
+            return result
+
+    class Planner(ScriptedProvider):
+        def generate_json(self, request):
+            self.requests.append(request)
+            assert secret not in request.prompt
+            call = len(self.requests)
+            if call == 1:
+                tool_id, arguments = self.tool_id, self.arguments
+            elif call == 2:
+                assert '"status": "unconfirmed"' in request.prompt
+                tool_id = self.tool_id
+                arguments = {**self.arguments, 'arguments': {'name': 'Alternate wording for the same fixture device'}}
+            elif call == 3:
+                assert 'The proposed action was not run' in request.prompt
+                tool_id, arguments = INVENTORY_TOOL_ID, {}
+            elif call == 4:
+                assert '"provider": "mcp"' in request.prompt and 'effect_unconfirmed' in request.prompt
+                tool_id, arguments = None, None
+            else:
+                pytest.fail('Unnecessary action or automatic replay')
+            value = {'kind': 'tool' if tool_id else 'answer', 'tool_id': tool_id, 'arguments': arguments,
+                     'text': None if tool_id else reported}
+            return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    home = LostAcknowledgementHome()
+    home.legacy = True
+    provider = Planner(owner_mcp.WRITE_TOOL, {})
+
+    def service(runtime):
+        return McpManagement(runtime.integration_store, runtime.user_store, http=home,
+                             callback_factory=CallbackFixture)
+
+    daemon, queue = owner_worker(provider, service)
+    management = daemon.runtime.mcp_management
+    actor = daemon.runtime.user_store.admin_user().user_id
+    draft = management.prepare(actor, endpoint=ENDPOINT, bearer_token=home.access_token)
+    server = management.commit(actor, draft_id=draft['id'], tool_names=[WRITE])
+    provider.arguments = {'server_id': server['id'], 'revision': server['revision'],
+                          'tool_name': WRITE, 'arguments': WRITE_ARGUMENTS}
+
+    message_id, status = _submit(daemon, queue, 'Turn on the synthetic porch light and check the integration settings.')
+    assert status == 'ready', daemon.owner_message_status_payload(message_id)
+    assert len(provider.requests) == 4
+    assert home.calls == [(WRITE, WRITE_ARGUMENTS)]
+    log = owner_work_log(queue, message_id, mcp_service=management)
+    assert log['action_recovery'] == 'check_device_state'
+    assert log['activity']['unconfirmed_effect_count'] == 1
+    assert any(event['outcome'] == 'The action may have run. Its effect is unconfirmed' for event in log['events'])
+    assert secret not in json.dumps(log)
+    pickup = daemon.take_owner_desktop_draft(message_id)
+    assert pickup['message'] == reported
+    assert pickup['action_recovery'] == 'check_device_state'
+    daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
+    def original_turn(daemon, *, verified=True):
+        rows = daemon.desktop_conversation_history(user=actor, include_verified_private_cards=verified)
+        assert [row['content'] for row in rows if row['id'] == f'owner:{message_id}'] == [reported]
+        return next(row for row in rows if row['id'] == message_id)
+
+    assert original_turn(daemon)['action_recovery'] == 'check_device_state'
+    assert 'action_recovery' not in original_turn(daemon, verified=False)
+
+    daemon.stop()
+    restarted, _ = owner_worker(provider, service, daemon_id='mcp-fixture-restarted')
+    assert original_turn(restarted)['action_recovery'] == 'check_device_state'
+    management = restarted.runtime.mcp_management
+    management.change(actor, 'pause', server_id=server['id'], revision=server['revision'])
+    assert 'action_recovery' not in original_turn(restarted)
+    assert 'action_recovery' not in owner_work_log(queue, message_id, mcp_service=management)
+    assert home.calls == [(WRITE, WRITE_ARGUMENTS)]

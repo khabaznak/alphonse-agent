@@ -20,7 +20,9 @@ from typing import Any
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.messages.experimental_claim_checkpoint import _claim_digest
 from .owner_mcp_reply import unresolved_delivery_usage, valid_write_reply
-from .owner_tool_outcome import is_tool_outcome, status_only_read_field, supports_tool_outcome
+from .owner_tool_outcome import (accepts_pending_read, calendar_outcome_scope, device_state_guidance, is_tool_outcome,
+                                 status_only_read_field, supports_execution_outcome, valid_calendar_outcome_scope,
+                                 valid_pending_correlation)
 from .owner_conversation_coverage import MODEL_VIEW_KEY, valid_projection_gaps
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_available, inventory_locked
 from .single_loop_checkpoint import Checkpoint, CheckpointConflict, ExperimentalCheckpointStore, STATE_KEY, SCHEMA_VERSION
@@ -32,6 +34,7 @@ from .owner_budget import (
 
 _GMAIL_BATCH_MODEL = 'owner_gmail_batch_model'
 _MCP_WRITE_DECISION = 'owner_mcp_write_decision'
+_CALENDAR_OUTCOME_SCOPE = 'owner_calendar_outcome_scope'
 
 
 def observation_digest(observation: dict) -> str:
@@ -49,7 +52,7 @@ def valid_tool_outcome_binding(binding: object, actor: str, context: Any) -> boo
     tool_id = binding.get('tool_id')
     if (not is_tool_outcome(outcome) or binding.get('actor') != actor
             or not isinstance(tool_id, str) or not isinstance(binding.get('arguments'), dict)
-            or not supports_tool_outcome(tool_id, context)):
+            or not supports_execution_outcome(tool_id, outcome['status'], context)):
         return False
     keys = {'actor', 'tool_id', 'arguments', 'observation_sha256', 'tool_outcome'}
     if outcome['status'] == 'withheld':
@@ -58,6 +61,17 @@ def valid_tool_outcome_binding(binding: object, actor: str, context: Any) -> boo
         if (status_only_read_field(tool_id) is None or not isinstance(previous_digest, str)
                 or not re.fullmatch(r'[0-9a-f]{64}', previous_digest)
                 or previous_digest == binding.get('observation_sha256')):
+            return False
+    if 'source_scope_sha256' in binding:
+        keys.add('source_scope_sha256')
+        if (outcome['status'] not in {'denied', 'failed', 'incomplete', 'pending'}
+                or not valid_calendar_outcome_scope(tool_id, binding['source_scope_sha256'])):
+            return False
+    if 'pending_correlation' in binding:
+        keys.add('pending_correlation')
+        registry = getattr(context, 'tools', None)
+        if (outcome['status'] != 'pending' or registry is None or not accepts_pending_read(registry.get(tool_id))
+                or not valid_pending_correlation(binding['pending_correlation'])):
             return False
     return set(binding) == keys and binding['observation_sha256'] == observation_digest(outcome)
 
@@ -596,6 +610,10 @@ class OwnerAtomicCheckpoint:
                                                     preserve_mixed_report=selected.get('preserve_mixed_report') is True),
                         'kind': selected['kind'],
                         'delivery_status': 'started_unconfirmed', 'acknowledgement_token': acknowledgement_token}
+            if selected['kind'] == 'answer':
+                guidance = device_state_guidance(conn, state.actor, observations, getattr(context, 'owner_mcp_service', None))
+                if guidance:
+                    response['action_recovery'] = guidance
             card = render_private_card(self.task.message_id, state.response, source_bindings, timezone_name)
             if card is not None:
                 provider, envelopes = card
@@ -872,7 +890,7 @@ class OwnerAtomicCheckpoint:
                         or state.study_assessment['assessment'] != assessment):
                     raise CheckpointConflict('owner_atomic_study_update_unbound')
             if state.action_rejections != previous.action_rejections:
-                from .prerequisite import QUESTION_PROPOSAL, QUESTION_REFUSALS, STUDY_READ_REFUSALS, proposal_key
+                from .prerequisite import QUESTION_PROPOSAL, QUESTION_REFUSALS, READ_NOT_DISPATCHED, STUDY_READ_REFUSALS, proposal_key
                 if (not consume_decision or state.status != 'running' or state.inflight
                         or not isinstance(selected_decision, dict) or selected_decision.get('kind') not in ('tool', 'question')
                         or not _matches_decision(marker, self.receipt, selected_decision, projection_fingerprint)):
@@ -886,12 +904,17 @@ class OwnerAtomicCheckpoint:
                 rejected = state.action_rejections[key]
                 scope_key = rejected.get('scope_key', '')
                 prior_scope = previous.study_assessment.get('scope_key', previous.study_assessment.get('condition_key'))
-                if (rejected['tool'] != proposal or (rejected['reason'] in QUESTION_REFUSALS) != question
+                if ('source_scope_sha256' in rejected or rejected['tool'] != proposal
+                        or (rejected['reason'] in QUESTION_REFUSALS) != question
                         or (rejected['reason'] in STUDY_READ_REFUSALS and (not scope_key or scope_key != prior_scope))
                         or key != proposal_key(selected_decision, reason=rejected['reason'] if question else '',
                                                scope_key=scope_key)
                         or state.action_rejections != {**previous.action_rejections, key: rejected}):
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
+                if rejected['reason'] == READ_NOT_DISPATCHED and not self.scheduled_origin and not self.telegram_origin:
+                    scope = calendar_outcome_scope(conn, state.actor, proposal)
+                    if scope:
+                        rejected['source_scope_sha256'] = scope
             if state.status in {'completed', 'waiting_user'}:
                 raw['metadata'].pop(MODEL_VIEW_KEY, None)
                 if budget.usage()['unknown_usage'] or not budget.within_work_limits():
@@ -1057,6 +1080,10 @@ class OwnerAtomicCheckpoint:
                     'reservation_id': reservation_id, 'kind': kind,
                     'tool_id': tool_id, 'arguments': deepcopy(arguments), 'claim_digest': _claim_digest(self.receipt),
                 }
+                if kind == 'tool' and not self.scheduled_origin and not self.telegram_origin:
+                    scope = calendar_outcome_scope(conn, state.actor, tool_id)
+                    if scope:
+                        raw['metadata'][_CALENDAR_OUTCOME_SCOPE] = scope
                 # A separate, bounded presentation record preserves the exact
                 # dispatch contract. It is never used to authorize the tool.
                 raw['metadata'].pop('owner_activity_intent', None)
@@ -1212,10 +1239,29 @@ class OwnerAtomicCheckpoint:
         self.version = result.version
         return result
 
+    def mcp_readback_target(self, *, reservation_id, arguments, context):
+        """Select a still-open effect under this exact granted read reservation."""
+        from alphonse.agent_v2.core.messages.claim_fence import _time
+        from .owner_mcp import READ_TOOL
+        from .owner_mcp_effect_fence import readback_target
+
+        expected = {'reservation_id': reservation_id, 'kind': 'tool', 'tool_id': READ_TOOL,
+                    'arguments': arguments, 'claim_digest': _claim_digest(self.receipt)}
+        with self._transaction() as conn:
+            _, raw, state, budget = self._load(conn, self.version)
+            pending = budget.to_dict()['reservations'].get(reservation_id)
+            if (state.status != 'running' or state.inflight != reservation_id
+                    or not isinstance(pending, dict) or pending['status'] != 'reserved' or pending['kind'] != 'tool'
+                    or raw['metadata'].get('owner_read_pending_action') != expected
+                    or context.is_cancelled() is not False):
+                raise CheckpointConflict('owner_mcp_readback_authority_unavailable')
+            return readback_target(conn, context.owner_mcp_service, state.actor, arguments,
+                                   now=_time(self.clock()).isoformat(), lease_owner=self.receipt.lease_owner)
+
     def settle_read(self, *, expected_version: int, reservation_id: str, tool_id: str,
                     arguments: dict, evidence_ref: str, observation: dict,
                     knowledge_snapshot_digest: str | None = None, cancellation_checker=None,
-                    read_context=None) -> Checkpoint:
+                    read_context=None, mcp_readback=None) -> Checkpoint:
         """Store an already-validated read result, action binding, and budget together.
 
         A bounded read outcome settles the attempt as a failure without storing
@@ -1227,7 +1273,7 @@ class OwnerAtomicCheckpoint:
         return self._settle_tool_observation(expected_version=expected_version, reservation_id=reservation_id,
             tool_id=tool_id, arguments=arguments, evidence_ref=evidence_ref, observation=observation,
             knowledge_snapshot_digest=knowledge_snapshot_digest, cancellation_checker=cancellation_checker,
-            read_context=read_context)
+            read_context=read_context, mcp_readback=mcp_readback)
 
     def settle_mcp_write(self, *, expected_version, reservation_id, arguments, evidence_ref, observation, context):
         """Record a provider acknowledgement or unconfirmed outcome without inferring an effect."""
@@ -1236,12 +1282,44 @@ class OwnerAtomicCheckpoint:
             tool_id=WRITE_TOOL, arguments=arguments, evidence_ref=evidence_ref, observation=observation,
             mcp_write_context=context)
 
-    def _active_read_outcome_context(self, context, tool_id):
+    def execution_refusal(self, tool_id, arguments, *, context=None):
+        """Protect outstanding provider work independently of model judgment."""
+        from .owner_mcp import WRITE_TOOL
+        from .owner_mcp_effect_fence import current_blocker
+        from .prerequisite import EFFECT_RECONCILIATION_REQUIRED, PENDING_RESULT_OUTSTANDING
+
+        with self._transaction() as conn:
+            _, raw, _, _ = self._load(conn, self.version)
+            for binding in raw['metadata']['owner_read_observations'].values():
+                outcome = binding.get('tool_outcome')
+                if not is_tool_outcome(outcome) or observation_digest(outcome) != binding.get('observation_sha256'):
+                    continue
+                if outcome['status'] == 'unconfirmed' and tool_id == 'native.bash':
+                    return EFFECT_RECONCILIATION_REQUIRED
+                if (tool_id == WRITE_TOOL and binding['tool_id'] == WRITE_TOOL
+                        and binding['arguments'] == arguments
+                        and outcome['reason'] == EFFECT_RECONCILIATION_REQUIRED
+                        and current_blocker(conn, getattr(context, 'owner_mcp_service', None), raw['user'], arguments,
+                                            task_id=self.task.message_id)):
+                    return EFFECT_RECONCILIATION_REQUIRED
+                if (outcome['status'] == 'pending' and 'pending_correlation' in binding
+                        and binding['tool_id'] == tool_id and binding['arguments'] == arguments):
+                    return PENDING_RESULT_OUTSTANDING
+        return None
+
+    def settle_scoped_outcome(self, *, reservation_id, tool_id, arguments, evidence_ref, observation,
+                              context, undispatched=False, pending_correlation=None):
+        """Settle one action without attributing provider content or a side effect."""
+        return self._settle_tool_observation(expected_version=self.version, reservation_id=reservation_id,
+            tool_id=tool_id, arguments=arguments, evidence_ref=evidence_ref, observation=observation,
+            read_context=context, undispatched=undispatched, pending_correlation=pending_correlation)
+
+    def _active_read_outcome_context(self, context, tool_id, status='failed'):
         cancellation_checker = getattr(context, 'cancellation_checker', None)
         return (getattr(context, 'messages', None) is self.queue
                 and getattr(context, 'claim_receipt', None) is self.receipt
                 and callable(cancellation_checker) and cancellation_checker() is False
-                and supports_tool_outcome(tool_id, context))
+                and supports_execution_outcome(tool_id, status, context))
 
     def withhold_read_observation(self, *, evidence_ref: str, tool_id: str, arguments: dict,
                                   observation: dict, context: Any) -> Checkpoint:
@@ -1285,7 +1363,8 @@ class OwnerAtomicCheckpoint:
 
     def _settle_tool_observation(self, *, expected_version, reservation_id, tool_id, arguments, evidence_ref,
                                  observation, knowledge_snapshot_digest=None, cancellation_checker=None,
-                                 mcp_write_context=None, read_context=None):
+                                 mcp_write_context=None, read_context=None, undispatched=False,
+                                 pending_correlation=None, mcp_readback=None):
         if (not isinstance(evidence_ref, str) or not evidence_ref.strip()
                 or not isinstance(observation, dict) or not isinstance(arguments, dict)):
             raise ValueError('owner_atomic_observation_invalid')
@@ -1321,8 +1400,16 @@ class OwnerAtomicCheckpoint:
             failed_web_read = is_web_failure_observation(tool_id, observation)
             bounded_outcome = is_tool_outcome(observation) and not failed_web_read
             if bounded_outcome and (observation['status'] == 'withheld' or self.scheduled_origin
-                    or self.telegram_origin or not self._active_read_outcome_context(read_context, tool_id)):
+                    or self.telegram_origin
+                    or not self._active_read_outcome_context(read_context, tool_id, observation['status'])):
                 raise CheckpointConflict('owner_atomic_tool_outcome_invalid')
+            if undispatched != (bounded_outcome and observation['status'] == 'denied'):
+                raise CheckpointConflict('owner_atomic_dispatch_status_invalid')
+            if pending_correlation is not None and (
+                    not bounded_outcome or observation['status'] != 'pending'
+                    or not accepts_pending_read(read_context.tools.get(tool_id))
+                    or not valid_pending_correlation(pending_correlation)):
+                raise CheckpointConflict('owner_atomic_pending_correlation_invalid')
             if (tool_id == INVENTORY_TOOL_ID and not bounded_outcome
                     and (self.scheduled_origin or self.telegram_origin or arguments != {}
                          or not self._active_read_outcome_context(read_context, tool_id)
@@ -1331,9 +1418,18 @@ class OwnerAtomicCheckpoint:
             if observation.get('status') in ('failed', 'pending', 'withheld') and not (failed_web_read or bounded_outcome):
                 raise CheckpointConflict('owner_atomic_failed_observation_invalid')
             from . import owner_mcp
+            if mcp_readback is not None:
+                if (tool_id != owner_mcp.READ_TOOL or bounded_outcome or read_context is None
+                        or read_context.is_cancelled() is not False
+                        or not owner_mcp.valid_binding_locked(conn, tool_id, arguments, observation,
+                                                             self.task, read_context, telegram=self.telegram_origin)):
+                    raise CheckpointConflict('owner_mcp_readback_authority_unavailable')
+                from .owner_mcp_effect_fence import settle_readback
+
+                settle_readback(conn, read_context.owner_mcp_service, state.actor, state.task_id, arguments, mcp_readback)
             mcp_write = tool_id == owner_mcp.WRITE_TOOL
-            terminal_write = mcp_write and not owner_mcp.is_lookup_result(observation)
-            if mcp_write:
+            terminal_write = mcp_write and not bounded_outcome and not owner_mcp.is_lookup_result(observation)
+            if mcp_write and not bounded_outcome:
                 write_decision = raw['metadata'].get(_MCP_WRITE_DECISION)
                 if (self.scheduled_origin or mcp_write_context is None
                         or mcp_write_context.is_cancelled() is not False
@@ -1342,18 +1438,29 @@ class OwnerAtomicCheckpoint:
                         or not owner_mcp.valid_binding_locked(conn, tool_id, arguments, observation,
                                                              self.task, mcp_write_context, telegram=self.telegram_origin)):
                     raise CheckpointConflict('owner_mcp_evidence_unavailable')
+                from .owner_mcp_effect_fence import settle_write
+
+                settle_write(conn, state.actor, state.task_id, reservation_id, arguments, observation)
                 if terminal_write:
                     raw['metadata'].pop(MODEL_VIEW_KEY, None)
                     state.status = 'completed'
                     state.response = owner_mcp.write_response(observation)
             failed = bounded_outcome or failed_web_read or mcp_write and (observation['status'] == 'unconfirmed'
                                                                         or observation.get('coverage') == 'unavailable')
-            budget.settle(reservation_id, outcome='failure' if failed else 'success')
+            if undispatched:
+                budget.release_undispatched(reservation_id)
+            else:
+                budget.settle(reservation_id, outcome='failure' if failed else 'success')
             observations[evidence_ref] = {'actor': state.actor, 'tool_id': tool_id,
                                           'arguments': deepcopy(arguments),
                                           'observation_sha256': observation_digest(observation)}
+            scope = raw['metadata'].pop(_CALENDAR_OUTCOME_SCOPE, None)
             if bounded_outcome:
                 observations[evidence_ref]['tool_outcome'] = deepcopy(observation)
+                if valid_calendar_outcome_scope(tool_id, scope):
+                    observations[evidence_ref]['source_scope_sha256'] = scope
+                if pending_correlation is not None:
+                    observations[evidence_ref]['pending_correlation'] = pending_correlation
             else:
                 from .owner_conversation_coverage import conversation_window
                 window = conversation_window(state.actor, tool_id, arguments, observation)

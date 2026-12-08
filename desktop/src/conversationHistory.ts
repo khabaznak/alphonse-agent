@@ -6,7 +6,11 @@ type HistoryMessage = ChatMessage & { private_card?: { provider?: unknown; envel
 export type HistoryResponse = { messages: HistoryMessage[]; private_cards_checked?: boolean };
 
 export function desktopHistoryMessages(history: HistoryResponse, owner: string): ChatMessage[] {
-  return history.messages.map(({ private_card: card, ...message }) => {
+  return history.messages.map(({ private_card: card, action_recovery: actionRecovery, ...message }) => {
+    if (history.private_cards_checked === true && owner && message.role === "user" && message.source === "desktop"
+      && /^[0-9a-f]{32}$/.test(message.id) && actionRecovery === "check_device_state") {
+      return { ...message, action_recovery: actionRecovery };
+    }
     if (history.private_cards_checked !== true || !owner || message.role !== "assistant" || message.source !== "desktop"
       || !/^owner:[0-9a-f]{32}$/.test(message.id)) return message;
     if (card?.provider === "mcp_setup") {
