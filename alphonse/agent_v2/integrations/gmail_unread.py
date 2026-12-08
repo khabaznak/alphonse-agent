@@ -5,11 +5,13 @@ must construct the AccountSession from the authenticated task, never tool input.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
 
 from alphonse.agent_v2.accounts import AccountHandle, AccountSession
 from alphonse.agent_v2.integrations.acquisition import ReadContext, ReadLimits
+from alphonse.agent_v2.integrations.credentials import CredentialError
 from alphonse.agent_v2.integrations.gmail import ALL_MAIL, SCOPE, GmailAdapter, GmailHTTPError, _id
 from alphonse.agent_v2.integrations.oauth import OAuthError
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
@@ -25,12 +27,12 @@ class GmailUnreadService:
 
     def count(self, session, *, label_id="INBOX", unit="messages", connection_id=None,
               guard=lambda: None, max_bytes=16384, timeout_seconds=20,
-              choice_question_id=None, choice_store=None, task=None):
+              choice_question_id=None, choice_store=None, task=None, diagnostic_facts=False):
         if not isinstance(session, AccountSession) or not session.actor_user_id:
             raise PermissionError("gmail_authenticated_session_required")
         if unit not in {"messages", "threads"}:
             raise ValueError("gmail_count_unit_invalid")
-        escaped_label = _id(label_id)
+        _id(label_id)
         if connection_id is not None and (not isinstance(connection_id, str) or not connection_id.strip()):
             raise ValueError("gmail_connection_invalid")
         if type(max_bytes) is not int or not 0 < max_bytes <= 65536:
@@ -93,16 +95,14 @@ class GmailUnreadService:
                 record.connection['revision'], grant['revision'], 'google', 'mail_read', (resource,), ())
             context = ReadContext(session, handle, self.clock() + timedelta(seconds=timeout_seconds),
                 ReadLimits(1, 1, max_bytes), project_id=None, guard=guard)
-            value = self.adapter._get(context, 'labels/' + escaped_label, {}, [max_bytes])
-            # Do not trust a wrong label or assume a missing field means zero.
-            field = 'messagesUnread' if unit == 'messages' else 'threadsUnread'
-            count = value.get(field)
-            if value.get('id') != label_id or type(count) is not int or count < 0:
-                return {"status": "unknown", "reason": "gmail_count_response_incomplete"}
-            guard()
-            return {"status": "complete", "provider": "gmail", "connection_id": record.integration_id,
-                    "label_id": label_id, "unit": unit, "count": count,
-                    "coverage": "provider_label_count", "observed_at": self.clock().isoformat()}
+            result = read_label_count(self.adapter, context, label_id=label_id, unit=unit)
+            if not diagnostic_facts:
+                for key in ('phase', 'contact', 'attempted_at'):
+                    result.pop(key)
+            if result['status'] != 'complete':
+                return result
+            return {**result, "provider": "gmail", "connection_id": record.integration_id,
+                    "label_id": label_id, "unit": unit, "coverage": "provider_label_count"}
         except CheckStopped as exc:
             return {"status": exc.outcome, "reason": exc.code}
         except OAuthError as exc:
@@ -145,3 +145,54 @@ class GmailUnreadService:
             except (PermissionError, ValueError, KeyError, TypeError, json.JSONDecodeError):
                 continue
         return candidates
+
+
+@dataclass
+class _CountAttempt:
+    phase: str = 'preflight'
+    contact: str = 'no'
+
+    def progress(self, phase, contact):
+        self.phase, self.contact = phase, contact
+
+
+def read_label_count(adapter, context, *, label_id, unit, operation='mail_read'):
+    """One label read and an allowlisted diagnostic, shared by both Inbox grant routes."""
+    attempt = _CountAttempt()
+    attempted_at = adapter.clock().isoformat()
+
+    def outcome(status, reason=None, *, count=None):
+        result = {'status': status, 'phase': attempt.phase, 'contact': attempt.contact,
+                  'attempted_at': attempted_at}
+        if reason is not None:
+            result['reason'] = reason
+        else:
+            result.update(count=count, observed_at=adapter.clock().isoformat())
+        return result
+
+    try:
+        value = adapter._get(context, 'labels/' + _id(label_id), {}, [context.limits.bytes],
+                             operation=operation, count_progress=attempt.progress)
+        # A successful response only verifies the requested capability when the
+        # exact label and unit are present and the provider returned a count.
+        count = value.get('messagesUnread' if unit == 'messages' else 'threadsUnread')
+        if value.get('id') != label_id or type(count) is not int or count < 0:
+            return outcome('unknown', 'gmail_count_response_incomplete')
+        context.guard()
+        return outcome('complete', count=count)
+    except CheckStopped as exc:
+        return outcome(exc.outcome, exc.code)
+    except OAuthError as exc:
+        reason = {
+            'oauth_refresh_required': 'gmail_access_expired',
+            'oauth_operation_in_progress': 'gmail_credential_busy',
+        }.get(exc.args[0] if len(exc.args) == 1 and isinstance(exc.args[0], str) else '')
+        return outcome('blocked', reason or 'gmail_credential_unavailable')
+    except CredentialError:
+        return outcome('blocked', 'gmail_credential_unavailable')
+    except PermissionError:
+        return outcome('blocked', 'gmail_authorization_unavailable')
+    except GmailHTTPError:
+        return outcome('unknown', 'gmail_provider_error')
+    except OSError:
+        return outcome('unknown', 'gmail_transport_unavailable')

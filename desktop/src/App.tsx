@@ -1,3 +1,5 @@
+import { useIntegrationRecovery } from "./useIntegrationRecovery";
+import { INTEGRATION_AUTHORITY_CHANGED, type DiagnosticSettingsTarget } from "./integrationDiagnostic";
 import { draftQuestionAboutRequest, quotedRequestText } from "./conversationFollowup";
 import { FailedReferenceNotice } from "./FailedReferenceNotice";
 import { ConversationComposer } from "./ConversationComposer";
@@ -152,6 +154,13 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const [outlookSettingsRequested, setOutlookSettingsRequested] = useState(false);
   const [gmailSettingsOwner, setGmailSettingsOwner] = useState("");
   const gmailReturnMessageId = useRef("");
+  const [gmailDiagnosticTarget, setGmailDiagnosticTarget] = useState<DiagnosticSettingsTarget>();
+  const [awaitingDiagnosticAction, setAwaitingDiagnosticAction] = useState("");
+  const [diagnosticHistoryRevision, setDiagnosticHistoryRevision] = useState(0);
+  const refreshDiagnosticHistory = useCallback(() => {
+    setConversationHasUnseenMessages(true);
+    setDiagnosticHistoryRevision(revision => revision + 1);
+  }, []);
   const onGmailOpened = useCallback(() => setGmailSettingsOwner(""), []);
   const [mcpSetupRequest, setMcpSetupRequest] = useState<(McpSetupRequest & { owner: string }) | undefined>();
   const [integrationsOverviewRevision, setIntegrationsOverviewRevision] = useState(0);
@@ -171,13 +180,39 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     if (workspaceRequired && next !== "settings") return;
     navigationFocus.current = focus;
     if (next === "settings" && focus !== "gmail-settings") gmailReturnMessageId.current = "";
+    if (focus !== "gmail-settings") {
+      setGmailDiagnosticTarget(undefined);
+      setAwaitingDiagnosticAction("");
+    }
     if (next === "settings" && workspace !== "settings") setReturnWorkspace(workspace);
+    if (next === "conversation" && workspace === "settings" && messages.some(message => message.integration_diagnostic)) {
+      refreshDiagnosticHistory();
+    }
     setVisited((current) => new Set([...current, next]));
     setWorkspace(next);
   };
   const closeSettings = () => {
     setGmailSettingsOwner("");
     navigate(returnWorkspace, gmailReturnMessageId.current ? "gmail-recovery" : undefined);
+  };
+  const returnFromDiagnosticSettings = () => {
+    refreshDiagnosticHistory();
+    navigate("conversation", "gmail-recovery");
+  };
+  const checkDiagnosticMaintenance = (actionId: string) => {
+    setAwaitingDiagnosticAction(actionId);
+    refreshDiagnosticHistory();
+  };
+  const openDiagnosticSettings = (target: DiagnosticSettingsTarget, messageId: string) => {
+    gmailReturnMessageId.current = messageId;
+    setGmailDiagnosticTarget({ ...target, timezone });
+    setAwaitingDiagnosticAction("");
+    setGmailSettingsOwner(target.owner);
+    setOutlookSettingsRequested(false);
+    setMcpSetupRequest(undefined);
+    setIntegrationsOverviewRevision(revision => revision + 1);
+    setSettingsTab("integrations");
+    navigate("settings", "gmail-settings");
   };
   const openWork = (view?: DashboardDestination) => {
     if (view) setWorkDestination(previous => ({ actor: user, view, revision: (previous?.revision || 0) + 1 }));
@@ -195,12 +230,59 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           ? document.getElementById(`mcp-setup-review-${mcpReturnMessageId.current}`)
           : null;
     const gmailReturn = focus === "gmail-recovery" && workspace === "conversation"
-      ? document.getElementById("partial-report-recovery-" + gmailReturnMessageId.current) : undefined;
+      ? document.getElementById("integration-diagnostic-" + gmailReturnMessageId.current)
+        ?? document.getElementById("partial-report-recovery-" + gmailReturnMessageId.current) : undefined;
+    if (gmailReturn?.classList.contains("integration-diagnostic-card")) gmailReturn.scrollIntoView?.({ block: "nearest" });
     if (focus === "gmail-recovery") gmailReturnMessageId.current = "";
     (gmailReturn ?? target ?? panel)?.focus({ preventScroll: true });
   }, [workspace, settingsTab]);
   const [modal, setModal] = useState<Modal>(null);
   const [user, setUser] = useState("");
+  const { activate: activateDiagnostic, cancel: cancelDiagnostic, activationState: diagnosticActivation } = useIntegrationRecovery({
+    owner: connected && isAdmin ? user : "", refreshHistory: refreshDiagnosticHistory, openSettings: openDiagnosticSettings,
+  });
+  const checkingDiagnostic = connected && isAdmin && messages.some(message => message.private_reply_owner === user
+    && (message.integration_diagnostic?.recheck_status === "checking"
+      || diagnosticActivation(message.integration_diagnostic?.action)?.pending && message.integration_diagnostic?.action?.kind === "recheck"));
+  const waitingForMaintenance = Boolean(connected && isAdmin && workspace === "settings" && awaitingDiagnosticAction
+    && gmailDiagnosticTarget?.actionId === awaitingDiagnosticAction && gmailDiagnosticTarget.owner === user);
+  const confirmedMaintenance = waitingForMaintenance && messages.some(message => message.private_reply_owner === user
+    && message.id === gmailDiagnosticTarget?.messageId
+    && message.integration_diagnostic?.maintenance?.kind === gmailDiagnosticTarget?.kind);
+  useEffect(() => {
+    if (confirmedMaintenance) returnFromDiagnosticSettings();
+  }, [confirmedMaintenance]);
+  useEffect(() => {
+    if (!waitingForMaintenance || !gmailDiagnosticTarget) return;
+    const target = gmailDiagnosticTarget.diagnostic;
+    const remaining = Date.parse(target.action?.expires_at ?? target.expires_at) - Date.now();
+    if (remaining <= 0) {
+      setAwaitingDiagnosticAction("");
+      return;
+    }
+    const expiry = window.setTimeout(() => {
+      refreshDiagnosticHistory();
+      setAwaitingDiagnosticAction("");
+    }, remaining);
+    return () => window.clearTimeout(expiry);
+  }, [waitingForMaintenance, gmailDiagnosticTarget, refreshDiagnosticHistory]);
+  useEffect(() => {
+    if (!checkingDiagnostic && !waitingForMaintenance) return;
+    const timer = window.setInterval(refreshDiagnosticHistory, 1500);
+    return () => window.clearInterval(timer);
+  }, [checkingDiagnostic, waitingForMaintenance, refreshDiagnosticHistory]);
+  const hasPrivateDiagnostic = connected && isAdmin && messages.some(message =>
+    message.private_reply_owner === user && message.integration_diagnostic);
+  const hasVisibleDiagnostic = hasPrivateDiagnostic && workspace === "conversation";
+  useEffect(() => {
+    if (!hasVisibleDiagnostic || checkingDiagnostic) return;
+    const timer = window.setInterval(refreshDiagnosticHistory, 15000);
+    window.addEventListener("focus", refreshDiagnosticHistory);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshDiagnosticHistory);
+    };
+  }, [hasVisibleDiagnostic, checkingDiagnostic, refreshDiagnosticHistory]);
   const [ownerWorkerReady, setOwnerWorkerReady] = useState(false);
   const [ownerOnly, setOwnerOnly] = useState(false);
   const [ownerContinuationAvailable, setOwnerContinuationAvailable] = useState(false);
@@ -538,11 +620,21 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     setWorkLogHistoryRevision((revision) => revision + 1);
     setMessages((current) => current.map((message) => {
       const partial = decodePartialReport(message.failure_recovery);
-      if (!partial && !message.action_recovery) return message;
-      return { ...message, action_recovery: undefined,
+      if (!partial && !message.action_recovery && !message.integration_diagnostic) return message;
+      return { ...message, action_recovery: undefined, integration_diagnostic: undefined,
         failure_recovery: partial ? undefined : message.failure_recovery };
     }));
   }, []);
+
+  useEffect(() => {
+    if (!hasPrivateDiagnostic && !waitingForMaintenance) return;
+    const authorityChanged = () => {
+      invalidateConversationHistory();
+      refreshDiagnosticHistory();
+    };
+    window.addEventListener(INTEGRATION_AUTHORITY_CHANGED, authorityChanged);
+    return () => window.removeEventListener(INTEGRATION_AUTHORITY_CHANGED, authorityChanged);
+  }, [hasPrivateDiagnostic, waitingForMaintenance, invalidateConversationHistory, refreshDiagnosticHistory]);
 
   const pollOnce = useCallback(async () => {
     const isCurrent = () => pollScopeRef.current === pollScope;
@@ -854,7 +946,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         });
         if (cancelled) return;
         setUser(current.user.user_id);
-        setMessages(history.messages);
+        setMessages(desktopHistoryMessages(history, ""));
       } else if (diagnosticMode === "normal") {
         const current = await daemonRequest<{ onboarded: boolean; workspace_configured?: boolean; user: { user_id: string; display_name?: string; role?: string; is_active?: boolean } | null }>("current_user");
         if (cancelled) return;
@@ -1014,7 +1106,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       .finally(() => {
         if (messagesDuringHistoryRefresh.current === pending) messagesDuringHistoryRefresh.current = null;
       });
-  }, [connected, conversationDay, conversationHasUnseenMessages, user, isAdmin, workLogHistoryRevision]);
+  }, [connected, conversationDay, conversationHasUnseenMessages, user, isAdmin, workLogHistoryRevision, diagnosticHistoryRevision]);
 
   useEffect(() => {
     const element = textareaRef.current;
@@ -1323,7 +1415,11 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         const parkedWork = liveParked ? { ...liveParked,
           can_abandon: sameOwnerDeferral(liveParked, verifiedParked) && verifiedParked?.can_abandon === true,
         } : verifiedParked;
-        return <ConversationTimelineEntry parkedWork={parkedWork} checkingAction={checkingAction} waitingForSource={item.message.id === waitingConversationMessageId} key={item.key} message={item.message} questions={questions} user={user} timezone={timezone} onDone={poll} projectName={contextProjects.find((projectItem) => projectItem.project_id === item.message.project_id)?.name || ""} memoize={diagnosticBehavior.memoizesMessages} renderMarkdown={!diagnosticBehavior.plainTextMessages} failures={ownerFailures} showFailureRecovery={isAdmin} showPartialReport={isAdmin && connected} availableOwnerQuestions={isAdmin && ownerQuestionScope === user && !ownerConversationBusy ? ownerQuestions : undefined} onReplyToScheduleQuestion={(id) => { setOwnerReplyTarget(id); setFailedReference(null); textareaRef.current?.focus(); }} onReviewSchedules={isAdmin ? () => openWork({ kind: "manage-schedules", id: "" }) : undefined} workLogRequest={isAdmin && connected ? daemonRequest : undefined} workLogHistoryRevision={workLogHistoryRevision} onActiveLogUpdate={followActiveLog} active={ownerConversationWorking && item.message.id === activeConversationMessageId} onDraftQuestion={isAdmin ? (id, content, createdAt) => { setOwnerReplyTarget(""); setFailedReferenceError(""); setFailedReference({ owner: user, id, quote: quotedRequestText(content), createdAt }); setPrompt((current) => draftQuestionAboutRequest(current, content)); window.requestAnimationFrame(() => textareaRef.current?.focus()); } : undefined} onReviewRecovery={isAdmin && (parkedWork || checkingAction || ownerRecoveryItems.some((entry) => entry.message_id === item.message.id)) ? (id) => { recoveryReturnMessageId.current = id; setOwnerRecoverySnapshot({user, items: []}); setOwnerRecoveryCheck({user, state: "loading"}); setOwnerRecoveryNotice("Checking request status…"); setOwnerRecoveryFocus(id); openWork({ kind: "recovery" }); void refreshOwnerRecovery(); } : undefined} onOpenModelSettings={isAdmin ? () => { setSettingsTab("model"); navigate("settings"); } : undefined} onOpenOutlookSettings={isAdmin ? () => { setOutlookSettingsRequested(true); setSettingsTab("integrations"); navigate("settings", "outlook-settings"); } : undefined} onOpenGmailSettings={isAdmin ? () => { gmailReturnMessageId.current = item.message.id; setGmailSettingsOwner(user); setOutlookSettingsRequested(false); setMcpSetupRequest(undefined); setIntegrationsOverviewRevision(revision => revision + 1); setSettingsTab("integrations"); navigate("settings", "gmail-settings"); } : undefined} mcpConnectionStatus={mcpConnectionSnapshot.owner === user ? mcpConnectionSnapshot.servers.find((server) => server.endpoint === item.message.private_mcp_setup_draft?.endpoint)?.status : undefined} onManageMcp={isAdmin ? () => { setMcpSetupRequest(undefined); setOutlookSettingsRequested(false); setIntegrationsOverviewRevision((revision) => revision + 1); setSettingsTab("integrations"); navigate("settings"); } : undefined} onOpenMcpSetup={isAdmin ? (draft) => { mcpReturnMessageId.current = item.message.id; setMcpSetupRequest({ endpoint: draft.endpoint, displayName: draft.display_name, requestId: crypto.randomUUID(), owner: user }); setSettingsTab("integrations"); navigate("settings"); } : undefined} onFailureDismissedChange={(messageId, dismissed) => updateOwnerFailures((current) => current.map((entry) => entry.messageId === messageId ? { ...entry, dismissed } : entry))} />;
+        return <ConversationTimelineEntry parkedWork={parkedWork} checkingAction={checkingAction} waitingForSource={item.message.id === waitingConversationMessageId} key={item.key} message={item.message} questions={questions} user={user} timezone={timezone} onDone={poll} projectName={contextProjects.find((projectItem) => projectItem.project_id === item.message.project_id)?.name || ""} memoize={diagnosticBehavior.memoizesMessages} renderMarkdown={!diagnosticBehavior.plainTextMessages} failures={ownerFailures} showFailureRecovery={isAdmin} showPartialReport={isAdmin && connected} availableOwnerQuestions={isAdmin && ownerQuestionScope === user && !ownerConversationBusy ? ownerQuestions : undefined} onReplyToScheduleQuestion={(id) => { setOwnerReplyTarget(id); setFailedReference(null); textareaRef.current?.focus(); }} onReviewSchedules={isAdmin ? () => openWork({ kind: "manage-schedules", id: "" }) : undefined} workLogRequest={isAdmin && connected ? daemonRequest : undefined} workLogHistoryRevision={workLogHistoryRevision} onActiveLogUpdate={followActiveLog} active={ownerConversationWorking && item.message.id === activeConversationMessageId} onDraftQuestion={isAdmin ? (id, content, createdAt) => { setOwnerReplyTarget(""); setFailedReferenceError(""); setFailedReference({ owner: user, id, quote: quotedRequestText(content), createdAt }); setPrompt((current) => draftQuestionAboutRequest(current, content)); window.requestAnimationFrame(() => textareaRef.current?.focus()); } : undefined} onReviewRecovery={isAdmin && (parkedWork || checkingAction || ownerRecoveryItems.some((entry) => entry.message_id === item.message.id)) ? (id) => { recoveryReturnMessageId.current = id; setOwnerRecoverySnapshot({user, items: []}); setOwnerRecoveryCheck({user, state: "loading"}); setOwnerRecoveryNotice("Checking request status…"); setOwnerRecoveryFocus(id); openWork({ kind: "recovery" }); void refreshOwnerRecovery(); } : undefined} onOpenModelSettings={isAdmin ? () => { setSettingsTab("model"); navigate("settings"); } : undefined} onOpenOutlookSettings={isAdmin ? () => { setOutlookSettingsRequested(true); setSettingsTab("integrations"); navigate("settings", "outlook-settings"); } : undefined} diagnosticPending={diagnosticActivation(item.message.integration_diagnostic?.action)?.pending}
+          diagnosticUnavailable={diagnosticActivation(item.message.integration_diagnostic?.action)?.unavailable}
+          onDiagnosticAction={isAdmin && connected ? (receipt, action) => { void activateDiagnostic(item.message.id, receipt, action); } : undefined}
+          onCancelDiagnostic={isAdmin && connected ? action => { void cancelDiagnostic(action).catch(refreshDiagnosticHistory); } : undefined}
+          onOpenGmailSettings={isAdmin ? () => { setGmailDiagnosticTarget(undefined); gmailReturnMessageId.current = item.message.id; setGmailSettingsOwner(user); setOutlookSettingsRequested(false); setMcpSetupRequest(undefined); setIntegrationsOverviewRevision(revision => revision + 1); setSettingsTab("integrations"); navigate("settings", "gmail-settings"); } : undefined} mcpConnectionStatus={mcpConnectionSnapshot.owner === user ? mcpConnectionSnapshot.servers.find((server) => server.endpoint === item.message.private_mcp_setup_draft?.endpoint)?.status : undefined} onManageMcp={isAdmin ? () => { setMcpSetupRequest(undefined); setOutlookSettingsRequested(false); setIntegrationsOverviewRevision((revision) => revision + 1); setSettingsTab("integrations"); navigate("settings"); } : undefined} onOpenMcpSetup={isAdmin ? (draft) => { mcpReturnMessageId.current = item.message.id; setMcpSetupRequest({ endpoint: draft.endpoint, displayName: draft.display_name, requestId: crypto.randomUUID(), owner: user }); setSettingsTab("integrations"); navigate("settings"); } : undefined} onFailureDismissedChange={(messageId, dismissed) => updateOwnerFailures((current) => current.map((entry) => entry.messageId === messageId ? { ...entry, dismissed } : entry))} />;
       }
       if (item.kind === "calendar-receipt") {
         return <CalendarApprovalCard key={item.key} receipt={item.receipt} timezone={timezone} latest={calendarHistory.latest} onFocused={calendarApprovalFocused} />;
@@ -1331,7 +1427,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       const archivedSurface = archivedProgress[item.taskId];
       const surface = archivedSurface || surfaces[`task-progress:${item.taskId}`];
       return surface ? <TaskProgressBubble key={item.key} surface={surface} archived={Boolean(archivedSurface)} connected={connected} timezone={timezone} /> : null;
-    }), [archivedProgress, calendarApprovalFocused, calendarHistory.receipts, calendarHistory.latest, clientId, connected, contextProjects, conversationDay, diagnosticBehavior.memoizesMessages, diagnosticBehavior.plainTextMessages, mcpConnectionSnapshot, messages, ownerConversation, ownerConversationBusy, ownerQuestions, ownerQuestionScope, ownerFailures, ownerLiveDeferrals, ownerRecoveryCheck, ownerRecoveryItems, ownerConversationWorking, activeConversationMessageId, waitingConversationMessageId, activeOwnerReadbackMessageId, isAdmin, poll, refreshOwnerRecovery, followActiveLog, progressTaskIds, questionTaskIds, questions, surfaces, timelineRenderVersion, timezone, user, workLogHistoryRevision]);
+    }), [activateDiagnostic, cancelDiagnostic, diagnosticActivation, refreshDiagnosticHistory, archivedProgress, calendarApprovalFocused, calendarHistory.receipts, calendarHistory.latest, clientId, connected, contextProjects, conversationDay, diagnosticBehavior.memoizesMessages, diagnosticBehavior.plainTextMessages, mcpConnectionSnapshot, messages, ownerConversation, ownerConversationBusy, ownerQuestions, ownerQuestionScope, ownerFailures, ownerLiveDeferrals, ownerRecoveryCheck, ownerRecoveryItems, ownerConversationWorking, activeConversationMessageId, waitingConversationMessageId, activeOwnerReadbackMessageId, isAdmin, poll, refreshOwnerRecovery, followActiveLog, progressTaskIds, questionTaskIds, questions, surfaces, timelineRenderVersion, timezone, user, workLogHistoryRevision]);
 
   useEffect(() => {
     if (workspace !== "work" || !ownerRecoveryFocus) return;
@@ -1469,7 +1565,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
               onQuestions={() => openWork({ kind: "attention" })} />}
             widgetDetail={widgetItem?.member === user && <section className="card widget-item-detail" aria-label="Widget item details"><button type="button" onClick={() => setWidgetItem(undefined)}>Close item</button><h2>Selected item</h2>{selectedWidgetData && selectedWidgetItem ? <CoordinationList data={{ ...selectedWidgetData, items: [selectedWidgetItem] }} timezone={timezone} onAgenda={() => setWidgetItem(undefined)} onWork={() => { setWidgetItem(undefined); openWork({ kind: "tasks" }); }} onRequest={(draft) => { setPrompt((current) => appendWidgetDraft(current, draft)); openWorkConversation(); }} /> : <p role="status">Item unavailable. Refresh the source or check access.</p>}</section>} />
         </section>}
-      {visited.has("settings") && <section className="workspace-panel" tabIndex={-1} aria-label="Settings workspace" hidden={workspace !== "settings"}><SettingsWorkspace active={workspace === "settings"} isAdmin={isAdmin} user={user} initialTab={settingsTab} workspaceRequired={workspaceRequired} enterToSend={enterToSend} conversationSendMode={conversationSendMode} onConversationSendModeChange={changeConversationSendMode} desktopStyle={desktopStyle} desktopNotifications={desktopNotifications} onDesktopStyleChange={changeDesktopStyle} onDesktopNotificationsChange={setDesktopNotifications} onEnterToSendChange={setEnterToSend} onTimezoneChange={setTimezone} onWorkspaceConfigured={() => setWorkspaceRequired(false)} onTestDesktopNotification={() => void desktopNotifierRef.current.notify({ id: `test:${Date.now()}`, title: "Alphonse test alert", body: "Desktop notifications are ready." }, { ...desktopNotifications, onlyWhenUnfocused: false })} mascotMotion={mascotMotion} onMascotMotionChange={setMascotMotion} onNavigate={setSettingsTab} onWidgets={() => setWidgetCatalogOpen(true)} outlookRequested={outlookSettingsRequested} onOutlookOpened={onOutlookOpened} gmailRequested={gmailSettingsOwner === user && Boolean(user)} onGmailOpened={onGmailOpened} integrationsOverviewRevision={integrationsOverviewRevision} mcpSetupRequest={isAdmin && mcpSetupRequest?.owner === user ? mcpSetupRequest : undefined} onCancelMcpSetup={() => { setMcpSetupRequest(undefined); navigate("conversation", "mcp-setup-review"); }} onConversation={() => navigate("conversation", "composer")} onClose={closeSettings} /></section>}
+      {visited.has("settings") && <section className="workspace-panel" tabIndex={-1} aria-label="Settings workspace" hidden={workspace !== "settings"}><SettingsWorkspace active={workspace === "settings"} isAdmin={isAdmin} user={user} initialTab={settingsTab} workspaceRequired={workspaceRequired} enterToSend={enterToSend} conversationSendMode={conversationSendMode} onConversationSendModeChange={changeConversationSendMode} desktopStyle={desktopStyle} desktopNotifications={desktopNotifications} onDesktopStyleChange={changeDesktopStyle} onDesktopNotificationsChange={setDesktopNotifications} onEnterToSendChange={setEnterToSend} onTimezoneChange={setTimezone} onWorkspaceConfigured={() => setWorkspaceRequired(false)} onTestDesktopNotification={() => void desktopNotifierRef.current.notify({ id: `test:${Date.now()}`, title: "Alphonse test alert", body: "Desktop notifications are ready." }, { ...desktopNotifications, onlyWhenUnfocused: false })} mascotMotion={mascotMotion} onMascotMotionChange={setMascotMotion} onNavigate={setSettingsTab} onWidgets={() => setWidgetCatalogOpen(true)} outlookRequested={outlookSettingsRequested} onOutlookOpened={onOutlookOpened} gmailRequested={gmailSettingsOwner === user && Boolean(user)} onGmailOpened={onGmailOpened} diagnosticTarget={connected && isAdmin && gmailDiagnosticTarget?.owner === user ? gmailDiagnosticTarget : undefined} onCompleteDiagnostic={checkDiagnosticMaintenance} onReturnDiagnostic={returnFromDiagnosticSettings} integrationsOverviewRevision={integrationsOverviewRevision} mcpSetupRequest={isAdmin && mcpSetupRequest?.owner === user ? mcpSetupRequest : undefined} onCancelMcpSetup={() => { setMcpSetupRequest(undefined); navigate("conversation", "mcp-setup-review"); }} onConversation={() => navigate("conversation", "composer")} onClose={closeSettings} /></section>}
       </div>
       {widgetCatalogOpen && <WidgetCatalogDialog state={drawer} act={changeDrawer} member={user} onClose={() => setWidgetCatalogOpen(false)} />}
       <AtHandDrawer activityMember={activityMember} queueSamples={queueHistory} state={{ ...drawer, open: atHandOpen && workspace !== "work" }} act={changeDrawer}
@@ -1496,7 +1592,7 @@ function OnboardingModal({ onComplete }: { onComplete: (userId: string) => void 
   return <ModalFrame title="Set up Alphonse" onClose={() => undefined}><p>Create the local administrator and choose Alphonse’s Workspace directory. This is the root for users, projects, skills, and agent configuration.</p><label>Workspace directory</label><div className="workspace-picker"><input aria-label="Selected Workspace directory" readOnly value={root} placeholder="Choose a folder in Finder" /><button type="button" onClick={() => void chooseRoot()}>Choose folder…</button></div><label>Your name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Your name" /></label><button disabled={!name.trim() || !root.trim()} onClick={() => void save()}>Create administrator</button><p>{error}</p></ModalFrame>;
 }
 
-function SettingsWorkspace({ active, isAdmin, user, initialTab, workspaceRequired, enterToSend, conversationSendMode, onConversationSendModeChange, desktopStyle, desktopNotifications, onDesktopStyleChange, onDesktopNotificationsChange, onEnterToSendChange, onTimezoneChange, onWorkspaceConfigured, onTestDesktopNotification, onNavigate, onWidgets, mascotMotion, onMascotMotionChange, outlookRequested, onOutlookOpened, gmailRequested, onGmailOpened, integrationsOverviewRevision, mcpSetupRequest, onCancelMcpSetup, onConversation, onClose }: { active: boolean; isAdmin: boolean; user: string; initialTab: SettingsTab; workspaceRequired: boolean; enterToSend: boolean; conversationSendMode: ConversationSendMode; onConversationSendModeChange: (mode: ConversationSendMode) => void; desktopStyle: DesktopStyle; desktopNotifications: DesktopNotificationPreferences; onDesktopStyleChange: (value: DesktopStyle) => void; onDesktopNotificationsChange: (value: DesktopNotificationPreferences) => void; onEnterToSendChange: (value: boolean) => void; onTimezoneChange: (value: string) => void; onWorkspaceConfigured: () => void; onTestDesktopNotification: () => void; onNavigate: (tab: SettingsTab) => void; onWidgets: () => void; mascotMotion: boolean; onMascotMotionChange: (enabled: boolean) => void; outlookRequested: boolean; onOutlookOpened: () => void; gmailRequested: boolean; onGmailOpened: () => void; integrationsOverviewRevision: number; mcpSetupRequest?: McpSetupRequest; onCancelMcpSetup?: () => void; onConversation: () => void; onClose: () => void }) {
+function SettingsWorkspace({ active, isAdmin, user, initialTab, workspaceRequired, enterToSend, conversationSendMode, onConversationSendModeChange, desktopStyle, desktopNotifications, onDesktopStyleChange, onDesktopNotificationsChange, onEnterToSendChange, onTimezoneChange, onWorkspaceConfigured, onTestDesktopNotification, onNavigate, onWidgets, mascotMotion, onMascotMotionChange, outlookRequested, onOutlookOpened, gmailRequested, onGmailOpened, diagnosticTarget, onCompleteDiagnostic, onReturnDiagnostic, integrationsOverviewRevision, mcpSetupRequest, onCancelMcpSetup, onConversation, onClose }: { active: boolean; isAdmin: boolean; user: string; initialTab: SettingsTab; workspaceRequired: boolean; enterToSend: boolean; conversationSendMode: ConversationSendMode; onConversationSendModeChange: (mode: ConversationSendMode) => void; desktopStyle: DesktopStyle; desktopNotifications: DesktopNotificationPreferences; onDesktopStyleChange: (value: DesktopStyle) => void; onDesktopNotificationsChange: (value: DesktopNotificationPreferences) => void; onEnterToSendChange: (value: boolean) => void; onTimezoneChange: (value: string) => void; onWorkspaceConfigured: () => void; onTestDesktopNotification: () => void; onNavigate: (tab: SettingsTab) => void; onWidgets: () => void; mascotMotion: boolean; onMascotMotionChange: (enabled: boolean) => void; outlookRequested: boolean; onOutlookOpened: () => void; gmailRequested: boolean; onGmailOpened: () => void; diagnosticTarget?: DiagnosticSettingsTarget; onCompleteDiagnostic?: (actionId: string) => void; onReturnDiagnostic?: () => void; integrationsOverviewRevision: number; mcpSetupRequest?: McpSetupRequest; onCancelMcpSetup?: () => void; onConversation: () => void; onClose: () => void }) {
   const [root, setRoot] = useState(""); const [timezone, setTimezone] = useState("UTC"); const [mirrorAutomationMessages, setMirrorAutomationMessages] = useState(false); const [notice, setNotice] = useState(""); const [workspaceNotice, setWorkspaceNotice] = useState(""); const [savingWorkspace, setSavingWorkspace] = useState(false); const tab = workspaceRequired ? "general" : initialTab;
   const [overviewRevision, setSettingsOverviewRevision] = useState(0);
   const [skillsEditor, setSkillsEditor] = useState<string | null>(null);
@@ -1615,7 +1711,7 @@ function SettingsWorkspace({ active, isAdmin, user, initialTab, workspaceRequire
       </section>
       <div className="setting-group"><MediaToolsSettingsSection /></div>
     </div>}
-    {visitedSections.has("integrations") && <div hidden={tab !== "integrations"} className="mcp-workspace"><IntegrationsWorkspace key={`${user}:${integrationsOverviewRevision}`} user={user} isAdmin={isAdmin} active={active && tab === "integrations"} outlookRequested={outlookRequested} onOutlookOpened={onOutlookOpened} gmailRequested={gmailRequested} onGmailOpened={onGmailOpened} mcpSetupRequest={mcpSetupRequest} onCancelMcpSetup={onCancelMcpSetup} onConversation={onConversation} /></div>}
+    {visitedSections.has("integrations") && <div hidden={tab !== "integrations"} className="mcp-workspace"><IntegrationsWorkspace key={`${user}:${integrationsOverviewRevision}`} user={user} isAdmin={isAdmin} active={active && tab === "integrations"} outlookRequested={outlookRequested} onOutlookOpened={onOutlookOpened} gmailRequested={gmailRequested} onGmailOpened={onGmailOpened} diagnosticTarget={diagnosticTarget} onCompleteDiagnostic={onCompleteDiagnostic} onReturnDiagnostic={onReturnDiagnostic} mcpSetupRequest={mcpSetupRequest} onCancelMcpSetup={onCancelMcpSetup} onConversation={onConversation} /></div>}
     {visitedSections.has("automations") && isAdmin && <div hidden={tab !== "automations"}><AutomationsSettingsSection user={user} /></div>}
     {visitedSections.has("model") && isAdmin && <div hidden={tab !== "model"}><ModelSettingsSection /></div>}
     {visitedSections.has("system-one") && isAdmin && <div hidden={tab !== "system-one"}><SystemOneSettingsSection user={user} /></div>}
@@ -2101,9 +2197,10 @@ function ProjectEditorPanel({ user, project, onBack, onUpdated, onClose }: { use
   </div>;
 }
 
-export function IntegrationsWorkspace({ user, isAdmin, active = true, outlookRequested, onOutlookOpened, gmailRequested, onGmailOpened, mcpSetupRequest, onCancelMcpSetup, onConversation }: {
+export function IntegrationsWorkspace({ user, isAdmin, active = true, outlookRequested, onOutlookOpened, gmailRequested, onGmailOpened, diagnosticTarget, onCompleteDiagnostic, onReturnDiagnostic, mcpSetupRequest, onCancelMcpSetup, onConversation }: {
   user: string; isAdmin: boolean; active?: boolean; outlookRequested?: boolean; onOutlookOpened?: () => void;
   gmailRequested?: boolean; onGmailOpened?: () => void;
+  diagnosticTarget?: DiagnosticSettingsTarget; onCompleteDiagnostic?: (actionId: string) => void; onReturnDiagnostic?: () => void;
   mcpSetupRequest?: McpSetupRequest; onCancelMcpSetup?: () => void; onConversation?: () => void;
 }) {
   const [selected, setSelected] = useState<"telegram" | "discord" | null>(null);
@@ -2138,7 +2235,7 @@ export function IntegrationsWorkspace({ user, isAdmin, active = true, outlookReq
     })}</div>
   </section>;
   const renderOverview = (start: ReactNode) => <OptionalAccounts identity={user} messaging={messaging}
-    outlookRequested={outlookRequested} onOutlookOpened={onOutlookOpened} gmailRequested={gmailRequested} onGmailOpened={onGmailOpened} onConversation={onConversation} integrationsOverview={start} />;
+    outlookRequested={outlookRequested} onOutlookOpened={onOutlookOpened} gmailRequested={gmailRequested} onGmailOpened={onGmailOpened} diagnosticTarget={diagnosticTarget} onCompleteDiagnostic={onCompleteDiagnostic} onReturnDiagnostic={onReturnDiagnostic} onConversation={onConversation} integrationsOverview={start} />;
   return isAdmin ? <McpIntegrations active={active} setupRequest={mcpSetupRequest} renderOverview={renderOverview} onCancelSetup={onCancelMcpSetup} />
     : renderOverview(<IntegrationsHeading />);
 }

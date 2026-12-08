@@ -1,3 +1,4 @@
+import { INTEGRATION_AUTHORITY_CHANGED } from "./integrationDiagnostic";
 import { invoke } from "@tauri-apps/api/core";
 import { CALENDAR_CONFIGURATION_CHANGED } from "./agendaDates";
 
@@ -50,6 +51,9 @@ export async function optionalManagement<T>(action: string, values: Record<strin
       || action === "calendar_edit_commit" && (result as { status?: string })?.status === "updated"
       || (action === "save_grant" && Array.isArray(values.operations) && values.operations.includes("calendar_read")))) {
     window.dispatchEvent(new Event(CALENDAR_CONFIGURATION_CHANGED));
+  }
+  if (typeof window !== "undefined" && ["save_grant", "revoke_grant", "pause", "disconnect", "refresh_gmail_access"].includes(action)) {
+    window.dispatchEvent(new Event(INTEGRATION_AUTHORITY_CHANGED));
   }
   return result;
 }

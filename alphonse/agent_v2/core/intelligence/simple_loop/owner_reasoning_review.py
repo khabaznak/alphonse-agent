@@ -24,6 +24,16 @@ REPLY_INSTRUCTIONS = (
     'The reply itself is never evidence an action was performed. Judge its meaning in its '
     'original language. This review does not decide whether the user needs a follow-up.'
 )
+INTEGRATION_DIAGNOSTIC_REPLY_INSTRUCTIONS = (
+    'Check the proposed explanation of the Inbox attempt. A valid reply reports that the count could '
+    'not be verified, and may mention the observed blocker. Accept ordinary paraphrases in the language '
+    'of the request or its latest explicit correction. The Desktop card supplies any supported owner '
+    'action. The reply can leave out the Settings steps. If it gives an instruction, match the typed '
+    'owner_action_kind: grant_access permits granting Inbox access, renew_access permits using Refresh '
+    'access for the existing connection, and reconnect permits signing in again to reconnect it. '
+    'Reject a numerical Inbox count or unsupported cause, provider contact, or completed operation. '
+    'A matching prior Settings receipt can establish maintenance only. Ignore separate checks for this review.'
+)
 CONVERSATION_SCOPE_INSTRUCTIONS = (
     'Decide whether the proposed reply answers the owner’s request using the completed alternatives shown. '
     'For every open search, identify later eligible evidence that resolves the same outstanding requirement. '

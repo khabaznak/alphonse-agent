@@ -371,6 +371,10 @@ class V2Daemon:
             from alphonse.agent_v2.monitor import Monitor
             self.monitor = Monitor(self.runtime.queue, self.runtime.owner_gmail_search_service,
                 lambda: self.runtime.core.inference, lambda: datetime.now(timezone.utc))
+        if self.experimental_owner_only and getattr(self.runtime.queue, 'experimental_claim_fencing', False):
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_diagnostic_history import initialize
+
+            initialize(self.runtime.queue)
         self.runtime.integration_management.dispatcher = self.project_check_dispatcher
         self.runtime.integration_management.findings = self.findings
         self.project_check_worker = (
@@ -3389,11 +3393,16 @@ class V2Daemon:
             self._record_question_conversation_event(question)
         timeline = self.runtime.conversation_store.list_between(owner_user_id=normalized_user, start_utc=start.isoformat(), end_utc=end.isoformat())
         private_cards = {}
+        diagnostics = {}
         unconfirmed_history = {}
         if include_verified_private_cards and self.experimental_owner_only and user == normalized_user:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_private_history import private_cards_for_desktop_history
             private_cards = private_cards_for_desktop_history(
                 self.runtime.queue, owner=normalized_user, events=timeline, timezone_name=zone.key)
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_diagnostic_history import for_desktop_history
+
+            diagnostics = for_desktop_history(self.runtime.queue, owner=normalized_user, events=timeline,
+                                              run_id=self.daemon_id)
             unconfirmed_history = self._unconfirmed_owner_mcp_actions(history_events=timeline)
         recoveries = {}
         redactions = {}
@@ -3447,6 +3456,8 @@ class V2Daemon:
                 messages[message_id]['failure_code'] = 'action_unconfirmed'
             if event.event_id in private_cards:
                 messages[message_id]['private_card'] = private_cards[event.event_id]
+            if event.event_id in diagnostics:
+                messages[message_id]['integration_diagnostic'] = diagnostics[event.event_id]
             if self.experimental_owner_only and event.source_message_id.startswith('outbound:owner:'):
                 from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_cancel import committed_cancel_for_recovery
                 effect = committed_cancel_for_recovery(self.runtime.queue,

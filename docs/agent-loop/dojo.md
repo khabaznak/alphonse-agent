@@ -70,6 +70,11 @@ to check restart recovery, question retirement after new evidence, and
 conversation responsiveness during a background check. The earlier baseline
 exercises an acknowledged question outside a monitor.
 
+[Self-diagnose integration checks](dojo-self-diagnose.md) compare a confirmed
+credential renewal followed by incomplete evidence with a genuinely missing
+Inbox grant. They exercise the original-turn Desktop recovery and the
+separate model-selected explanation of the observations.
+
 ## Private source access changes before delivery
 
 In the [Desktop source-boundary fixtures](../../tests/test_owner_source_boundary.py),

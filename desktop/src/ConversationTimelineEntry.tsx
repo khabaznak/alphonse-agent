@@ -1,3 +1,5 @@
+import { IntegrationDiagnosticCard } from "./IntegrationDiagnosticCard";
+import type { DiagnosticAction, IntegrationDiagnostic } from "./integrationDiagnostic";
 import { useState } from "react";
 import { ConversationPartialReport } from "./ConversationPartialReport";
 import { ConversationFailure, ConversationFailureRecovery, ConversationReadbackStatus, ConversationScheduleFailure, ConversationUnconfirmedAction } from "./ConversationFailure";
@@ -16,7 +18,7 @@ const OUTLOOK_RECOVERY = new Set([
 ]);
 
 /** Keep a locally observed failure directly after the matching conversation message. */
-export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, workLogHistoryRevision, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery, showPartialReport, checkingAction, waitingForSource, parkedWork, availableOwnerQuestions, onReplyToScheduleQuestion, onReviewSchedules }: {
+export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, workLogHistoryRevision, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery, showPartialReport, checkingAction, waitingForSource, parkedWork, availableOwnerQuestions, onReplyToScheduleQuestion, onReviewSchedules, diagnosticPending, diagnosticUnavailable, onDiagnosticAction, onCancelDiagnostic }: {
   message: ChatMessage; questions: Question[]; user: string; timezone: string; onDone: () => Promise<void>;
   projectName: string; memoize: boolean; renderMarkdown: boolean; failures: ConversationFailureRecord[];
   onFailureDismissedChange: (messageId: string, dismissed: boolean) => void;
@@ -30,6 +32,10 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   onReviewSchedules?: () => void;
   workLogRequest?: OwnerRequest; workLogHistoryRevision?: number; active?: boolean; onReviewRecovery?: (messageId: string) => void; onOpenModelSettings?: () => void; onDraftQuestion?: (messageId: string, content: string, createdAt?: string) => void; onActiveLogUpdate?: () => void;
   onOpenOutlookSettings?: () => void;
+  diagnosticPending?: boolean;
+  diagnosticUnavailable?: boolean;
+  onDiagnosticAction?: (diagnostic: IntegrationDiagnostic, action: DiagnosticAction) => void;
+  onCancelDiagnostic?: (action: DiagnosticAction) => void;
   onOpenGmailSettings?: () => void;
   onOpenMcpSetup?: (draft: McpSetupDraft) => void;
   mcpConnectionStatus?: McpServer["status"];
@@ -70,6 +76,10 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
     onViewWorkLog={workLogRequest ? () => focusRequestWorkLog(message.id) : undefined} />{workLog}</>;
   return <>
     {messageView}
+    {showPartialReport && message.role === "assistant" && message.private_reply_owner === user && message.integration_diagnostic
+      && <IntegrationDiagnosticCard diagnostic={message.integration_diagnostic} messageId={message.id}
+        timezone={timezone} pending={diagnosticPending} unavailable={diagnosticUnavailable}
+        onAction={onDiagnosticAction} onCancel={onCancelDiagnostic} />}
     {mcpStatus && onManageMcp && <div className="mcp-conversation-actions">
       <button type="button" onClick={onManageMcp}>Manage integrations</button>
     </div>}

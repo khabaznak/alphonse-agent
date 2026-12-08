@@ -106,14 +106,15 @@ def withdrawable_read_field(tool_id: str) -> str | None:
 
 
 def withdrawable_read_receipt(tool, arguments, payload):
-    from .owner_gmail import OWNER_GMAIL_TOOL_ID, saved_gmail_count_receipt
+    from .owner_gmail import OWNER_GMAIL_TOOL_ID, saved_gmail_count_receipt, saved_gmail_failure_receipt
     from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, saved_gmail_search_receipt
     from . import owner_mcp
 
     if not isinstance(arguments, dict) or not isinstance(payload, dict):
         return False
     if tool == OWNER_GMAIL_TOOL_ID:
-        return saved_gmail_count_receipt(arguments, payload)
+        return (saved_gmail_count_receipt(arguments, payload)
+                or saved_gmail_failure_receipt(arguments, payload))
     if tool == OWNER_GMAIL_SEARCH_TOOL_ID:
         return saved_gmail_search_receipt(arguments, payload)
     if tool == owner_mcp.READ_TOOL:

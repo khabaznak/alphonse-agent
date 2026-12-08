@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 import re
+import sqlite3
 from typing import Any
 
 from alphonse.agent_v2.accounts import AccountSession, GMAIL_CONTENT_OPERATION
@@ -14,6 +15,7 @@ from alphonse.agent_v2.core.tools.registry import ToolDefinition
 from alphonse.agent_v2.integrations.gmail import ALL_MAIL, SCOPE
 from alphonse.agent_v2.integrations.gmail_unread import GmailUnreadService
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
+from .integration_diagnostics import is_fresh, receipt, valid_receipt
 from .owner_direct_claim import verify_owner_execution_claim
 from .owner_status_followup import CHECK_SCHEMA, GMAIL_INBOX, INDEPENDENT_CHECKS, independent_checks
 
@@ -63,15 +65,99 @@ def _failure(reason: str, *, authority=None) -> dict[str, Any]:
     return result
 
 
-def owner_gmail_failure_message(payload: Any) -> str | None:
-    if (isinstance(payload, dict) and set(payload) - {'failure_scope_sha256'} == {'schema_version', 'status', 'provider', 'reason'}
-            and ('failure_scope_sha256' not in payload or (isinstance(payload['failure_scope_sha256'], str)
-                and re.fullmatch(r'[0-9a-f]{64}', payload['failure_scope_sha256'])))
-            and type(payload['schema_version']) is int and payload['schema_version'] == 1
-            and payload['status'] == 'unavailable' and payload['provider'] == 'gmail'
-            and isinstance(payload['reason'], str)):
-        return _FAILURE_MESSAGES.get(payload['reason'])
+def _gmail_diagnostic(payload):
+    diagnostic = payload.get('diagnostic') if isinstance(payload, dict) else None
+    if valid_receipt(diagnostic) and (diagnostic['provider'], diagnostic['capability']) == ('gmail', 'inbox_unread'):
+        return diagnostic
     return None
+
+
+def owner_gmail_failure_message(payload: Any) -> str | None:
+    if (not isinstance(payload, dict)
+            or set(payload) - {'failure_scope_sha256', 'diagnostic', 'diagnostic_binding'}
+                != {'schema_version', 'status', 'provider', 'reason'}
+            or ('failure_scope_sha256' in payload and (not isinstance(payload['failure_scope_sha256'], str)
+                or not re.fullmatch(r'[0-9a-f]{64}', payload['failure_scope_sha256'])))
+            or type(payload['schema_version']) is not int or payload['schema_version'] != 1
+            or payload['status'] != 'unavailable' or payload['provider'] != 'gmail'
+            or not isinstance(payload['reason'], str)):
+        return None
+    if 'diagnostic' in payload or 'diagnostic_binding' in payload:
+        diagnostic = _gmail_diagnostic(payload)
+        if (diagnostic is None or diagnostic['disposition'] in {'verified', 'maintenance_confirmed'}
+                or ('action' in diagnostic and 'diagnostic_binding' not in payload)):
+            return None
+    return _FAILURE_MESSAGES.get(payload['reason'])
+
+
+def saved_gmail_failure_receipt(arguments, payload):
+    """Shape-only validation for independent withdrawal of saved failure evidence."""
+    diagnostic = _gmail_diagnostic(payload)
+    if diagnostic is None or owner_gmail_failure_message(payload) is None:
+        return False
+    try:
+        if diagnostic['unit'] != owner_gmail_unit(arguments):
+            return False
+        binding = payload.get('diagnostic_binding')
+        if binding is None:
+            return diagnostic['phase'] == 'preflight' and 'action' not in diagnostic
+        if not isinstance(binding, dict):
+            return False
+        if diagnostic['disposition'] == 'missing_grant':
+            return (set(binding) == _CONNECTION_KEYS and isinstance(binding['connection_id'], str)
+                    and bool(binding['connection_id'])
+                    and all(type(binding[key]) is int and binding[key] >= 1
+                            for key in ('connection_revision', 'credential_generation')))
+        if binding.get('operation') == GMAIL_CONTENT_OPERATION:
+            return valid_gmail_receipt_scope(binding, {'operation', 'resource'}) and binding['resource'] == 'INBOX'
+        return valid_gmail_receipt_scope(binding, {'resource'}) and binding['resource'] in ('INBOX', ALL_MAIL)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _probe_receipt(unit, **facts):
+    return receipt(provider='gmail', capability='inbox_unread', unit=unit, **facts)
+
+
+_PROBE_FAILURES = {
+    'gmail_access_expired': ('renewal_required', 'renewal_required', 'granted', 'expired'),
+    'gmail_reauth_required': ('reconnect_required', 'reconnect_required', 'granted', 'reconnect_required'),
+    'gmail_read_denied': ('read_unavailable', 'denied', 'denied', 'current'),
+    'gmail_provider_approval_denied': ('read_unavailable', 'denied', 'denied', 'current'),
+    'gmail_authorization_unavailable': ('read_unavailable', 'denied', 'denied', 'unknown'),
+    'gmail_credential_busy': ('read_unavailable', 'credential_busy', 'granted', 'busy'),
+    'gmail_provider_rate_limit': ('read_unavailable', 'rate_limited', 'granted', 'current'),
+    'gmail_throttled_or_unavailable': ('read_unavailable', 'transport_failed', 'granted', 'current'),
+    'gmail_transport_unavailable': ('read_unavailable', 'transport_failed', 'granted', 'current'),
+    'gmail_count_response_incomplete': ('read_unavailable', 'incomplete', 'granted', 'current'),
+    'gmail_response_invalid': ('read_unavailable', 'incomplete', 'granted', 'current'),
+    'gmail_response_budget': ('read_unavailable', 'incomplete', 'granted', 'current'),
+}
+
+
+def label_count_observation(accounts, actor, binding, unit, result):
+    """Seal only allowlisted count facts. Account authority is host evidence."""
+    attempt = dict(attempted_at=result['attempted_at'], phase=result['phase'], contact=result['contact'],
+                   configured='yes')
+    if result['status'] == 'complete':
+        diagnostic = _probe_receipt(unit, disposition='verified', authorization='granted', credential='current',
+                                    count=result['count'], **attempt)
+        return {'schema_version': 1, 'status': 'complete', 'provider': 'gmail', 'label_id': 'INBOX',
+                'unit': unit, 'count': result['count'], 'observed_at': result['observed_at'],
+                'authority': binding, 'diagnostic': diagnostic}
+    legacy, disposition, authorization, credential = _PROBE_FAILURES.get(
+        result['reason'], ('read_unavailable', 'unknown', 'granted', 'unknown'))
+    if result['phase'] != 'provider' and result['phase'] != 'verification' and credential == 'current':
+        credential = 'unknown'
+    action = None
+    if disposition in {'renewal_required', 'reconnect_required'}:
+        candidate = 'renew_access' if disposition == 'renewal_required' else 'reconnect'
+        with accounts.integrations._connect() as conn:
+            if _supported_action_locked(conn, actor, binding, candidate):
+                action = candidate
+    return {**_failure(legacy, authority=binding), 'diagnostic_binding': binding,
+            'diagnostic': _probe_receipt(unit, disposition=disposition, authorization=authorization,
+                                         credential=credential, action=action, **attempt)}
 
 
 class OwnerGmailService:
@@ -93,7 +179,7 @@ class OwnerGmailService:
                 'credential_generation': record.credential_generation,
                 'grant_id': grant['grant_id'], 'grant_revision': grant['revision'], 'resource': resource}
 
-    def observe(self, actor: str, *, guard, unit: str = 'messages') -> dict[str, Any]:
+    def observe(self, actor: str, *, guard, unit: str = 'messages', expected_connection_id=None) -> dict[str, Any]:
         guard()
         try:
             before = self.binding(actor)
@@ -102,25 +188,46 @@ class OwnerGmailService:
             if exc.args == ('owner_gmail_account_unavailable',):
                 return _failure('inbox_access_required')
             if exc.args == ('owner_gmail_account_ambiguous',):
-                return _failure('account_ambiguous')
+                return _preflight_observation(self.accounts, actor, unit, ambiguous=True)
             raise
+        if expected_connection_id is not None and before['connection_id'] != expected_connection_id:
+            return _preflight_observation(self.accounts, actor, unit, first_choice_changed=True)
 
         def recheck():
             guard()
             if self.binding(actor) != before:
                 raise CheckStopped('blocked', 'owner_gmail_authority_changed')
         recheck()
-        result = self.reader.count(AccountSession(actor), label_id='INBOX', unit=unit, guard=recheck)
+        result = self.reader.count(AccountSession(actor), label_id='INBOX', unit=unit,
+                                   guard=recheck, diagnostic_facts=True)
         recheck()
-        if result.get('status') in ('blocked', 'partial', 'unknown'):
-            return _failure({'gmail_reauth_required': 'reconnect_required', 'gmail_access_expired': 'renewal_required'}
-                            .get(result.get('reason'), 'read_unavailable'), authority=before)
-        if (result.get('status') != 'complete' or result.get('connection_id') != before['connection_id']
+        if result['status'] == 'complete' and (result.get('connection_id') != before['connection_id']
                 or result.get('label_id') != 'INBOX' or result.get('unit') != unit):
             raise ValueError('owner_gmail_unavailable')
-        return {'schema_version': 1, 'status': 'complete', 'provider': 'gmail', 'label_id': 'INBOX',
-                'unit': unit, 'count': result['count'], 'observed_at': result['observed_at'],
-                'authority': before}
+        if 'attempted_at' not in result:
+            known = _PROBE_FAILURES.get(result.get('reason'))
+            if known is not None:
+                return _failure(known[0], authority=before)
+            return _preflight_observation(self.accounts, actor, unit, first_choice_changed=True)
+        return label_count_observation(self.accounts, actor, before, unit, result)
+
+
+def probe_owner_gmail(service, search_service, actor, *, guard, unit='messages', expected_connection_id=None,
+                     context=None):
+    """Check Inbox with existing authority after a host-authorized entry point."""
+    options = {} if expected_connection_id is None else {'expected_connection_id': expected_connection_id}
+    result = service.observe(actor, guard=guard, unit=unit, **options)
+    if result.get('reason') == 'inbox_access_required' and 'diagnostic' not in result:
+        from .owner_gmail_search import OwnerGmailSearchService, count_with_inbox_content_grant
+        if isinstance(search_service, OwnerGmailSearchService):
+            result = count_with_inbox_content_grant(actor, unit, service=search_service, guard=guard,
+                context=context, otherwise=result, expected_connection_id=expected_connection_id)
+        if result.get('reason') == 'inbox_access_required' and 'diagnostic' not in result:
+            guard()
+            result = _preflight_observation(service.accounts, actor, unit,
+                                            expected_connection_id=expected_connection_id)
+    return result
+
 
 
 def _authorized(actor: str, context: Any) -> bool:
@@ -151,11 +258,10 @@ def execute_owner_gmail(arguments: dict[str, Any], *, context: Any) -> dict[str,
     def guard():
         if not _authorized(actor, context):
             raise CheckStopped('cancelled', 'owner_gmail_claim_unavailable')
-    result = service.observe(actor, guard=guard, unit=unit)
-    if result.get('reason') == 'inbox_access_required':
-        from .owner_gmail_search import count_with_inbox_content_grant
-        return count_with_inbox_content_grant(actor, unit, context=context, otherwise=result)
-    return result
+    search_service = (getattr(context, 'owner_gmail_search_service', None)
+                      if context.messages.verify_trusted_local_owner_claim(context.claim_receipt, context.task)
+                      and context.task.project_id in ('', None) else None)
+    return probe_owner_gmail(service, search_service, actor, guard=guard, unit=unit, context=context)
 
 
 def valid_gmail_receipt_scope(authority, fields):
@@ -170,7 +276,7 @@ def valid_gmail_receipt_scope(authority, fields):
 
 def saved_gmail_count_receipt(arguments, payload):
     try:
-        if (not isinstance(payload, dict) or set(payload) != {'schema_version', 'status', 'provider',
+        if (not isinstance(payload, dict) or set(payload) - {'diagnostic'} != {'schema_version', 'status', 'provider',
                     'label_id', 'unit', 'count', 'observed_at', 'authority'}
                 or type(payload['schema_version']) is not int or payload['schema_version'] != 1
                 or payload['status'] != 'complete' or payload['provider'] != 'gmail'
@@ -181,6 +287,12 @@ def saved_gmail_count_receipt(arguments, payload):
         observed = datetime.fromisoformat(payload['observed_at'])
         if observed.tzinfo is None or observed > datetime.now(timezone.utc):
             return False
+        if 'diagnostic' in payload:
+            diagnostic = _gmail_diagnostic(payload)
+            if (diagnostic is None or diagnostic['disposition'] != 'verified'
+                    or diagnostic['unit'] != payload['unit'] or diagnostic['count'] != payload['count']
+                    or datetime.fromisoformat(diagnostic['attempted_at']) > observed):
+                return False
         authority = payload['authority']
         if valid_gmail_receipt_scope(authority, {'resource', 'operation'}):
             return authority['resource'] == 'INBOX' and authority['operation'] == GMAIL_CONTENT_OPERATION
@@ -219,20 +331,20 @@ def valid_owner_gmail(actor: str, arguments: dict[str, Any], payload: dict[str, 
         service = getattr(context, 'owner_gmail_service', None)
         if not isinstance(service, OwnerGmailService) or not _authorized(actor, context):
             return False
+        if 'diagnostic' in payload:
+            diagnostic = _gmail_diagnostic(payload)
+            if diagnostic is None or diagnostic['unit'] != owner_gmail_unit(arguments):
+                return False
+            with service.accounts.integrations._connect() as conn:
+                if not valid_gmail_diagnostic_locked(conn, actor, payload):
+                    return False
         if owner_gmail_failure_message(payload) is not None:
             owner_gmail_unit(arguments)
-            return True
-        if (not isinstance(payload, dict) or set(payload) != {'schema_version', 'status', 'provider',
-                    'label_id', 'unit', 'count', 'observed_at', 'authority'}
-                or type(payload['schema_version']) is not int or payload['schema_version'] != 1
-                or payload['status'] != 'complete' or payload['provider'] != 'gmail'
-                or payload['label_id'] != 'INBOX' or payload['unit'] != owner_gmail_unit(arguments)
-                or type(payload['count']) is not int or payload['count'] < 0
-                or not isinstance(payload['observed_at'], str)):
+            return _authorized(actor, context)
+        if not saved_gmail_count_receipt(arguments, payload):
             return False
         observed = datetime.fromisoformat(payload['observed_at'])
-        now = datetime.now(timezone.utc)
-        if observed.tzinfo is None or not timedelta(0) <= now - observed <= timedelta(minutes=5):
+        if datetime.now(timezone.utc) - observed > timedelta(minutes=5):
             return False
         authority = payload['authority']
         if isinstance(authority, dict) and authority.get('operation') == GMAIL_CONTENT_OPERATION:
@@ -259,6 +371,8 @@ def valid_owner_gmail_locked(conn: Any, actor: str, payload: dict[str, Any], *, 
             return False
         actor_row = conn.execute('SELECT is_active FROM v2_users WHERE user_id=?', (actor,)).fetchone()
         if actor_row is None or actor_row['is_active'] != 1:
+            return False
+        if 'diagnostic' in payload and not valid_gmail_diagnostic_locked(conn, actor, payload):
             return False
         if owner_gmail_failure_message(payload) is not None:
             return True
@@ -287,8 +401,8 @@ def valid_owner_gmail_locked(conn: Any, actor: str, payload: dict[str, Any], *, 
         return False
 
 
-def gmail_authority_locked(conn, actor, *, now=None):
-    """Resolve the current Inbox count grant using the existing SQLite snapshot."""
+def _direct_grants_locked(conn, actor, *, now=None, state=('connected', 'healthy')):
+    """Read live Inbox-count grants from the current database view."""
     try:
         now = now or datetime.now(timezone.utc)
         eligible = []
@@ -308,11 +422,12 @@ def gmail_authority_locked(conn, actor, *, now=None):
                         or row['provider_key'] != 'google' or row['enabled'] != 1
                         or not row['credential_ref'] or row['credential_generation'] < 1
                         or row['revocation_pending'] or row['credential_deletion_pending']
-                        or connection.get('schema_version') != 1 or connection.get('status') != 'connected'
+                        or connection.get('schema_version') != 1
+                        or (connection.get('status'), connection.get('health_code')) != state
                         or type(connection.get('revision')) is not int or connection['revision'] < 1
                         or not isinstance(connection.get('capabilities'), list)
                         or not isinstance(connection.get('granted_scopes'), list)
-                        or connection.get('health_code') != 'healthy' or 'mail_read' not in connection.get('capabilities', [])
+                        or 'mail_read' not in connection.get('capabilities', [])
                         or SCOPE not in connection.get('granted_scopes', [])
                         or connection.get('owner_user_id') != grant.get('grantor_user_id')):
                     continue
@@ -332,12 +447,175 @@ def gmail_authority_locked(conn, actor, *, now=None):
                                  'grant_id': row['grant_id'], 'grant_revision': grant['revision'], 'resource': resource})
             except Exception:
                 return None
-        if len({item['connection_id'] for item in eligible}) != 1:
-            return None
-        selected = sorted(eligible, key=lambda item: (item['resource'] == ALL_MAIL, item['grant_id']))[0]
-        return selected
+        return eligible
     except (AttributeError, KeyError, TypeError, ValueError):
         return None
+
+
+def gmail_authority_locked(conn, actor, *, now=None):
+    """Resolve the current Inbox count grant using the existing SQLite snapshot."""
+    eligible = _direct_grants_locked(conn, actor, now=now)
+    if not eligible or len({item['connection_id'] for item in eligible}) != 1:
+        return None
+    return min(eligible, key=lambda item: (item['resource'] == ALL_MAIL, item['grant_id']))
+
+
+_CONNECTION_KEYS = {'connection_id', 'connection_revision', 'credential_generation'}
+_HEALTHY = ('connected', 'healthy')
+_RECONNECTING = ('reauth_required', 'consent_required')
+
+
+def _owned_gmail_locked(conn, actor):
+    """Exact Settings targets. Do not expose account identities from diagnostics."""
+    targets = {}
+    for row in conn.execute("""SELECT i.integration_id, i.connection_json, i.credential_generation, i.credential_ref
+        FROM v2_integrations i JOIN v2_users u ON u.user_id=? AND u.is_active=1
+        WHERE i.provider_key='google' AND i.enabled=1 AND i.revocation_pending=0
+        AND i.credential_deletion_pending=0""", (actor,)):
+        connection = json.loads(row['connection_json'])
+        if (isinstance(connection, dict) and connection.get('owner_user_id') == actor
+                and connection.get('schema_version') == 1
+                and isinstance(connection.get('capabilities'), list) and 'mail_read' in connection['capabilities']
+                and isinstance(connection.get('granted_scopes'), list) and SCOPE in connection['granted_scopes']
+                and row['credential_ref']
+                and type(connection.get('revision')) is int and connection['revision'] >= 1
+                and row['credential_generation'] >= 1):
+            targets[row['integration_id']] = (connection, {
+                'connection_id': row['integration_id'], 'connection_revision': connection['revision'],
+                'credential_generation': row['credential_generation'],
+            })
+    return targets
+
+
+def _content_grants_locked(conn, actor, state):
+    from .owner_gmail_search import _granted_bindings
+
+    return [{**binding, 'resource': resource, 'operation': GMAIL_CONTENT_OPERATION}
+            for resource, _, binding in _granted_bindings(conn, actor, connection_state=state)
+            if resource == 'INBOX']
+
+
+def _preflight_state(conn, actor, *, now=None):
+    targets = _owned_gmail_locked(conn, actor)
+    configured = 'yes' if targets else 'no'
+    direct = _direct_grants_locked(conn, actor, now=now)
+    if direct is None:
+        return configured, 'unknown', None
+    healthy_grants = direct + _content_grants_locked(conn, actor, _HEALTHY)
+    if len({binding['connection_id'] for binding in direct}) > 1 or (
+            not direct and len({binding['connection_id'] for binding in healthy_grants}) > 1):
+        return configured, 'ambiguous', None
+    if healthy_grants:
+        return 'yes', 'unknown', None
+    reconnecting = _direct_grants_locked(conn, actor, now=now, state=_RECONNECTING)
+    if reconnecting is None:
+        return configured, 'unknown', None
+    reconnecting += _content_grants_locked(conn, actor, _RECONNECTING)
+    if len({binding['connection_id'] for binding in reconnecting}) > 1:
+        return configured, 'ambiguous', None
+    if reconnecting:
+        exact = min(reconnecting, key=lambda binding: (binding['resource'] == ALL_MAIL, binding['grant_id']))
+        return 'yes', 'reconnect_required', exact
+    if targets and all((connection['status'], connection['health_code']) == _HEALTHY
+                       for connection, _ in targets.values()):
+        return configured, 'missing_grant', next(iter(targets.values()))[1] if len(targets) == 1 else None
+    return configured, 'unknown', None
+
+
+def _supported_action_locked(conn, actor, binding, action):
+    admin = conn.execute("""SELECT 1 FROM v2_users u JOIN v2_user_settings s
+        ON s.key='admin_user_id' AND s.value=u.user_id
+        WHERE u.user_id=? AND u.is_active=1 AND u.role IN ('owner', 'admin')""", (actor,)).fetchone()
+    target = _owned_gmail_locked(conn, actor).get(binding['connection_id'])
+    if admin is None or target is None:
+        return False
+    connection, current = target
+    if current != {key: binding.get(key) for key in _CONNECTION_KEYS}:
+        return False
+    if action == 'grant_access':
+        _, disposition, missing_target = _preflight_state(conn, actor)
+        return disposition == 'missing_grant' and missing_target == binding
+    if action == 'reconnect':
+        return connection['capabilities'] == ['mail_read']
+    if action != 'renew_access' or (connection['status'], connection['health_code']) != _HEALTHY:
+        return False
+    if binding.get('operation') == GMAIL_CONTENT_OPERATION:
+        return binding in _content_grants_locked(conn, actor, _HEALTHY)
+    if connection['capabilities'] != ['mail_read'] or binding.get('resource') != 'INBOX':
+        return False
+    row = conn.execute('SELECT definition FROM v2_account_grants WHERE grant_id=? AND revision=?',
+                       (binding['grant_id'], binding['grant_revision'])).fetchone()
+    return row is not None and json.loads(row['definition']).get('recipient_user_ids') == [actor]
+
+
+def _preflight_observation(accounts, actor, unit, *, ambiguous=False, first_choice_changed=False,
+                           expected_connection_id=None):
+    with accounts.integrations._connect() as conn:
+        configured, disposition, binding = _preflight_state(conn, actor)
+        if ambiguous:
+            disposition, binding = 'ambiguous', None
+        elif first_choice_changed or (expected_connection_id is not None
+                and (binding is None or binding['connection_id'] != expected_connection_id)):
+            disposition, binding = 'unknown', None
+        action = ({'missing_grant': 'grant_access', 'reconnect_required': 'reconnect'}.get(disposition)
+                  if expected_connection_id is None else None)
+        if action is not None and (binding is None or not _supported_action_locked(conn, actor, binding, action)):
+            action = None
+    authorization = {'missing_grant': 'missing', 'reconnect_required': 'granted'}.get(disposition, 'unknown')
+    credential = 'reconnect_required' if disposition == 'reconnect_required' else 'unknown'
+    result = _failure({'ambiguous': 'account_ambiguous', 'reconnect_required': 'reconnect_required',
+                       'missing_grant': 'inbox_access_required'}.get(disposition, 'read_unavailable'))
+    result['diagnostic'] = _probe_receipt(unit, phase='preflight', disposition=disposition, contact='no',
+        configured=configured, authorization=authorization, credential=credential, action=action)
+    if binding is not None:
+        result['diagnostic_binding'] = binding
+    return result
+
+
+def valid_gmail_diagnostic_locked(conn, actor, payload, *, now=None, allow_historical=False):
+    """Revalidate a checkpoint-sealed receipt before projection or delivery."""
+    try:
+        now = now or datetime.now(timezone.utc)
+        diagnostic = _gmail_diagnostic(payload)
+        active = conn.execute('SELECT 1 FROM v2_users WHERE user_id=? AND is_active=1', (actor,)).fetchone()
+        if active is None or diagnostic is None:
+            return False
+        if allow_historical:
+            if datetime.fromisoformat(diagnostic['attempted_at']) > now:
+                return False
+        elif not is_fresh(diagnostic, now=now):
+            return False
+        if diagnostic['disposition'] == 'verified':
+            return valid_gmail_count_history(conn, actor, {'unit': diagnostic['unit']}, payload,
+                                            presented_at=now)
+        if not saved_gmail_failure_receipt({'unit': diagnostic['unit']}, payload):
+            return False
+        action = diagnostic.get('action')
+        binding = payload.get('diagnostic_binding')
+        if binding is not None and not isinstance(binding, dict):
+            return False
+        if diagnostic['phase'] == 'preflight':
+            configured, disposition, expected = _preflight_state(conn, actor, now=now)
+            if diagnostic['disposition'] == 'unknown':
+                return binding is None and action is None
+            if diagnostic['disposition'] != disposition or configured != diagnostic['configured'] or binding != expected:
+                return False
+        elif binding is None:
+            return False
+        elif binding.get('operation') == GMAIL_CONTENT_OPERATION:
+            if binding not in _content_grants_locked(conn, actor, _HEALTHY):
+                return False
+        elif binding != gmail_authority_locked(conn, actor, now=now):
+            return False
+        return (allow_historical or action is None
+                or (binding is not None and _supported_action_locked(conn, actor, binding, action)))
+    except (KeyError, TypeError, ValueError, sqlite3.Error):
+        return False
+
+
+def valid_gmail_failure_history(conn, actor, payload, *, now=None):
+    return (owner_gmail_failure_message(payload) is not None
+            and valid_gmail_diagnostic_locked(conn, actor, payload, now=now))
 
 
 def build_owner_gmail_tool_definition() -> ToolDefinition:

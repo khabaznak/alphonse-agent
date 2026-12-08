@@ -1,3 +1,5 @@
+import { diagnosticCopy, type DiagnosticSettingsTarget } from "./integrationDiagnostic";
+import { IntegrationCheckOutcome } from "./IntegrationDiagnosticCard";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { openAccountConsent, optionalManagement } from "./api";
 import { IntegrationIcon } from "./IntegrationIcon";
@@ -99,9 +101,12 @@ export function AccountServiceCards({ catalog, unavailable = false, onChoose, in
   })}{!integrationsLayout && <article className="mockup-settings-card integration-service-card"><div className="integration-card-heading"><IntegrationIcon service="outlook" /><div><h3>Outlook Calendar</h3><p>Access events from a Microsoft calendar.</p></div></div><small className="integration-card-status">Not yet available</small><div className="integration-card-footer"><span>Calendar</span></div></article>}</div>;
 }
 
-export function OptionalAccounts({ identity, messaging, onConversation, outlookRequested, onOutlookOpened, gmailRequested, onGmailOpened, integrationsOverview }: {
+export function OptionalAccounts({ identity, messaging, onConversation, outlookRequested, onOutlookOpened, gmailRequested, onGmailOpened, diagnosticTarget, onCompleteDiagnostic, onReturnDiagnostic, integrationsOverview }: {
   identity: string; messaging?: React.ReactNode; onConversation?: () => void; outlookRequested?: boolean;
   onOutlookOpened?: () => void; gmailRequested?: boolean; onGmailOpened?: () => void;
+  diagnosticTarget?: DiagnosticSettingsTarget;
+  onCompleteDiagnostic?: (actionId: string) => void;
+  onReturnDiagnostic?: () => void;
   integrationsOverview?: React.ReactNode;
 }) {
   const managed = useManaged<Catalog>('catalog', {}, identity);
@@ -137,8 +142,8 @@ export function OptionalAccounts({ identity, messaging, onConversation, outlookR
   const calendarEditService = serviceCapability === "calendar_write";
   useEffect(() => {
     if (view !== "service" || !(outlookService || calendarEditService || gmailService)) return;
-    heading.current?.focus();
-  }, [outlookService, calendarEditService, gmailService, view]);
+    if (!diagnosticTarget) heading.current?.focus();
+  }, [outlookService, calendarEditService, gmailService, view, diagnosticTarget]);
   const returnToOverview = () => {
     setView("overview"); setGrantFor(null); setDisconnectFor(null);
     if (outlookService || calendarEditService || gmailService) window.requestAnimationFrame(() => {
@@ -183,6 +188,9 @@ export function OptionalAccounts({ identity, messaging, onConversation, outlookR
     heading.current?.focus();
     void refresh();
   };
+  if (diagnosticTarget?.owner === identity) return <GmailDiagnosticRecovery key={diagnosticTarget.actionId}
+    target={diagnosticTarget} catalog={data} catalogError={Boolean(error)}
+    onDispatch={onCompleteDiagnostic} onBack={onReturnDiagnostic} />;
   if (view === "overview" && integrationsOverview) return <div className="mcp-overview">
     {integrationsOverview}
     <section className="mcp-section" aria-labelledby="integrations-personal-accounts">
@@ -230,6 +238,114 @@ export function OptionalAccounts({ identity, messaging, onConversation, outlookR
       }} />)}
       {!data.owner_gmail_setup_only && <><h4>Choose a skill account role</h4><p>A grant permits access; selecting a role chooses which permitted account a skill uses.</p><BindingPicker catalog={data} run={run} busy={busy} /></>}
     </>}</>}</>}</section>;
+}
+function GmailDiagnosticRecovery({ target, catalog, catalogError, onDispatch, onBack }: {
+  target: DiagnosticSettingsTarget;
+  catalog: Catalog | null;
+  catalogError: boolean;
+  onDispatch?: (actionId: string) => void;
+  onBack?: () => void;
+}) {
+  const copy = diagnosticCopy();
+  const account = catalog?.connections.find(row => row.connection_id === target.connectionId && row.provider === "google");
+  const scopedGrants = catalog && account ? catalog.grants.filter(grant => grant.connection_id === account.connection_id
+    && grant.resources[0] === "INBOX" && isOwnerReadGrant(catalog, grant)) : [];
+  const activeGrant = scopedGrants.find(isGrantCurrent);
+  const [operation, setOperation] = useState<"mail_read" | "mail_content_read">("mail_read");
+  const [state, setState] = useState<"idle" | "submitting" | "saved" | "consent">("idle");
+  const [failed, setFailed] = useState(false);
+  const [expired, setExpired] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const inFlight = useRef(false);
+  const alive = useRef(false);
+  const expiresAt = Date.parse(target.diagnostic.action?.expires_at ?? target.diagnostic.expires_at);
+  useEffect(() => {
+    alive.current = true;
+    return () => { alive.current = false; };
+  }, []);
+  useEffect(() => {
+    heading.current?.focus();
+  }, [account?.connection_id]);
+  useEffect(() => {
+    const remaining = expiresAt - Date.now();
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => setExpired(true), remaining + 1);
+    return () => window.clearTimeout(timer);
+  }, [expiresAt]);
+
+  const recover = async () => {
+    if (!account || inFlight.current || Date.now() >= expiresAt || target.kind === "renew_access" && !activeGrant) return;
+    inFlight.current = true;
+    setFailed(false);
+    setState("submitting");
+    try {
+      if (target.kind === "reconnect") {
+        const result = await optionalManagement<{ authorization_url: string }>("begin", {
+          diagnostic_action_id: target.actionId, connection_id: account.connection_id, provider: "google",
+          expected_revision: account.revision, display_name: account.display_name, capabilities: ["mail_read"],
+        });
+        if (!alive.current) return;
+        await openAccountConsent(result.authorization_url);
+        if (!alive.current) return;
+        setState("consent");
+      } else {
+        if (!activeGrant) return;
+        await optionalManagement("refresh_gmail_access", {
+          diagnostic_action_id: target.actionId, connection_id: account.connection_id, expected_revision: account.revision,
+          grant_id: activeGrant.grant_id, grant_revision: activeGrant.revision,
+        });
+        if (!alive.current) return;
+        setState("saved");
+      }
+      onDispatch?.(target.actionId);
+    } catch {
+      if (!alive.current) return;
+      setState("idle");
+      setFailed(true);
+    } finally {
+      inFlight.current = false;
+    }
+  };
+  const connected = account?.status === "connected";
+  const configured = connected || Boolean(account && account.capabilities.includes("mail_read"));
+  const fresh = !expired && Date.now() < expiresAt;
+  const grant = scopedGrants.find(row => row.operations[0] === operation);
+  const repair = state === "idle" || state === "submitting";
+  const canReconnect = Boolean(catalog?.providers.some(provider => provider.provider === "google" && provider.capabilities.includes("mail_read"))
+    && account && account.capabilities.every(capability => capability === "mail_read")
+    && !account.credential_deletion_pending && !account.revocation_pending);
+  return <section className="optional-management integration-recovery-target" lang={copy.language} aria-label={copy.label}>
+    <h3 ref={heading} tabIndex={-1} className="integration-context-heading">{account?.display_name || copy.label}</h3>
+    <button className="integration-back" type="button" onClick={onBack}>{copy.back}</button>
+    <dl>
+      <dt>{copy.connection}</dt><dd>{connected ? copy.connected : configured ? copy.configured : copy.unknown}</dd>
+      <dt>{copy.access}</dt><dd>{activeGrant ? copy.granted : catalog && account ? copy.missing : copy.unknown}</dd>
+      <IntegrationCheckOutcome diagnostic={target.diagnostic} timezone={target.timezone} />
+    </dl>
+    <StatusText>{failed ? copy.failedSave
+      : !fresh ? copy.expiredAction
+      : state === "consent" ? copy.reconnectPending
+      : state === "submitting" || state === "saved" ? copy.maintenancePending
+      : catalogError || catalog && !account ? copy.accountUnavailable : ""}</StatusText>
+    {catalog && account && fresh && repair && target.kind === "grant_access" && connected && !activeGrant && <>
+      <OwnerReadGrant key={operation} account={account} catalog={catalog} grant={grant} operation={operation}
+        diagnosticActionId={target.actionId} onDone={onBack ?? (() => {})}
+        onDiagnosticSaved={() => {
+          setState("saved");
+          onDispatch?.(target.actionId);
+        }} />
+      {catalog.owner_gmail_content_setup && <details>
+        <summary>{copy.contentOptions}</summary>
+        <button type="button" onClick={() => setOperation(operation === "mail_read" ? "mail_content_read" : "mail_read")}>
+          {operation === "mail_read" ? copy.optionalContent : copy.action.grant_access}
+        </button>
+      </details>}
+    </>}
+    {account && fresh && repair && target.kind === "renew_access" && activeGrant
+      && <button type="button" disabled={state !== "idle"} onClick={() => void recover()}>{copy.renew}</button>}
+    {account && fresh && repair && target.kind === "reconnect" && canReconnect
+      && <button type="button" disabled={state !== "idle"} onClick={() => void recover()}>{copy.reconnect}</button>}
+  </section>;
 }
 function BindingPicker({ catalog, run, busy }: { catalog: Catalog; run: (a: string, v: Record<string, unknown>) => Promise<void>; busy: boolean }) {
   const [binding, setBinding] = useState(""); const [role, setRole] = useState("mail");
@@ -295,14 +411,16 @@ function useOwnerGrantExpiry(grant: Grant | undefined, allowStanding: boolean) {
   return { id, allowStanding, untilRevoked, setUntilRevoked, date, setDate, expiry, valid };
 }
 
-function OwnerGrantExpiry({ expiry }: { expiry: ReturnType<typeof useOwnerGrantExpiry> }) {
+function OwnerGrantExpiry({ expiry, recovery = false }: { expiry: ReturnType<typeof useOwnerGrantExpiry>; recovery?: boolean }) {
+  const copy = diagnosticCopy();
   const { id, allowStanding, untilRevoked, setUntilRevoked, date, setDate } = expiry;
   return <>
-    {allowStanding && <><label htmlFor={`${id}-mode`}>Access duration</label>
+    {allowStanding && <><label htmlFor={`${id}-mode`}>{recovery ? copy.duration : "Access duration"}</label>
       <select id={`${id}-mode`} value={untilRevoked ? "standing" : "date"} onChange={e => setUntilRevoked(e.target.value === "standing")}>
-        <option value="standing">Until revoked</option><option value="date">Choose an end date</option>
+        <option value="standing">{recovery ? copy.standing : "Until revoked"}</option>
+        <option value="date">{recovery ? copy.timed : "Choose an end date"}</option>
       </select></>}
-    {!untilRevoked && <><label htmlFor={`${id}-date`}>Access expires (local time)</label>
+    {!untilRevoked && <><label htmlFor={`${id}-date`}>{recovery ? copy.expires : "Access expires (local time)"}</label>
       <input id={`${id}-date`} type="datetime-local" required value={date} onChange={e => setDate(e.target.value)} /></>}
   </>;
 }
@@ -401,7 +519,17 @@ function GrantEditor({ account, catalog, grant, operation, onDone }: { account: 
   if (catalog.owner_gmail_setup_only || catalog.owner_google_setup_only) return <OwnerReadGrant account={account} catalog={catalog} grant={grant} operation={operation} onDone={onDone} />;
   return <GeneralGrantEditor account={account} catalog={catalog} grant={grant} onDone={onDone} />;
 }
-function OwnerReadGrant({ account, catalog, grant, operation, onDone }: { account: Connection; catalog: Catalog; grant?: Grant; operation: string; onDone: () => void }) {
+function OwnerReadGrant({ account, catalog, grant, operation, onDone, diagnosticActionId, onDiagnosticSaved }: {
+  account: Connection; catalog: Catalog; grant?: Grant; operation: string; onDone: () => void;
+  diagnosticActionId?: string; onDiagnosticSaved?: () => void;
+}) {
+  const copy = diagnosticCopy();
+  const saving = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const calendarEdit = operation === 'calendar_write';
   const calendar = operation === 'calendar_read' || calendarEdit;
   const gmailContent = operation === 'mail_content_read';
@@ -410,21 +538,32 @@ function OwnerReadGrant({ account, catalog, grant, operation, onDone }: { accoun
   const [busy, setBusy] = useState(false); const [notice, setNotice] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (calendarEdit) heading.current?.focus(); }, [calendarEdit]);
-  const save = async () => { setBusy(true); setNotice(""); try {
-    await optionalManagement('save_grant', { grant_id: grant?.grant_id || `grant_${crypto.randomUUID()}`, connection_id: account.connection_id, expected_revision: grant?.revision || 0, beneficiary_user_id: catalog.actor_user_id, operations: [operation], resources: [resource.trim()], recipient_user_ids: [catalog.actor_user_id], expires_at: expiry.untilRevoked ? null : expiry.expiry.toISOString(), project_id: null });
-    onDone();
-  } catch (cause) { setNotice(cause instanceof Error ? cause.message : String(cause)); setBusy(false); } };
+  const save = async () => {
+    if (saving.current) return;
+    saving.current = true;
+    setBusy(true); setNotice(""); try {
+    await optionalManagement('save_grant', { grant_id: grant?.grant_id || `grant_${crypto.randomUUID()}`, connection_id: account.connection_id, expected_revision: grant?.revision || 0, beneficiary_user_id: catalog.actor_user_id, operations: [operation], resources: [resource.trim()], recipient_user_ids: [catalog.actor_user_id], expires_at: expiry.untilRevoked ? null : expiry.expiry.toISOString(), project_id: null,
+      ...(diagnosticActionId ? { diagnostic_action_id: diagnosticActionId } : {}),
+    });
+    if (mounted.current) (onDiagnosticSaved ?? onDone)();
+  } catch (cause) {
+    if (mounted.current) {
+      setNotice(diagnosticActionId ? copy.failedSave : cause instanceof Error ? cause.message : String(cause));
+      setBusy(false);
+    }
+  } finally { saving.current = false; } };
   return <section className="project-detail">
-    <h4 ref={heading} tabIndex={calendarEdit ? -1 : undefined}>{calendarEdit ? 'Allow approved edits to one Google calendar' : calendar ? 'Allow access to one Google calendar' : gmailContent ? 'Allow access to Gmail Inbox content' : 'Allow access to your Gmail INBOX'}</h4>
-    {gmailContent ? <p>This lets Alphonse count unread Inbox mail and find matching messages in your private Desktop conversation. For summaries, matching excerpts go to your configured AI model.</p>
+    <h4 ref={heading} tabIndex={calendarEdit ? -1 : undefined}>{diagnosticActionId ? (gmailContent ? copy.grantContentTitle : copy.grantTitle) : calendarEdit ? 'Allow approved edits to one Google calendar' : calendar ? 'Allow access to one Google calendar' : gmailContent ? 'Allow access to Gmail Inbox content' : 'Allow access to your Gmail INBOX'}</h4>
+    {diagnosticActionId ? <p>{gmailContent ? copy.grantContentDescription : copy.grantDescription}</p>
+      : gmailContent ? <p>This lets Alphonse count unread Inbox mail and find matching messages in your private Desktop conversation. For summaries, matching excerpts go to your configured AI model.</p>
       : <p>{calendarEdit ? 'Each event edit requires your approval in the private Desktop conversation.' : calendar ? 'This lets you ask for event titles and times in your private Desktop conversation until the grant expires.' : 'This lets you ask for the unread INBOX count until the grant expires.'}</p>}
     <StatusText>{notice}</StatusText>
     <form className={calendarEdit ? "calendar-write-grant" : undefined} onSubmit={e => { e.preventDefault(); if (expiry.valid && resource.trim() && !busy) void save(); }}>
       {calendar && <><label htmlFor="owner-calendar-id">Exact calendar ID</label><input id="owner-calendar-id" aria-describedby="owner-calendar-id-help" type="text" required readOnly={calendarEdit && Boolean(grant)} maxLength={512} value={resource} onChange={e => setResource(e.target.value)} />
         <small id="owner-calendar-id-help">Copy the calendar ID from Google Calendar’s settings for that calendar, under Integrate calendar.</small></>}
-      <OwnerGrantExpiry expiry={expiry} />
-      <button disabled={busy || !expiry.valid || !resource.trim()}>{calendarEdit ? 'Authorize calendar edits' : calendar ? 'Authorize calendar access' : gmailContent ? 'Authorize Inbox content access' : 'Authorize INBOX access'}</button>
-    </form><button disabled={busy} onClick={onDone}>Cancel</button>
+      <OwnerGrantExpiry expiry={expiry} recovery={Boolean(diagnosticActionId)} />
+      <button disabled={busy || !expiry.valid || !resource.trim()}>{diagnosticActionId ? (gmailContent ? copy.grantContentSubmit : copy.grantSubmit) : calendarEdit ? 'Authorize calendar edits' : calendar ? 'Authorize calendar access' : gmailContent ? 'Authorize Inbox content access' : 'Authorize INBOX access'}</button>
+    </form>{!diagnosticActionId && <button disabled={busy} onClick={onDone}>Cancel</button>}
   </section>;
 }
 function GeneralGrantEditor({ account, catalog, grant, onDone }: { account: Connection; catalog: Catalog; grant?: Grant; onDone: () => void }) {
