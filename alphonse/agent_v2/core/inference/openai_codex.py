@@ -247,6 +247,8 @@ class OpenAICodexProvider:
         stdout = str(completed.stdout or "").strip()
         stderr = str(completed.stderr or "").strip()
         if completed.returncode != 0:
+            if collect_usage and _codex_reported_quota(stdout):
+                raise ValueError("openai_codex_usage_quota")
             text = f"{stdout}\n{stderr}".lower()
             if "requires a newer version of codex" in text:
                 raise ValueError("openai_codex_cli_upgrade_required")
@@ -284,6 +286,20 @@ class OpenAICodexProvider:
         if not stdout:
             raise ValueError("openai_codex_empty_response")
         return stdout, {}
+
+
+def _codex_reported_quota(jsonl: str) -> bool:
+    """Accept an explicit terminal provider code; free-text errors are ambiguous."""
+    try:
+        events = [json.loads(line) for line in jsonl.splitlines() if line.strip()]
+    except (TypeError, ValueError):
+        return False
+    if (not events or any(not isinstance(event, dict) for event in events)
+            or events[-1].get('type') != 'turn.failed'
+            or any(event.get('type') == 'turn.completed' for event in events)):
+        return False
+    error = events[-1].get('error')
+    return isinstance(error, dict) and error.get('code') in ('insufficient_quota', 'usage_limit_reached')
 
 
 def _reported_codex_usage(jsonl: str) -> dict[str, int]:

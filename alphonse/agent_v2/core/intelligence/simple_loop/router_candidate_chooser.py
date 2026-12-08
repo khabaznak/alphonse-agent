@@ -144,7 +144,7 @@ class RouterCandidateChooser:
             category = _simple_loop_failure_category(exc)
             allowed = {'model_not_configured', 'cli_missing', 'subscription_auth_unverified',
                        'authentication_required', 'cli_upgrade_required', 'provider_timeout',
-                       'empty_response', 'invalid_response', 'cancelled'}
+                       'provider_usage_quota', 'empty_response', 'invalid_response', 'cancelled'}
             if category in allowed:
                 raise ValueError('candidate_router_provider_' + category) from None
             raise ValueError('candidate_router_unavailable') from None

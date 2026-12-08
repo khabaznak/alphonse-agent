@@ -8,6 +8,7 @@ from alphonse.agent_v2.core.inference.models import InferenceResult, ModelProfil
 from alphonse.agent_v2.core.inference.router import InferenceRouter
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_processor import OwnerReadConversationProcessor
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetLimits, TaskBudget
+from test_owner_gmail import f  # noqa: F401
 from test_dojo_owner_action_accounting import FULL_REPORT, RECORD_URLS, ScriptedPlanner, _checked_result, run_case
 
 
@@ -68,3 +69,48 @@ def test_owner_token_usage_over_ordinary_desktop_ingress(tmp_path, monkeypatch, 
         assert budget.limits.total['input_tokens'] is budget.limits.total['output_tokens'] is None
         assert result['draft'] == FULL_REPORT and result['ack'] == 'client_acknowledged'
         assert result['assistant_history'] == [FULL_REPORT]
+
+def test_reported_provider_quota_preserves_verified_owner_progress(f):
+    from tempfile import TemporaryDirectory
+    from pathlib import Path
+
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory import INVENTORY_TOOL_ID
+    from alphonse.agent_v2.core.intelligence.simple_loop.study import REVISE_CHECKS_TOOL_ID
+    from test_owner_calendar import calendar_worker, worker_status
+
+    f.store.upsert(integration_id='synthetic-integration', provider_key='synthetic-integration',
+                   display_name='Disposable integration', config={}, secrets={'private': 'quota-fixture-canary'}, enabled=True)
+    calls = []
+
+    class FixtureProvider:
+        supports_image_input = False
+
+        def generate_json(self, request):
+            calls.append(request)
+            if len(calls) == 1:
+                return _checked_result({'kind': 'tool', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {}, 'text': None})
+            if len(calls) == 2:
+                return _checked_result({'kind': 'tool', 'tool_id': REVISE_CHECKS_TOOL_ID,
+                    'arguments': {'checks': ['Check whether the public status endpoint is reachable.']}, 'text': None})
+            raise ValueError('openai_codex_usage_quota')
+
+    with TemporaryDirectory(dir='/private/tmp', prefix='x319-quota-') as directory:
+        root = Path(directory)
+        with calendar_worker(f, root, None, FixtureProvider(), socket=True) as (daemon, _, _, client):
+            message_id = client.request('experimental_owner_ingress',
+                prompt='List the enabled integrations and check the public status endpoint.')['message_id']
+            assert worker_status(lambda: daemon.owner_message_status(message_id), timeout=12) == 'failed'
+            result = client.request('experimental_owner_status', message_id=message_id)
+            assert result['failure_code'] == 'model_provider_quota'
+            report = result['failure_recovery']
+            assert report['interruption'] == 'model_provider_quota'
+            assert {'source': 'inventory', 'status': 'configured', 'provider': 'synthetic-integration',
+                    'count': 1} in report['rows']
+            assert report['open_checks'] == 1
+            assert 'quota-fixture-canary' not in str(report)
+            assert len(calls) == 3
+        with calendar_worker(f, root, None, FixtureProvider(), socket=True) as (_, _, _, client):
+            history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)['messages']
+            [original] = [message for message in history if message['id'] == message_id]
+            assert original['failure_recovery'] == report
+            assert len(calls) == 3

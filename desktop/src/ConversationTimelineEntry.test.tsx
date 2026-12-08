@@ -199,3 +199,17 @@ it("shows a checked unconfirmed action beneath its original request after reload
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps a recorded provider quota distinct from a configured request budget", () => {
+  const common = { kind: "partial", rows: [{ source: "inventory", status: "configured", provider: "google", count: 1 }],
+    open_checks: 1, open_criteria: [], unresolved_action: false, next_action: null };
+  const render = (interruption: string, locale: string) => renderToStaticMarkup(
+    <ConversationPartialReport report={decodePartialReport({ ...common, interruption })!} locale={locale} />);
+  const provider = render("model_provider_quota", "en");
+  expect(provider).toContain("The model provider reported that its usage quota was reached.");
+  expect(provider).toContain("enabled connection in settings");
+  expect(provider).toContain("Checks still open or unverified");
+  const request = render("input_budget_limit", "es");
+  expect(request).toContain("presupuesto de entrada configurado para esta solicitud");
+  expect(request).not.toContain("cuota de uso");
+});
