@@ -1303,12 +1303,15 @@ class OwnerAtomicCheckpoint:
 
     def execution_refusal(self, tool_id, arguments, *, context=None):
         """Protect outstanding provider work independently of model judgment."""
+        from .owner_deferred_work import deferred_web_url, matches_deferred_web_url
         from .owner_mcp import WRITE_TOOL
         from .owner_mcp_effect_fence import current_blocker
         from .prerequisite import EFFECT_RECONCILIATION_REQUIRED, PENDING_RESULT_OUTSTANDING
 
         with self._transaction() as conn:
             _, raw, _, _ = self._load(conn, self.version)
+            web_url = (deferred_web_url(raw['goal'], raw['metadata'].get('owner_deferred_resume'))
+                       if tool_id == 'native.web_fetch' else None)
             for binding in raw['metadata']['owner_read_observations'].values():
                 outcome = binding.get('tool_outcome')
                 if not is_tool_outcome(outcome) or observation_digest(outcome) != binding.get('observation_sha256'):
@@ -1321,8 +1324,10 @@ class OwnerAtomicCheckpoint:
                         and current_blocker(conn, getattr(context, 'owner_mcp_service', None), raw['user'], arguments,
                                             task_id=self.task.message_id)):
                     return EFFECT_RECONCILIATION_REQUIRED
-                if (outcome['status'] == 'pending' and 'pending_correlation' in binding
-                        and binding['tool_id'] == tool_id and binding['arguments'] == arguments):
+                if (outcome['status'] == 'pending' and binding['tool_id'] == tool_id
+                        and (('pending_correlation' in binding and binding['arguments'] == arguments)
+                             or (matches_deferred_web_url(web_url, arguments)
+                                 and matches_deferred_web_url(web_url, binding['arguments'])))):
                     return PENDING_RESULT_OUTSTANDING
         return None
 
