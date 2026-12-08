@@ -16,6 +16,7 @@ from alphonse.agent_v2.core.tools.registry.native.memory import (
 )
 from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, observation_digest, valid_tool_outcome_binding
 from .owner_mcp_reply import delivery_budget_fits, unresolved_delivery_usage
+from .owner_tool_outcome import status_only_read_field
 from .owner_clock import OWNER_CLOCK_TOOL_ID, valid_clock_observation
 from .owner_integration_inventory import INVENTORY_TOOL_ID, valid_inventory
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, valid_reminder_observation
@@ -328,5 +329,36 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
         conversation_search_sequences(state.actor, source_observations)
         recheck()
         return saved, reconstructed
+    except Exception:
+        raise OwnerRecoveryUnavailable('owner_recovery_unavailable') from None
+
+
+def restore_owner_running_work(checkpoint: OwnerAtomicCheckpoint, context: CoreLoopContext, *, expected_version: int):
+    """Keep still-authorized work when an independently recorded private read goes stale."""
+    if (type(checkpoint) is not OwnerAtomicCheckpoint or not isinstance(context, CoreLoopContext)
+            or context.messages is not checkpoint.queue or context.claim_receipt is not checkpoint.receipt
+            or checkpoint.scheduled_origin or checkpoint.telegram_origin):
+        return restore_owner_read_observations(checkpoint, context, expected_version=expected_version)
+    try:
+        saved, bindings = checkpoint.load(expected_version=expected_version)
+        if (checkpoint.version != expected_version or saved.state.status != 'running' or saved.state.inflight
+                or context.cancellation_checker() is not False):
+            raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+        execution = context.tool_execution_context(checkpoint.task)
+        for ref in saved.state.evidence_sources:
+            if context.cancellation_checker() is not False:
+                raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+            binding = bindings[ref]
+            tool = binding['tool_id']
+            field = status_only_read_field(tool)
+            observation = binding.get(field) if field is not None else None
+            if not isinstance(observation, dict) or observation.get('status') not in {'complete', 'partial'}:
+                continue
+            validates = valid_owner_calendar if tool == OWNER_CALENDAR_TOOL_ID else valid_owner_outlook
+            args = binding['arguments']
+            if not validates(saved.state.actor, args, observation, context=execution):
+                checkpoint.withhold_read_observation(evidence_ref=ref, tool_id=tool, arguments=args,
+                                                     observation=observation, context=context)
+        return restore_owner_read_observations(checkpoint, context, expected_version=checkpoint.version)
     except Exception:
         raise OwnerRecoveryUnavailable('owner_recovery_unavailable') from None

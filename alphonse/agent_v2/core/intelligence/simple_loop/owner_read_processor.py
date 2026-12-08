@@ -29,7 +29,7 @@ from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import SQLiteTa
 from .owner_budget import apply_owner_action_limit, explicit_owner_action_limit, owner_task_budget
 from .single_loop_checkpoint import ExperimentalCheckpointStore
 from .owner_atomic_checkpoint import OwnerAtomicCheckpoint
-from .owner_read_recovery import restore_owner_read_observations
+from .owner_read_recovery import restore_owner_running_work
 from .owner_clock import OWNER_CLOCK_TOOL_ID, valid_clock_observation
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_available, valid_inventory
 from .owner_named_skill import OWNER_NAMED_SKILL_TOOL_ID, explicit_requested_name, validate_owner_named_skill
@@ -705,7 +705,7 @@ class OwnerReadConversationProcessor:
                         configured = getattr(context, 'owner_continuation_config', None)
                         if isinstance(configured, dict):
                             continuation_start = activated.budget.usage()['charged'].get(configured.get('metric'), 0)
-                    recovered, restored_observations = restore_owner_read_observations(
+                    recovered, restored_observations = restore_owner_running_work(
                         atomic, context, expected_version=version)
                     candidate_state = recovered.state
                     atomic.version = recovered.version
