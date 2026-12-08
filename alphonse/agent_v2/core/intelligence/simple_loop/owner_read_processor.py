@@ -1232,9 +1232,15 @@ class OwnerReadConversationProcessor:
                                       'may change its meaning. Follow next_offset for any unread source text.'},
                             ensure_ascii=False)
                     if next_offset is not None:
-                        return json.dumps({'source_id': item['source_id'], 'status': 'partial',
-                            'next_offset': next_offset,
-                            'notice': 'Read the next page to see the completed source.'})
+                        projected = {'source_id': item['source_id'], 'status': 'partial',
+                                     'acquired_range': [item['start_char'], item['end_char']],
+                                     'total_chars': item['total_chars']}
+                        if pages[-1][0] == ref:
+                            projected.update(next_offset=next_offset,
+                                remaining_range=[next_offset, item['total_chars']],
+                                notice='Each forward range advances coverage. The unread range can change the '
+                                       'answer. Read it at next_offset to finish checking this original message.')
+                        return json.dumps(projected)
                     if pages[-1][0] != ref:
                         return json.dumps({'source_id': item['source_id'], 'status': 'assembled_elsewhere'})
                     if not all(valid(actor_id, READ_MEMORY_SOURCE_TOOL_ID, args, page) for _, args, page in pages):
@@ -1787,6 +1793,9 @@ class OwnerReadConversationProcessor:
             elif tool == SEARCH_MEMORY_TOOL_ID and payload.get('results'):
                 value = (tool, payload['offset'], payload['next_offset'], payload['total_matches'],
                          [(item['source_id'], item['excerpt'], item['truncated']) for item in payload['results']])
+            elif tool == READ_MEMORY_SOURCE_TOOL_ID and payload.get('items'):
+                item = payload['items'][0]
+                value = (tool, item['source_id'], item['start_char'], item['end_char'], item['total_chars'])
             elif tool == 'native.web_search' and (payload.get('results') or payload.get('answers')):
                 # Query wording alone is not a new finding if the provider
                 # returns exactly the same facts and scope indicators. Keep

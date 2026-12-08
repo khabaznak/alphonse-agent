@@ -71,6 +71,12 @@ def test_conversation_coverage_at_owner_desktop_boundary(f, socket_root, conditi
         def generate_json(self, request):
             prompt = request.prompt
             assert STALE not in prompt
+            reads = [offset for tool, offset in calls if tool == READ_MEMORY_SOURCE_TOOL_ID]
+            if condition == 'continue' and reads == [0, 4000]:
+                assert '"acquired_range": [0, 4000]' in prompt
+                assert '"acquired_range": [4000, 8000]' in prompt
+                assert '"remaining_range": [8000,' in prompt
+                assert 'repeats an unchanged outcome' not in prompt
             if 'This decision is Study.' in prompt:
                 refs = re.findall(r'^\[(owner-read:[a-f0-9]+)\] Observation:', prompt, re.MULTILINE)
                 action = tool_action(REVISE_CHECKS_TOOL_ID, {'assessment': {
@@ -79,7 +85,6 @@ def test_conversation_coverage_at_owner_desktop_boundary(f, socket_root, conditi
                 }})
             else:
                 searches = [offset for tool, offset in calls if tool == SEARCH_MEMORY_TOOL_ID]
-                reads = [offset for tool, offset in calls if tool == READ_MEMORY_SOURCE_TOOL_ID]
                 if len(searches) < 4:
                     offset = 30 * len(searches)
                     if offset:
