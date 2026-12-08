@@ -32,19 +32,18 @@ def owner_history_read_binding(tool):
     return tool in {READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID}
 
 
-def owner_history_read_deleted(conn, actor, binding):
-    # Only an exact owner tombstone proves withdrawal. A different search
-    # snapshot, a missing result or a cross-owner tombstone supplies no proof.
+def owner_history_source_ids(actor, binding):
+    """Return exact source IDs from the sealed, bounded owner observation."""
     from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID
 
     if (not isinstance(binding, dict)
-            or set(binding) - {'conversation_window', 'conversation_source_ids'}
+            or set(binding) - {'conversation_window', 'conversation_source_ids', 'conversation_source_views'}
                 != {'actor', 'tool_id', 'arguments', 'observation_sha256'}
             or binding['actor'] != actor or not owner_history_read_binding(binding['tool_id'])
             or not isinstance(binding['arguments'], dict)
             or not isinstance(binding['observation_sha256'], str)
             or not re.fullmatch(r'[0-9a-f]{64}', binding['observation_sha256'])):
-        return False
+        return ()
     direct = binding['tool_id'] == READ_MEMORY_SOURCE_TOOL_ID
     anchor = binding['arguments'].get('source_id') if direct else None
     window = binding.get('conversation_window')
@@ -54,20 +53,32 @@ def owner_history_read_deleted(conn, actor, binding):
                 or any(type(window[key]) is not int for key in ('start', 'end', 'total'))
                 or not 0 <= window['start'] <= window['end'] <= window['total']
                 or window['start'] != binding['arguments'].get('offset', 0)):
-            return False
+            return ()
     known_ids = binding.get('conversation_source_ids')
     if known_ids is None:
         if not direct:
-            return False
+            return ()
         known_ids = [anchor]
     elif (window is None or not isinstance(known_ids, list)
           or (direct and (not known_ids or known_ids[0] != anchor or len(known_ids) > 11))
           or (not direct and (len(known_ids) != window['end'] - window['start'] or len(known_ids) > 30))):
-        return False
+        return ()
     if any(not isinstance(source, str) or not source.startswith('conversation:')
            or not 13 < len(source) <= 256 for source in known_ids):
-        return False
-    event_ids = [source.removeprefix('conversation:') for source in known_ids]
+        return ()
+    event_ids = tuple(source.removeprefix('conversation:') for source in known_ids)
+    views = binding.get('conversation_source_views', {})
+    if (not isinstance(views, dict) or not views.keys() <= set(event_ids)
+            or any(not isinstance(view, dict) or set(view) != {'kind', 'sha256'}
+                   or view['kind'] not in ('conversation', 'gmail') or not isinstance(view['sha256'], str)
+                   or not re.fullmatch(r'[0-9a-f]{64}', view['sha256']) for view in views.values())):
+        return ()
+    return event_ids
+
+
+def owner_history_read_deleted(conn, actor, binding):
+    # Only an exact owner tombstone proves deletion.
+    event_ids = owner_history_source_ids(actor, binding)
     if not event_ids:
         return False
     row = conn.execute('''SELECT 1 FROM v2_conversation_tombstones t

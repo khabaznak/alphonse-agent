@@ -1090,7 +1090,7 @@ class OwnerReadConversationProcessor:
                     and payload.get('status') in {'complete', 'partial'} and not valid(actor, tool, args, payload))
                 conversation_deleted = (atomic is not None and not scheduled_origin and not telegram_origin
                     and tool in {SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID} and not is_tool_outcome(payload)
-                    and atomic.history_read_deleted(ref, context, expected_version=atomic.version))
+                    and atomic.history_read_withdrawn(ref, context, expected_version=atomic.version))
                 if provider_changed or conversation_deleted:
                     atomic.withhold_read_observation(evidence_ref=ref, tool_id=tool, arguments=args,
                                                       observation=payload, context=context)

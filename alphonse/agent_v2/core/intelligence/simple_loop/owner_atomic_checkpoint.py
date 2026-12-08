@@ -21,7 +21,7 @@ from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.messages.experimental_claim_checkpoint import _claim_digest
 from .owner_mcp_reply import unresolved_delivery_usage, valid_write_reply
 from .owner_tool_outcome import (accepts_pending_read, calendar_outcome_scope, device_state_guidance, is_tool_outcome,
-                                 owner_history_read_binding, owner_history_read_deleted, supports_execution_outcome,
+                                 owner_history_read_binding, supports_execution_outcome,
                                  valid_calendar_outcome_scope, valid_pending_correlation, withdrawable_read_field,
                                  withdrawable_read_receipt)
 from .owner_conversation_coverage import MODEL_VIEW_KEY, valid_projection_gaps
@@ -485,10 +485,11 @@ class OwnerAtomicCheckpoint:
         if not self._active_read_outcome_context(context, tool) or binding.get('actor') != actor:
             raise CheckpointConflict('owner_atomic_withhold_unavailable')
         if field is None:
-            if not self._history_read_deleted_locked(conn, actor, binding, context):
+            if not self._history_read_withdrawn_locked(conn, actor, binding, context):
                 raise CheckpointConflict('owner_atomic_withhold_unavailable')
             binding.pop('conversation_window', None)
             binding.pop('conversation_source_ids', None)
+            binding.pop('conversation_source_views', None)
         else:
             payload = binding.get(field)
             if (set(binding) != {'actor', 'tool_id', 'arguments', 'observation_sha256', field}
@@ -500,20 +501,21 @@ class OwnerAtomicCheckpoint:
         binding.update(withheld_observation_sha256=binding['observation_sha256'],
                        observation_sha256=observation_digest(outcome), tool_outcome=outcome)
 
-    def _history_read_deleted_locked(self, conn, actor, binding, context):
+    def _history_read_withdrawn_locked(self, conn, actor, binding, context):
         from alphonse.agent_v2.conversations import SQLiteConversationStore
+        from .owner_private_history import owner_history_bindings_unavailable
 
         conversation = context.conversation_store
         return (type(conversation) is SQLiteConversationStore
                 and os.path.samefile(self.queue.db_path, conversation.db_path)
-                and owner_history_read_deleted(conn, actor, binding))
+                and owner_history_bindings_unavailable(conn, actor, (binding,)))
 
-    def history_read_deleted(self, ref, context, *, expected_version):
+    def history_read_withdrawn(self, ref, context, *, expected_version):
         with self._transaction() as conn:
             _, raw, state, _ = self._load(conn, expected_version)
             if context.cancellation_checker() is not False or ref not in state.evidence_sources:
                 return False
-            return self._history_read_deleted_locked(conn, state.actor, raw['metadata']['owner_read_observations'][ref],
+            return self._history_read_withdrawn_locked(conn, state.actor, raw['metadata']['owner_read_observations'][ref],
                                                      context)
 
     def take_desktop_draft(self, context: Any) -> dict:
@@ -614,7 +616,7 @@ class OwnerAtomicCheckpoint:
                             cancellation_checker=context.cancellation_checker, clock=self.clock))):
                     raise CheckpointConflict('owner_knowledge_binding_unavailable')
                 if (not self.scheduled_origin and owner_history_read_binding(binding.get('tool_id'))
-                        and self._history_read_deleted_locked(conn, state.actor, binding, context)):
+                        and self._history_read_withdrawn_locked(conn, state.actor, binding, context)):
                     withheld.add(ref)
                 if withdrawable_read_field(binding.get('tool_id')) is not None:
                     if state.status != 'completed' or (self.scheduled_origin
@@ -825,7 +827,7 @@ class OwnerAtomicCheckpoint:
             presented_at = datetime.fromisoformat(deferred['delivery_as_of']) if deferred and 'delivery_as_of' in deferred else None
             for ref, binding in raw['metadata']['owner_read_observations'].items():
                 if (owner_history_read_binding(binding.get('tool_id'))
-                        and self._history_read_deleted_locked(conn, state.actor, binding, context)):
+                        and self._history_read_withdrawn_locked(conn, state.actor, binding, context)):
                     withheld.add(ref)
                 if (withdrawable_read_field(binding.get('tool_id')) is not None and 'tool_outcome' not in binding
                         and not self._private_read_valid_locked(conn, state.actor, binding, context,
@@ -1576,6 +1578,10 @@ class OwnerAtomicCheckpoint:
                 if window is not None:
                     observations[evidence_ref]['conversation_window'] = window
                     observations[evidence_ref]['conversation_source_ids'] = conversation_source_ids(tool_id, observation)
+                    from .owner_private_history import checked_conversation_source_views
+                    source_views = checked_conversation_source_views(conn, state.actor, tool_id, observation)
+                    if source_views:
+                        observations[evidence_ref]['conversation_source_views'] = source_views
                 if tool_id == INVENTORY_TOOL_ID:
                     observations[evidence_ref]['inventory_observation'] = deepcopy(observation)
                 if tool_id == OWNER_KNOWLEDGE_TOOL_ID:

@@ -145,6 +145,8 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                 keys.add('conversation_window')
                 if 'conversation_source_ids' in item:
                     keys.add('conversation_source_ids')
+                if 'conversation_source_views' in item:
+                    keys.add('conversation_source_views')
             if isinstance(item, dict) and item.get('tool_id') == OWNER_CLOCK_TOOL_ID:
                 keys.add('clock_observation')
             if isinstance(item, dict) and item.get('tool_id') == INVENTORY_TOOL_ID:
@@ -304,7 +306,7 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                     reader = execute_read_memory_source
                 recheck()
                 if (not checkpoint.scheduled_origin and not checkpoint.telegram_origin
-                        and checkpoint.history_read_deleted(ref, context, expected_version=expected_version)):
+                        and checkpoint.history_read_withdrawn(ref, context, expected_version=expected_version)):
                     if withheld_private_reads is None:
                         raise _PrivateReadUnavailable(ref)
                     withheld_private_reads.add(ref)

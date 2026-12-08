@@ -2,6 +2,8 @@
 from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime
+import hashlib
+import json
 import re
 
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
@@ -11,7 +13,7 @@ from .owner_calendar import OWNER_CALENDAR_TOOL_ID, valid_calendar_card_history
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, render_gmail_count, valid_gmail_count_history
 from . import owner_mcp
 from .owner_integration_inventory import INVENTORY_TOOL_ID
-from .owner_tool_outcome import owner_history_read_deleted
+from .owner_tool_outcome import owner_history_read_deleted, owner_history_source_ids
 from .owner_gmail_search import (
     GMAIL_INBOX_SEARCH_RECEIPT, OWNER_GMAIL_SEARCH_TOOL_ID, final_gmail_search_result, gmail_source_title,
     gmail_review_blocked, gmail_summary_text, valid_gmail_card_history,
@@ -35,17 +37,7 @@ def render_private_card(message_id, response, observations, timezone_name):
     return None
 
 
-def finalized_owner_history_replacement(conn, owner, bindings, content, *, presented_at):
-    from .owner_partial_report import _inventory_rows
-
-    if any(owner_history_read_deleted(conn, owner, binding) for binding in bindings.values()):
-        # Preserve only independent facts when arbitrary prose may include a withdrawn source.
-        inventory = [row for binding in bindings.values() if binding.get('tool_id') == INVENTORY_TOOL_ID
-                     for row in _inventory_rows(conn, owner, binding) if row['status'] == 'configured']
-        providers = ', '.join(f"{row['provider']} ({row['count']})" for row in inventory)
-        notice = 'The earlier Conversation source is unavailable.'
-        return f'{notice}\n\nConfigured integrations: {providers}.' if providers else notice
-
+def _gmail_history_replacement(conn, owner, bindings, content, *, presented_at):
     counts = [binding for binding in bindings.values() if binding.get('tool_id') == OWNER_GMAIL_TOOL_ID
               and 'gmail_observation' in binding]
     if not counts or counts[-1]['gmail_observation'].get('status') != 'complete':
@@ -59,6 +51,116 @@ def finalized_owner_history_replacement(conn, owner, bindings, content, *, prese
     if content == rendered or content.startswith(rendered + '\n\n'):
         return 'The earlier Gmail Inbox count is unavailable.' + content[len(rendered):]
     return None
+
+
+def _prior_owner_replies(conn, owner, event_ids):
+    return conn.execute('''SELECT event_id, source_message_id, content, created_at
+        FROM v2_conversation_events WHERE owner_user_id=? AND role='assistant'
+          AND source='desktop' AND visibility='private' AND shared_with='[]'
+          AND event_id IN (SELECT value FROM json_each(?))''', (owner, json.dumps(sorted(event_ids))))
+
+
+def _conversation_history_replacement(conn, owner, bindings):
+    from .owner_partial_report import _inventory_rows
+
+    # Preserve only independent facts when arbitrary prose may include a withdrawn source.
+    inventory = [row for binding in bindings.values() if binding.get('tool_id') == INVENTORY_TOOL_ID
+                 for row in _inventory_rows(conn, owner, binding) if row['status'] == 'configured']
+    providers = ', '.join(f"{row['provider']} ({row['count']})" for row in inventory)
+    notice = 'The earlier Conversation source is unavailable.'
+    return f'{notice}\n\nConfigured integrations: {providers}.' if providers else notice
+
+
+def _history_view(conn, owner, bindings, event):
+    if owner_history_bindings_unavailable(conn, owner, bindings.values()):
+        return 'conversation', _conversation_history_replacement(conn, owner, bindings)
+    gmail = _gmail_history_replacement(conn, owner, bindings, event['content'],
+                                      presented_at=datetime.fromisoformat(event['created_at']))
+    return ('gmail', gmail) if gmail is not None else (None, None)
+
+
+def checked_conversation_source_views(conn, owner, tool_id, observation):
+    """Seal a safe projection only when its exact observed excerpt matches."""
+    from .owner_atomic_checkpoint import _finalized_owner_reply
+
+    if tool_id == SEARCH_MEMORY_TOOL_ID:
+        excerpts = {item['source_id'].removeprefix('conversation:'): (item['start_char'], item['excerpt'])
+                    for item in observation['results']}
+    else:
+        excerpts = {item['source']['source_id'].removeprefix('conversation:'): (item['start_char'], item['content'])
+                    for item in observation['items']}
+        excerpts.update({item['source']['source_id'].removeprefix('conversation:'): (0, item['content'])
+                         for item in observation['neighbors']})
+    if not excerpts:
+        return {}
+    views = {}
+    for event in _prior_owner_replies(conn, owner, excerpts):
+        outgoing = event['source_message_id']
+        if not re.fullmatch(r'outbound:owner:[0-9a-f]{32}', outgoing):
+            continue
+        try:
+            recorded = _finalized_owner_reply(conn, outgoing.removeprefix('outbound:owner:'), owner=owner)
+            if recorded is None:
+                continue
+            _, bindings = recorded
+            view, text = _history_view(conn, owner, bindings, event)
+            offset, excerpt = excerpts[event['event_id']]
+            if text is not None and excerpt and text[offset:offset + len(excerpt)] == excerpt:
+                views[event['event_id']] = {'kind': view, 'sha256': hashlib.sha256(text.encode('utf-8')).hexdigest()}
+        except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+            continue
+    return views
+
+
+def owner_history_bindings_unavailable(conn, owner, bindings):
+    """Follow explicit, checked source IDs through prior owner replies."""
+    from .owner_atomic_checkpoint import _finalized_owner_reply
+
+    remaining = list(bindings)
+    checked = set()
+    while remaining:
+        binding = remaining.pop()
+        event_ids = owner_history_source_ids(owner, binding)
+        if not event_ids:
+            continue
+        if owner_history_read_deleted(conn, owner, binding):
+            return True
+        views = binding.get('conversation_source_views', {})
+        for event in _prior_owner_replies(conn, owner, event_ids):
+            outgoing = event['source_message_id']
+            if not re.fullmatch(r'outbound:owner:[0-9a-f]{32}', outgoing):
+                continue
+            view = views.get(event['event_id'])
+            key = (event['event_id'], view and view['kind'], view and view['sha256'])
+            if key in checked:
+                continue
+            checked.add(key)
+            try:
+                recorded = _finalized_owner_reply(conn, outgoing.removeprefix('outbound:owner:'), owner=owner)
+                if recorded is None:
+                    return True
+                _, inputs = recorded
+                if view is not None and view['kind'] == 'conversation':
+                    replacement = _conversation_history_replacement(conn, owner, inputs)
+                else:
+                    replacement = _gmail_history_replacement(conn, owner, inputs, event['content'],
+                        presented_at=datetime.fromisoformat(event['created_at']))
+                if view is not None:
+                    if replacement is None or hashlib.sha256(replacement.encode('utf-8')).hexdigest() != view['sha256']:
+                        return True
+                    continue
+                if replacement is not None:
+                    return True
+            except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+                return True
+            remaining.extend(inputs.values())
+    return False
+
+
+def finalized_owner_history_replacement(conn, owner, bindings, content, *, presented_at):
+    if owner_history_bindings_unavailable(conn, owner, bindings.values()):
+        return _conversation_history_replacement(conn, owner, bindings)
+    return _gmail_history_replacement(conn, owner, bindings, content, presented_at=presented_at)
 
 
 def redactions_for_desktop_history(queue, *, owner, events, connection=None):
@@ -165,9 +267,8 @@ def private_cards_for_desktop_history(queue, *, owner, events, timezone_name):
                         if draft is not None:
                             cards[event.event_id] = {'provider': 'mcp_setup', 'draft': owner_mcp.setup_card(draft)}
                             continue
-                    source_deleted = any(owner_history_read_deleted(conn, owner, binding)
-                                         for binding in observations.values())
-                    guidance = '' if source_deleted else state.response
+                    source_unavailable = owner_history_bindings_unavailable(conn, owner, observations.values())
+                    guidance = '' if source_unavailable else state.response
                     rendered = render_private_card(message_id, guidance, observations, timezone_name)
                     if rendered is not None:
                         provider, envelopes = rendered

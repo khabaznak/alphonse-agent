@@ -379,8 +379,67 @@ def test_deleted_direct_owner_history_preserves_an_independent_finding(f, tmp_pa
         assert len(replacement.prompts) == 2
         assert all(confidential not in prompt for prompt in replacement.prompts)
         assert 'fixture-status (1)' in replacement.prompts[-1]
+        assert client.request('experimental_owner_take_draft', message_id=followup)['private_history_read']
         assert client.request('experimental_owner_ack_draft', message_id=task,
             acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+
+
+@pytest.mark.parametrize('deleted_after_ack', [False, True])
+def test_deleted_conversation_note_withdraws_an_explicit_chain_of_replies(f, tmp_path, deleted_after_ack):
+    from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID
+
+    conversation = SQLiteConversationStore(f.accounts.users.db_path)
+    marker = 'PRIVATE_CHAINED_SOURCE'
+    note = conversation.record(owner_user_id='owner', role='user', content=marker,
+                               source='test', source_message_id='first-chain-note')
+
+    class Model:
+        supports_image_input = False
+        source_id = note.event_id
+        calls = 0
+
+        def generate_json(self, request):
+            self.calls += 1
+            if self.calls % 2:
+                payload = {'kind': 'tool', 'tool_id': READ_MEMORY_SOURCE_TOOL_ID,
+                           'arguments': {'source_id': f'conversation:{self.source_id}', 'neighbors': 0}, 'text': None}
+            else:
+                assert marker in request.prompt
+                payload = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': marker}
+            return InferenceResult(json_value=payload, raw_response=json.dumps(payload),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    def take(client, prompt):
+        task = client.request('experimental_owner_ingress', prompt=prompt)['message_id']
+        assert worker_status(lambda: client.request('experimental_owner_status', message_id=task)['status']) == 'ready'
+        draft = client.request('experimental_owner_take_draft', message_id=task)
+        assert draft['private_history_read'] and marker in draft['message']
+        return task, draft['acknowledgement_token']
+
+    def acknowledge(client, reply):
+        return client.request('experimental_owner_ack_draft', message_id=reply[0], acknowledgement_token=reply[1])
+
+    model = Model()
+    with calendar_worker(f, tmp_path, None, model, socket=True) as (_, _, _, client):
+        first = take(client, 'Read my synthetic record.')
+        assert acknowledge(client, first)['status'] == 'client_acknowledged'
+        derivative = conversation.event_for_source_message_id(owner_user_id='owner',
+                                                               source_message_id=f'outbound:owner:{first[0]}')
+        model.source_id = derivative.event_id
+        second = take(client, 'Check the specific earlier response.')
+        if deleted_after_ack:
+            assert acknowledge(client, second)['status'] == 'client_acknowledged'
+        assert conversation.delete(event_id=note.event_id, owner_user_id='owner')
+        if not deleted_after_ack:
+            blocked = acknowledge(client, second)
+            assert blocked['status'] == 'started_unconfirmed' and blocked['failure_code'] == 'source_changed'
+    with calendar_worker(f, tmp_path, None, model, socket=True) as (_, _, _, client):
+        history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)['messages']
+        assert marker not in repr(history)
+        reply_ids = {row['id'] for row in history}
+        assert f'owner:{first[0]}' in reply_ids
+        assert (f'owner:{second[0]}' in reply_ids) == deleted_after_ack
+        assert model.calls == 4
 
 
 def test_cross_owner_history_tombstone_does_not_attest_to_the_current_owner(f):
