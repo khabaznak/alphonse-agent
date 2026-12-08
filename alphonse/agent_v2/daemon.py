@@ -19,11 +19,12 @@ import time
 import traceback
 import sys
 import tempfile
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from uuid import uuid4
 
 from alphonse.agent_v2.core.core import CoreUiEvent, CoreActivityEvent, ImprovementPhase, _task_progress_snapshot
@@ -230,6 +231,14 @@ def _owner_mcp_action_unconfirmed(raw: object, *, message_id: str, actor: str, c
 
 
 @dataclass
+class _OwnerReadWait:
+    message_id: str
+    owner: str
+    cancelled: Callable[[], bool]
+    slot_available: bool = True
+
+
+@dataclass
 class V2Daemon:
     runtime: V2RuntimeHost
     poll_interval_sec: float = 0.05
@@ -258,6 +267,9 @@ class V2Daemon:
         self._owner_telegram_reminder_thread: threading.Thread | None = None
         self._owner_monitor_thread: threading.Thread | None = None
         self._owner_mcp_readback_thread: threading.Thread | None = None
+        self._owner_separate_thread: threading.Thread | None = None
+        self._owner_read_gap_lock = threading.Lock()
+        self._owner_read_gap: _OwnerReadWait | None = None
         self.monitor = None
         # This only exposes the local opt-in controls. New tasks checkpoint only
         # when the owner explicitly saves a continuation setting.
@@ -278,6 +290,7 @@ class V2Daemon:
         self._active_work: dict[str, str] = {}
         self.kill_switch = KillSwitchCoordinator()
         self._owner_readback_cancel = KillSwitchCoordinator()
+        self._owner_separate_cancel = KillSwitchCoordinator()
         audit_path = str(getattr(self.runtime.outbox, "db_path", ":memory:"))
         self.kill_switch_audit = KillSwitchAuditStore(audit_path)
         self.runtime.core.cancellation_checker = self.kill_switch.is_cancelled
@@ -301,6 +314,7 @@ class V2Daemon:
         self._owner_claim_clock = lambda: datetime.now(timezone.utc)
         self._owner_status_lock = threading.Lock()
         self._owner_statuses: dict[str, str] = {}
+        self._owner_active_conversations: dict[str, tuple[Any, KillSwitchCoordinator]] = {}
         # Only fixed public reason codes are kept; raw errors can include
         # private source content and are never exposed through status IPC.
         self._owner_failure_codes: dict[str, str] = {}
@@ -492,14 +506,16 @@ class V2Daemon:
             return {'enabled': False}
 
     @staticmethod
-    def _owner_continuation_window(metric: str, interval: int, *, count_limited: bool) -> dict[str, Any]:
+    def _owner_continuation_window(metric: str, interval: int, *, count_limited: bool,
+                                   elapsed_limited: bool = True) -> dict[str, Any]:
         # Keep the exact grant terms for checkpoints from count-limited builds.
         increment = {'actions': 10, 'model_calls': 12 if count_limited else 0,
                      'input_tokens': 786432, 'output_tokens': 196608}
         if metric != 'model_calls' or count_limited:
             increment[metric] = interval
+        elapsed_increment = 165000 if elapsed_limited else 0
         return {'increment': increment, 'increment_caps': dict(increment),
-                'elapsed_increment_ms': 165000, 'elapsed_increment_cap_ms': 165000,
+                'elapsed_increment_ms': elapsed_increment, 'elapsed_increment_cap_ms': elapsed_increment,
                 'total_caps': None, 'total_elapsed_cap_ms': None}
 
     def set_owner_continuation_settings(self, value: dict[str, Any]) -> dict[str, Any]:
@@ -572,6 +588,9 @@ class V2Daemon:
                 if monitor is not None:
                     monitor.recover_interrupted()
                 self._processor_thread.start()
+                self._owner_separate_thread = threading.Thread(target=self._owner_separate_loop,
+                    name='alphonse-owner-separate', daemon=True)
+                self._owner_separate_thread.start()
                 from .integrations.mcp_management import McpManagement
 
                 if isinstance(getattr(self.runtime, 'mcp_management', None), McpManagement):
@@ -624,6 +643,9 @@ class V2Daemon:
         worker = self._processor_thread
         if worker is not None and worker.is_alive():
             worker.join()
+        separate = getattr(self, '_owner_separate_thread', None)
+        if separate is not None and separate.is_alive():
+            separate.join()
         readback = getattr(self, '_owner_mcp_readback_thread', None)
         if readback is not None and readback.is_alive():
             readback.join()
@@ -656,8 +678,26 @@ class V2Daemon:
                 logger.info('owner worker claim could not renew (%s)', type(exc).__name__)
                 return
 
-    def _owner_task_context(self, receipt, *, cancellation_checker, effect_commit, gmail_approval_until=None):
+    def _owner_task_context(self, receipt, *, cancellation_checker, effect_commit, gmail_approval_until=None,
+                            separate_conversation=False):
         from alphonse.agent_v2.core.core import CoreLoopContext
+
+        if separate_conversation:
+            from .core.intelligence.simple_loop.owner_clock import OWNER_CLOCK_TOOL_ID
+            from .core.tools.registry import InMemoryToolRegistry
+            from .core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID
+
+            tools = InMemoryToolRegistry()
+            for tool_id in (SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID, OWNER_CLOCK_TOOL_ID):
+                definition = self.runtime.core.tools.get_definition(tool_id)
+                if definition is not None and definition.descriptor.read_only is True:
+                    tools.register(definition)
+            context = CoreLoopContext(messages=self.runtime.queue, claim_receipt=receipt, tools=tools,
+                inference=self.runtime.core.inference, system_one=self.runtime.core.system_one,
+                conversation_store=self.runtime.conversation_store,
+                user_timezone_provider=self.runtime.user_store.timezone, cancellation_checker=cancellation_checker)
+            context.owner_separate_conversation = True
+            return context
 
         return CoreLoopContext(messages=self.runtime.queue, claim_receipt=receipt,
             tools=self.runtime.core.tools, inference=self.runtime.core.inference,
@@ -763,12 +803,93 @@ class V2Daemon:
             return message_id
         return None
 
+    @contextmanager
+    def _yield_owner_read(self, task, is_cancelled):
+        """Track the attested native read and any authorized separate slot."""
+        gap = _OwnerReadWait(task.message_id, task.user, is_cancelled)
+        with self._owner_read_gap_lock:
+            if not is_cancelled():
+                self._owner_read_gap = gap
+        try:
+            yield
+        finally:
+            with self._owner_read_gap_lock:
+                if self._owner_read_gap is gap:
+                    self._owner_read_gap = None
+
+    def _foreground_read_status(self, message_id):
+        if not hasattr(self, '_owner_read_gap_lock'):
+            return {}
+        worker = self._owner_separate_thread
+        available = worker is not None and worker.is_alive() and self._owner_separate_cancel.active() is None
+        with self._owner_read_gap_lock:
+            gap = self._owner_read_gap
+            if gap is None or message_id != gap.message_id or gap.cancelled():
+                return {}
+            status = {'foreground_waiting': True}
+            if available and gap.slot_available:
+                status['foreground_yielded'] = True
+            return status
+
+    def active_owner_waiting_id(self, actor: str) -> str | None:
+        """Discover a local owner's attested foreground wait after UI reload."""
+        with self._owner_read_gap_lock:
+            gap = self._owner_read_gap
+        if gap is None or gap.owner != actor or gap.cancelled():
+            return None
+        with self._owner_status_lock:
+            active = self._owner_active_conversations.get(gap.message_id)
+        if active is None:
+            return None
+        checkpoint, _ = active
+        if (checkpoint.task.user != actor or not checkpoint.queue.verify_trusted_local_owner_claim(
+                checkpoint.receipt, checkpoint.task, clock=checkpoint.clock)):
+            return None
+        with self._owner_read_gap_lock:
+            return gap.message_id if self._owner_read_gap is gap and not gap.cancelled() else None
+
+    def _owner_separate_loop(self) -> None:
+        from .core.messages.queue import MessageSelector
+        from .core.intelligence.simple_loop.owner_claim_continuity import OWNER_WORKER_LEASE
+
+        queue = self.runtime.queue
+        while not self._stop.is_set():
+            with self._owner_read_gap_lock:
+                gap = self._owner_read_gap
+            if gap is not None and gap.slot_available and not gap.cancelled():
+                try:
+                    with queue._connect() as conn:
+                        row = conn.execute("""SELECT q.message_id FROM v2_inbound_messages q
+                            JOIN v2_trusted_owner_ingress o ON o.message_id=q.message_id AND o.owner_id=q.user_id
+                            WHERE q.status='pending' AND q.user_id=? AND o.peer_uid=?
+                              AND json_valid(q.metadata_json)
+                              AND json_type(q.metadata_json, '$.separate_conversation')='true'
+                            ORDER BY q.sequence LIMIT 1""", (gap.owner, os.getuid())).fetchone()
+                    if row is not None:
+                        with self._owner_read_gap_lock:
+                            if self._owner_read_gap is not gap or gap.cancelled():
+                                continue
+                            # Claim one slot at a time. The separate turn's
+                            # scope stays fixed if the primary read returns.
+                            gap.slot_available = False
+                        message_id = row['message_id']
+                        try:
+                            acquired = queue.claim_next(selector=MessageSelector(message_id=message_id),
+                                lease_owner=self.daemon_id, lease_seconds=int(OWNER_WORKER_LEASE.total_seconds()))
+                            if acquired is not None:
+                                self._run_owner_turn(acquired, message_id=message_id,
+                                    continuation_config=None, secondary=True)
+                        finally:
+                            with self._owner_read_gap_lock:
+                                if self._owner_read_gap is gap:
+                                    gap.slot_available = True
+                except Exception:
+                    logger.warning('separate owner conversation could not be scheduled')
+            self._stop.wait(self.poll_interval_sec)
+
     def _owner_process_loop(self) -> None:
-        from alphonse.agent_v2.core.core import ProcessingStatus
-        from alphonse.agent_v2.core.intelligence.task_state import TaskState
         from alphonse.agent_v2.core.messages.queue import MessageSelector
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_deferred_work import due_deferred_work, wake_deferred_work
-        from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_claim_continuity import (
             OWNER_WORKER_LEASE, recover_quiescent_owner_claim,
         )
@@ -776,8 +897,7 @@ class V2Daemon:
         processor = self.runtime.processor.owner_read_candidate
         while not self._stop.is_set():
             message_id = ''
-            acquired = task = None
-            scheduled_occurrence = False
+            acquired = None
             try:
                 continuation_config = self.owner_continuation_settings()
                 continuation_config = ({'metric': continuation_config['metric'], 'interval': continuation_config['interval']}
@@ -918,200 +1038,242 @@ class V2Daemon:
                 if acquired is None:
                     self._stop.wait(self.poll_interval_sec)
                     continue
-                # Gmail retains its existing review deadline.
-                gmail_approval_until = datetime.now(timezone.utc) + timedelta(seconds=145)
-                if deferred_resume is not None:
-                    gmail_approval_until = min(gmail_approval_until, datetime.fromtimestamp(
-                        deferred_resume['work_deadline_ms'] / 1000, tz=timezone.utc))
-                with self._owner_status_lock:
-                    self._owner_statuses[message_id] = 'pending'
-                    self._owner_failure_codes.pop(message_id, None)
-                task = TaskState.from_message(acquired.message, message_id=message_id)
-                task.task_id = message_id
-                if continuation_version is not None:
-                    task._checkpoint_version = continuation_version
-                elif recovered_claim_version is not None:
-                    task._checkpoint_version = recovered_claim_version
-                with queue._connect() as conn:
-                    schedule_table = conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_owner_schedule_occurrences'").fetchone()
-                    scheduled_occurrence = bool(schedule_table and conn.execute(
-                        'SELECT 1 FROM v2_owner_schedule_occurrences WHERE message_id=? AND owner_id=?',
-                        (message_id, task.user)).fetchone())
-                    local_origin_table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_trusted_owner_ingress'").fetchone()
-                    local_origin = bool(local_origin_table and conn.execute(
-                        'SELECT 1 FROM v2_trusted_owner_ingress WHERE message_id=? AND owner_id=?',
-                        (message_id, task.user)).fetchone())
-                self._activate_kill_switch_task(acquired, task)
-                cancelled = threading.Event()
-                claim_lost = threading.Event()
-                def is_cancelled(current_id=message_id, cancellation=cancelled):
-                    if self._stop.is_set() or self.kill_switch.is_cancelled(current_id):
-                        cancellation.set()
-                    return cancellation.is_set()
-                context = self._owner_task_context(acquired.claim_receipt,
-                    gmail_approval_until=gmail_approval_until if not scheduled_occurrence else None,
-                    cancellation_checker=lambda check=is_cancelled, lost=claim_lost: check() or lost.is_set(),
-                    effect_commit=lambda commit, *, terminal=True, target=message_id: (
-                        self.kill_switch.commit_if_active(target, commit) if terminal
-                        else self.kill_switch.commit_if_active(target, commit, terminal=False)))
-                context.owner_deferred_work_enabled = processor.atomic_checkpoints is not None
-                context.owner_deferred_resume = deferred_resume
-                if continuation_config is not None:
-                    context.owner_continuation_config = continuation_config
-                if continuation_version is not None and deferred_resume is None:
-                    context.owner_continuation_resume = not recovered_active
-                    context.owner_continuation_recover_active = recovered_active
-                    with queue._connect() as conn:
-                        saved_row = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (message_id,)).fetchone()
-                        metadata = json.loads(saved_row['task_state_json'])['metadata']
-                        pause = (metadata['owner_continuation_history'][-1]['pause'] if recovered_active
-                                 else metadata['owner_continuation_pause'])
-                    context.owner_continuation_config = {'metric': pause['metric'], 'interval': pause['interval']}
-                    saved_total = metadata['single_loop_checkpoint']['budget']['limits']['total']
-                    context.owner_continuation_budget_window = self._owner_continuation_window(
-                        pause['metric'], pause['interval'], count_limited=saved_total['model_calls'] is not None)
-                result = None
-                scheduled_recorded = False
-                activity = None
-                listener = self._owner_telegram_listener
-                if listener is not None and callable(getattr(listener, 'begin_activity', None)):
-                    try:
-                        activity = listener.begin_activity(message_id, cancelled=is_cancelled)
-                    except Exception:
-                        # Feedback must never change task execution or delivery.
-                        pass
-                heartbeat = None
-                heartbeat_finished = threading.Event()
-                if local_origin and processor.atomic_checkpoints is not None:
-                    worker_claim = OwnerAtomicCheckpoint(queue, processor.atomic_checkpoints, task,
-                        acquired.claim_receipt, clock=self._owner_claim_clock)
-                    heartbeat = threading.Thread(target=self._maintain_owner_claim,
-                        args=(worker_claim, heartbeat_finished, claim_lost, is_cancelled), name='owner-claim-heartbeat')
-                    heartbeat.start()
-                try:
-                    result = processor.process(task, context)
-                finally:
-                    if heartbeat is not None:
-                        heartbeat_finished.set()
-                        heartbeat.join()
-                    if activity is not None:
-                        activity.set()
-                    with self._owner_checkpoint_lock:
-                        selected_pair = self._owner_checkpoints.get(message_id)
-                    scheduled_delivery_error = None
-                    if (result is not None and result.status == ProcessingStatus.WAITING
-                            and selected_pair is not None and selected_pair[0].scheduled_origin
-                            and not self._stop.is_set() and not cancelled.is_set()):
-                        try:
-                            from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_scheduled_delivery import (
-                                is_telegram_scheduled_origin, stage_scheduled_telegram_reply,
-                                dispatch_scheduled_telegram_reply,
-                            )
-                            telegram_schedule = is_telegram_scheduled_origin(selected_pair[0])
-                            if telegram_schedule is None:
-                                raise RuntimeError('scheduled_origin_unavailable')
-                            if telegram_schedule:
-                                if self._owner_telegram_listener is None:
-                                    raise RuntimeError('telegram_scheduled_delivery_unavailable')
-                                stage_scheduled_telegram_reply(selected_pair[0], selected_pair[1])
-                                dispatch_scheduled_telegram_reply(selected_pair[0], selected_pair[1],
-                                    send=self._owner_telegram_listener.send_reply)
-                        except Exception as exc:
-                            scheduled_delivery_error = exc
-                    def finish_ready_handoff():
-                        nonlocal scheduled_recorded
-                        # This callback executes while cancellation is locked
-                        # out by finish_handoff. A crash before the marker is
-                        # committed must never make the draft recoverable.
-                        if (result is not None and result.status == ProcessingStatus.WAITING
-                                and selected_pair is not None and not self._stop.is_set()
-                                and not claim_lost.is_set() and scheduled_delivery_error is None):
-                            if selected_pair[0].scheduled_origin:
-                                selected_pair[0].finalize_scheduled_result(selected_pair[1])
-                                scheduled_recorded = True
-                            else:
-                                selected_pair[0].mark_ready_handoff()
-                        publish_recovery = getattr(context, '_owner_failure_recovery_publish', None)
-                        if (result is not None and result.status == ProcessingStatus.FAILED
-                                and callable(publish_recovery) and not self._stop.is_set()
-                                and not claim_lost.is_set()):
-                            try:
-                                publish_recovery()
-                            except Exception:
-                                pass  # The original failure remains visible.
-                        return True
-                    cancelled_at_finish, _ = self.kill_switch.finish_handoff(
-                        message_id, release=finish_ready_handoff, cancel=lambda: True)
-                    if cancelled_at_finish:
-                        cancelled.set()
-                    if scheduled_delivery_error is not None:
-                        raise RuntimeError('scheduled_delivery_unavailable') from scheduled_delivery_error
-                with self._owner_checkpoint_lock:
-                    if scheduled_recorded or claim_lost.is_set():
-                        self._owner_checkpoints.pop(message_id, None)
-                    ready = message_id in self._owner_checkpoints
-                    pair = self._owner_checkpoints.get(message_id)
-                telegram_status = None
-                if ready and pair is not None and pair[0].telegram_origin and not cancelled.is_set():
-                    from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_handoff import (
-                        stage_telegram_reply, dispatch_telegram_reply, finalize_telegram_reply, send_failure_reply,
-                    )
-                    try:
-                        stage_telegram_reply(pair[0], pair[1])
-                        telegram_status = dispatch_telegram_reply(pair[0], pair[1], send=listener.send_reply)
-                        if telegram_status == 'provider_accepted':
-                            finalize_telegram_reply(pair[0], pair[1])
-                    except Exception:
-                        # Replace only a reply that has not begun dispatch.
-                        # The active chat and claim are checked again.
-                        telegram_status = send_failure_reply(queue, acquired.claim_receipt, task,
-                                                             cancelled=is_cancelled, send=listener.send_reply)
-                    if telegram_status == 'provider_accepted':
-                        with self._owner_checkpoint_lock:
-                            self._owner_checkpoints.pop(message_id, None)
-                        ready = False
-                elif (result.status == ProcessingStatus.FAILED and listener is not None
-                        and not is_cancelled()):
-                    from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_handoff import send_failure_reply
-                    from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_ingress import verify_telegram_owner_claim
-                    if verify_telegram_owner_claim(queue, acquired.claim_receipt, task):
-                        telegram_status = send_failure_reply(queue, acquired.claim_receipt, task,
-                                                             cancelled=is_cancelled, send=listener.send_reply)
-                with self._owner_status_lock:
-                    is_ready = (ready and not cancelled.is_set() and not claim_lost.is_set()
-                                and result.status == ProcessingStatus.WAITING)
-                    is_paused = (not cancelled.is_set() and result.status == ProcessingStatus.WAITING
-                                 and result.snapshot.metadata.get('status') == 'continuation_paused')
-                    is_deferred = (not cancelled.is_set() and result.status == ProcessingStatus.WAITING
-                                   and result.snapshot.metadata.get('status') == 'deferred')
-                    self._owner_statuses[message_id] = ('telegram_' + telegram_status if telegram_status else
-                        ('recorded' if scheduled_recorded else ('ready' if is_ready else
-                        ('continuation_paused' if is_paused else 'deferred' if is_deferred else 'failed'))))
-                    if not is_ready and not is_paused and not is_deferred and not scheduled_recorded and telegram_status is None:
-                        self._owner_failure_codes[message_id] = ('needs_attention' if claim_lost.is_set()
-                            else _owner_public_failure_code(
-                                result.error, cancelled=cancelled.is_set() or result.status == ProcessingStatus.CANCELLED))
-                if scheduled_occurrence and not is_ready and not scheduled_recorded:
-                    try:
-                        from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_recovery import record_uncertain_schedule
-                        record_uncertain_schedule(queue, acquired.claim_receipt, task)
-                    except Exception:
-                        # Expired or invalid claims cannot write the marker;
-                        # the read-only observer reports their state as uncertain.
-                        logger.warning('scheduled occurrence needs attention; durable marker unavailable')
+                self._run_owner_turn(acquired, message_id=message_id, continuation_config=continuation_config,
+                    continuation_version=continuation_version, recovered_claim_version=recovered_claim_version,
+                    deferred_resume=deferred_resume, recovered_active=recovered_active)
             except Exception:
-                if scheduled_occurrence and acquired is not None and task is not None:
-                    try:
-                        from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_recovery import record_uncertain_schedule
-                        record_uncertain_schedule(queue, acquired.claim_receipt, task)
-                    except Exception:
-                        logger.warning('scheduled occurrence needs attention; durable marker unavailable')
                 if message_id:
                     with self._owner_status_lock:
                         self._owner_statuses[message_id] = 'failed'
                         self._owner_failure_codes[message_id] = 'needs_attention'
-                logger.exception('owner read worker failed')
+                logger.exception('owner scheduling failed')
                 self._stop.wait(self.poll_interval_sec)
+
+    def _run_owner_turn(self, acquired, *, message_id, continuation_config,
+                        continuation_version=None, recovered_claim_version=None,
+                        deferred_resume=None, recovered_active=False, secondary=False):
+        from .core.core import ProcessingStatus
+        from .core.intelligence.task_state import TaskState
+        from .core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
+
+        queue = self.runtime.queue
+        processor = self.runtime.processor.owner_read_candidate
+        coordinator = self._owner_separate_cancel if secondary else self.kill_switch
+        task = None
+        worker_claim = None
+        scheduled_occurrence = False
+        try:
+            # Gmail retains its existing review deadline.
+            gmail_approval_until = datetime.now(timezone.utc) + timedelta(seconds=145)
+            if deferred_resume is not None and 'work_deadline_ms' in deferred_resume:
+                gmail_approval_until = min(gmail_approval_until, datetime.fromtimestamp(
+                    deferred_resume['work_deadline_ms'] / 1000, tz=timezone.utc))
+            with self._owner_status_lock:
+                self._owner_statuses[message_id] = 'pending'
+                self._owner_failure_codes.pop(message_id, None)
+            task = TaskState.from_message(acquired.message, message_id=message_id)
+            task.task_id = message_id
+            if continuation_version is not None:
+                task._checkpoint_version = continuation_version
+            elif recovered_claim_version is not None:
+                task._checkpoint_version = recovered_claim_version
+            with queue._connect() as conn:
+                schedule_table = conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_owner_schedule_occurrences'").fetchone()
+                scheduled_occurrence = bool(schedule_table and conn.execute(
+                    'SELECT 1 FROM v2_owner_schedule_occurrences WHERE message_id=? AND owner_id=?',
+                    (message_id, task.user)).fetchone())
+                local_origin_table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_trusted_owner_ingress'").fetchone()
+                local_origin = bool(local_origin_table and conn.execute(
+                    'SELECT 1 FROM v2_trusted_owner_ingress WHERE message_id=? AND owner_id=?',
+                    (message_id, task.user)).fetchone())
+            separate = task.metadata.get('separate_conversation') is True
+            if secondary and (not separate or not local_origin or scheduled_occurrence):
+                raise RuntimeError('owner_separate_conversation_unavailable')
+            self._activate_kill_switch_task(acquired, task, coordinator=coordinator)
+            cancelled = threading.Event()
+            claim_lost = threading.Event()
+            def is_cancelled(current_id=message_id, cancellation=cancelled):
+                if self._stop.is_set() or coordinator.is_cancelled(current_id):
+                    cancellation.set()
+                return cancellation.is_set()
+            context = self._owner_task_context(acquired.claim_receipt,
+                gmail_approval_until=gmail_approval_until if not scheduled_occurrence else None,
+                cancellation_checker=lambda check=is_cancelled, lost=claim_lost: check() or lost.is_set(),
+                effect_commit=lambda commit, *, terminal=True, target=message_id: (
+                    coordinator.commit_if_active(target, commit) if terminal
+                    else coordinator.commit_if_active(target, commit, terminal=False)),
+                separate_conversation=separate)
+            context.owner_deferred_work_enabled = not separate and processor.atomic_checkpoints is not None
+            if local_origin and not separate and not scheduled_occurrence:
+                context.owner_read_wait = lambda: self._yield_owner_read(task, context.is_cancelled)
+            context.owner_deferred_resume = deferred_resume
+            if continuation_config is not None and not separate:
+                context.owner_continuation_config = continuation_config
+            if continuation_version is not None and deferred_resume is None and not separate:
+                context.owner_continuation_resume = not recovered_active
+                context.owner_continuation_recover_active = recovered_active
+                with queue._connect() as conn:
+                    saved_row = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (message_id,)).fetchone()
+                    metadata = json.loads(saved_row['task_state_json'])['metadata']
+                    pause = (metadata['owner_continuation_history'][-1]['pause'] if recovered_active
+                             else metadata['owner_continuation_pause'])
+                context.owner_continuation_config = {'metric': pause['metric'], 'interval': pause['interval']}
+                saved_limits = metadata['single_loop_checkpoint']['budget']['limits']
+                context.owner_continuation_budget_window = self._owner_continuation_window(
+                    pause['metric'], pause['interval'],
+                    count_limited=saved_limits['total']['model_calls'] is not None,
+                    elapsed_limited=saved_limits['elapsed_ms'] is not None)
+            result = None
+            scheduled_recorded = False
+            activity = None
+            listener = None if separate else self._owner_telegram_listener
+            if listener is not None and callable(getattr(listener, 'begin_activity', None)):
+                try:
+                    activity = listener.begin_activity(message_id, cancelled=is_cancelled)
+                except Exception:
+                    # Feedback must never change task execution or delivery.
+                    pass
+            heartbeat = None
+            heartbeat_finished = threading.Event()
+            if local_origin and processor.atomic_checkpoints is not None:
+                worker_claim = OwnerAtomicCheckpoint(queue, processor.atomic_checkpoints, task,
+                    acquired.claim_receipt, clock=self._owner_claim_clock)
+                with self._owner_status_lock:
+                    self._owner_active_conversations[message_id] = (worker_claim, coordinator)
+                heartbeat = threading.Thread(target=self._maintain_owner_claim,
+                    args=(worker_claim, heartbeat_finished, claim_lost, is_cancelled), name='owner-claim-heartbeat')
+                heartbeat.start()
+            try:
+                result = processor.process(task, context)
+            finally:
+                if heartbeat is not None:
+                    heartbeat_finished.set()
+                    heartbeat.join()
+                if activity is not None:
+                    activity.set()
+                with self._owner_checkpoint_lock:
+                    selected_pair = self._owner_checkpoints.get(message_id)
+                scheduled_delivery_error = None
+                if (result is not None and result.status == ProcessingStatus.WAITING
+                        and selected_pair is not None and selected_pair[0].scheduled_origin
+                        and not self._stop.is_set() and not cancelled.is_set()):
+                    try:
+                        from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_scheduled_delivery import (
+                            is_telegram_scheduled_origin, stage_scheduled_telegram_reply,
+                            dispatch_scheduled_telegram_reply,
+                        )
+                        telegram_schedule = is_telegram_scheduled_origin(selected_pair[0])
+                        if telegram_schedule is None:
+                            raise RuntimeError('scheduled_origin_unavailable')
+                        if telegram_schedule:
+                            if self._owner_telegram_listener is None:
+                                raise RuntimeError('telegram_scheduled_delivery_unavailable')
+                            stage_scheduled_telegram_reply(selected_pair[0], selected_pair[1])
+                            dispatch_scheduled_telegram_reply(selected_pair[0], selected_pair[1],
+                                send=self._owner_telegram_listener.send_reply)
+                    except Exception as exc:
+                        scheduled_delivery_error = exc
+                def finish_ready_handoff():
+                    nonlocal scheduled_recorded
+                    # This callback executes while cancellation is locked
+                    # out by finish_handoff. A crash before the marker is
+                    # committed must never make the draft recoverable.
+                    if (result is not None and result.status == ProcessingStatus.WAITING
+                            and selected_pair is not None and not self._stop.is_set()
+                            and not claim_lost.is_set() and scheduled_delivery_error is None):
+                        if selected_pair[0].scheduled_origin:
+                            selected_pair[0].finalize_scheduled_result(selected_pair[1])
+                            scheduled_recorded = True
+                        else:
+                            selected_pair[0].mark_ready_handoff()
+                    publish_recovery = getattr(context, '_owner_failure_recovery_publish', None)
+                    if (result is not None and result.status == ProcessingStatus.FAILED
+                            and callable(publish_recovery) and not self._stop.is_set()
+                            and not claim_lost.is_set()):
+                        try:
+                            publish_recovery()
+                        except Exception:
+                            pass  # The original failure remains visible.
+                    return True
+                cancelled_at_finish, _ = coordinator.finish_handoff(
+                    message_id, release=finish_ready_handoff, cancel=lambda: True)
+                if cancelled_at_finish:
+                    cancelled.set()
+                if scheduled_delivery_error is not None:
+                    raise RuntimeError('scheduled_delivery_unavailable') from scheduled_delivery_error
+            with self._owner_checkpoint_lock:
+                if scheduled_recorded or claim_lost.is_set():
+                    self._owner_checkpoints.pop(message_id, None)
+                ready = message_id in self._owner_checkpoints
+                pair = self._owner_checkpoints.get(message_id)
+            telegram_status = None
+            if ready and pair is not None and pair[0].telegram_origin and not cancelled.is_set():
+                from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_handoff import (
+                    stage_telegram_reply, dispatch_telegram_reply, finalize_telegram_reply, send_failure_reply,
+                )
+                try:
+                    stage_telegram_reply(pair[0], pair[1])
+                    telegram_status = dispatch_telegram_reply(pair[0], pair[1], send=listener.send_reply)
+                    if telegram_status == 'provider_accepted':
+                        finalize_telegram_reply(pair[0], pair[1])
+                except Exception:
+                    # Replace only a reply that has not begun dispatch.
+                    # The active chat and claim are checked again.
+                    telegram_status = send_failure_reply(queue, acquired.claim_receipt, task,
+                                                         cancelled=is_cancelled, send=listener.send_reply)
+                if telegram_status == 'provider_accepted':
+                    with self._owner_checkpoint_lock:
+                        self._owner_checkpoints.pop(message_id, None)
+                    ready = False
+            elif (result.status == ProcessingStatus.FAILED and listener is not None
+                    and not is_cancelled()):
+                from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_handoff import send_failure_reply
+                from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_ingress import verify_telegram_owner_claim
+                if verify_telegram_owner_claim(queue, acquired.claim_receipt, task):
+                    telegram_status = send_failure_reply(queue, acquired.claim_receipt, task,
+                                                         cancelled=is_cancelled, send=listener.send_reply)
+            with self._owner_status_lock:
+                is_ready = (ready and not cancelled.is_set() and not claim_lost.is_set()
+                            and result.status == ProcessingStatus.WAITING)
+                is_paused = (not cancelled.is_set() and result.status == ProcessingStatus.WAITING
+                             and result.snapshot.metadata.get('status') == 'continuation_paused')
+                is_deferred = (not cancelled.is_set() and result.status == ProcessingStatus.WAITING
+                               and result.snapshot.metadata.get('status') == 'deferred')
+                self._owner_statuses[message_id] = ('telegram_' + telegram_status if telegram_status else
+                    ('recorded' if scheduled_recorded else ('ready' if is_ready else
+                    ('continuation_paused' if is_paused else 'deferred' if is_deferred else 'failed'))))
+                if not is_ready and not is_paused and not is_deferred and not scheduled_recorded and telegram_status is None:
+                    self._owner_failure_codes[message_id] = ('needs_attention' if claim_lost.is_set()
+                        else _owner_public_failure_code(
+                            result.error, cancelled=cancelled.is_set() or result.status == ProcessingStatus.CANCELLED))
+            if scheduled_occurrence and not is_ready and not scheduled_recorded:
+                try:
+                    from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_recovery import record_uncertain_schedule
+                    record_uncertain_schedule(queue, acquired.claim_receipt, task)
+                except Exception:
+                    # Expired or invalid claims cannot write the marker;
+                    # the read-only observer reports their state as uncertain.
+                    logger.warning('scheduled occurrence needs attention; durable marker unavailable')
+        except Exception:
+            if scheduled_occurrence and acquired is not None and task is not None:
+                try:
+                    from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_recovery import record_uncertain_schedule
+                    record_uncertain_schedule(queue, acquired.claim_receipt, task)
+                except Exception:
+                    logger.warning('scheduled occurrence needs attention; durable marker unavailable')
+            if message_id:
+                with self._owner_status_lock:
+                    self._owner_statuses[message_id] = 'failed'
+                    self._owner_failure_codes[message_id] = 'needs_attention'
+            logger.exception('owner read worker failed')
+            if not secondary:
+                self._stop.wait(self.poll_interval_sec)
+        finally:
+            coordinator.clear(message_id)
+            with self._owner_status_lock:
+                active = self._owner_active_conversations.get(message_id)
+                if active is not None and active[0] is worker_claim:
+                    self._owner_active_conversations.pop(message_id, None)
 
     def owner_processing_ready(self) -> bool:
         return self.owner_processing_blocking_reason() is None
@@ -1289,25 +1451,29 @@ class V2Daemon:
                             or marker['selected_sha256'] != _decision_digest(selected)):
                         return False
                     deferred_resume = md.get('owner_deferred_resume')
-                context = CoreLoopContext(messages=queue, claim_receipt=queued.claim_receipt,
-                    tools=self.runtime.core.tools, inference=self.runtime.core.inference,
-                    conversation_store=self.runtime.conversation_store,
-                    identity_resolver=self.runtime.identity_resolver,
-                    project_store=self.runtime.project_store,
-                    owner_gmail_service=self.runtime.owner_gmail_service,
-                    owner_outlook_service=self.runtime.owner_outlook_service,
-                    owner_calendar_service=self.runtime.owner_calendar_service,
-                    owner_calendar_edit_service=self.runtime.integration_management.calendar_edits,
-                    owner_gmail_search_service=self.runtime.owner_gmail_search_service,
-                    owner_mcp_service=self.runtime.mcp_management,
-                    owner_integration_db_path=getattr(getattr(self.runtime, 'integration_store', None), 'db_path', None),
-                    schedule_store=self.runtime.schedule_store,
-                    owner_schedule_store=self.runtime.owner_schedule_store,
-                    skill_store=self.runtime.core.skill_store,
-                    artifact_resources=self.runtime.core.artifact_resources,
-                    skill_bindings=self.runtime.core.skill_bindings,
-                    user_timezone_provider=self.runtime.user_store.timezone,
-                    cancellation_checker=lambda: self._stop.is_set())
+                if task.metadata.get('separate_conversation') is True:
+                    context = self._owner_task_context(queued.claim_receipt, cancellation_checker=self._stop.is_set,
+                                                       effect_commit=None, separate_conversation=True)
+                else:
+                    context = CoreLoopContext(messages=queue, claim_receipt=queued.claim_receipt,
+                        tools=self.runtime.core.tools, inference=self.runtime.core.inference,
+                        conversation_store=self.runtime.conversation_store,
+                        identity_resolver=self.runtime.identity_resolver,
+                        project_store=self.runtime.project_store,
+                        owner_gmail_service=self.runtime.owner_gmail_service,
+                        owner_outlook_service=self.runtime.owner_outlook_service,
+                        owner_calendar_service=self.runtime.owner_calendar_service,
+                        owner_calendar_edit_service=self.runtime.integration_management.calendar_edits,
+                        owner_gmail_search_service=self.runtime.owner_gmail_search_service,
+                        owner_mcp_service=self.runtime.mcp_management,
+                        owner_integration_db_path=getattr(getattr(self.runtime, 'integration_store', None), 'db_path', None),
+                        schedule_store=self.runtime.schedule_store,
+                        owner_schedule_store=self.runtime.owner_schedule_store,
+                        skill_store=self.runtime.core.skill_store,
+                        artifact_resources=self.runtime.core.artifact_resources,
+                        skill_bindings=self.runtime.core.skill_bindings,
+                        user_timezone_provider=self.runtime.user_store.timezone,
+                        cancellation_checker=lambda: self._stop.is_set())
                 context.owner_deferred_resume = deferred_resume
                 self._owner_checkpoints[message_id] = (checkpoint, context)
                 with self._owner_status_lock:
@@ -1402,6 +1568,8 @@ class V2Daemon:
         result = {'status': status}
         if status == 'pending' and self._live_owner_readback(message_id) is not None:
             result['background_readback'] = True
+        if status == 'pending':
+            result.update(self._foreground_read_status(message_id))
         if status == 'deferred':
             pause = self._owner_deferral(message_id)
             return {**result, **pause} if pause is not None else {'status': 'pending'}
@@ -1531,7 +1699,9 @@ class V2Daemon:
                 if question is None:
                     # State the measured fact without asserting semantic progress.
                     window = self._owner_continuation_window(
-                        pause['metric'], pause['interval'], count_limited=budget.limits.total['model_calls'] is not None)
+                        pause['metric'], pause['interval'],
+                        count_limited=budget.limits.total['model_calls'] is not None,
+                        elapsed_limited=budget.limits.elapsed_ms is not None)
                     text = render_window_question(pause, window)
                     start_question(checkpoint, expected_version=checkpoint.version, question=text,
                                    cancellation_checker=cancelled)
@@ -1736,6 +1906,9 @@ class V2Daemon:
             listener_stopped = listener is None or listener.stop(timeout=12)
             if self._processor_thread is not None and self._processor_thread.is_alive():
                 self._processor_thread.join(timeout=5)
+            separate = getattr(self, '_owner_separate_thread', None)
+            if separate is not None and separate.is_alive():
+                separate.join(timeout=5)
             readback = getattr(self, '_owner_mcp_readback_thread', None)
             if readback is not None and readback.is_alive():
                 readback.join(timeout=5)
@@ -1747,6 +1920,7 @@ class V2Daemon:
                 monitor_worker.join(timeout=5)
             wait = getattr(self.ipc, 'wait_quiescent', None)
             if (listener_stopped and (self._processor_thread is None or not self._processor_thread.is_alive())
+                    and (separate is None or not separate.is_alive())
                     and (readback is None or not readback.is_alive())
                     and (reminders is None or not reminders.is_alive())
                     and (monitor_worker is None or not monitor_worker.is_alive())
@@ -1803,9 +1977,9 @@ class V2Daemon:
             on_outbox_failed=self._on_outbox_failed,
         )
 
-    def _activate_kill_switch_task(self, queued: Any, task: Any) -> None:
+    def _activate_kill_switch_task(self, queued: Any, task: Any, *, coordinator=None) -> None:
         message = getattr(queued, "message", None)
-        self.kill_switch.activate(
+        (self.kill_switch if coordinator is None else coordinator).activate(
             message_id=str(getattr(queued, "message_id", "") or ""),
             task_id=str(getattr(task, "task_id", "") or ""),
             user_id=str(getattr(task, "user", "") or ""),
@@ -1829,8 +2003,27 @@ class V2Daemon:
         return f"Kill switch engaged. Active task cancelled; owner security notice {notice}. Audit: {result['audit_id']}."
 
     def trigger_killswitch(self, *, actor_user_id: str, source: dict[str, Any] | None = None) -> dict[str, Any]:
-        """Cancel the foreground task, if authorized."""
+        """Cancel the foreground task, or the separate turn when it is alone."""
+        separate = getattr(self, '_owner_separate_cancel', None)
+        if separate is not None and self.kill_switch.active() is None:
+            active = separate.active()
+            if active is not None:
+                return self._cancel_owner_task(separate, actor_user_id=actor_user_id, source=source,
+                                               message_id=active.message_id)
         return self._cancel_owner_task(self.kill_switch, actor_user_id=actor_user_id, source=source)
+
+    def stop_owner_conversation(self, message_id: str, actor_user_id: str) -> dict[str, Any]:
+        """Cancel the named local claim without falling through to either lane."""
+        with self._owner_status_lock:
+            active = self._owner_active_conversations.get(message_id)
+        if active is None or active[0].task.user != actor_user_id:
+            return {'status': 'no_active_task'}
+        checkpoint, coordinator = active
+        if not checkpoint.queue.verify_trusted_local_owner_claim(
+                checkpoint.receipt, checkpoint.task, clock=checkpoint.clock):
+            return {'status': 'no_active_task'}
+        return self._cancel_owner_task(coordinator, actor_user_id=actor_user_id, checkpoint=checkpoint,
+                                       source={'integration_id': 'desktop', 'provider_key': 'desktop'})
 
     def stop_owner_mcp_readback(self, message_id: str, actor_user_id: str) -> dict[str, Any]:
         """Cancel only the named local owner's verified active readback."""
@@ -1841,13 +2034,13 @@ class V2Daemon:
             self._owner_readback_cancel, actor_user_id=actor_user_id, checkpoint=checkpoint,
             source={'integration_id': 'desktop', 'provider_key': 'desktop'})
 
-    def _cancel_owner_task(self, coordinator, *, actor_user_id, source=None, checkpoint=None):
+    def _cancel_owner_task(self, coordinator, *, actor_user_id, source=None, checkpoint=None, message_id=None):
         actor = str(actor_user_id or "").strip()
         source_value = dict(source or {})
         if not self.runtime.user_store.is_admin(actor):
             return {"authorized": False, "status": "denied", "active_task": {}, "audit_id": ""}
         cancel_status, active = coordinator.request_cancel_status(
-            message_id=checkpoint.task.message_id if checkpoint is not None else None)
+            message_id=checkpoint.task.message_id if checkpoint is not None else message_id)
         if cancel_status == 'effect_already_committed':
             audit_id = self.kill_switch_audit.record(actor_user_id=actor, source=source_value, active=active, status=cancel_status)
             return {"authorized": True, "status": cancel_status, "active_task": {
@@ -4132,7 +4325,8 @@ class V2Daemon:
                     eligible.append('EXISTS (SELECT 1 FROM v2_owner_telegram_ingress t WHERE t.message_id=q.message_id)')
                 ready = conn.execute("SELECT count(*) FROM v2_inbound_messages q WHERE q.status='pending' AND ("
                                      + ' OR '.join(eligible) + ')').fetchone()[0] if eligible else 0
-            processing = int(self.kill_switch.active() is not None) + int(self._owner_readback_cancel.active() is not None)
+            processing = sum(coordinator.active() is not None for coordinator in (
+                self.kill_switch, self._owner_readback_cancel, self._owner_separate_cancel))
             return {'ready': int(ready), 'processing': processing, 'retry_wait': 0}
         counts = getattr(self.runtime.queue, "status_counts", lambda: {})()
         values = dict(counts) if isinstance(counts, dict) else {}

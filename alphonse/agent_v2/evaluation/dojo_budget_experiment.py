@@ -18,9 +18,9 @@ import shutil
 import tempfile
 from unittest.mock import patch
 
-from alphonse.agent_v2.core.intelligence.simple_loop import owner_read_processor
 from alphonse.agent_v2.core.inference import openai_codex
-from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetLimits
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_processor import OwnerReadConversationProcessor
+from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetLimits, TaskBudget
 from alphonse.agent_v2.evaluation import dojo_device_service
 from alphonse.agent_v2.evaluation.owner_dojo_shopping import run
 
@@ -89,9 +89,8 @@ def main():
               'provider_default_shell_flags': True,
               'provider_shell_flags_requested': args.disable_provider_shell,
               'scope': 'synthetic owner worker; process-local budget override; disposable container'})
-        def limits(total, final, elapsed, final_ms):
-            return experiment_limits(total, final, elapsed, final_ms,
-                                     actions=args.actions, model_calls=args.model_calls)
+        def trial_budget(processor):
+            return TaskBudget(trial, started_at_ms=processor.now_ms())
         original_usage = openai_codex._reported_codex_usage
         def observe_usage(raw):
             usage = original_usage(raw)
@@ -100,7 +99,7 @@ def main():
             return usage
         try:
             with ExitStack() as stack:
-                stack.enter_context(patch.object(owner_read_processor, 'BudgetLimits', limits))
+                stack.enter_context(patch.object(OwnerReadConversationProcessor, '_new_task_budget', trial_budget))
                 stack.enter_context(patch.object(openai_codex, '_reported_codex_usage', observe_usage))
                 if args.disable_provider_shell:
                     cli = shutil.which('codex')

@@ -19,6 +19,10 @@ def test_injected_failure_and_followup_are_observed_without_semantic_pass(case, 
     original = router.generate_json
     report = run(router, case, timeout=10)
     assert report['initial_blocker'] == blocker
+    if case == 'elapsed':
+        assert report['initial_elapsed'] == {
+            'observed_ms': 170000, 'limit_ms': 45000, 'final_reserve_ms': 5000,
+        }
     assert report['initial_ipc']['status'] == 'failed'
     assert report['initial_ipc']['failure_code']
     assert report['followup_ipc']['status'] == 'ready'

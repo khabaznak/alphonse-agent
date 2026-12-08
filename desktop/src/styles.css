@@ -1967,6 +1967,7 @@ button.mockup-skill-card > p { flex: 1; }
 .conversation-active-task { margin: 8px 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .conversation-active-task strong { color: var(--text); font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .desktop-shell .composer .send.conversation-send-active { display: inline-flex; flex: 0 1 auto; width: auto; height: auto; min-height: 32px; padding: 7px 12px; font-size: 12px; line-height: 1.25; }
+.conversation-send-options { display: flex; flex-wrap: wrap; gap: 0 12px; }
 .conversation-send-alternative { margin: 6px 0 0; padding: 5px 2px; background: transparent; color: var(--accent); font-size: 12px; text-align: left; }
 .conversation-send-setting { min-width: 0; margin: 14px 0 0; padding: 0; border: 0; }
 .conversation-send-setting legend { margin-bottom: 6px; font-weight: 600; }

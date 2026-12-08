@@ -105,6 +105,7 @@ class SQLiteMessageQueue:
                                     reply_to_message_id: str | None = None,
                                     failed_request_message_id: str | None = None,
                                     return_receipt: bool = False,
+                                    separate_conversation: bool = False,
                                     _authority_binding: tuple[str, str] | None = None) -> str | dict[str, str]:
         """Atomically bind a local-peer ingress to its newly created queue row.
 
@@ -119,6 +120,10 @@ class SQLiteMessageQueue:
             raise ValueError('prompt_required')
         if type(return_receipt) is not bool:
             raise ValueError('owner_ingress_receipt_invalid')
+        if (type(separate_conversation) is not bool
+                or separate_conversation and any(link is not None for link in (
+                    reply_to_message_id, failed_request_message_id, _authority_binding))):
+            raise ValueError('owner_separate_conversation_payload_denied')
         if reply_to_message_id is not None and failed_request_message_id is not None:
             raise ValueError('owner_failure_reference_unavailable')
         if _authority_binding is not None:
@@ -145,6 +150,8 @@ class SQLiteMessageQueue:
             actor = str(admin['user_id'])
             metadata_fields = {'intelligence_engine': 'single_loop_experimental',
                 'intelligence_schema_version': 1, 'routing_disposition': 'pdca_task'}
+            if separate_conversation:
+                metadata_fields['separate_conversation'] = True
             if reply_to_message_id is not None:
                 from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import bind_owner_question
                 metadata_fields['owner_clarification'] = bind_owner_question(conn, actor, reply_to_message_id)

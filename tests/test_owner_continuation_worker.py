@@ -60,10 +60,6 @@ def test_owner_conversation_checkpoint_after_restart(tmp_path, monkeypatch, use_
     users._set_setting('owner_continuation_checkpoint', json.dumps({'metric': 'actions', 'interval': 1}))
     queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
     provider = Provider()
-    runtime = build_runtime_host(user_store=users, messages=queue, question_store=SQLiteQuestionStore(path),
-        conversation_store=SQLiteConversationStore(path), outbox=SQLiteOutboundStore(path),
-        inference=InferenceRouter(provider=provider, default_profile=ModelProfile('test', 'fixture', 'offline')),
-        experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
     judgments = []
     if with_progress:
         from types import SimpleNamespace
@@ -73,14 +69,21 @@ def test_owner_conversation_checkpoint_after_restart(tmp_path, monkeypatch, use_
             def judge_observed_progress(self, *, state):
                 judgments.append(state)
                 return .9 if len(judgments) == 1 else .1
-        runtime.core.system_one = SyntheticJev()
         # Explicit authorization for the disposable test provider only.
         monkeypatch.setattr(CoreLoopContext, 'owner_progress_disclosure_check',
                             lambda self, actor, provider, refs: True, raising=False)
-    if use_bash:
-        runtime.processor.owner_read_candidate.enable_owner_host_bash(trusted_local_development=True)
 
     def daemon(name):
+        # The socket shutdown stops that runtime's MCP services. A replacement
+        # process has fresh services while retaining the same durable stores.
+        runtime = build_runtime_host(user_store=users, messages=queue, question_store=SQLiteQuestionStore(path),
+            conversation_store=SQLiteConversationStore(path), outbox=SQLiteOutboundStore(path),
+            inference=InferenceRouter(provider=provider, default_profile=ModelProfile('test', 'fixture', 'offline')),
+            experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
+        if with_progress:
+            runtime.core.system_one = SyntheticJev()
+        if use_bash:
+            runtime.processor.owner_read_candidate.enable_owner_host_bash(trusted_local_development=True)
         instance = V2Daemon(runtime, daemon_id=name, experimental_owner_only=True)
         instance._continuation_experimental_enabled = True  # isolated fixture only
         monkeypatch.setattr(instance, '_acquire_single_instance_lock', lambda: None)

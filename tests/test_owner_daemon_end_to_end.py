@@ -802,7 +802,9 @@ def test_owner_dismissal_removes_only_the_verified_question_and_survives_restart
             daemon.stop()
 
 
-@pytest.mark.parametrize('worker_attribute', ['_processor_thread', '_owner_mcp_readback_thread'])
+@pytest.mark.parametrize('worker_attribute', [
+    '_processor_thread', '_owner_mcp_readback_thread', '_owner_separate_thread',
+])
 def test_owner_stop_retains_lock_until_inflight_worker_exits(monkeypatch, worker_attribute):
     daemon = V2Daemon.__new__(V2Daemon)
     daemon.experimental_owner_only = True
@@ -882,8 +884,8 @@ def test_concurrent_start_creates_only_one_owner_worker(tmp_path, monkeypatch):
     daemon._stopped = False
     daemon._processor_thread = None
     daemon._stop = threading.Event()
-    entered, release, worker_started, worker_exit, second_attempt, duplicate_ipc = (
-        threading.Event() for _ in range(6))
+    entered, release, worker_started, separate_started, worker_exit, second_attempt, duplicate_ipc = (
+        threading.Event() for _ in range(7))
     calls = []
 
     class IPC:
@@ -906,7 +908,12 @@ def test_concurrent_start_creates_only_one_owner_worker(tmp_path, monkeypatch):
         calls.append('worker')
         worker_started.set()
         assert worker_exit.wait(3)
+    def separate_worker():
+        calls.append('separate')
+        separate_started.set()
+        assert worker_exit.wait(3)
     monkeypatch.setattr(daemon, '_owner_process_loop_with_release', worker)
+    monkeypatch.setattr(daemon, '_owner_separate_loop', separate_worker)
     failures = []
     def start(second=False):
         try:
@@ -929,16 +936,18 @@ def test_concurrent_start_creates_only_one_owner_worker(tmp_path, monkeypatch):
         second.join(3)
         assert not first.is_alive() and not second.is_alive()
         assert worker_started.wait(3)
+        assert separate_started.wait(3)
         assert not failures
         assert calls.count('ipc') == 1
         assert calls.count('worker') == 1
+        assert calls.count('separate') == 1
     finally:
         release.set()
         worker_exit.set()
         daemon.stop()
 
 
-@pytest.mark.parametrize('failure_stage', ['ipc', 'worker'])
+@pytest.mark.parametrize('failure_stage', ['ipc', 'worker', 'separate'])
 def test_owner_start_failure_stops_outside_lifecycle_lock(tmp_path, monkeypatch, failure_stage):
     from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_processor import OwnerReadConversationProcessor
 
@@ -971,9 +980,11 @@ def test_owner_start_failure_stops_outside_lifecycle_lock(tmp_path, monkeypatch,
     released = []
     monkeypatch.setattr(daemon, '_acquire_single_instance_lock', lambda: None)
     monkeypatch.setattr(daemon, '_release_single_instance_lock', lambda: released.append(True))
+    monkeypatch.setattr(daemon, '_owner_process_loop_with_release', lambda: daemon._stop.wait(3))
     original_start = threading.Thread.start
+    failed_threads = {'worker': 'alphonse-owner-read', 'separate': 'alphonse-owner-separate'}
     def start_thread(thread):
-        if failure_stage == 'worker' and thread.name == 'alphonse-owner-read':
+        if thread.name == failed_threads.get(failure_stage):
             raise RuntimeError('synthetic startup failure')
         return original_start(thread)
     monkeypatch.setattr(threading.Thread, 'start', start_thread)
@@ -1012,6 +1023,7 @@ def test_owner_stop_during_start_waits_then_stops_worker(tmp_path, monkeypatch):
     monkeypatch.setattr(daemon, '_acquire_single_instance_lock', lambda: None)
     monkeypatch.setattr(daemon, '_release_single_instance_lock', lambda: None)
     monkeypatch.setattr(daemon, '_owner_process_loop_with_release', lambda: daemon._stop.wait(3))
+    monkeypatch.setattr(daemon, '_owner_separate_loop', lambda: daemon._stop.wait(3))
     starter = threading.Thread(target=daemon.start)
     stopper = threading.Thread(target=daemon.stop)
     starter.start()
@@ -1025,6 +1037,7 @@ def test_owner_stop_during_start_waits_then_stops_worker(tmp_path, monkeypatch):
         assert not starter.is_alive() and not stopper.is_alive()
         assert stopped.is_set() and daemon._stopped
         assert daemon._processor_thread is not None and not daemon._processor_thread.is_alive()
+        assert daemon._owner_separate_thread is not None and not daemon._owner_separate_thread.is_alive()
     finally:
         release.set()
         daemon._stop.set()
