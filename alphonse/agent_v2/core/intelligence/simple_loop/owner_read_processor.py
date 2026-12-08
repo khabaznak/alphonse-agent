@@ -275,11 +275,14 @@ class OwnerReadConversationProcessor:
                 or task.task_id != task.message_id or not self._authorized(task, context)):
             return self._failure(task, 'owner_read_authority_unavailable')
         actor = task.user
+        separate = task.metadata.get('separate_conversation') is True
+        if separate and getattr(context, 'owner_separate_conversation', False) is not True:
+            return self._failure(task, 'owner_read_authority_unavailable')
         verify_scheduled = getattr(context.messages, 'verify_trusted_scheduled_owner_claim', None)
         scheduled_origin = bool(callable(verify_scheduled) and verify_scheduled(context.claim_receipt, task))
         from .owner_telegram_ingress import verify_telegram_owner_claim
         telegram_origin = verify_telegram_owner_claim(context.messages, context.claim_receipt, task)
-        handoff_service = (self._dojo_handoff_service if not scheduled_origin and not telegram_origin
+        handoff_service = (self._dojo_handoff_service if not separate and not scheduled_origin and not telegram_origin
                            and not self._owner_host_bash_enabled and self._dojo_bash_service is None else None)
 
         def current_handoff_scope():
@@ -294,7 +297,7 @@ class OwnerReadConversationProcessor:
             context._dojo_handoff_service = handoff_service
         if context.inference is None or context.tools is None or context.conversation_store is None:
             return self._failure(task, 'owner_read_host_unavailable')
-        if self._dojo_bash_service is not None:
+        if not separate and self._dojo_bash_service is not None:
             context._dojo_bash_service = self._dojo_bash_service
             context._dojo_bash_session = self._dojo_bash_session
         dojo_enabled = valid_dojo_session(context, self._dojo_bash_session)
@@ -304,7 +307,7 @@ class OwnerReadConversationProcessor:
                 dojo_authority.begin(task)
             except Exception:
                 return self._failure(task, 'dojo_authority_unavailable')
-        host_bash_enabled = bool(self._owner_host_bash_enabled and not dojo_enabled
+        host_bash_enabled = bool(not separate and self._owner_host_bash_enabled and not dojo_enabled
             and (not (telegram_origin or scheduled_origin) or self._trusted_local_host_bash)
             and (self._experimental_owner_authority is not None or self._allow_unprotected_host_bash_for_testing
                  or self._trusted_local_host_bash))
@@ -512,6 +515,10 @@ class OwnerReadConversationProcessor:
 
             def prepare_choice(projection: str, max_output_tokens: int, *, include_study=False,
                                offer_study=False, force_study=False, study_inputs=None):
+                if separate:
+                    projection += ('\nThe owner submitted this as a separate conversation while other work runs. '
+                                   'Use only conversation history and the clock. If a provider or action is needed, '
+                                   'answer with what is unavailable in this turn. Never claim to have run it.')
                 if include_study:
                     work = atomic.load(expected_version=atomic.version)[0].budget
                     remaining = {key: max(value, 0) for key, value in work.remaining_work().items() if value is not None}
@@ -813,6 +820,8 @@ class OwnerReadConversationProcessor:
 
         def allowed(actor_id: str, tool_id: str, args: dict[str, Any]) -> bool:
             if actor_id != actor or not self._authorized(task, context) or not isinstance(args, dict):
+                return False
+            if separate and tool_id not in {SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID, OWNER_CLOCK_TOOL_ID}:
                 return False
             if (fixture_outcomes() and tool_id in owner_mcp.MCP_TOOLS | {
                     OWNER_GMAIL_TOOL_ID, OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_OUTLOOK_TOOL_ID, OWNER_CALENDAR_TOOL_ID,
@@ -1330,8 +1339,11 @@ class OwnerReadConversationProcessor:
                          if tool == OWNER_NAMED_SKILL_TOOL_ID and args == {'skill_id': 'skill:' + name}
                          and valid(actor_id, tool, args, payload)), None)
 
+        separate_scope_refused = False
+
         def provenance(state, decision, fingerprint) -> bool:
             """Check source access and review protected replies before draft selection."""
+            nonlocal separate_scope_refused
             from .owner_authority_bridge import context_authority_active
             actor_id, text, refs = state.actor, decision['text'], state.evidence_sources
             after_withheld_question = state.has_withheld_question()
@@ -1346,6 +1358,7 @@ class OwnerReadConversationProcessor:
                     and not any(tool == SCHEDULED_TASK_TOOL_ID and args.get('operation') == 'cancel'
                                 and valid(actor_id, tool, args, payload)
                                 for tool, args, payload in observations.values())):
+                separate_scope_refused = separate
                 return False
             if not (text.strip() and self._authorized(task, context) and all(access(actor_id, ref) for ref in refs)):
                 return False
@@ -1375,6 +1388,7 @@ class OwnerReadConversationProcessor:
             name = explicit_requested_name(task.goal)
             skill_status = requested_skill_status(actor_id, name) if name else None
             if name and skill_status not in {'activated', 'unavailable'}:
+                separate_scope_refused = separate
                 return False
             sequences = conversation_read_sequences(actor, returned_observations())
             search_groups = conversation_search_sequences(actor, returned_observations())
@@ -1580,6 +1594,8 @@ class OwnerReadConversationProcessor:
             return result
 
         def allow_question(decision, fingerprint):
+            if separate:
+                return False
             from .owner_authority_bridge import context_authority_active
             if not context_authority_active(context):
                 return QUESTION_AUTHORITY_CHANGED
@@ -1772,7 +1788,7 @@ class OwnerReadConversationProcessor:
             input_reservation=65536, output_reservation=16384, projection_budget=65536,
             validate_observation=validate, record_bound_observation=record, atomic_checkpoint=atomic,
             retry_unverified_answer=True,
-            commit_owner_reminder=commit_reminder,
+            commit_owner_reminder=None if separate else commit_reminder,
             commit_owner_schedule=commit_schedule if schedule_enabled else None,
             commit_owner_monitor=commit_monitor if monitor_enabled else None,
             commit_disposable_handoff=commit_disposable_handoff if handoff_scope else None,
@@ -1788,7 +1804,7 @@ class OwnerReadConversationProcessor:
             execute_host_bash=execute_host_bash if host_bash_enabled else None,
             defer_identical_failed_read=defer_identical_failed_read,
             covered_web_fetch=covered_web_fetch,
-            checkpoint_pause=checkpoint_pause, prepare_choice=prepare_choice,
+            checkpoint_pause=None if separate else checkpoint_pause, prepare_choice=prepare_choice,
             prepare_progress_choice=(lambda projection, limit, offer, force, inputs: prepare_choice(
                 projection, limit, include_study=True, offer_study=offer, force_study=force,
                 study_inputs=inputs))
@@ -1796,7 +1812,8 @@ class OwnerReadConversationProcessor:
             pending_observation=pending_observation, study_observation_identity=study_observation_identity,
             study_read_refusal=study_read_refusal,
             may_run_study_phase=lambda: not private_provider_observed(),
-            defer_work=defer_work, resumed_work=({key: deferred_resume[key] for key in ('resume_at', 'condition')}
+            defer_work=None if separate else defer_work,
+            resumed_work=({key: deferred_resume[key] for key in ('resume_at', 'condition')}
                                                 if deferred_resume else None),
             compact_source=compact_source,
             observe_tool_outcomes=observe_tool_outcomes,
@@ -1846,6 +1863,8 @@ class OwnerReadConversationProcessor:
                                     status=ProcessingStatus.CANCELLED, error='owner_read_cancelled')
         if result.status not in {'completed', 'waiting_user'}:
             discard_calendar_review()
+            if separate_scope_refused and result.blocker == 'candidate_answer_unsupported':
+                return self._failure(task, 'owner_separate_conversation_scope_unavailable')
             if atomic is not None:
                 from .owner_authority_bridge import context_authority_active
                 from .owner_failure_recovery import LIMIT_REASONS, compose_owner_failure_recovery

@@ -7,6 +7,7 @@ An in-flight operation on restart blocks rather than replaying it.
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from copy import deepcopy
 import hashlib
 import json
@@ -985,7 +986,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 action_id, 'tool', tool_id=tool_id, arguments=args):
             return _terminal(host, state, 'blocked', 'candidate_claim_unavailable')
         private_digest = None
+        read_wait = getattr(host.context, 'owner_read_wait', nullcontext)
         from .owner_calendar import OWNER_CALENDAR_TOOL_ID
+        from .owner_web import WEB_TOOL_IDS
         from .owner_integration_inventory import INVENTORY_TOOL_ID
         from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID
         from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, is_gmail_reconnect_result
@@ -1015,7 +1018,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             if host.atomic_checkpoint is None or descriptor.metadata.get('sensitive_content') is not True:
                 return _terminal(host, state, 'blocked', 'candidate_private_read_unavailable')
             try:
-                payload = ToolInvocationService(context=host.context, task=host.task).execute_or_raise(tool_id, args)
+                waiting = read_wait() if ordinary_read and tool_id == OWNER_CALENDAR_TOOL_ID else nullcontext()
+                with waiting:
+                    payload = ToolInvocationService(context=host.context, task=host.task).execute_or_raise(tool_id, args)
             except Exception:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
@@ -1042,7 +1047,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 # marker and reservation for explicit recovery, never replay.
                 return _terminal(host, state, 'blocked', 'candidate_host_bash_effect_unconfirmed')
         else:
-            result = ToolInvocationService(context=host.context, task=host.task).invoke(tool_id, args, call_id=action_id)
+            waiting = read_wait() if ordinary_read and tool_id in WEB_TOOL_IDS else nullcontext()
+            with waiting:
+                result = ToolInvocationService(context=host.context, task=host.task).invoke(tool_id, args, call_id=action_id)
         if host.atomic_checkpoint is None:
             budget = host.budgets.load(state.task_id)
             revision = budget.revision
