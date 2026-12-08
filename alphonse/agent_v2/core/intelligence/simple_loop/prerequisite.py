@@ -33,9 +33,12 @@ QUESTION_REFUSALS = frozenset({QUESTION_REJECTED, QUESTION_PRIVATE_REPLY, QUESTI
 READ_NOT_DISPATCHED = 'read_not_dispatched'
 READ_ALREADY_PENDING = 'read_already_pending'
 READ_SCOPE_CHECKED = 'read_scope_already_checked'
+READ_RETRY_UNCHANGED = 'read_retry_unchanged'
 STUDY_READ_REFUSALS = frozenset({READ_ALREADY_PENDING, READ_SCOPE_CHECKED})
 
 REJECTION_FEEDBACK = {
+    READ_RETRY_UNCHANGED: 'The failed read still has the same arguments and conditions. The immediate '
+                          'repeat was not dispatched. Use a different authorized source or explain the gap.',
     READ_NOT_DISPATCHED: 'The proposed read was not run. Its arguments or current access did not satisfy the '
                          'host checks. Use the authorized evidence already available, correct the request if '
                          'possible, or report what could not be checked.',

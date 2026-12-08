@@ -863,7 +863,8 @@ class OwnerAtomicCheckpoint:
                         or state.study_assessment['assessment'] != assessment):
                     raise CheckpointConflict('owner_atomic_study_update_unbound')
             if state.action_rejections != previous.action_rejections:
-                from .prerequisite import QUESTION_PROPOSAL, QUESTION_REFUSALS, STUDY_READ_REFUSALS, proposal_key
+                from .prerequisite import (QUESTION_PROPOSAL, QUESTION_REFUSALS, READ_RETRY_UNCHANGED,
+                                           STUDY_READ_REFUSALS, proposal_key)
                 if (not consume_decision or state.status != 'running' or state.inflight
                         or not isinstance(selected_decision, dict) or selected_decision.get('kind') not in ('tool', 'question')
                         or not _matches_decision(marker, self.receipt, selected_decision, projection_fingerprint)):
@@ -877,6 +878,11 @@ class OwnerAtomicCheckpoint:
                 rejected = state.action_rejections[key]
                 scope_key = rejected.get('scope_key', '')
                 prior_scope = previous.study_assessment.get('scope_key', previous.study_assessment.get('condition_key'))
+                if rejected['reason'] == READ_RETRY_UNCHANGED:
+                    expected_scope = (hashlib.sha256(previous.evidence_sources[-1].encode()).hexdigest()
+                                      if previous.evidence_sources else None)
+                    if expected_scope is None or scope_key != expected_scope:
+                        raise CheckpointConflict('owner_atomic_action_rejection_unbound')
                 if (rejected['tool'] != proposal or (rejected['reason'] in QUESTION_REFUSALS) != question
                         or (rejected['reason'] in STUDY_READ_REFUSALS and (not scope_key or scope_key != prior_scope))
                         or key != proposal_key(selected_decision, reason=rejected['reason'] if question else '',

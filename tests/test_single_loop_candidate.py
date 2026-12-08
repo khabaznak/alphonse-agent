@@ -575,6 +575,26 @@ def test_deferred_retry_allows_different_action_after_restore(fixture):
     assert not result.retry_feedback_pending
 
 
+def test_distinct_failed_read_proposals_each_get_grounded_feedback(fixture):
+    fixture.sources['prior'] = '{"status":"failed"}'
+    state = CandidateState('task', 'fixture-user', 'goal', evidence_sources=['prior'])
+    decisions = iter([
+        {'kind': 'tool', 'tool_id': 'native.read', 'arguments': {'key': key},
+         'usage': {'input_tokens': 10, 'output_tokens': 10}}
+        for key in ('duplicate-one', 'duplicate-two', 'independent')
+    ] + [{'kind': 'answer', 'text': 'The value is 42.', 'usage': {'input_tokens': 10, 'output_tokens': 10}}])
+    host = replace(fixture.host, choose=lambda *_: next(decisions), input_reservation=2200,
+                   defer_identical_failed_read=lambda _actor, _tool, args, _refs: args['key'].startswith('duplicate'))
+
+    result = run_candidate(state, host)
+
+    assert result.status == 'completed', result.blocker
+    assert fixture.calls == [{'key': 'independent'}]
+    restored = CandidateState.restore(result.snapshot())
+    assert len(restored.action_rejections) == 2
+    assert all(item['reason'] == 'read_retry_unchanged' for item in restored.action_rejections.values())
+
+
 def test_answer_review_allows_relevant_read_without_forcing_distractors(fixture):
     decisions = iter([
         {'kind': 'answer', 'text': 'provisional private draft', 'usage': {'input_tokens': 10, 'output_tokens': 10}},

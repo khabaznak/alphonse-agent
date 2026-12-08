@@ -22,7 +22,8 @@ from .evidence_projection import EvidenceAccessError, EvidenceSource, project_ev
 from .task_budget import BudgetExhausted, SQLiteTaskBudgetStore, SyntheticEvaluationBudgetStore
 from .prerequisite import (
     ActionRejected, FEEDBACK, MissingPrerequisite, QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL,
-    QUESTION_REFUSALS, QUESTION_REJECTED, READ_NOT_DISPATCHED, REJECTION_FEEDBACK, STUDY_READ_REFUSALS, proposal_key,
+    QUESTION_REFUSALS, QUESTION_REJECTED, READ_NOT_DISPATCHED, READ_RETRY_UNCHANGED,
+    REJECTION_FEEDBACK, STUDY_READ_REFUSALS, proposal_key,
 )
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reasoning_review import DecisionSuperseded, ReasoningReviewUnavailable
@@ -170,7 +171,7 @@ class CandidateState:
                        or set(item) != ({'tool', 'reason', 'scope_key'}
                                         if 'scope_key' in item else {'tool', 'reason'})
                        or ('scope_key' in item) != (isinstance(item.get('reason'), str)
-                                                    and item['reason'] in STUDY_READ_REFUSALS)
+                                                    and item['reason'] in STUDY_READ_REFUSALS | {READ_RETRY_UNCHANGED})
                        or ('scope_key' in item and (not isinstance(item['scope_key'], str)
                            or len(item['scope_key']) != 64
                            or any(letter not in '0123456789abcdef' for letter in item['scope_key'])))
@@ -822,10 +823,17 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             except Exception:
                 return _terminal(host, state, 'blocked', 'candidate_retry_policy_unavailable')
             if defer:
-                if state.retry_feedback_pending:
+                if _cancelled(host):
+                    return _terminal(host, state, 'cancelled', 'cancelled')
+                if not state.evidence_sources or not _is_fresh(host, state, fingerprint, compact_limit):
+                    return _terminal(host, state, 'blocked', 'candidate_retry_policy_unavailable')
+                scope = hashlib.sha256(state.evidence_sources[-1].encode()).hexdigest()
+                key = proposal_key(decision, scope_key=scope)
+                if state.retry_feedback_pending or key in state.action_rejections:
                     return _terminal(host, state, 'blocked', 'candidate_retry_deferred')
-                state.retry_feedback_pending = True
-                _save(host, state, consume_decision=True)
+                state.action_rejections[key] = {'tool': tool_id, 'reason': READ_RETRY_UNCHANGED, 'scope_key': scope}
+                _save(host, state, consume_decision=True, selected_decision=decision,
+                      projection_fingerprint=fingerprint)
                 continue
         if state.retry_feedback_pending:
             state.retry_feedback_pending = False
