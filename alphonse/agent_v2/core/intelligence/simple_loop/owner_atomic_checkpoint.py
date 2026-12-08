@@ -1415,6 +1415,11 @@ class OwnerAtomicCheckpoint:
                          or not self._active_read_outcome_context(read_context, tool_id)
                          or not inventory_available(read_context) or inventory_locked(conn, state.actor) != observation)):
                 raise CheckpointConflict('owner_integration_inventory_unavailable')
+            from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, valid_owner_gmail_search_locked
+            if (tool_id == OWNER_GMAIL_SEARCH_TOOL_ID and read_context is not None
+                    and (read_context.is_cancelled() or not valid_owner_gmail_search_locked(
+                        conn, state.actor, arguments, observation, context=read_context))):
+                raise CheckpointConflict('gmail_acquisition_grant_changed')
             if observation.get('status') in ('failed', 'pending', 'withheld') and not (failed_web_read or bounded_outcome):
                 raise CheckpointConflict('owner_atomic_failed_observation_invalid')
             from . import owner_mcp
@@ -1496,6 +1501,10 @@ class OwnerAtomicCheckpoint:
                     observations[evidence_ref]['mcp_observation'] = deepcopy(observation)
                 if tool_id in WEB_TOOL_IDS:
                     observations[evidence_ref]['web_observation'] = deepcopy(observation)
+            if tool_id == OWNER_GMAIL_SEARCH_TOOL_ID:
+                from .owner_gmail_acquisition import clear_gmail_acquisition_locked
+
+                clear_gmail_acquisition_locked(conn, state.task_id)
             state.evidence_sources.append(evidence_ref)
             if terminal_write:
                 raw['metadata']['owner_read_selected_draft'] = {

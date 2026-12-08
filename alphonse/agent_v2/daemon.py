@@ -891,6 +891,7 @@ class V2Daemon:
     def _owner_process_loop(self) -> None:
         from alphonse.agent_v2.core.messages.queue import MessageSelector
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_deferred_work import due_deferred_work, wake_deferred_work
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_acquisition import recover_gmail_acquisition
         from alphonse.agent_v2.core.intelligence.simple_loop.owner_claim_continuity import (
             OWNER_WORKER_LEASE, recover_quiescent_owner_claim,
         )
@@ -907,6 +908,7 @@ class V2Daemon:
                 recovered_claim_version = None
                 deferred_resume = None
                 recovered_active = False
+                gmail_resume = False
                 held = None
                 if getattr(self, '_continuation_experimental_enabled', False):
                     with queue._connect() as conn:
@@ -977,6 +979,13 @@ class V2Daemon:
                         message_id = deferred_id
                         break
                 if acquired is None and processor.atomic_checkpoints is not None:
+                    recovered = recover_gmail_acquisition(
+                        queue, processor.atomic_checkpoints, lease_owner=self.daemon_id, clock=self._owner_claim_clock)
+                    if recovered is not None:
+                        acquired, recovered_claim_version = recovered
+                        message_id = acquired.claim_receipt.message_id
+                        gmail_resume = True
+                if acquired is None and processor.atomic_checkpoints is not None:
                     recovered = recover_quiescent_owner_claim(
                         queue, processor.atomic_checkpoints, lease_owner=self.daemon_id, clock=self._owner_claim_clock)
                     if recovered is not None:
@@ -1041,7 +1050,7 @@ class V2Daemon:
                     continue
                 self._run_owner_turn(acquired, message_id=message_id, continuation_config=continuation_config,
                     continuation_version=continuation_version, recovered_claim_version=recovered_claim_version,
-                    deferred_resume=deferred_resume, recovered_active=recovered_active)
+                    deferred_resume=deferred_resume, recovered_active=recovered_active, gmail_resume=gmail_resume)
             except Exception:
                 if message_id:
                     with self._owner_status_lock:
@@ -1052,7 +1061,7 @@ class V2Daemon:
 
     def _run_owner_turn(self, acquired, *, message_id, continuation_config,
                         continuation_version=None, recovered_claim_version=None,
-                        deferred_resume=None, recovered_active=False, secondary=False):
+                        deferred_resume=None, recovered_active=False, secondary=False, gmail_resume=False):
         from .core.core import ProcessingStatus
         from .core.intelligence.task_state import TaskState
         from .core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
@@ -1107,6 +1116,9 @@ class V2Daemon:
             if local_origin and not separate and not scheduled_occurrence:
                 context.owner_read_wait = lambda: self._yield_owner_read(task, context.is_cancelled)
             context.owner_deferred_resume = deferred_resume
+            context.owner_gmail_acquisition_resume = gmail_resume
+            context.owner_gmail_shutdown_requested = lambda: (
+                self._stop.is_set() and not coordinator.is_cancelled(message_id) and not claim_lost.is_set())
             if continuation_config is not None and not separate:
                 context.owner_continuation_config = continuation_config
             if continuation_version is not None and deferred_resume is None and not separate:

@@ -263,6 +263,7 @@ class CandidateHost:
     # The host may durably pause at a quiescent boundary. It must persist and
     # fence the pause before returning True; this callback grants no authority.
     checkpoint_pause: Callable[[CandidateState], bool] | None = None
+    pause_gmail_acquisition: Callable[[dict[str, Any]], bool] | None = None
     prepare_choice: Callable[[str, int], Callable[[], dict]] | None = None
     prepare_progress_choice: Callable[[str, int, bool, bool, StudyInputs], Callable[[], dict]] | None = None
     pending_observation: Callable[[str], bool] | None = None
@@ -1099,6 +1100,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     else:
                         payload = ToolInvocationService(context=host.context, task=host.task).execute_or_raise(tool_id, args)
             except Exception:
+                if (tool_id == OWNER_GMAIL_SEARCH_TOOL_ID and host.pause_gmail_acquisition is not None
+                        and host.pause_gmail_acquisition(args)):
+                    return state
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
                 if not ordinary_read:
@@ -1136,6 +1140,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         # source reference are checkpointed. A crash after settlement must not
         # silently repeat the read or discard its result on resume.
         if _cancelled(host):
+            if (tool_id == OWNER_GMAIL_SEARCH_TOOL_ID and host.pause_gmail_acquisition is not None
+                    and host.pause_gmail_acquisition(args)):
+                return state
             return _terminal(host, state, 'cancelled', 'cancelled')
         # Safe reconnect diagnostics still go through exact receipt and owner
         # validation. A failed command never grants another tool call.
@@ -1242,7 +1249,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     state.response = write_response(payload)
                     return state
             else:
-                if tool_id == INVENTORY_TOOL_ID or mcp_readback is not None:
+                if (tool_id == INVENTORY_TOOL_ID or mcp_readback is not None
+                        or (tool_id == OWNER_GMAIL_SEARCH_TOOL_ID
+                            and getattr(host.context, 'owner_gmail_acquisition', None) is not None)):
                     extra['read_context'] = host.context
                 if mcp_readback is not None:
                     extra['mcp_readback'] = mcp_readback

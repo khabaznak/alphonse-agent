@@ -77,13 +77,15 @@ def renew_owner_worker_claim(checkpoint):
         initialized = True
 
 
-def _expired_checkpoint(queue, store, conn, message_id, now):
+def _expired_checkpoint(queue, store, conn, message_id, now, *, allow_live=False):
+    """Verify a predecessor claim. A committed handoff may precede lease expiry."""
     prior = conn.execute('SELECT * FROM v2_inbound_messages WHERE message_id=? AND status=?',
                          (message_id, 'processing')).fetchone()
     if prior is None or not queue.experimental_claim_fencing:
         return None
     expires = _time(datetime.fromisoformat(prior['lease_expires_at']))
-    if expires > now or expires <= _time(datetime.fromisoformat(prior['processing_at'])):
+    processing_at = _time(datetime.fromisoformat(prior['processing_at']))
+    if (not allow_live and expires > now) or expires <= processing_at or now < processing_at:
         return None
     row = store._row(conn, message_id)
     if row is None:

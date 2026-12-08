@@ -23,7 +23,7 @@ from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 from alphonse.agent_v2.core.inference.models import ModelResponseParseError
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.tools.registry import ToolDefinition
-from alphonse.agent_v2.integrations.acquisition import ReadLimits
+from alphonse.agent_v2.integrations.acquisition import ReadLimits, SourcePage
 from alphonse.agent_v2.integrations.content import normalize_mime
 from alphonse.agent_v2.integrations.gmail import (
     GMAIL_LABEL_SEARCH_MAX, GMAIL_LABEL_SEARCH_MAX_PAGES, GMAIL_OMISSION_REASONS,
@@ -370,13 +370,13 @@ class OwnerGmailSearchService:
         return binding
 
     def observe(self, actor, arguments, *, guard, approval_until=None, interactive_review=False,
-                message_id=None, review_batch=None):
+                message_id=None, review_batch=None, acquisition=None):
         diagnostics = GmailSearchDiagnostics()
         result = {}
         try:
             result = self._observe(actor, arguments, guard=guard, diagnostics=diagnostics,
                                    approval_until=approval_until, interactive_review=interactive_review or approval_until is not None,
-                                   message_id=message_id, review_batch=review_batch)
+                                   message_id=message_id, review_batch=review_batch, acquisition=acquisition)
             return result
         finally:
             if message_id is not None:
@@ -399,7 +399,7 @@ class OwnerGmailSearchService:
             })
 
     def _observe(self, actor, arguments, *, guard, diagnostics, approval_until, interactive_review,
-                 message_id, review_batch):
+                 message_id, review_batch, acquisition):
         query, days, label = gmail_search_arguments(arguments)
         started = datetime.now(timezone.utc)
         since = started - timedelta(days=days)
@@ -426,6 +426,19 @@ class OwnerGmailSearchService:
             if self.binding(actor, label)[0] != binding:
                 raise CheckStopped('blocked', 'owner_gmail_search_authority_changed')
 
+        managed_review = isinstance(self.adapter.transport, GmailTransport)
+        acquisition = acquisition if managed_review and interactive_review and approval_until is None else None
+        resumed_window = acquisition.restore_window(arguments, binding, diagnostics) if acquisition else None
+        window_progress = None
+        if resumed_window is not None:
+            since, started, deadline, window_progress = resumed_window
+            progress(diagnostics.counts['pages_checked'], len(window_progress.records))
+            if deadline <= datetime.now(timezone.utc):
+                diagnostics.record_stop(CheckStopped('partial', 'gmail_deadline'))
+                page = SourcePage(window_progress.records, complete=False, coverage_complete=False)
+                return self._review_page(page, arguments, days=days, started=started, since=since,
+                    binding=binding, check=check, diagnostics=diagnostics, review_batch=review_batch,
+                    body_reader=None, include_window=True)
         preflight_started = monotonic()
         try:
             binding = self._ready_binding(actor, label, binding, guard=guard)
@@ -450,16 +463,22 @@ class OwnerGmailSearchService:
                                (binding.get('resource', 'INBOX'),), (actor,))
         # Bound this acquisition from its own start. Claim renewal,
         # owner cancellation and scope changes independently guard each read.
-        read_started = datetime.now(timezone.utc) if interactive_review else started
-        deadline = read_started + timedelta(seconds=GMAIL_INTERACTIVE_REVIEW_SECONDS
-                                             if interactive_review else GMAIL_SEARCH_SECONDS)
+        if resumed_window is None:
+            read_started = datetime.now(timezone.utc) if interactive_review else started
+            deadline = read_started + timedelta(seconds=GMAIL_INTERACTIVE_REVIEW_SECONDS
+                                                 if interactive_review else GMAIL_SEARCH_SECONDS)
+            if acquisition is not None:
+                acquisition.open(arguments, binding, since, started, deadline)
         approval = (GmailApprovalSession(self.approvals, actor, check, deadline, stop_at=approval_until)
                     if interactive_review else None)
-        managed_review = isinstance(self.adapter.transport, GmailTransport)
         context = GmailReadContext(session, handle, deadline,
                                    ReadLimits(GMAIL_LABEL_SEARCH_MAX_PAGES, GMAIL_LABEL_SEARCH_MAX, MAX_SEARCH_BYTES),
                                    guard=check, approval=approval, window_review=managed_review,
-                                   on_batch_progress=progress if message_id is not None else None)
+                                   on_batch_progress=progress if message_id is not None else None,
+                                   window_progress=window_progress,
+                                   before_window_io=(lambda: acquisition.before_io(arguments)) if acquisition else None,
+                                   save_window_progress=(lambda saved, stats: acquisition.save_page(arguments, saved, stats))
+                                   if acquisition else None)
         body_reader = None
 
         def register_body_reader(reader):
@@ -494,6 +513,13 @@ class OwnerGmailSearchService:
                 if exc.args == ('account_credentials_unavailable',) else 'gmail_read_failed')
             check()
             return {'status': 'unavailable', 'reason': 'read_unavailable'}
+        return self._review_page(page, arguments, days=days, started=started, since=since, binding=binding,
+            check=check, diagnostics=diagnostics, review_batch=review_batch, body_reader=body_reader,
+            include_window=message_id is not None and managed_review)
+
+    @staticmethod
+    def _review_page(page, arguments, *, days, started, since, binding, check, diagnostics, review_batch,
+                     body_reader, include_window):
         messages, batch_coverage, depth = _gmail_review_messages(page.records, check=check, diagnostics=diagnostics,
             arguments=arguments, review_batch=review_batch, body_reader=body_reader)
         check()
@@ -506,7 +532,7 @@ class OwnerGmailSearchService:
                 'authority': binding, 'arguments_sha256': _arguments_digest(arguments),
                 **({'batch_review': batch_coverage} if batch_coverage is not None else {}),
                 **({'depth_review': depth} if depth is not None else {}),
-                **({'window_start_at': since.isoformat()} if message_id is not None and managed_review else {}),
+                **({'window_start_at': since.isoformat()} if include_window else {}),
                 **_search_coverage(diagnostics, complete=complete)}
 
 
@@ -576,7 +602,8 @@ def execute_owner_gmail_search(arguments, *, context):
     return context.owner_gmail_search_service.observe(actor, arguments, guard=guard,
         approval_until=approval_until, interactive_review=interactive,
         message_id=context.task.message_id if interactive else None,
-        review_batch=getattr(context, 'owner_gmail_batch_review', None) if interactive else None)
+        review_batch=getattr(context, 'owner_gmail_batch_review', None) if interactive else None,
+        acquisition=getattr(context, 'owner_gmail_acquisition', None) if interactive else None)
 
 
 def count_with_inbox_content_grant(actor, unit, *, context, otherwise):

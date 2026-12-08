@@ -76,7 +76,8 @@ class ScriptedProvider:
 
 
 @contextmanager
-def calendar_worker(f, root, wire, provider, *, model='fixture', socket=False, configure_runtime=None):
+def calendar_worker(f, root, wire, provider, *, model='fixture', socket=False, configure_runtime=None,
+                    daemon_id='calendar-dojo'):
     path = Path(f.accounts.users.db_path)
     with patch.dict(os.environ, {'ALPHONSE_V2_DB_PATH': str(path)}), patch.object(Path, 'home', classmethod(lambda cls: root)):
         queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
@@ -91,7 +92,7 @@ def calendar_worker(f, root, wire, provider, *, model='fixture', socket=False, c
         runtime.owner_calendar_service = OwnerCalendarService(f.accounts, lambda _: f.service, transport=wire)
         if configure_runtime is not None:
             configure_runtime(runtime)
-        daemon = V2Daemon(runtime, daemon_id='calendar-dojo', experimental_owner_only=True)
+        daemon = V2Daemon(runtime, daemon_id=daemon_id, experimental_owner_only=True)
         daemon._acquire_single_instance_lock = lambda: None
         daemon._release_single_instance_lock = lambda: None
         if socket:

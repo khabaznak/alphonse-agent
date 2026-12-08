@@ -696,6 +696,8 @@ class OwnerReadConversationProcessor:
             atomic = None
             candidate_state = CandidateState(task.task_id, actor, 'goal')
             restored_observations = {}
+            gmail_acquisition = None
+            gmail_resume = getattr(context, 'owner_gmail_acquisition_resume', False) is True
             continuation_start = 0
             continuation_evidence_baseline = set()
             if self.atomic_checkpoints is None:
@@ -704,7 +706,15 @@ class OwnerReadConversationProcessor:
             else:
                 atomic = OwnerAtomicCheckpoint(context.messages, self.atomic_checkpoints, task,
                     context.claim_receipt, clock=lambda: datetime.now(timezone.utc))
+                if (gmail_search_enabled and context.owner_gmail_interactive_review
+                        and context.owner_gmail_approval_until is None
+                        and getattr(context, 'owner_deferred_resume', None) is None):
+                    from .owner_gmail_acquisition import OwnerGmailAcquisition
+
+                    gmail_acquisition = OwnerGmailAcquisition(atomic, cancelled=context.is_cancelled)
                 version = getattr(task, '_checkpoint_version', None)
+                if gmail_resume and (gmail_acquisition is None or version is None):
+                    raise ValueError('gmail_acquisition_resume_unavailable')
                 if version is None:
                     atomic.initialize(candidate_state, budget, host_action_limit=host_action_limit)
                 else:
@@ -719,10 +729,12 @@ class OwnerReadConversationProcessor:
                         if isinstance(configured, dict):
                             continuation_start = activated.budget.usage()['charged'].get(configured.get('metric'), 0)
                     recovered, restored_observations = restore_owner_read_observations(
-                        atomic, context, expected_version=version)
+                        atomic, context, expected_version=version,
+                        managed_gmail_acquisition=gmail_acquisition if gmail_resume else None)
                     candidate_state = recovered.state
                     atomic.version = recovered.version
-                    if user_action_limit is None and recovered.budget.limits.total['actions'] is not None:
+                    if (not gmail_resume and user_action_limit is None
+                            and recovered.budget.limits.total['actions'] is not None):
                         atomic.retire_default_budget_after_restore(context.is_cancelled)
                     if getattr(context, 'owner_continuation_recover_active', False) is True:
                         with atomic._transaction() as conn:
@@ -735,7 +747,7 @@ class OwnerReadConversationProcessor:
                                 raise ValueError('owner_continuation_recovery_unavailable')
                             continuation_start = history[-1]['grant']['checkpoint']
         except Exception:
-            return self._failure(task, 'owner_read_initialization_unavailable')
+            return self._failure(task, 'candidate_read_revoked' if gmail_resume else 'owner_read_initialization_unavailable')
 
         # Each recovered binding has already been checked against the current
         # source and is checked again at each later access.
@@ -1883,6 +1895,16 @@ class OwnerReadConversationProcessor:
 
             host_context = copy(context)
             host_context.owner_gmail_batch_review = review_batch
+            host_context.owner_gmail_acquisition = gmail_acquisition
+
+        gmail_handoff = False
+
+        def pause_gmail_acquisition(arguments):
+            nonlocal gmail_handoff
+            shutting_down = getattr(context, 'owner_gmail_shutdown_requested', None)
+            gmail_handoff = bool(gmail_acquisition is not None and callable(shutting_down)
+                                 and shutting_down() and gmail_acquisition.pause(arguments))
+            return gmail_handoff
 
         def execute_mcp_write(actor_id, args, action_id):
             def guard():
@@ -1921,6 +1943,7 @@ class OwnerReadConversationProcessor:
             commit_disposable_handoff=commit_disposable_handoff if handoff_scope else None,
             execute_mcp_write=execute_mcp_write if mcp_write_descriptor is not None else None,
             execute_mcp_read=execute_mcp_read if mcp_read_descriptor is not None else None,
+            pause_gmail_acquisition=pause_gmail_acquisition if gmail_acquisition is not None else None,
             allow_question=allow_question,
             verify_selected_answer=provenance,
             read_private_knowledge=(lambda: read_private_knowledge(context, task)) if knowledge_enabled else None,
@@ -1971,11 +1994,40 @@ class OwnerReadConversationProcessor:
             if calendar_edit_enabled:
                 context.owner_calendar_edit_service.discard_pending_conversation_review(actor, task.message_id)
 
+        if gmail_resume:
+            from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
+
+            arguments = None
+            try:
+                arguments = gmail_acquisition.resume_arguments()
+                if (not allowed(actor, OWNER_GMAIL_SEARCH_TOOL_ID, arguments)
+                        or not all(access(actor, ref) for ref in candidate_state.evidence_sources)):
+                    raise ValueError('gmail_acquisition_evidence_unavailable')
+                with context.owner_read_wait():
+                    payload = ToolInvocationService(context=host_context, task=task).execute_or_raise(
+                        OWNER_GMAIL_SEARCH_TOOL_ID, arguments)
+                if (not allowed(actor, OWNER_GMAIL_SEARCH_TOOL_ID, arguments)
+                        or not all(access(actor, ref) for ref in candidate_state.evidence_sources)):
+                    raise ValueError('gmail_acquisition_evidence_unavailable')
+                ref = record(actor, OWNER_GMAIL_SEARCH_TOOL_ID, arguments, {'result': payload})
+                settled = atomic.settle_read(expected_version=atomic.version, reservation_id=candidate_state.inflight,
+                    tool_id=OWNER_GMAIL_SEARCH_TOOL_ID, arguments=arguments, evidence_ref=ref, observation=payload,
+                    read_context=host_context)
+                candidate_state = settled.state
+            except Exception:
+                if arguments is not None and pause_gmail_acquisition(arguments):
+                    return ProcessingResult(snapshot=StateSnapshot(task_owner=actor,
+                        metadata={'status': 'gmail_review_handoff'}), status=ProcessingStatus.WAITING)
+                return self._failure(task, 'candidate_read_revoked')
+
         try:
             result = run_candidate(candidate_state, host)
         except Exception:
             discard_calendar_review()
             return self._failure(task, 'owner_read_execution_unavailable')
+        if gmail_handoff:
+            return ProcessingResult(snapshot=StateSnapshot(task_owner=actor,
+                metadata={'status': 'gmail_review_handoff'}), status=ProcessingStatus.WAITING)
         if paused:
             return ProcessingResult(snapshot=StateSnapshot(task_owner=actor, current_work=task.goal,
                 metadata={'engine':'single_loop_experimental', 'status':'continuation_paused'}),
