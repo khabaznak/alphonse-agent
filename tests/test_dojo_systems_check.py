@@ -406,7 +406,8 @@ def test_mixed_private_snapshot_can_park_with_independent_inventory(f, revoke):
     assert len(wire.calls) == 1 and web_calls == [STATUS_URL]
 
 
-def test_parked_mcp_outcome_remains_fenced_after_restart(f):
+@pytest.mark.parametrize('bound_condition', [True, False], ids=['exact_url', 'different_url'])
+def test_parked_mcp_outcome_remains_fenced_after_restart(f, bound_condition):
     class LostAcknowledgementHome(HomeFixture):
         def request(self, method, url, **options):
             result = super().request(method, url, **options)
@@ -419,7 +420,11 @@ def test_parked_mcp_outcome_remains_fenced_after_restart(f):
     home.legacy = True
     web_calls = []
     write = {}
-    condition = 'Check the public status endpoint after the requested wait.'
+    unrelated_url = 'https://example.test/other'
+    checked_url = STATUS_URL if bound_condition else unrelated_url
+    condition = f'The service reports ready at {checked_url}.'
+    unavailable = 'The disposable service has not reported ready.'
+    service_ready = False
 
     def park(prompt):
         assert 'effect_unconfirmed' in prompt and DEFER_TOOL_ID in prompt
@@ -436,20 +441,50 @@ def test_parked_mcp_outcome_remains_fenced_after_restart(f):
         assert 'The proposed action was not run' in prompt and 'effect_unconfirmed' in prompt
         return _tool(WEB_FETCH_TOOL_ID, {'url': STATUS_URL})
 
+    def repark(prompt):
+        assert unavailable in prompt and 'The proposed action was not run' in prompt
+        return park(prompt)
+
+    def second_wake(prompt):
+        assert 'This same task resumed' in prompt and condition in prompt
+        assert 'The proposed action was not run' in prompt and unavailable in prompt
+        arguments = {'url': STATUS_URL}
+        if bound_condition:
+            arguments['max_chars'] = 40
+        return _tool(WEB_FETCH_TOOL_ID, arguments)
+
+    def duplicate_read(prompt):
+        assert HEALTHY_RESULT in prompt and unavailable in prompt
+        return _tool(WEB_FETCH_TOOL_ID, {'url': f' {STATUS_URL} ', 'max_chars': 9000})
+
     def answer(prompt):
-        assert 'effect_unconfirmed' in prompt and HEALTHY_RESULT in prompt
+        assert 'effect_unconfirmed' in prompt and 'A requested page is already recorded' in prompt
+        assert unavailable in prompt
+        assert (HEALTHY_RESULT in prompt) is bound_condition
+        status = 'is available' if bound_condition else 'was unavailable when checked'
         return {'kind': 'answer', 'tool_id': None, 'arguments': None,
-                'text': 'The device change is unconfirmed. The public status endpoint is available.'}
+                'text': f'The device change is unconfirmed. The public status endpoint {status}.'}
 
     planner = ScriptedStudy([lambda _: _tool(owner_mcp.WRITE_TOOL, write),
-                             lambda _: _tool(INVENTORY_TOOL_ID, {}), park, attempt_replay, recheck, answer])
+                             lambda _: _tool(INVENTORY_TOOL_ID, {}), park, attempt_replay, recheck,
+                             repark, second_wake, *([duplicate_read] if bound_condition else []), answer])
 
     from test_owner_mcp_conversation import ENDPOINT
     f.store.upsert(integration_id='fixture-status', provider_key='fixture-status',
                    display_name='Status fixture', enabled=True)
 
+    def fetch(arguments):
+        expected = {'url': STATUS_URL, 'max_chars': 40} if service_ready else {'url': STATUS_URL}
+        assert arguments == expected
+        web_calls.append(service_ready)
+        return {'url': STATUS_URL, 'final_url': STATUS_URL, 'status_code': 200, 'content_type': 'text/plain',
+                'title': 'Disposable service', 'text': HEALTHY_RESULT if service_ready else unavailable,
+                'truncated': service_ready}
+
     def configure(runtime):
-        _runtime_with_checks(runtime, f, web_calls)
+        _runtime_with_checks(runtime, f, [])
+        web = build_web_fetch_tool_definition(WebToolsSettings(enabled=True, searxng_base_url='https://example.test'))
+        runtime.core.tools.register(replace(web, callable=fetch))
         runtime.mcp_management = McpManagement(f.store, f.accounts.users, http=home,
                                                callback_factory=CallbackFixture)
 
@@ -464,20 +499,43 @@ def test_parked_mcp_outcome_remains_fenced_after_restart(f):
                          tool_name=WRITE, arguments=WRITE_ARGUMENTS)
             message = client.request('experimental_owner_ingress', prompt=(
                 'Turn on the synthetic porch light and check the configured integrations. '
-                f'Wait briefly before checking the public status endpoint {STATUS_URL}.'))['message_id']
-            assert wait_status(client, message, 'deferred')['condition'] == condition
+                f'Wait briefly before checking the public status endpoint {STATUS_URL}. '
+                'If it is unavailable, wait again and check the same endpoint. '
+                'Do not repeat an unconfirmed device change.'))['message_id']
+            original_park = wait_status(client, message, 'deferred')
+            assert original_park['condition'] == condition
             assert home.calls == [(WRITE, WRITE_ARGUMENTS)] and web_calls == []
             paused = snapshot(queue, message)
             receipt = next(item for item in paused['owner_read_observations'].values() if item['tool_id'] == owner_mcp.WRITE_TOOL)
             assert receipt['tool_outcome'] == {'status': 'unconfirmed', 'reason': 'effect_unconfirmed'}
-        with calendar_worker(f, root, None, planner, socket=True, configure_runtime=configure) as (_, _, _, client):
+        with calendar_worker(f, root, None, planner, socket=True, configure_runtime=configure) as (_, queue, _, client):
+            until = time.monotonic() + 10
+            while time.monotonic() < until:
+                status = client.request('experimental_owner_status', message_id=message)
+                assert status['status'] != 'failed', status
+                if status['status'] == 'deferred' and status['resume_at'] != original_park['resume_at']:
+                    break
+                time.sleep(.02)
+            else:
+                pytest.fail('The task did not persist its second pause')
+            assert status['condition'] == condition and web_calls == [False]
+            resumed = snapshot(queue, message)
+            receipts = [item['tool_outcome'] for item in resumed['owner_read_observations'].values()
+                        if item['tool_id'] == owner_mcp.WRITE_TOOL]
+            assert {'status': 'denied', 'reason': 'effect_reconciliation_required'} in receipts
+            service_ready = True
+        with calendar_worker(f, root, None, planner, socket=True, configure_runtime=configure) as (_, queue, _, client):
             wait_status(client, message, 'ready')
             draft = client.request('experimental_owner_take_draft', message_id=message)
             assert draft['message'].startswith('The device change is unconfirmed.')
             assert draft['action_recovery'] == 'check_device_state'
             assert client.request('experimental_owner_ack_draft', message_id=message,
                 acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
-    assert home.calls == [(WRITE, WRITE_ARGUMENTS)] and web_calls == [STATUS_URL]
+            final = snapshot(queue, message)
+            charged = TaskBudget.from_dict(final['single_loop_checkpoint']['budget']).usage()['charged']
+            assert charged['actions'] == (4 if bound_condition else 3)
+    assert home.calls == [(WRITE, WRITE_ARGUMENTS)]
+    assert web_calls == ([False, True] if bound_condition else [False])
 
 
 def test_planner_uses_authorized_inventory_and_study_passes_back_coverage_checks(f, tmp_path):

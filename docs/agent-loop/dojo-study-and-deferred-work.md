@@ -110,13 +110,42 @@ spent waiting is not charged as work. Model and tool reservations, token
 charges, and the active work allowance persist. Each wake revalidates the
 owner and evidence. A deferred Gmail task can repeat its authorized search
 scope after a complete empty result. The provider result retains its observed
-time. Unconfirmed effects, unresolved usage, and private result types without
-a recovery path are excluded from automatic deferral.
+time. Unsettled dispatches, unresolved usage, and private result types without
+a recovery path prevent automatic deferral. A settled ambiguous MCP write can
+be retained alongside its existing effect fence.
 
 The email exercise simulates Gmail, inference, and the local client. It
 exercises the real daemon, owner IPC, mailbox authorization, and durable
 checkpoint. It does not assess live Gmail, live model choice of recheck
 cadence, or human receipt.
+
+### Recheck a public service after a wake
+
+Ask the owner conversation to check one explicit public HTTPS endpoint and wait
+before checking it again if the fixture reports that the condition is false.
+The test starts a new daemon worker on each wake and changes the service
+between wakes. A fresh read is available when the verified original request
+and persisted condition name the same exact URL. The checkpoint distinguishes
+observations gathered before the wake from the first matching read afterward.
+The second request in one wake uses the recorded result, even when it asks for
+more text. A condition naming a different URL leaves ordinary Web snapshot
+reuse in effect.
+
+The same exercise simulates an MCP write that changes a disposable device but
+loses its receipt. A later proposal to repeat the write is blocked. The next
+pause keeps the validated, content-free denial linked to the unresolved write.
+The fence still protects the device. The exact-URL run charges four tool
+actions (the write, inventory, and two Web reads). The mismatched-URL control
+charges three. Both produce one physical device write and one final owner
+acknowledgement.
+
+Run `tests/test_dojo_systems_check.py -k parked_mcp_outcome` with pytest.
+The fixture exercises trusted owner IPC, budget accounting, and durable
+checkpoint recovery. Its tool responses and inference are scripted. It does
+not assess live public Web, real devices, or live model judgment. Decisions
+005–008 apply throughout: the saved cadence does not grant additional work
+budget, content-free receipts preserve uncertainty, authorization and
+cancellation still fence dispatch, and Planner chooses when to wait or read.
 
 ### Live Desktop feedback and question retirement
 

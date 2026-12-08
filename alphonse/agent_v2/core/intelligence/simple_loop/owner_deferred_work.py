@@ -10,8 +10,9 @@ from alphonse.agent_v2.core.messages.sqlite_queue import _row_to_message
 from .owner_atomic_checkpoint import (
     _claim_digest, _decision_digest, _matches_decision, observation_digest, valid_tool_outcome_binding,
 )
-from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _failure_message as calendar_failure_message
 from .owner_budget import host_token_limits, owner_action_ceiling, respects_owner_budget_limits, retire_legacy_owner_budget
+from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _failure_message as calendar_failure_message
+from .owner_check_targets import owner_endpoint_check
 from .owner_continuation_detached import _identity
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, gmail_search_can_refine
@@ -47,11 +48,40 @@ _FORBIDDEN_MARKERS = (
     'owner_continuation_pause', 'owner_continuation_history', 'owner_steering_model_projection',
 )
 
+_MCP_UNCONFIRMED = {'status': 'unconfirmed', 'reason': 'effect_unconfirmed'}
+_MCP_RECONCILIATION_DENIED = {'status': 'denied', 'reason': 'effect_reconciliation_required'}
+_WEB_CONDITION_TARGET_KEY = 'web_condition_target_id'
+
+
+def _paired_mcp_history(observations):
+    unconfirmed = {_decision_digest(args) for tool, args, payload in observations
+                   if tool == WRITE_TOOL and payload == _MCP_UNCONFIRMED}
+    return all(_decision_digest(args) in unconfirmed for tool, args, payload in observations
+               if tool == WRITE_TOOL and payload == _MCP_RECONCILIATION_DENIED)
+
+
+def _web_condition_target(goal, condition):
+    request = owner_endpoint_check(goal)
+    check = owner_endpoint_check(condition)
+    return request if request is not None and request == check else None
+
+
+def deferred_web_url(goal, resumed):
+    if not isinstance(resumed, dict) or _WEB_CONDITION_TARGET_KEY not in resumed:
+        return None
+    target = _web_condition_target(goal, resumed.get('condition'))
+    return target.url if target is not None and resumed[_WEB_CONDITION_TARGET_KEY] == target.id else None
+
+
+def matches_deferred_web_url(url, arguments):
+    requested = arguments.get('url')
+    return url is not None and isinstance(requested, str) and requested.strip() == url
+
 
 def restorable_deferred_observation(tool, payload):
     if is_tool_outcome(payload):
         return (payload['status'] in {'failed', 'withheld'}
-                or tool == WRITE_TOOL and payload['status'] == 'unconfirmed')
+                or tool == WRITE_TOOL and payload in (_MCP_UNCONFIRMED, _MCP_RECONCILIATION_DENIED))
     return (tool in DEFERRED_RESTORABLE_TOOLS
             or tool == OWNER_CALENDAR_TOOL_ID and calendar_failure_message(payload) is not None
             or tool == OWNER_GMAIL_TOOL_ID and owner_gmail_failure_message(payload) is not None
@@ -66,6 +96,9 @@ def _status_snapshot(tool, payload):
 
 def can_park_observations(observations):
     """Park mixed reads only when another receipt is eligible for restoration."""
+    observations = list(observations)
+    if not _paired_mcp_history(observations):
+        return False
     sources = [(tool, payload) for tool, _, payload in observations]
     if all(restorable_deferred_observation(tool, payload) for tool, payload in sources):
         return True
@@ -106,12 +139,21 @@ def _partition_saved_reads(conn, observations, state, budget, context):
     from .owner_mcp_effect_fence import recorded_unconfirmed_write
 
     actor = state.actor
+    mcp_history = []
     for item in observations.values():
-        outcome = item.get('tool_outcome') if isinstance(item, dict) else None
-        if (is_tool_outcome(outcome) and outcome['status'] == 'unconfirmed' and item.get('tool_id') == WRITE_TOOL
-                and (not valid_tool_outcome_binding(item, actor, context)
-                     or not recorded_unconfirmed_write(conn, actor, state.task_id, item['arguments'], budget))):
+        if not isinstance(item, dict) or item.get('tool_id') != WRITE_TOOL:
+            continue
+        outcome = item.get('tool_outcome')
+        if outcome not in (_MCP_UNCONFIRMED, _MCP_RECONCILIATION_DENIED):
+            continue
+        if not valid_tool_outcome_binding(item, actor, context):
             raise CheckpointConflict('owner_defer_unavailable')
+        if outcome == _MCP_UNCONFIRMED and not recorded_unconfirmed_write(
+                conn, actor, state.task_id, item['arguments'], budget):
+            raise CheckpointConflict('owner_defer_unavailable')
+        mcp_history.append((WRITE_TOOL, item['arguments'], outcome))
+    if not _paired_mcp_history(mcp_history):
+        raise CheckpointConflict('owner_defer_unavailable')
     if all(_restorable_binding(item) for item in observations.values()):
         return observations
     if not any(_restorable_binding(item) for item in observations.values()):
@@ -264,6 +306,9 @@ def wake_deferred_work(queue, store, message_id, *, lease_owner, now, cancellati
                                    explicit_token_limits=host_token_limits(metadata))
         metadata[RESUMED_KEY] = {'resume_at': pause['resume_at'], 'condition': pause['condition'],
                                  'evidence_refs': list(state.evidence_sources)}
+        target = _web_condition_target(previous['prompt'], pause['condition'])
+        if target is not None:
+            metadata[RESUMED_KEY][_WEB_CONDITION_TARGET_KEY] = target.id
         del metadata[DEFERRED_KEY]
         saved = store._write(conn, row, raw, state, budget)
         changed = conn.execute('''UPDATE v2_inbound_messages SET lease_owner=?,claim_generation=?,

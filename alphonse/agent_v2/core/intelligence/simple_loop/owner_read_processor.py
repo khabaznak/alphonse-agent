@@ -68,7 +68,8 @@ from .owner_conversation_coverage import (
 )
 from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
 from .study import REVISE_CHECKS_DESCRIPTOR, study_action_schema
-from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, can_park_observations, pause_owner_work
+from .owner_deferred_work import (DEFER_DESCRIPTOR, DEFER_TOOL_ID, can_park_observations, deferred_web_url,
+                                  matches_deferred_web_url, pause_owner_work)
 from .owner_monitor import (
     OWNER_MONITOR_TOOL_ID, MONITOR_REVIEW, commit_monitor_action, normalize_monitor_action, monitor_review_context,
 )
@@ -833,6 +834,7 @@ class OwnerReadConversationProcessor:
 
         deferred_resume = getattr(context, 'owner_deferred_resume', None)
         prior_refs = frozenset(deferred_resume['evidence_refs']) if deferred_resume else frozenset()
+        periodic_web_url = deferred_web_url(task.goal, deferred_resume)
 
         def gmail_searches(*, include_earlier=False):
             return [(args, payload) for ref, (tool, args, payload) in returned_observations().items()
@@ -1732,9 +1734,24 @@ class OwnerReadConversationProcessor:
                 evidence['requested_skill_status'] = skill_status
             return reason_about(decision, fingerprint, 'question', REPLY_INSTRUCTIONS, evidence)
 
+        def periodic_web_observation(actor_id, refs):
+            for ref in reversed(refs):
+                bound = observations.get(ref)
+                if (ref not in prior_refs and bound and bound[0] == 'native.web_fetch'
+                        and matches_deferred_web_url(periodic_web_url, bound[1]) and access(actor_id, ref)):
+                    return ref
+            return None
+
         def defer_identical_failed_read(actor_id, tool_id, args, refs):
             if actor_id != actor or tool_id not in WEB_TOOL_IDS or not refs:
                 return False
+            if tool_id == 'native.web_fetch' and matches_deferred_web_url(periodic_web_url, args):
+                ref = periodic_web_observation(actor_id, refs)
+                if ref is None:
+                    return False
+                payload = observations[ref][2]
+                return (is_web_failure_observation(tool_id, payload)
+                        or is_tool_outcome(payload) and payload['status'] in {'failed', 'incomplete'})
             ref = refs[-1]
             bound = observations.get(ref)
             return bool(bound and bound[0] == tool_id and bound[1] == args
@@ -1743,6 +1760,11 @@ class OwnerReadConversationProcessor:
         def covered_web_fetch(actor_id, tool_id, args, refs):
             if tool_id != 'native.web_fetch' or not allowed(actor_id, tool_id, args):
                 return None
+            if matches_deferred_web_url(periodic_web_url, args):
+                ref = periodic_web_observation(actor_id, refs)
+                if ref is None or 'status_code' not in observations[ref][2]:
+                    return None
+                return ref
             descriptor = context.tools.get(tool_id)
             max_chars = descriptor.metadata.get('fetch_max_chars') if descriptor is not None else None
             for ref in reversed(refs):
