@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { desktopHistoryMessages, mergeFreshConversationHistory, orderConversationMessages } from "./conversationHistory";
+import { desktopHistoryMessages, mergeFreshConversationHistory, orderConversationMessages, refreshCheckedConversationHistory } from "./conversationHistory";
 import type { ChatMessage } from "./types";
 
 describe("mergeFreshConversationHistory", () => {
@@ -115,4 +115,12 @@ it("keeps a device-state check only from verified history on its original reques
   expect(desktopHistoryMessages({ messages: [original] }, "owner")[0].action_recovery).toBeUndefined();
   const fresh = desktopHistoryMessages({ private_cards_checked: true, messages: [{ ...original, action_recovery: undefined }] }, "owner");
   expect(mergeFreshConversationHistory(fresh, [original])[0].action_recovery).toBeUndefined();
+});
+
+it("drops an omitted durable source and rejects a stale live copy of its checked reply", () => {
+  const deleted: ChatMessage = { id: "deleted-source", role: "user", content: "Private source", sequence: 1 };
+  const withdrawn: ChatMessage = { id: "owner:reply", role: "assistant", content: "The earlier source is unavailable.", sequence: 2 };
+  const stale: ChatMessage = { ...withdrawn, content: "Private source", private_reply_owner: "owner" };
+  const pending: ChatMessage = { id: "a".repeat(32), role: "user", content: "Another request" };
+  expect(refreshCheckedConversationHistory([withdrawn], [deleted, stale], [stale, pending])).toEqual([withdrawn, pending]);
 });
