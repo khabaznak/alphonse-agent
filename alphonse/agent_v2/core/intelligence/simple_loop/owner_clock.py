@@ -54,7 +54,7 @@ def build_owner_clock_tool_definition():
 
 
 def display_response(response, bindings, *, private_desktop=False, timezone_name=None, preserve_mixed_report=False,
-                     status_question=False):
+                     status_question=False, continued_status=False):
     from .owner_calendar import OWNER_CALENDAR_TOOL_ID, format_calendar_observation
     from .owner_schedules import OWNER_SCHEDULES_TOOL_ID
     from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message, render_gmail_count
@@ -73,6 +73,19 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         response += '\n\nEarlier scheduled work is paused. New Desktop reminders appear only while Desktop is open.'
     gmail = [binding['gmail_observation'] for binding in bindings.values()
              if binding.get('tool_id') == OWNER_GMAIL_TOOL_ID]
+    if continued_status:
+        # Preserve the task-level report. The Planner sees the disposition of
+        # protected reads in this flow. Exact private values come from receipts.
+        findings = [render_gmail_count(item) for item in gmail[-1:] if item['status'] == 'complete']
+        for item in bindings.values():
+            calendar = item.get('calendar_observation')
+            outlook = item.get('outlook_observation')
+            if calendar is not None and calendar['status'] in {'complete', 'partial'}:
+                findings.append(format_calendar_observation(calendar, private_delivery=private_desktop))
+            if outlook is not None and outlook['status'] == 'complete':
+                findings.append(format_outlook_observation(outlook, private_delivery=private_desktop,
+                                                           timezone_name=timezone_name))
+        return '\n\n'.join([*findings, response])
     provider_reads = []
     has_private_result = False
     if gmail:

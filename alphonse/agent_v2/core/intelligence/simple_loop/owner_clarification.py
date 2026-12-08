@@ -159,7 +159,8 @@ def resolve_owner_question(conn: Any, owner: str, message_id: str, *, allow_answ
                 or incoming['content'] != raw['goal'] or outgoing['content'] != display_response(
                     state.response, report_sources(observations, selected),
                     preserve_mixed_report=selected.get('preserve_mixed_report') is True,
-                    status_question=selected.get('status_question') is True)
+                    status_question=selected.get('status_question') is True,
+                    continued_status=selected.get('continued_status') is True)
                 or incoming['sequence'] >= outgoing['sequence']):
             raise ValueError('owner_question_context_unavailable')
         from .owner_private_history import finalized_owner_history_replacement

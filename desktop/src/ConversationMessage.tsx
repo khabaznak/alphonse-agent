@@ -49,7 +49,8 @@ export function ConversationMessage({ message, timezone, projectName = "", rende
     {message.source && !["desktop", "ledger"].includes(message.source) && <small className="message-source" title={`Sent from ${message.source}`}>↗ {sourceLabel(message.source)}</small>}
     {message.project_id && <small className="message-project-association" title="Task project context">Project · {projectName || message.project_id}</small>}
     {message.role === "assistant" && message.private_reply_owner && message.private_outlook_inbox?.status === "complete"
-      ? <OutlookInboxCount result={message.private_outlook_inbox.result} />
+      ? <>{message.private_card_companion && <p dir="auto">{message.private_card_companion}</p>}
+        <OutlookInboxCount result={message.private_outlook_inbox.result} /></>
       : message.role === "assistant" && message.private_reply_owner && message.private_reply_surface
         ? <>{message.private_card_companion && <p dir="auto">{message.private_card_companion}</p>}
           <PrivateProviderResult key={message.private_reply_surface.surfaceId} surface={message.private_reply_surface} /></>

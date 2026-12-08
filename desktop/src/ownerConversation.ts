@@ -556,7 +556,11 @@ export class OwnerConversation {
       } else onAnswer(pending.messageId, pickup.message, "answer", pickup.committed_effect, provider, surface);
     }
     else if (outlookInbox) {
-      onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer", undefined, "outlook", undefined, outlookInbox);
+      const companion = outlookInbox.status === "complete" ? decodePrivateCardCompanion(pickup.private_card_companion) : undefined;
+      if (companion) {
+        onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer", undefined, "outlook", undefined, outlookInbox,
+          undefined, undefined, companion);
+      } else onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer", undefined, "outlook", undefined, outlookInbox);
     }
     else if (hasMcp) {
       onAnswer(pending.messageId, pickup.message, "answer", undefined, "mcp", undefined, undefined, mcpDraft);

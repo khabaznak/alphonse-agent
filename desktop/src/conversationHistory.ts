@@ -7,7 +7,7 @@ type HistoryMessage = ChatMessage & { private_card?: { provider?: unknown; envel
 export type HistoryResponse = { messages: HistoryMessage[]; private_cards_checked?: boolean };
 
 export function decodePrivateCardCompanion(value: unknown): string | undefined {
-  if (typeof value === "string" && value.trim() && value.length <= 4_000) return value;
+  if (typeof value === "string" && value.trim()) return value;
 }
 
 export function desktopHistoryMessages(history: HistoryResponse, owner: string): ChatMessage[] {
