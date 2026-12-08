@@ -46,12 +46,19 @@ class Planner:
             assert self.expected not in request.prompt and SUBJECT not in request.prompt
             assert 'The private provider result is handled separately.' in request.prompt
             action = {'kind': 'tool', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {}, 'text': None}
+            if self.source == owner_mcp.READ_TOOL:
+                action['reply_language'] = 'en'
         else:
             assert not tools and self.expected in request.prompt
             if self.case != 'standalone':
                 assert 'fixture-status' not in request.prompt
-                assert 'Include only supported findings or limits of this provider read.' in request.prompt
-                assert 'Leave every other request out of the reply' in request.prompt
+                if self.source == owner_mcp.READ_TOOL:
+                    assert 'Report what this approved device or service read observed.' in request.prompt
+                    assert '"reply_language": "en"' in request.prompt
+                    assert 'Also list the enabled integrations' not in request.prompt
+                else:
+                    assert 'Include only supported findings or limits of this provider read.' in request.prompt
+                    assert 'Leave every other request out of the reply' in request.prompt
                 assert 'The host will supply the separate Settings result or limitation.' not in request.prompt
             action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': self.answer}
         return InferenceResult(json_value=action, raw_response=json.dumps(action),
@@ -258,9 +265,13 @@ def test_named_mcp_read_corrects_wrapper_query_before_any_remote_dispatch(owner_
                 decision = {'kind': 'tool', 'tool_id': owner_mcp.READ_TOOL, 'arguments': args, 'text': None}
             elif step == 3 and compound:
                 assert set(catalog) == {INVENTORY_TOOL_ID} and DEVICE_OBSERVATION not in request.prompt
-                decision = {'kind': 'tool', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {}, 'text': None}
+                decision = {'kind': 'tool', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {}, 'text': None,
+                            'reply_language': 'es'}
             else:
                 assert step == (4 if compound else 3) and not catalog and DEVICE_OBSERVATION in request.prompt
+                if compound:
+                    assert '"reply_language": "es"' in request.prompt
+                    assert 'Después enumera las integraciones habilitadas en Ajustes.' not in request.prompt
                 decision = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': DEVICE_OBSERVATION}
             return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
