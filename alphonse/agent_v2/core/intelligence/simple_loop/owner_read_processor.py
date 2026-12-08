@@ -1086,9 +1086,12 @@ class OwnerReadConversationProcessor:
             # Calendar and Outlook present content privately at pickup.
             # If access changes, Study can still see a content-free finding.
             for ref, (tool, args, payload) in returned_observations().items():
-                if (tool in (OWNER_CALENDAR_TOOL_ID, OWNER_OUTLOOK_TOOL_ID)
-                        and payload.get('status') in {'complete', 'partial'}
-                        and not valid(actor, tool, args, payload)):
+                provider_changed = (tool in (OWNER_CALENDAR_TOOL_ID, OWNER_OUTLOOK_TOOL_ID)
+                    and payload.get('status') in {'complete', 'partial'} and not valid(actor, tool, args, payload))
+                conversation_deleted = (atomic is not None and not scheduled_origin and not telegram_origin
+                    and tool in {SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID} and not is_tool_outcome(payload)
+                    and atomic.history_read_deleted(ref, context, expected_version=atomic.version))
+                if provider_changed or conversation_deleted:
                     atomic.withhold_read_observation(evidence_ref=ref, tool_id=tool, arguments=args,
                                                       observation=payload, context=context)
                     observations[ref] = (tool, args, {'status': 'withheld', 'reason': 'evidence_unavailable'})
@@ -1110,9 +1113,12 @@ class OwnerReadConversationProcessor:
                 if len(events) > 16:
                     coverage['earlier_turns_omitted'] = True
                     events = events[-16:]
+                from .owner_private_history import redactions_for_desktop_history
+                redactions = redactions_for_desktop_history(context.messages, owner=actor_id, events=events,
+                                                            connection=connection)
                 remaining = 5998
                 for event in reversed(events):
-                    text = str(event.content or '')
+                    text = str(redactions.get(event.event_id, event.content) or '')
                     truncated = False
                     if len(text) > 1500:
                         text = text[:700] + '\n[... earlier turn truncated ...]\n' + text[-700:]

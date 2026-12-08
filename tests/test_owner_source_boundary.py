@@ -292,53 +292,95 @@ def test_revoked_calendar_source_retains_independent_report_at_desktop_boundary(
 
 
 
-@pytest.mark.parametrize('after_pickup', [False, True])
-def test_deleted_direct_owner_history_preserves_an_independent_finding(f, tmp_path, after_pickup):
+@pytest.mark.parametrize('boundary', ['before_pickup', 'before_ack', 'after_ack', 'neighbor_before_ack'])
+def test_deleted_direct_owner_history_preserves_an_independent_finding(f, tmp_path, boundary):
     from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID
 
     conversation = SQLiteConversationStore(f.accounts.users.db_path)
     confidential = 'HISTORICAL_SOURCE_TO_WITHHOLD'
+    neighbor_deleted = boundary == 'neighbor_before_ack'
+    if neighbor_deleted:
+        anchor = conversation.record(owner_user_id='owner', role='user', content='A visible earlier note.',
+                                     source='test', source_message_id='anchor-fixture')
     event = conversation.record(owner_user_id='owner', role='user', content=confidential,
                                 source='test', source_message_id='tombstone-fixture')
+    if not neighbor_deleted:
+        anchor = event
     f.store.upsert(integration_id='fixture-status', provider_key='fixture-status', display_name='Status fixture',
                    config={}, secrets={}, enabled=True)
-
-    decisions = iter((
-        {'kind': 'tool', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {}, 'text': None},
-        {'kind': 'tool', 'tool_id': READ_MEMORY_SOURCE_TOOL_ID,
-         'arguments': {'source_id': f'conversation:{event.event_id}', 'neighbors': 0}, 'text': None},
-        {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': confidential},
-    ))
 
     class Model:
         supports_image_input = False
 
+        def __init__(self, decisions):
+            self.decisions = iter(decisions)
+            self.prompts = []
+
         def generate_json(self, request):
-            decision = next(decisions)
+            self.prompts.append(request.prompt)
+            decision = next(self.decisions)
             return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
 
-    with calendar_worker(f, tmp_path, None, Model(), socket=True) as (_, _, _, client):
+    initial = Model((
+        {'kind': 'tool', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {}, 'text': None},
+        {'kind': 'tool', 'tool_id': READ_MEMORY_SOURCE_TOOL_ID,
+         'arguments': {'source_id': f'conversation:{anchor.event_id}', 'neighbors': int(neighbor_deleted)}, 'text': None},
+        {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': confidential},
+    ))
+    with calendar_worker(f, tmp_path, None, initial, socket=True) as (_, _, _, client):
         task = client.request('experimental_owner_ingress',
                               prompt='List configured integrations and read my earlier recorded note.')['message_id']
         assert worker_status(lambda: client.request('experimental_owner_status', message_id=task)['status']) == 'ready'
-        if after_pickup:
+        if boundary != 'before_pickup':
             draft = client.request('experimental_owner_take_draft', message_id=task)
             assert draft['private_history_read'] is True and confidential in draft['message']
+        if boundary == 'after_ack':
+            assert client.request('experimental_owner_ack_draft', message_id=task,
+                acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+            response = conversation.event_for_source_message_id(owner_user_id='owner',
+                                                                source_message_id=f'outbound:owner:{task}')
         assert conversation.delete(event_id=event.event_id, owner_user_id='owner')
-        if after_pickup:
-            reply = client.request('experimental_owner_ack_draft', message_id=task,
-                                   acknowledgement_token=draft['acknowledgement_token'])
-        else:
-            reply = client.request('experimental_owner_take_draft', message_id=task)
-        assert reply['status'] == ('started_unconfirmed' if after_pickup else 'failed')
-        assert reply['failure_code'] == 'source_changed'
-        assert {'source': 'evidence', 'status': 'withheld'} in reply['failure_recovery']['rows']
-        assert {'source': 'inventory', 'status': 'configured', 'provider': 'fixture-status', 'count': 1} in reply['failure_recovery']['rows']
-        history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
-        assert confidential not in repr((history, reply))
-        assert not any(row['id'] == f'owner:{task}' for row in history['messages'])
 
+        if boundary != 'after_ack':
+            if boundary != 'before_pickup':
+                reply = client.request('experimental_owner_ack_draft', message_id=task,
+                                       acknowledgement_token=draft['acknowledgement_token'])
+            else:
+                reply = client.request('experimental_owner_take_draft', message_id=task)
+            assert reply['status'] == ('failed' if boundary == 'before_pickup' else 'started_unconfirmed')
+            assert reply['failure_code'] == 'source_changed'
+            rows = reply['failure_recovery']['rows']
+            assert {'source': 'evidence', 'status': 'withheld'} in rows
+            assert {'source': 'inventory', 'status': 'configured', 'provider': 'fixture-status', 'count': 1} in rows
+            history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
+            assert confidential not in repr((history, reply))
+            assert not any(row['id'] == f'owner:{task}' for row in history['messages'])
+    if boundary != 'after_ack':
+        return
+
+    replacement = Model((
+        {'kind': 'tool', 'tool_id': READ_MEMORY_SOURCE_TOOL_ID,
+         'arguments': {'source_id': f'conversation:{response.event_id}', 'neighbors': 0}, 'text': None},
+        {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'The earlier source became unavailable.'},
+    ))
+    with calendar_worker(f, tmp_path, None, replacement, socket=True) as (_, _, _, client):
+        history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)['messages']
+        [withdrawn] = [row for row in history if row['id'] == f'owner:{task}']
+        assert confidential not in repr(history)
+        assert 'fixture-status (1)' in withdrawn['content']
+        assert replacement.prompts == []
+        with pytest.raises(RuntimeError, match='owner_question_context_unavailable'):
+            client.request('experimental_owner_ingress', prompt='Repeat your previous answer.',
+                           reply_to_message_id=task)
+        followup = client.request('experimental_owner_ingress',
+                                  prompt='Check the earlier answer for remaining findings.')['message_id']
+        assert worker_status(lambda: client.request('experimental_owner_status', message_id=followup)['status']) == 'ready'
+        assert len(replacement.prompts) == 2
+        assert all(confidential not in prompt for prompt in replacement.prompts)
+        assert 'fixture-status (1)' in replacement.prompts[-1]
+        assert client.request('experimental_owner_ack_draft', message_id=task,
+            acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
 
 
 def test_cross_owner_history_tombstone_does_not_attest_to_the_current_owner(f):

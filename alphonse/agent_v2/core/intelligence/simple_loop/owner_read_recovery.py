@@ -143,6 +143,8 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
             if (isinstance(item, dict) and item.get('tool_id') in {SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID}
                     and 'conversation_window' in item):
                 keys.add('conversation_window')
+                if 'conversation_source_ids' in item:
+                    keys.add('conversation_source_ids')
             if isinstance(item, dict) and item.get('tool_id') == OWNER_CLOCK_TOOL_ID:
                 keys.add('clock_observation')
             if isinstance(item, dict) and item.get('tool_id') == INVENTORY_TOOL_ID:
@@ -291,28 +293,30 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
             elif tool == OWNER_NAMED_SKILL_TOOL_ID:
                 recheck()
                 observation = execute_owner_named_skill(args, context=execution)
-            elif tool == SEARCH_MEMORY_TOOL_ID:
-                if args.get('source_types') != ['conversation'] or type(args.get('offset', 0)) is not int or args.get('offset', 0) < 0:
-                    raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+            elif tool in {SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID}:
+                if tool == SEARCH_MEMORY_TOOL_ID:
+                    if args.get('source_types') != ['conversation'] or type(args.get('offset', 0)) is not int or args.get('offset', 0) < 0:
+                        raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+                    reader = execute_search_memory
+                else:
+                    if not isinstance(args.get('source_id'), str) or not args['source_id'].startswith('conversation:'):
+                        raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+                    reader = execute_read_memory_source
                 recheck()
-                observation = execute_search_memory(args, context=execution)
-            elif tool == READ_MEMORY_SOURCE_TOOL_ID:
-                if not isinstance(args.get('source_id'), str) or not args['source_id'].startswith('conversation:'):
-                    raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
-                recheck()
-                observation = execute_read_memory_source(args, context=execution)
                 if (not checkpoint.scheduled_origin and not checkpoint.telegram_origin
-                        and observation.get('status') == 'not_found'
                         and checkpoint.history_read_deleted(ref, context, expected_version=expected_version)):
                     if withheld_private_reads is None:
                         raise _PrivateReadUnavailable(ref)
                     withheld_private_reads.add(ref)
                     continue
+                observation = reader(args, context=execution)
             else:
                 raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
             if 'conversation_window' in item:
-                from .owner_conversation_coverage import conversation_window
-                if conversation_window(state.actor, tool, args, observation) != item['conversation_window']:
+                from .owner_conversation_coverage import conversation_source_ids, conversation_window
+                if (conversation_window(state.actor, tool, args, observation) != item['conversation_window']
+                        or ('conversation_source_ids' in item
+                            and conversation_source_ids(tool, observation) != item['conversation_source_ids'])):
                     raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
             # Revalidation itself re-reads the source, so authorize it
             # separately instead of continuing after a mid-read revocation.

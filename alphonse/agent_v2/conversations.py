@@ -292,37 +292,55 @@ class SQLiteConversationStore:
                 ).fetchall()
         return [_event(row) for row in rows]
 
-    def recall_items(self, requester: str):
+    def recall_items(self, requester: str, *, owner_queue=None):
         """Current audience snapshot, before recall ranking or excerpting."""
         from alphonse.agent_v2.core.memory.contracts import conversation_item
         with self._connect() as conn:
+            if owner_queue is not None:
+                conn.execute('BEGIN')
             rows = conn.execute("SELECT * FROM v2_conversation_events WHERE owner_user_id=? OR visibility='shared' ORDER BY sequence", (requester,)).fetchall()
-        return [item for row in rows if (item := conversation_item(_event(row), requester)) is not None]
+            events = self._checked_owner_events(conn, requester, [_event(row) for row in rows], owner_queue)
+        return [item for event in events if (item := conversation_item(event, requester)) is not None]
 
-    def read_neighbors(self, *, event_id: str, requester_user_id: str, neighbors: int = 2):
+    def read_neighbors(self, *, event_id: str, requester_user_id: str, neighbors: int = 2, owner_queue=None):
         """Neighbors in the same owner's continuous timeline, across project/day boundaries."""
         anchor = self.read(event_id=event_id, requester_user_id=requester_user_id)
         if anchor is None:
             return []
         from alphonse.agent_v2.core.memory.contracts import conversation_item
         with self._connect() as conn:
+            if owner_queue is not None:
+                conn.execute('BEGIN')
             rows = conn.execute("SELECT * FROM v2_conversation_events WHERE owner_user_id=? ORDER BY sequence", (anchor.owner_user_id,)).fetchall()
-        items = [item for row in rows if (item := conversation_item(_event(row), requester_user_id)) is not None]
-        # The anchor can be deleted or its visibility revoked after the first
-        # read. Do not disclose neighboring records or raise in that case.
-        index = next((i for i, item in enumerate(items) if item.source.source_id == f"conversation:{event_id}"), None)
-        if index is None:
-            return []
-        width = max(0, min(neighbors, 5))
-        return items[max(0, index-width):index+width+1]
+            events = [event for row in rows if conversation_item(event := _event(row), requester_user_id) is not None]
+            # The anchor can be deleted or its visibility revoked after the first read.
+            index = next((i for i, event in enumerate(events) if event.event_id == event_id), None)
+            if index is None:
+                return []
+            width = max(0, min(neighbors, 5))
+            selected = self._checked_owner_events(conn, requester_user_id, events[max(0, index-width):index+width+1],
+                                                  owner_queue)
+        return [conversation_item(event, requester_user_id) for event in selected]
 
-    def read(self, *, event_id: str, requester_user_id: str) -> ConversationEvent | None:
+    def read(self, *, event_id: str, requester_user_id: str, owner_queue=None) -> ConversationEvent | None:
         """Resolve a historical ID using current access, never historical permission."""
         from alphonse.agent_v2.core.memory.contracts import conversation_item
         with self._connect() as conn:
+            if owner_queue is not None:
+                conn.execute('BEGIN')
             row = conn.execute("SELECT * FROM v2_conversation_events WHERE event_id=?", (event_id,)).fetchone()
-        event = _event(row) if row is not None else None
-        return event if event is not None and conversation_item(event, requester_user_id) is not None else None
+            if row is None:
+                return None
+            [event] = self._checked_owner_events(conn, requester_user_id, [_event(row)], owner_queue)
+        return event if conversation_item(event, requester_user_id) is not None else None
+
+    def _checked_owner_events(self, conn, owner, events, queue):
+        if queue is None:
+            return events
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_private_history import checked_owner_history_events
+        if not os.path.samefile(self.db_path, queue.db_path):
+            raise ValueError('owner_conversation_history_unavailable')
+        return checked_owner_history_events(queue, owner=owner, events=events, connection=conn)
 
     def delete(self, *, event_id: str, owner_user_id: str) -> bool:
         """Delete the scoped event and eligible local derivatives, not every copy.

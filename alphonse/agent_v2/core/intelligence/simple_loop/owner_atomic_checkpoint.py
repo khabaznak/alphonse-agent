@@ -488,6 +488,7 @@ class OwnerAtomicCheckpoint:
             if not self._history_read_deleted_locked(conn, actor, binding, context):
                 raise CheckpointConflict('owner_atomic_withhold_unavailable')
             binding.pop('conversation_window', None)
+            binding.pop('conversation_source_ids', None)
         else:
             payload = binding.get(field)
             if (set(binding) != {'actor', 'tool_id', 'arguments', 'observation_sha256', field}
@@ -1570,10 +1571,11 @@ class OwnerAtomicCheckpoint:
                 if pending_correlation is not None:
                     observations[evidence_ref]['pending_correlation'] = pending_correlation
             else:
-                from .owner_conversation_coverage import conversation_window
+                from .owner_conversation_coverage import conversation_source_ids, conversation_window
                 window = conversation_window(state.actor, tool_id, arguments, observation)
                 if window is not None:
                     observations[evidence_ref]['conversation_window'] = window
+                    observations[evidence_ref]['conversation_source_ids'] = conversation_source_ids(tool_id, observation)
                 if tool_id == INVENTORY_TOOL_ID:
                     observations[evidence_ref]['inventory_observation'] = deepcopy(observation)
                 if tool_id == OWNER_KNOWLEDGE_TOOL_ID:

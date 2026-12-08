@@ -147,7 +147,7 @@ def resolve_owner_question(conn: Any, owner: str, message_id: str, *, allow_answ
                 if not matches:
                     raise ValueError('owner_question_context_unavailable')
                 unmatched.remove(matches[0])
-        rows = conn.execute('''SELECT role,content,owner_user_id,source_message_id,sequence
+        rows = conn.execute('''SELECT role,content,owner_user_id,source_message_id,sequence,created_at
             FROM v2_conversation_events WHERE source_message_id IN (?,?)''',
             (f'inbound:{message_id}', f'outbound:owner:{message_id}')).fetchall()
         entries = {entry['source_message_id']: entry for entry in rows}
@@ -160,6 +160,10 @@ def resolve_owner_question(conn: Any, owner: str, message_id: str, *, allow_answ
                     state.response, report_sources(observations, selected),
                     preserve_mixed_report=selected.get('preserve_mixed_report') is True)
                 or incoming['sequence'] >= outgoing['sequence']):
+            raise ValueError('owner_question_context_unavailable')
+        from .owner_private_history import finalized_owner_history_replacement
+        if finalized_owner_history_replacement(conn, owner, observations, outgoing['content'],
+                presented_at=datetime.fromisoformat(outgoing['created_at'])) is not None:
             raise ValueError('owner_question_context_unavailable')
         content = [incoming['content'], outgoing['content']]
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_steering'").fetchone():

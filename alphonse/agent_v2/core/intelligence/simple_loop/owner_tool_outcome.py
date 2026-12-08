@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import json
 import re
 import sqlite3
 
@@ -26,37 +27,53 @@ def is_tool_outcome(observation: object) -> bool:
 
 
 def owner_history_read_binding(tool):
-    from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID
+    from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID
 
-    return tool == READ_MEMORY_SOURCE_TOOL_ID
+    return tool in {READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID}
 
 
 def owner_history_read_deleted(conn, actor, binding):
-    # A tombstone proves this exact direct source belonged to the owner and
-    # was deleted. A changed search result or an unknown ID supplies no proof.
+    # Only an exact owner tombstone proves withdrawal. A different search
+    # snapshot, a missing result or a cross-owner tombstone supplies no proof.
+    from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID
+
     if (not isinstance(binding, dict)
-            or set(binding) - {'conversation_window'} != {'actor', 'tool_id', 'arguments', 'observation_sha256'}
+            or set(binding) - {'conversation_window', 'conversation_source_ids'}
+                != {'actor', 'tool_id', 'arguments', 'observation_sha256'}
             or binding['actor'] != actor or not owner_history_read_binding(binding['tool_id'])
             or not isinstance(binding['arguments'], dict)
             or not isinstance(binding['observation_sha256'], str)
             or not re.fullmatch(r'[0-9a-f]{64}', binding['observation_sha256'])):
         return False
-    if 'conversation_window' in binding:
-        window = binding['conversation_window']
+    direct = binding['tool_id'] == READ_MEMORY_SOURCE_TOOL_ID
+    anchor = binding['arguments'].get('source_id') if direct else None
+    window = binding.get('conversation_window')
+    if window is not None:
         if (not isinstance(window, dict) or set(window) != {'scope', 'start', 'end', 'total'}
-                or window['scope'] != 'message'
+                or window['scope'] != ('message' if direct else 'search_matches')
                 or any(type(window[key]) is not int for key in ('start', 'end', 'total'))
                 or not 0 <= window['start'] <= window['end'] <= window['total']
                 or window['start'] != binding['arguments'].get('offset', 0)):
             return False
-    source = binding['arguments'].get('source_id')
-    if not isinstance(source, str) or not source.startswith('conversation:'):
+    known_ids = binding.get('conversation_source_ids')
+    if known_ids is None:
+        if not direct:
+            return False
+        known_ids = [anchor]
+    elif (window is None or not isinstance(known_ids, list)
+          or (direct and (not known_ids or known_ids[0] != anchor or len(known_ids) > 11))
+          or (not direct and (len(known_ids) != window['end'] - window['start'] or len(known_ids) > 30))):
         return False
-    event_id = source.removeprefix('conversation:')
+    if any(not isinstance(source, str) or not source.startswith('conversation:')
+           or not 13 < len(source) <= 256 for source in known_ids):
+        return False
+    event_ids = [source.removeprefix('conversation:') for source in known_ids]
+    if not event_ids:
+        return False
     row = conn.execute('''SELECT 1 FROM v2_conversation_tombstones t
-        WHERE t.event_id=? AND t.owner_user_id=?
-          AND NOT EXISTS (SELECT 1 FROM v2_conversation_events e WHERE e.event_id=t.event_id)''',
-        (event_id, actor)).fetchone()
+        WHERE t.owner_user_id=? AND t.event_id IN (SELECT value FROM json_each(?))
+          AND NOT EXISTS (SELECT 1 FROM v2_conversation_events e WHERE e.event_id=t.event_id)
+        LIMIT 1''', (actor, json.dumps(event_ids))).fetchone()
     return row is not None
 
 

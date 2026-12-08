@@ -3373,9 +3373,9 @@ class V2Daemon:
         redactions = {}
         if self.experimental_owner_only:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_recovery import stored_owner_failure_recoveries
-            from alphonse.agent_v2.core.intelligence.simple_loop.owner_private_history import gmail_count_redactions_for_desktop_history
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_private_history import redactions_for_desktop_history
 
-            redactions = gmail_count_redactions_for_desktop_history(self.runtime.queue, owner=normalized_user, events=timeline)
+            redactions = redactions_for_desktop_history(self.runtime.queue, owner=normalized_user, events=timeline)
             recoveries = stored_owner_failure_recoveries(self.runtime.queue, actor=normalized_user,
                 start=start.isoformat(), end=end.isoformat(),
                 include_partial=include_verified_private_cards and user == normalized_user,
