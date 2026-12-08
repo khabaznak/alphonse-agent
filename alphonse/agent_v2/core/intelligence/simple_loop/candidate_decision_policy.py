@@ -7,6 +7,8 @@ from typing import Any
 
 from alphonse.agent_v2.core.inference.models import InferencePurpose, InferenceRequest
 
+OWNER_REPLY_LANGUAGE_KEY = 'owner_reply_language'
+
 ACTIVITY_INTENTS = frozenset({'find_information', 'check_state', 'make_change', 'other'})
 
 

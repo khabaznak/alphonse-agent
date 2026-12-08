@@ -12,7 +12,8 @@ from alphonse.agent_v2.core.inference.models import InferencePurpose, InferenceR
 from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
 from alphonse.agent_v2.core.messages.sqlite_queue import finalized_owner_history_matches
 from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID
-from .candidate_decision_policy import reply_language_tag
+from .candidate_decision_policy import OWNER_REPLY_LANGUAGE_KEY, reply_language_tag
+from .owner_atomic_checkpoint import _decision_digest
 from .owner_clock import OWNER_CLOCK_TOOL_ID
 from .owner_web import WEB_TOOL_IDS, is_web_failure_observation
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION
@@ -210,8 +211,20 @@ def _limit_request(task, reason, refs, read_evidence, stopped, reply_language):
     return None
 
 
-def compose_owner_failure_recovery(atomic, *, router, authorized, cancelled, now_ms, read_evidence=None,
-                                   reply_language=None):
+def _opening_reply_language(raw, budget):
+    """Use a language chosen on the same request by a settled work decision."""
+    marker = raw['metadata'].get(OWNER_REPLY_LANGUAGE_KEY)
+    if (not isinstance(marker, dict) or set(marker) != {'tag', 'reservation_id', 'goal_sha256'}
+            or not isinstance(marker['reservation_id'], str) or marker['goal_sha256'] != _decision_digest(raw['goal'])):
+        return None
+    selection = budget.to_dict()['reservations'].get(marker['reservation_id'], {})
+    if (selection.get('status') != 'settled' or selection.get('lane') != 'work' or selection.get('kind') != 'model'
+            or selection.get('outcome') != 'success' or selection.get('unknown_tokens')):
+        return None
+    return reply_language_tag(marker['tag'])
+
+
+def compose_owner_failure_recovery(atomic, *, router, authorized, cancelled, now_ms, read_evidence=None):
     """Spend at most one final model call and return a fenced publication callback."""
     if atomic.scheduled_origin or atomic.telegram_origin or cancelled() or not authorized() or atomic.steering_context():
         return None
@@ -225,6 +238,7 @@ def compose_owner_failure_recovery(atomic, *, router, authorized, cancelled, now
         if steps is None or state.inflight or _COPY in raw['metadata']:
             return None
         blocker = state.blocker
+        reply_language = _opening_reply_language(raw, budget)
     reason = LIMIT_REASONS.get(blocker)
     until = float('inf')
 

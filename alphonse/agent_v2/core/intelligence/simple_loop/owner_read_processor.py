@@ -531,6 +531,7 @@ class OwnerReadConversationProcessor:
             def note_reply_language(language):
                 nonlocal known_reply_language
                 known_reply_language = language
+                atomic.note_opening_reply_language(language)
 
             def prepare_choice(projection: str, max_output_tokens: int, *, include_study=False,
                                offer_study=False, force_study=False, study_inputs=None):
@@ -2024,8 +2025,7 @@ class OwnerReadConversationProcessor:
                             atomic, router=context.inference, cancelled=context.is_cancelled, now_ms=self.now_ms,
                             authorized=lambda: authorized_recovery() and (
                                 not at_limit or all(access(actor, ref) for ref in result.evidence_sources)),
-                            read_evidence=lambda ref, limit: observation_excerpt(load(actor, ref), limit),
-                            reply_language=known_reply_language)
+                            read_evidence=lambda ref, limit: observation_excerpt(load(actor, ref), limit))
                     context._owner_failure_recovery_publish = publish
                 except Exception:
                     # Failure reporting cannot replace the interruption itself.

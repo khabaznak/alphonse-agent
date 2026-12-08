@@ -19,6 +19,7 @@ from typing import Any
 
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.messages.experimental_claim_checkpoint import _claim_digest
+from .candidate_decision_policy import OWNER_REPLY_LANGUAGE_KEY, reply_language_tag
 from .owner_mcp_reply import unresolved_delivery_usage, valid_write_reply
 from .owner_tool_outcome import (accepts_pending_read, calendar_outcome_scope, device_state_guidance, is_tool_outcome,
                                  status_only_read_field, supports_execution_outcome, valid_calendar_outcome_scope,
@@ -236,6 +237,10 @@ class OwnerAtomicCheckpoint:
             if self.scheduled_origin and self.telegram_origin:
                 raise ValueError('owner_atomic_checkpoint_origin_conflict')
         self.version = None
+        self._opening_language_candidate = None
+
+    def note_opening_reply_language(self, tag):
+        self._opening_language_candidate = reply_language_tag(tag)
 
     @contextmanager
     def _transaction(self, *, _finalize=None):
@@ -1126,6 +1131,7 @@ class OwnerAtomicCheckpoint:
         if outcome not in {'success', 'failure', 'timeout'}:
             raise ValueError('owner_atomic_outcome_invalid')
         decision_digest = _decision_digest(decision)
+        language, self._opening_language_candidate = self._opening_language_candidate, None
         if projection_fingerprint and (not isinstance(projection_fingerprint, str)
                                        or re.fullmatch(r'[0-9a-f]{64}', projection_fingerprint) is None):
             raise ValueError('owner_atomic_projection_invalid')
@@ -1172,6 +1178,12 @@ class OwnerAtomicCheckpoint:
                         or projection_marker['steering_ids'] != [item['id'] for item in steering if item['reservation_id'] != reservation_id]
                         or projection_marker['steering_sha256'] != _decision_digest([[item['id'], item['content_digest']] for item in included])):
                     raise CheckpointConflict('owner_steering_projection_unavailable')
+            if (language is not None and not steering and not stale and outcome == 'success'
+                    and reviewed_decision is None and not state.evidence_sources and not budget.usage()['unknown_usage']
+                    and isinstance(decision, dict) and decision.get('kind') in {'answer', 'question', 'tool'}):
+                raw['metadata'].setdefault(OWNER_REPLY_LANGUAGE_KEY, {
+                    'tag': language, 'reservation_id': reservation_id, 'goal_sha256': _decision_digest(raw['goal']),
+                })
             retry_parse = parse_stage is not None and state.request_parse_repair(budget)
             if stale:
                 raw['metadata'].pop('owner_read_pending_decision', None)

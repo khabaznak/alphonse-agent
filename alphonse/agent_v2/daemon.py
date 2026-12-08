@@ -1429,12 +1429,14 @@ class V2Daemon:
                 with checkpoint._transaction() as conn:
                     _, raw, state, budget = checkpoint._load(conn, checkpoint.version)
                     md = raw['metadata']
+                    from .core.intelligence.simple_loop.candidate_decision_policy import OWNER_REPLY_LANGUAGE_KEY
+                    from .core.intelligence.simple_loop.owner_budget import HOST_TOKEN_LIMITS_KEY
                     from .core.intelligence.simple_loop.owner_mcp_reply import unresolved_delivery_usage
                     selected, marker = md.get('owner_read_selected_draft'), md.get('owner_read_ready_handoff')
                     allowed = set(task.metadata) | {STATE_KEY, 'owner_read_observations',
                                                     'owner_read_selected_draft', 'owner_read_ready_handoff',
                                                     'owner_steering_included_projection', 'owner_deferred_resume',
-                                                    'owner_host_action_limit'}
+                                                    'owner_host_action_limit', HOST_TOKEN_LIMITS_KEY, OWNER_REPLY_LANGUAGE_KEY}
                     outbox_exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_outbox'").fetchone()
                     if (state.status not in {'completed', 'waiting_user'} or state.inflight
                             or budget.usage()['in_flight'] or unresolved_delivery_usage(budget)
