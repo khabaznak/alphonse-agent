@@ -9,7 +9,7 @@ from alphonse.agent_v2.core.inference.router import InferenceRouter
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_processor import OwnerReadConversationProcessor
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetLimits, TaskBudget
 from test_owner_gmail import f  # noqa: F401
-from test_dojo_owner_action_accounting import FULL_REPORT, RECORD_URLS, ScriptedPlanner, _checked_result, run_case
+from test_dojo_owner_action_accounting import GOAL, FULL_REPORT, RECORD_URLS, ScriptedPlanner, _checked_result, run_case
 
 
 PARTIAL = (
@@ -25,6 +25,7 @@ def test_owner_token_usage_over_ordinary_desktop_ingress(tmp_path, monkeypatch, 
         def generate_json(self, request):
             if request.metadata.get('owner_failure_recovery') is True:
                 assert limited
+                assert request.prompt.index(f'"current_owner_message": "{GOAL}"') < request.prompt.index('"recorded_observations"')
                 assert 'working input token limit' in request.prompt
                 assert all(f'{entry} g' in request.prompt for entry in ('A=16', 'B=42', 'C=31'))
                 assert 'D=11 g' not in request.prompt
