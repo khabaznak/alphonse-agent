@@ -77,10 +77,12 @@ def migrate_legacy_effects(conn, actor):
         _install(conn)
     if conn.execute('SELECT 1 FROM v2_owner_mcp_effect_migrations WHERE owner_id=?', (actor,)).fetchone():
         return
-    candidates = conn.execute("""SELECT c.task_id FROM v2_task_checkpoints c
-        JOIN v2_trusted_owner_ingress o ON o.message_id=c.task_id AND o.owner_id=c.owner_id
-        WHERE c.owner_id=? AND c.task_state_json LIKE '%native.owner_mcp_write%'
-        AND c.task_state_json LIKE '%"client_acknowledged"%'""", (actor,))
+    candidates = ()
+    if _exists(conn, 'v2_trusted_owner_ingress'):
+        candidates = conn.execute("""SELECT c.task_id FROM v2_task_checkpoints c
+            JOIN v2_trusted_owner_ingress o ON o.message_id=c.task_id AND o.owner_id=c.owner_id
+            WHERE c.owner_id=? AND c.task_state_json LIKE '%native.owner_mcp_write%'
+            AND c.task_state_json LIKE '%"client_acknowledged"%'""", (actor,))
     for row in candidates:
         task_id = row['task_id']
         try:
