@@ -65,6 +65,17 @@ describe("conversation content", () => {
     expect(html).toContain("26 nov. 2026");
     expect(html).not.toContain("Fallback copy");
   });
+  it("keeps the Spanish status report visible alongside a verified Outlook result", () => {
+    const html = render({ id: "outlook-mixed", role: "assistant", content: "Private fallback", private_reply_owner: "owner",
+      private_card_companion: "Sin verificar: MCP y Telegram.",
+      private_outlook_inbox: { status: "complete", result: {
+        count: 2, observed_at: "2026-11-26T17:00:00Z", timezone: "America/Mexico_City",
+      } } });
+    expect(html).toContain('<dd><bdi>2</bdi></dd>');
+    expect(html).toContain("Sin verificar: MCP y Telegram.");
+    expect(html).not.toContain("Private fallback");
+  });
+
   it("shows the independently verified Gmail and Settings findings below the Outlook result", () => {
     const html = render({ id: "mixed-inbox", role: "assistant", content: "Untrusted fallback", private_reply_owner: "owner",
       private_outlook_inbox: { status: "complete", result: {

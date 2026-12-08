@@ -29,7 +29,7 @@ from .owner_tool_outcome import (accepts_pending_read, calendar_outcome_scope, d
                                  valid_calendar_outcome_scope, valid_pending_correlation, withdrawable_read_field,
                                  withdrawable_read_receipt)
 from .owner_conversation_coverage import MODEL_VIEW_KEY, valid_projection_gaps
-from .owner_status_followup import completed_status_checks, outlook_independent_findings
+from .owner_status_followup import completed_status_checks, outlook_independent_findings, use_task_status_report
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_available, inventory_locked
 from .single_loop_checkpoint import Checkpoint, CheckpointConflict, ExperimentalCheckpointStore, STATE_KEY, SCHEMA_VERSION
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
@@ -222,7 +222,8 @@ def _finalized_owner_reply(conn, message_id: str, *, supplied=None, owner=None):
     from .owner_mcp import report_sources
     display = display_response(state.response, report_sources(observations, selected),
                                preserve_mixed_report=selected.get('preserve_mixed_report') is True,
-                               status_question=selected.get('status_question') is True)
+                               status_question=selected.get('status_question') is True,
+                               continued_status=selected.get('continued_status') is True)
     if entries != {f'inbound:{message_id}': ('user', raw['goal'], row['owner_id']),
                        f'outbound:owner:{message_id}': ('assistant', display, row['owner_id'])}:
         return None
@@ -712,7 +713,8 @@ class OwnerAtomicCheckpoint:
                             'message': display_response(state.response, report_sources, private_desktop=True,
                                                         timezone_name=timezone_name,
                                                         preserve_mixed_report=selected.get('preserve_mixed_report') is True,
-                                                        status_question=status_question),
+                                                        status_question=status_question,
+                                                        continued_status=selected.get('continued_status') is True),
                             'kind': selected['kind'],
                             'delivery_status': 'started_unconfirmed', 'acknowledgement_token': acknowledgement_token}
                 if status_question:
@@ -726,7 +728,8 @@ class OwnerAtomicCheckpoint:
                     provider, envelopes = card
                     response['private_' + provider] = True
                     response['private_a2ui'] = envelopes
-                    companion = private_card_companion(report_sources)
+                    report = state.response if selected.get('continued_status') is True else None
+                    companion = private_card_companion(report_sources, report=report)
                     if companion is not None:
                         response['private_card_companion'] = companion
                 for binding in source_bindings.values():
@@ -742,13 +745,18 @@ class OwnerAtomicCheckpoint:
                         response['private_mcp_read'] = True
                     if binding.get('tool_id') == OWNER_OUTLOOK_TOOL_ID:
                         outlook = binding['outlook_observation']
-                        if not status_question or outlook['status'] == 'complete':
-                            response['outlook_inbox_status'] = outlook.get('reason', outlook['status'])
-                        if outlook['status'] == 'complete':
+                        if outlook['status'] != 'complete':
+                            if not status_question and selected.get('continued_status') is not True:
+                                response['outlook_inbox_status'] = outlook['reason']
+                        else:
+                            response['outlook_inbox_status'] = outlook['status']
                             response['outlook_inbox_result'] = outlook_inbox_result(outlook,
                                 locale_hint=state.response, timezone_name=timezone_name)
                             independent = outlook_independent_findings(report_sources)
-                            if independent is not None:
+                            if selected.get('continued_status') is True:
+                                response['private_card_companion'] = private_card_companion(
+                                    report_sources, report=state.response)
+                            elif independent is not None:
                                 response['outlook_inbox_result']['independent_findings'] = independent
                             if status_question:
                                 response['outlook_inbox_result']['question'] = state.response
@@ -926,7 +934,8 @@ class OwnerAtomicCheckpoint:
                 outgoing = conversation.record(owner_user_id=self.task.user, role='assistant',
                     content=display_response(state.response, report_sources(raw['metadata']['owner_read_observations'], selected),
                                              preserve_mixed_report=selected.get('preserve_mixed_report') is True,
-                                             status_question=selected.get('status_question') is True),
+                                             status_question=selected.get('status_question') is True,
+                                             continued_status=selected.get('continued_status') is True),
                     source='desktop', source_message_id=f'outbound:owner:{self.task.message_id}',
                     connection=conn)
                 if incoming is None or outgoing is None:
@@ -1156,6 +1165,9 @@ class OwnerAtomicCheckpoint:
                 if not self.scheduled_origin and not self.telegram_origin and expected_kind == 'answer':
                     raw['metadata']['owner_read_selected_draft']['preserve_mixed_report'] = True
                     raw['metadata']['owner_read_selected_draft']['report_unavailable_lookup'] = True
+                    if use_task_status_report(state, (
+                            (item['tool_id'], item['arguments']) for item in observations.values())):
+                        raw['metadata']['owner_read_selected_draft']['continued_status'] = True
                 if (expected_kind == 'question' and not self.scheduled_origin and not self.telegram_origin
                         and completed_status_checks(observations)):
                     raw['metadata']['owner_read_selected_draft']['status_question'] = True

@@ -48,13 +48,14 @@ def _gmail_count_binding(bindings):
     return None
 
 
-def private_card_companion(bindings):
+def private_card_companion(bindings, *, report=None):
     from .owner_private_read_followup import private_read_settings_reply
 
     binding = _gmail_count_binding(bindings)
     if binding is not None:
-        return render_gmail_count_fact(binding['gmail_observation'])
-    return private_read_settings_reply(bindings)
+        fact = render_gmail_count_fact(binding['gmail_observation'])
+        return fact + '\n\n' + report if report else fact
+    return report or private_read_settings_reply(bindings)
 
 
 def _gmail_history_replacement(conn, owner, bindings, content, *, presented_at):
@@ -297,7 +298,9 @@ def private_cards_for_desktop_history(queue, *, owner, events, timezone_name):
                         elif count_withdrawn:
                             companion = _GMAIL_COUNT_UNAVAILABLE
                         else:
-                            companion = private_card_companion(observations)
+                            # Older receipts have no task-level prose suffix.
+                            report = state.response if event.content.endswith('\n\n' + state.response) else None
+                            companion = private_card_companion(observations, report=report)
                         cards[event.event_id] = {'provider': provider, 'envelopes': envelopes}
                         if companion is not None:
                             cards[event.event_id]['companion'] = companion

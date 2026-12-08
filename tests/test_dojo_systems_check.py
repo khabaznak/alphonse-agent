@@ -32,6 +32,7 @@ from test_mcp_connections import CallbackFixture, HomeFixture, WRITE, WRITE_ARGU
 from test_oauth_lifecycle import connect
 from test_owner_calendar import CALENDAR_ID, PAGE, TITLE, WINDOW, calendar_worker, connect_calendar, worker_status
 from test_owner_gmail import f
+from test_owner_outlook import OWNER_OUTLOOK_TOOL_ID, connect_inbox, outlook_service
 
 
 STATUS_URL = "https://example.test/status"
@@ -993,3 +994,185 @@ def test_scoped_execution_receipt_preserves_independent_work_and_original_turn(
 
     assert planner.calls == (6 if disposition == 'pending' else 3) and dispositions == [disposition]
     assert calls == ([] if disposition == 'denied' else [WINDOW])
+
+
+@pytest.mark.parametrize("scope", ["broad", "narrow", "no_followup", "private_success"],
+                         ids=["all_enabled", "inbox_and_settings", "no_authorized_followup", "private_calendar_and_independent_check"])
+def test_study_keeps_task_scope_after_status_batch(f, tmp_path, scope):
+    broad = scope != "narrow"
+    private_success = scope == "private_success"
+    calendar_checked = scope in {"broad", "private_success"}
+    goal = ("Revisa todas las integraciones habilitadas. Dime cuáles funcionan, cuáles fallan "
+            "y qué puedes recuperar o qué requiere mi ayuda." if broad else
+            "Comprueba únicamente los mensajes no leídos de Gmail y enumera las integraciones habilitadas.")
+    if private_success:
+        goal += " Incluye los mensajes no leídos de Outlook y el endpoint de prueba " + STATUS_URL + "."
+        connect_inbox(f, connection_id="outlook")
+    for provider in ("telegram", "mcp"):
+        f.store.upsert(integration_id=provider, provider_key=provider, display_name=provider,
+                       config={}, secrets={}, enabled=True)
+    connect(f, connection="mail")
+    connect_calendar(f, grant=calendar_checked)
+    calls = []
+    calendar_finding = (
+        "Outlook requiere permiso para consultar su bandeja de entrada. "
+        "Se pudo consultar Google Calendar. " + HEALTHY_RESULT if private_success else
+        "No pude comprobar la lectura de Google Calendar porque el acceso estaba ocupado. "
+        "Puedo volver a intentarlo más tarde.")
+    if broad:
+        message = (
+            "Revisión parcial.\n\n"
+            "Necesito tu ayuda con Gmail: renueva el acceso en Ajustes → Integraciones.\n\n"
+            + (calendar_finding + "\n\n" if calendar_checked else "")
+            + "Sin verificar: " + ("Google Calendar, " if not calendar_checked else "") + "MCP y Telegram."
+        )
+    else:
+        message = (
+            "No pude comprobar los mensajes no leídos de Gmail. "
+            "Renueva el acceso en Ajustes → Integraciones.\n\n"
+            "Integraciones habilitadas en Ajustes: Gmail, Google Calendar, MCP y Telegram."
+        )
+
+    def refs(prompt):
+        return re.findall(r"^\[(owner-read:[a-f0-9]+)\] Observation:", prompt, flags=re.MULTILINE)
+
+    def criterion(name, description, evidence, outstanding=""):
+        return {"id": name, "description": description, "status": "open" if outstanding else "satisfied",
+                "evidence_refs": evidence, "resolves_when": outstanding, "target_id": None}
+
+    def assess(prompt, evidence_count):
+        observed = refs(prompt)
+        assert len(observed) == evidence_count
+        inventory, *checks = observed
+        criteria = [criterion("scope", "Identificar el alcance", [inventory])]
+        if broad:
+            criteria += [
+                criterion("health", "Comprobar el estado de cada integración", observed, "Hay un resultado por capacidad"),
+                criterion("recovery", "Determinar quién puede actuar", observed, "Se conocen los pasos de recuperación"),
+            ]
+        else:
+            criteria.append(criterion("mail", "Informar el resultado de la consulta de Gmail",
+                                       checks, "" if checks else "Hay un resultado del intento"))
+        if checks:
+            assert "renewal_required" in prompt
+        return _tool(REVISE_CHECKS_TOOL_ID, {
+            "assessment": {"status": "advancing", "basis": "evidence", "reason": "Se registró otro resultado.",
+                           "criteria": criteria, "evidence_refs": observed}})
+
+    def gmail(prompt):
+        assert all(name in prompt for name in ("mail_read", "calendar_read", "telegram", "mcp"))
+        return _tool(OWNER_GMAIL_TOOL_ID, {"independent_checks": ["enabled_integrations"]})
+
+    def outlook(prompt):
+        assert "outlook_inbox_unread" in prompt
+        return _tool(OWNER_OUTLOOK_TOOL_ID, {})
+
+    def calendar(prompt):
+        assert "The status batch covers only its own checks" in prompt
+        if private_success:
+            assert "inbox_access_required" in prompt
+        assert "renewal_required" in prompt
+        assert OWNER_CALENDAR_TOOL_ID in prompt.partition("following host tools available: ")[2].split(". To use a tool")[0]
+        return _tool(OWNER_CALENDAR_TOOL_ID, WINDOW)
+
+    def web(prompt):
+        assert "The status batch covers only its own checks" in prompt
+        catalog = prompt.partition("following host tools available: ")[2].split(". To use a tool")[0]
+        available = {item["tool_id"] for item in json.loads(catalog)}
+        assert WEB_FETCH_TOOL_ID in available
+        assert not {OWNER_CALENDAR_TOOL_ID, OWNER_GMAIL_TOOL_ID, owner_mcp.READ_TOOL} & available
+        assert TITLE not in prompt
+        return _tool(WEB_FETCH_TOOL_ID, {"url": STATUS_URL})
+
+    def report(prompt):
+        catalog = prompt.partition("following host tools available: ")[2].split(". To use a tool")[0]
+        assert "List the requested items still unchecked by name" in prompt
+        assert len(refs(prompt)) == (5 if private_success else 3 if calendar_checked else 2)
+        if private_success:
+            assert HEALTHY_RESULT in prompt and TITLE not in prompt
+        elif calendar_checked:
+            assert "credential_busy" in prompt
+        elif not broad:
+            assert json.loads(catalog) == []
+        return {"kind": "answer", "text": message, "tool_id": None, "arguments": None}
+
+    def configure(runtime):
+        def observe_mail(actor, *, guard, **_options):
+            guard()
+            calls.append("gmail")
+            return {"schema_version": 1, "provider": "gmail", "status": "unavailable", "reason": "renewal_required"}
+
+        def observe_calendar(actor, arguments, *, guard, **_options):
+            guard()
+            calls.append("calendar")
+            return {"status": "unavailable", "reason": "credential_busy"}
+
+        runtime.owner_gmail_service = OwnerGmailService(f.accounts, lambda _: f.service)
+        runtime.owner_gmail_service.observe = observe_mail
+        if private_success:
+            runtime.owner_outlook_service = outlook_service(f, None)
+
+            def fetch(arguments):
+                assert arguments == {"url": STATUS_URL}
+                calls.append("web")
+                return {"url": STATUS_URL, "final_url": STATUS_URL, "status_code": 200, "content_type": "text/plain",
+                        "title": "Fixture status", "text": HEALTHY_RESULT, "truncated": False}
+
+            web_definition = build_web_fetch_tool_definition(
+                WebToolsSettings(enabled=True, searxng_base_url="https://example.test"))
+            runtime.core.tools.register(replace(web_definition, callable=fetch))
+        else:
+            runtime.owner_calendar_service.observe = observe_calendar
+
+    steps = [lambda _: _tool(INVENTORY_TOOL_ID, {}), lambda prompt: assess(prompt, 1), gmail,
+             lambda prompt: assess(prompt, 2)]
+    wire = None
+    if private_success:
+        wire = Wire(PAGE)
+        steps.extend([outlook, lambda prompt: assess(prompt, 3),
+                      calendar, lambda prompt: assess(prompt, 4), web, lambda prompt: assess(prompt, 5)])
+    elif calendar_checked:
+        steps.extend([calendar, lambda prompt: assess(prompt, 3)])
+    planner = ScriptedStudy([*steps, report])
+    with calendar_worker(f, tmp_path, wire, planner, socket=True, configure_runtime=configure) as (_, queue, _, client):
+        task = client.request("experimental_owner_ingress", prompt=goal)["message_id"]
+        status = lambda: client.request("experimental_owner_status", message_id=task)["status"]
+        with queue._connect() as conn:
+            assert worker_status(status, timeout=10) == "ready"
+            [raw] = conn.execute("SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?", (task,)).fetchone()
+        metadata = json.loads(raw)["metadata"]
+        state = metadata["single_loop_checkpoint"]["state"]
+        batch = [INVENTORY_TOOL_ID, OWNER_GMAIL_TOOL_ID]
+        if private_success:
+            batch.append(OWNER_OUTLOOK_TOOL_ID)
+        if calendar_checked:
+            batch.append(OWNER_CALENDAR_TOOL_ID)
+        if private_success:
+            batch.append(WEB_FETCH_TOOL_ID)
+        assert [metadata["owner_read_observations"][ref]["tool_id"] for ref in state["evidence_sources"]] == batch
+        assert {item["id"] for item in state["study_assessment"]["assessment"]["criteria"]
+                if item["status"] == "open"} == ({"health", "recovery"} if broad else set())
+        pickup = client.request("experimental_owner_take_draft", message_id=task)
+        assert pickup["kind"] == "answer"
+        if private_success:
+            assert pickup["private_calendar"] is True and "outlook_inbox_status" not in pickup
+            assert pickup["private_card_companion"] == message
+            assert TITLE in pickup["message"] and pickup["message"].endswith(message)
+        else:
+            assert pickup["message"] == message
+        client.request("experimental_owner_ack_draft", message_id=task,
+                       acknowledgement_token=pickup["acknowledgement_token"])
+        history = client.request("desktop_conversation_history", user="owner", include_private_cards=True)["messages"]
+        saved = next(row for row in history if row["id"] == "owner:" + task)
+        if private_success:
+            assert saved["content"].endswith(message) and TITLE not in saved["content"]
+            assert saved["private_card"]["provider"] == "calendar"
+            assert saved["private_card"]["companion"] == message
+        else:
+            assert saved["content"] == message
+    if private_success:
+        assert calls == ["gmail", "web"]
+        assert len(wire.calls) == 1
+    else:
+        assert calls == (["gmail", "calendar"] if calendar_checked else ["gmail"])
+    assert planner.calls == len(steps) + 1

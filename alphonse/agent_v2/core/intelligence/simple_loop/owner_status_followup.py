@@ -52,17 +52,36 @@ def independent_checks(arguments, *, source):
     return tuple(checks)
 
 
-def status_plan(tool_arguments):
+def status_batch(pairs):
     ids = status_check_ids()
-    pairs = list(tool_arguments)
-    if any(tool not in ids for tool, _ in pairs):
-        return None
     plans = [(ids[tool], independent_checks(args, source=ids[tool])) for tool, args in pairs
-             if tool != INVENTORY_TOOL_ID and INDEPENDENT_CHECKS in args]
+             if tool in ids and tool != INVENTORY_TOOL_ID and INDEPENDENT_CHECKS in args]
     if len(plans) != 1:
         return None
     source, checks = plans[0]
     return frozenset((source, *checks))
+
+
+def status_plan(tool_arguments):
+    pairs = list(tool_arguments)
+    ids = status_check_ids()
+    if any(tool not in ids for tool, _ in pairs):
+        return None
+    return status_batch(pairs)
+
+
+def use_task_status_report(state, tool_arguments):
+    pairs = tuple(tool_arguments)
+    batch = status_batch(pairs)
+    if batch is None:
+        return False
+    ids = status_check_ids()
+    observed = {ids.get(tool) for tool, _ in pairs}
+    if not batch <= observed:
+        return False
+    # Study's task-level findings supersede the legacy batch-only renderer.
+    # Additional observations belong in the report even after all criteria close.
+    return bool(observed - batch) or state.study_assessment.get('assessment') is not None
 
 
 def status_report(bindings):
