@@ -17,7 +17,8 @@ from uuid import uuid4
 from alphonse.agent_v2.core.core import CoreLoopContext, ProcessingResult, ProcessingStatus, StateSnapshot, ToolDescriptor, ToolKind
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from alphonse.agent_v2.core.tools.registry.native.memory import (
-    READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID, revalidate_conversation_observation,
+    OWNER_CONVERSATION_ASSEMBLY_CHARS, READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID,
+    revalidate_conversation_observation,
     conversation_read_sequences, conversation_search_sequences,
 )
 from alphonse.agent_v2.core.tools.registry.native.skill_catalog import SKILL_CATALOG_TOOL_ID, validate_skill_catalog_observation
@@ -60,6 +61,9 @@ from .owner_knowledge_snapshot import (OWNER_KNOWLEDGE_TOOL_ID, owner_knowledge_
                                         snapshot_owner_knowledge)
 from .owner_private_knowledge_read import read_private_knowledge
 from .owner_tool_outcome import can_record_tool_outcome, is_tool_outcome
+from .owner_conversation_coverage import (
+    compact_conversation_read, compact_conversation_search, conversation_search_locators,
+)
 from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
 from .study import REVISE_CHECKS_DESCRIPTOR, study_action_schema
 from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, pause_owner_work, restorable_deferred_observation
@@ -110,7 +114,8 @@ def _project_complete_conversation_search(payload: dict[str, Any], recent: tuple
     for item in payload['results']:
         role = item['source'].get('role')
         role = role if role in {'user', 'assistant'} else 'unknown'
-        results.append({'speaker': role, **item})
+        results.append({'speaker': role, **{key: item[key] for key in ('source_id', 'event_time', 'rank', 'excerpt')},
+                        'truncated': item.get('truncated', False)})
         search_ids.add(item['source_id'])
     # Recent context and search use separate authorization checks. Only add
     # already actor-scoped recent turns, de-duplicating by the exact stable ID.
@@ -898,10 +903,9 @@ class OwnerReadConversationProcessor:
                     if not groups:
                         return False
                     pages = groups[-1]
-                    first_args, first = pages[0][1:]
+                    first_args = pages[0][1]
                     filters = lambda a: {k: v for k, v in a.items() if k != 'offset'}
-                    return (len(pages) < 3 and first['total_matches'] <= 90
-                            and pages[-1][2]['next_offset'] == args['offset']
+                    return (pages[-1][2]['next_offset'] == args['offset']
                             and filters(first_args) == filters(args)
                             and all(valid(actor_id, SEARCH_MEMORY_TOOL_ID, prior_args, prior)
                                     for _, prior_args, prior in pages))
@@ -1162,7 +1166,16 @@ class OwnerReadConversationProcessor:
                     return gmail_search_prompt(payload, refinement_arguments=args
                         if ref in prior_refs or can_refine_gmail_search() or allow_defer() else None)
                 if tool_id == READ_MEMORY_SOURCE_TOOL_ID:
-                    pages = conversation_read_sequences(actor, returned_observations())[payload['items'][0]['source_id']]
+                    item = payload['items'][0]
+                    pages = conversation_read_sequences(actor, returned_observations())[item['source_id']]
+                    if item['total_chars'] > OWNER_CONVERSATION_ASSEMBLY_CHARS:
+                        return json.dumps({'status': 'message_range', 'source_id': item['source_id'],
+                            'speaker': item['source'].get('role'), 'range': [item['start_char'], item['end_char']],
+                            'total_chars': item['total_chars'], 'next_offset': pages[-1][2]['next_offset'],
+                            'content': item['content'], 'historical_only': True,
+                            'notice': 'This range covers part of the original message. Later text may change '
+                                      'its meaning. Continue at the next offset while the source is incomplete.'},
+                            ensure_ascii=False)
                     # Never project an incomplete prefix as if it were the
                     # original source. Expose only the next bounded offset.
                     if pages[-1][2]['next_offset'] is not None:
@@ -1180,14 +1193,19 @@ class OwnerReadConversationProcessor:
                 if tool_id == SEARCH_MEMORY_TOOL_ID:
                     groups = conversation_search_sequences(actor_id, returned_observations())
                     pages = next(group for group in groups if any(page[0] == ref for page in group))
-                    if pages[-1][2]['next_offset'] is not None:
-                        too_many = pages[0][2]['total_matches'] > 90 or len(pages) >= 3
-                        return json.dumps({'query': payload['query'],
-                            'status': 'too_many_matches' if too_many else 'partial',
-                            'next_offset': None if too_many else pages[-1][2]['next_offset'],
-                            'notice': ('Narrow the query and search again.' if too_many else
-                                       'Repeat this search with the next offset.') +
-                                      ' No incomplete results have been exposed.'}, ensure_ascii=False)
+                    latest = pages[-1][2]
+                    if latest['next_offset'] is not None:
+                        if pages[-1][0] != ref:
+                            return json.dumps({'status': 'assembled_elsewhere'})
+                        return json.dumps({'scope': {key: value for key, value in args.items() if key != 'offset'},
+                            'status': 'partial',
+                            'total_matches': latest['total_matches'], 'checked_matches': latest['next_offset'],
+                            'next_offset': latest['next_offset'],
+                            'locators': conversation_search_locators(latest['results']),
+                            'notice': 'Later matches may change the answer. Continue with the same search filters '
+                                      'and next offset, narrow the search, or read a relevant source. The locators '
+                                      'identify messages only. This incomplete search cannot establish an absence.'},
+                            ensure_ascii=False)
                     if pages[-1][0] != ref:
                         return json.dumps({'query': payload['query'], 'status': 'assembled_elsewhere'})
                     if not all(valid(actor_id, SEARCH_MEMORY_TOOL_ID, args, page) for _, args, page in pages):
@@ -1389,7 +1407,8 @@ class OwnerReadConversationProcessor:
                     has_complete_result = any(item['truncated'] is False for item in payload['results'])
                     if not has_complete_result and not reads.intersection(shortened):
                         return False
-            if overflow_pending:
+            if overflow_pending or any(pages[-1][2]['next_offset'] is not None
+                                       for pages in sequences.values()):
                 return False
             if saved_reminders:
                 return review_reminder_reply(decision, fingerprint, 'answer', saved_reminders)
@@ -1628,7 +1647,17 @@ class OwnerReadConversationProcessor:
 
         def compact_source(ref, content, limit):
             tool = observations[ref][0]
-            if tool in WEB_TOOL_IDS or tool in {'native.bash', SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID}:
+            if tool == SEARCH_MEMORY_TOOL_ID:
+                return compact_conversation_search(content, limit)
+            if tool == READ_MEMORY_SOURCE_TOOL_ID:
+                # Keep the latest exact source, while compacting earlier context first.
+                latest_read = next((source for source, (tool_id, _, page) in reversed(observations.items())
+                                    if tool_id == READ_MEMORY_SOURCE_TOOL_ID and page.get('next_offset') is None
+                                    and not is_tool_outcome(page)), None)
+                if ref == latest_read and limit > 512:
+                    return content
+                return compact_conversation_read(content, limit)
+            if tool in WEB_TOOL_IDS or tool == 'native.bash':
                 return observation_excerpt(content, limit)
             return content
 

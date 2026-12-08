@@ -79,6 +79,10 @@ review, optional configured-model attempts, and limitations.
 
 ## Historical conversation correction
 
+The [Conversation evidence coverage exercise](dojo-conversation-evidence-coverage.md)
+checks a decisive correction beyond the search and message windows, along with
+failed and withdrawn-source controls.
+
 The existing conversation-context runner also has a `historical-correction`
 case. A disposable owner previously chose a synthetic dining-room paint, then
 received a misleading recap that the choice remained open. Intervening turns

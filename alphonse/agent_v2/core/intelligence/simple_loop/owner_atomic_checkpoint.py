@@ -1309,6 +1309,10 @@ class OwnerAtomicCheckpoint:
             if bounded_outcome:
                 observations[evidence_ref]['tool_outcome'] = deepcopy(observation)
             else:
+                from .owner_conversation_coverage import conversation_window
+                window = conversation_window(state.actor, tool_id, arguments, observation)
+                if window is not None:
+                    observations[evidence_ref]['conversation_window'] = window
                 if tool_id == INVENTORY_TOOL_ID:
                     observations[evidence_ref]['inventory_observation'] = deepcopy(observation)
                 if tool_id == OWNER_KNOWLEDGE_TOOL_ID:

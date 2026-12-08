@@ -16,7 +16,8 @@ from alphonse.agent_v2.core.tools.registry import ToolDefinition
 SEARCH_MEMORY_TOOL_ID = "native.search_memory"
 SEARCH_MEMORY_TOOL_NAME = "search_memory"
 READ_MEMORY_SOURCE_TOOL_ID = "native.read_memory_source"
-OWNER_CONVERSATION_MAX_CHARS = 36000
+# Larger messages project as individual source ranges, without one giant joined record.
+OWNER_CONVERSATION_ASSEMBLY_CHARS = 36000
 _NEIGHBOR_EXCERPT_CHARS = 1000
 
 
@@ -121,8 +122,10 @@ def complete_conversation_read(actor: str, tool_id: str, arguments: dict[str, An
     # A partial page is useful only as a bounded, contiguous sequence. It is
     # not complete evidence on its own, and an empty intermediate page cannot
     # advance a sequence.
-    if (not allow_chunks and (offset != 0 or end != total)
-            or allow_chunks and (total > OWNER_CONVERSATION_MAX_CHARS or (offset < total and end == offset))
+    max_chars = arguments.get('max_chars', 4000)
+    if (type(max_chars) is not int or not 256 <= max_chars <= 12000 or len(content) > max_chars
+            or not allow_chunks and (offset != 0 or end != total)
+            or allow_chunks and offset < total and end == offset
             or payload.get('next_offset') != (end if end < total else None)):
         return False
     # The native truncation flag covers both the anchor page and its bounded
@@ -205,6 +208,7 @@ def revalidate_conversation_observation(
 def conversation_search_sequences(actor: str, observations: dict[str, tuple[str, dict, dict]]) -> list[list[tuple[str, dict, dict]]]:
     """Group sequential searches, rejecting gaps, changed snapshots and mixed filters."""
     groups: list[list[tuple[str, dict, dict]]] = []
+    source_ids = set()
     for ref, (tool, args, payload) in observations.items():
         if tool != SEARCH_MEMORY_TOOL_ID:
             continue
@@ -212,7 +216,11 @@ def conversation_search_sequences(actor: str, observations: dict[str, tuple[str,
                                             allow_search_pages=True):
             raise ValueError('owner_search_sequence_invalid')
         offset = args.get('offset', 0)
+        page_ids = {item['source_id'] for item in payload['results']}
+        if len(page_ids) != len(payload['results']):
+            raise ValueError('owner_search_sequence_invalid')
         if offset == 0:
+            source_ids = page_ids
             groups.append([(ref, args, payload)])
             continue
         if not groups:
@@ -221,11 +229,12 @@ def conversation_search_sequences(actor: str, observations: dict[str, tuple[str,
         first_args, first = pages[0][1:]
         previous = pages[-1][2]
         filters = lambda a: {k: v for k, v in a.items() if k != 'offset'}
-        if (len(pages) >= 3 or first['total_matches'] > 90
-                or previous['next_offset'] != offset or filters(args) != filters(first_args)
-                or payload['snapshot'] != first['snapshot'] or payload['total_matches'] != first['total_matches']):
+        if (previous['next_offset'] != offset or filters(args) != filters(first_args)
+                or payload['snapshot'] != first['snapshot'] or payload['total_matches'] != first['total_matches']
+                or source_ids.intersection(page_ids)):
             raise ValueError('owner_search_sequence_invalid')
         pages.append((ref, args, payload))
+        source_ids.update(page_ids)
     return groups
 
 

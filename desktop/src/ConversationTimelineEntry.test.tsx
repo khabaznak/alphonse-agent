@@ -197,3 +197,22 @@ it("shows a checked unconfirmed action beneath its original request after reload
     vi.unstubAllGlobals();
   }
 });
+
+
+it("shows the scope and consequence of incomplete Conversation coverage", () => {
+  const report = decodePartialReport({ kind: "partial", interruption: "source_unavailable", rows: [
+    { source: "conversation", status: "incomplete", scope: "search_matches", checked: 90, total: 91,
+      source_id: "PRIVATE_SOURCE_ID" },
+    { source: "conversation", status: "incomplete", scope: "message", checked: 4000, total: 8400 },
+    { source: "conversation", status: "incomplete", scope: "search_matches", checked: 91, total: 90 },
+  ], open_checks: 0, open_criteria: [], unresolved_action: false, next_action: null });
+  expect(report?.rows).toHaveLength(2);
+  const english = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="en" />);
+  expect(english).toContain("first 90 of 91 Conversation search matches");
+  expect(english).toContain("The remaining matches could change the answer.");
+  expect(english).toContain("first 4,000 of 8,400 characters of a past message");
+  expect(english).not.toContain("PRIVATE_SOURCE_ID");
+  const spanish = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="es-MX" />);
+  expect(spanish).toContain("primeras 90 de 91 coincidencias");
+  expect(spanish).toContain("Las demás podrían cambiar la respuesta.");
+});

@@ -9,6 +9,7 @@ from .owner_atomic_checkpoint import observation_digest
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _binding as calendar_binding
 from .owner_calendar import _failure_message as calendar_failure
 from .owner_check_targets import owner_endpoint_check, unattempted_endpoint_proof
+from .owner_conversation_coverage import conversation_coverage_gaps
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, gmail_authority_locked, owner_gmail_failure_message
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_locked
 from .owner_tool_outcome import is_tool_outcome
@@ -88,7 +89,8 @@ def _inventory_rows(conn, actor, binding):
 
 def _report_evidence(conn, raw, state):
     observations = raw['metadata'].get('owner_read_observations', {})
-    evidence = {}
+    evidence = {ref: {'digest': observation_digest(observations[ref])}
+                for ref in conversation_coverage_gaps(observations, state)}
     for ref in state.evidence_sources:
         binding = observations.get(ref)
         if not isinstance(binding, dict) or binding.get('actor') != state.actor:
@@ -177,6 +179,7 @@ def checkpoint_partial_report(conn, raw):
         visible_refs = set()
         scopes = {}
         withheld = marker['withheld'] is True
+        coverage_gaps = conversation_coverage_gaps(metadata['owner_read_observations'], state)
         for ref, saved in marker['evidence'].items():
             binding = metadata['owner_read_observations'].get(ref)
             if (ref not in state.evidence_sources or not isinstance(binding, dict)
@@ -186,7 +189,9 @@ def checkpoint_partial_report(conn, raw):
                 continue
             tool = binding['tool_id']
             outcome = _saved_payload(binding, 'tool_outcome')
-            if is_tool_outcome(outcome):
+            if ref in coverage_gaps:
+                rows.append(coverage_gaps[ref])
+            elif is_tool_outcome(outcome):
                 rows.append({'source': 'evidence', 'status': outcome['status']})
                 if outcome['status'] != 'withheld':
                     visible_refs.add(ref)

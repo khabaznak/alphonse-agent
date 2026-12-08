@@ -23,6 +23,7 @@ export function decodeFailureRecovery(value: unknown): FailureRecovery | undefin
 export type PartialReportRow =
   | { source: "inventory"; status: "configured"; provider: string; count: number }
   | { source: "inventory"; status: "empty" | "withheld" }
+  | { source: "conversation"; status: "incomplete"; scope: "search_matches" | "message"; checked: number; total: number }
   | { source: "gmail" | "calendar" | "evidence"; status: "failed" | "pending" | "incomplete" | "confirmed" | "denied" | "withheld";
       count?: number; unit?: "threads" | "messages"; reason?: "credential_busy" | "renewal_required" | "reconnect_required" };
 export type PartialCriterionSource = "inventory" | "gmail" | "calendar";
@@ -42,6 +43,14 @@ function decodePartialReportRow(value: unknown): PartialReportRow | undefined {
     if (status === "empty" || status === "withheld") return { source, status };
     if (status === "configured" && typeof provider === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(provider) && naturalNumber(count)) {
       return { source, status, provider, count };
+    }
+    return;
+  }
+  if (source === "conversation") {
+    const { scope, checked, total } = value as Record<string, unknown>;
+    if (status === "incomplete" && (scope === "search_matches" || scope === "message")
+      && naturalNumber(checked) && naturalNumber(total) && checked < total) {
+      return { source, status, scope, checked, total };
     }
     return;
   }

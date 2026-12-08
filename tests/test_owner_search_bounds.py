@@ -62,8 +62,8 @@ def test_owner_search_default_is_bounded_and_never_accepts_partial_page(tmp_path
     else:
         assert len(provider.requests) == 3
         assert 'next_offset' in provider.requests[1].prompt
-        if count > 90:
-            assert 'too_many_matches' in provider.requests[1].prompt
+        assert '"checked_matches": 30' in provider.requests[1].prompt
+        assert '"total_matches": ' + str(count) in provider.requests[1].prompt
         assert 'Apples note' not in provider.requests[1].prompt
         assert 'Apples note' not in provider.requests[2].prompt
 
@@ -501,7 +501,7 @@ def test_owner_can_narrow_an_overflowing_search_without_seeing_partial_results(t
         assert result.status == ProcessingStatus.WAITING, result.error
         assert 'next_offset' in provider.requests[1].prompt
         assert 'Apples note' not in provider.requests[1].prompt
-        assert 'conversation:' not in provider.requests[1].prompt
+        assert '"locators"' in provider.requests[1].prompt
         assert 'Apples note 30' in provider.requests[2].prompt
 
 @pytest.mark.parametrize('count', [31, 61])
@@ -582,7 +582,7 @@ def test_owner_search_rejects_changed_snapshot_before_next_page(tmp_path):
     assert len(provider.requests) == 2
 
 
-def test_owner_search_at_page_budget_asks_to_narrow(tmp_path):
+def test_owner_search_can_continue_past_the_former_page_budget(tmp_path):
     users = V2UserStore(':memory:')
     owner = users.onboard(display_name='Synthetic owner', users_root=tmp_path / 'users')
     store = SQLiteConversationStore(tmp_path / 'conversation.db')
@@ -598,11 +598,13 @@ def test_owner_search_at_page_budget_asks_to_narrow(tmp_path):
         def generate_json(self, request):
             self.requests.append(request)
             index = len(self.requests) - 1
-            if index == 3:
-                assert 'too_many_matches' in request.prompt
-                assert 'Apples record' not in request.prompt
+            if index == 4:
+                assert 'Apples record' in request.prompt
                 action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Synthetic answer.'}
             else:
+                if index == 3:
+                    assert '"next_offset": 3' in request.prompt
+                    assert 'Apples record' not in request.prompt
                 args = {'query': 'apples', 'source_types': ['conversation'], 'limit': 1}
                 if index: args['offset'] = index
                 action = {'kind': 'tool', 'tool_id': 'native.search_memory', 'arguments': args, 'text': None}
@@ -616,5 +618,23 @@ def test_owner_search_at_page_budget_asks_to_narrow(tmp_path):
         conversation_store=store, cancellation_checker=lambda: False)
     processor = OwnerReadConversationProcessor(users=users, budgets=SQLiteTaskBudgetStore(str(tmp_path / 'budget.db')),
         authorize_claim=lambda *_: True, save_checkpoint=lambda *_: None, now_ms=lambda: 100)
-    assert processor.process(task, context).status == ProcessingStatus.FAILED
+    assert processor.process(task, context).status == ProcessingStatus.WAITING
     assert len(provider.requests) == 5
+
+
+def test_compaction_preserves_the_next_search_offset_within_utf8_budget():
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_conversation_coverage import compact_conversation_search
+
+    scope = {'query': 'pantry', 'source_types': ['conversation'], 'limit': 30}
+    content = json.dumps({'status': 'partial', 'checked_matches': 30, 'total_matches': 92, 'next_offset': 30,
+                          'scope': scope,
+                          'locators': [{'rank': rank, 'source_id': f'conversation:{rank}', 'role': 'user'}
+                                       for rank in range(1, 31)],
+                          'notice': 'búsqueda' * 180}, ensure_ascii=False)
+    compacted = compact_conversation_search(content, 512)
+    assert len(compacted.encode('utf-8')) <= 512
+    projected = json.loads(compacted)
+    assert projected['next_offset'] == projected['checked_matches'] == 30
+    assert projected['total_matches'] == 92 and projected['scope'] == scope
+    assert projected['locators'][0]['rank'] == 30
+    assert len(projected['locators']) + projected['locators_omitted'] == 30

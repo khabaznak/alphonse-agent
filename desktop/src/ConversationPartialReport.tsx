@@ -15,6 +15,10 @@ const words = {
     denied: "A check was blocked before it ran.",
     pending: "The check was pending when work stopped.",
     incomplete: "The check returned limited results.",
+    searchCoverage: (checked: string, total: string) =>
+      `I checked the first ${checked} of ${total} Conversation search matches. The remaining matches could change the answer.`,
+    messageCoverage: (checked: string, total: string) =>
+      `I read the first ${checked} of ${total} characters of a past message. The unread part could change the answer.`,
     failed: "The check couldn’t be verified.",
     confirmed: "The read completed.",
     busy: "Calendar credentials were busy when I checked.",
@@ -49,6 +53,10 @@ const words = {
     denied: "Una comprobación se bloqueó antes de ejecutarse.",
     pending: "La comprobación seguía pendiente cuando se interrumpió el trabajo.",
     incomplete: "La comprobación devolvió resultados limitados.",
+    searchCoverage: (checked: string, total: string) =>
+      `Revisé las primeras ${checked} de ${total} coincidencias en la conversación. Las demás podrían cambiar la respuesta.`,
+    messageCoverage: (checked: string, total: string) =>
+      `Leí los primeros ${checked} de ${total} caracteres de un mensaje anterior. Lo que falta por leer podría cambiar la respuesta.`,
     failed: "No pude verificar el resultado de la comprobación.",
     confirmed: "La lectura se completó.",
     busy: "Las credenciales del calendario estaban ocupadas cuando hice la comprobación.",
@@ -72,6 +80,10 @@ const words = {
 };
 
 function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.NumberFormat) {
+  if (row.source === "conversation") {
+    const coverage = row.scope === "search_matches" ? copy.searchCoverage : copy.messageCoverage;
+    return coverage(number.format(row.checked), number.format(row.total));
+  }
   if (row.status === "configured") {
     const provider = row.provider === "google" ? "Google" : row.provider === "mcp" ? "MCP" : row.provider;
     return <><strong>{provider}</strong> · {number.format(row.count)} {row.count === 1 ? copy.configuredOne : copy.configured}</>;
