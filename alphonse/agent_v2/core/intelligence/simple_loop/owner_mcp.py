@@ -187,6 +187,11 @@ def _valid_argument_keys(arguments):
                  or POWER_FOLLOWUP_TOOL not in arguments and settings_requested(arguments)))
 
 
+def unsupported_wrapper_query(arguments):
+    name = arguments.get('tool_name')
+    return 'query' in arguments and isinstance(name, str) and bool(name) and not is_live_context(name)
+
+
 def planned_lookup_power(lookup):
     """Freeze a single named action before any private snapshot is returned."""
     tool = lookup.get(POWER_FOLLOWUP_TOOL)
@@ -651,10 +656,12 @@ def build_tool_definitions():
         'Desktop approval and any required sign-in are separate.', _SETUP_SCHEMA, read_only=True,
         metadata={'sensitive_content': True})
     read = ToolDescriptor(READ_TOOL, 'owner_mcp_read', ToolKind.NATIVE,
-        'Read current information using an explicitly enabled MCP tool. For Home Assistant GetLiveContext, '
-        'put the entity name, identifier, or area the user asked about in the optional top-level query field. '
-        'Keep query separate from the remote arguments. For approximate names, prefer the whole snapshot '
-        'over an exact remote name filter.' + power_lookup_guidance, _READ_SCHEMA, read_only=True,
+        'Read current information using an explicitly enabled MCP tool. Copy its exact tool_name. '
+        'Use arguments matching that tool’s input_schema, or {} when it accepts no input. '
+        'Omit top-level query for every tool except GetLiveContext. For GetLiveContext, the optional '
+        'top-level query names the entity, identifier, or area to find in the returned snapshot. '
+        'Keep that query separate from the remote arguments. For approximate names, prefer the whole '
+        'snapshot over an exact remote name filter.' + power_lookup_guidance, _READ_SCHEMA, read_only=True,
         metadata={'sensitive_content': True})
     write = ToolDescriptor(WRITE_TOOL, 'owner_mcp_write', ToolKind.NATIVE,
         'Call one individually approved MCP tool that may change a device or data. Use only when the '
@@ -678,7 +685,14 @@ def build_tool_definitions():
 
 
 def read_descriptor(descriptor, service, actor):
-    return _catalog_descriptor(descriptor, service.available_reads(actor)) if descriptor is not None else None
+    if descriptor is None:
+        return None
+    tools = service.available_reads(actor)
+    if not any(is_live_context(tool['name']) for tool in tools):
+        properties = {key: item for key, item in descriptor.argument_schema['properties'].items()
+                      if key not in {'query', POWER_FOLLOWUP_TOOL}}
+        descriptor = replace(descriptor, argument_schema={**descriptor.argument_schema, 'properties': properties})
+    return _catalog_descriptor(descriptor, tools)
 
 
 def write_descriptor(descriptor, service, actor):

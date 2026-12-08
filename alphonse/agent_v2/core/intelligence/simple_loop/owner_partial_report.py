@@ -21,7 +21,7 @@ from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_locked
 from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, valid_outlook_count_history
 from .owner_status_followup import status_report
 from .owner_tool_outcome import denied_read_sources, is_tool_outcome, scoped_read_source
-from .prerequisite import READ_NOT_DISPATCHED
+from .prerequisite import READ_DISPATCH_REFUSALS
 from .single_loop_candidate import CandidateState
 from .single_loop_checkpoint import STATE_KEY
 
@@ -222,7 +222,7 @@ def prepare_owner_partial_report(atomic, *, authorized, cancelled, authorized_we
         token_stop = state.blocker if authorized_web_refs is not None and state.blocker in TOKEN_STOP_BLOCKERS else None
         evidence = _report_evidence(conn, raw, state, web_refs=web_refs if token_stop else ())
         endpoint = unattempted_endpoint_proof(raw, state)
-        denied = any(entry['reason'] == READ_NOT_DISPATCHED for entry in state.action_rejections.values())
+        denied = any(entry['reason'] in READ_DISPATCH_REFUSALS for entry in state.action_rejections.values())
         if not token_stop and not evidence and not denied and (endpoint is None or not _open_checks(
                 state, set(), {}, owner_endpoint_check(raw['goal']))[1]):
             return None

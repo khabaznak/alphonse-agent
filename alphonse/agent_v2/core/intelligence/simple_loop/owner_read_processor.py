@@ -598,6 +598,19 @@ class OwnerReadConversationProcessor:
                         return {'kind': 'invalid', 'usage': decision['usage']}
 
                     return choose_settings
+                if scoped_private:
+                    private_ref = next(ref for ref, (tool, _, _) in observations.items()
+                                       if tool in {OWNER_GMAIL_SEARCH_TOOL_ID, owner_mcp.READ_TOOL})
+                    # Keep prior Study copy and Settings observations out of the
+                    # summary request. The full projection still fences delivery.
+                    projection = (
+                        'Answer only the private provider part of the current owner request. '
+                        'The host will supply the separate Settings result or limitation. '
+                        'Leave all Settings findings and commentary out of this answer.\n'
+                        + json.dumps({'current_user_request': task.goal,
+                                      'owner_corrections': atomic.steering_context()}, ensure_ascii=False)
+                        + '\nPrivate provider observation:\n' + load(actor, private_ref)
+                    )
                 if force_study and not scoped_private:
                     schema = study_action_schema(study_inputs.source_digests,
                                                  tuple(target.id for target in study_inputs.targets))
@@ -1356,6 +1369,8 @@ class OwnerReadConversationProcessor:
                 raise ValueError('owner_read_evidence_unavailable')
             if ref != 'goal':
                 tool_id, args, payload = observations[ref]
+                if tool_id == INVENTORY_TOOL_ID and private_settings_plan():
+                    return 'The host will supply the separate Settings result or limitation.'
                 if is_tool_outcome(payload):
                     notice = 'This observation verifies no source content or effect.'
                     if payload['status'] == 'unconfirmed':

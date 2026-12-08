@@ -48,6 +48,9 @@ class Planner:
             action = {'kind': 'tool', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {}, 'text': None}
         else:
             assert not tools and self.expected in request.prompt
+            if self.case != 'standalone':
+                assert 'fixture-status' not in request.prompt
+                assert 'The host will supply the separate Settings result or limitation.' in request.prompt
             action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': self.answer}
         return InferenceResult(json_value=action, raw_response=json.dumps(action),
                                usage={'input_tokens': 100, 'output_tokens': 20})
@@ -126,7 +129,8 @@ def test_private_gmail_search_preserves_independent_settings_over_owner_ipc(f, t
             assert SETTINGS not in pickup['message']
         else:
             expected = SETTINGS_GAP if case == 'settings_gap' else SETTINGS
-            assert expected in pickup['private_card_companion'] and expected in pickup['message']
+            assert pickup['message'].count(expected) == pickup['private_card_companion'].count(expected) == 1
+            assert expected not in json.dumps(pickup['private_a2ui'], ensure_ascii=False)
         if case == 'withheld_late':
             f.accounts.revoke_grant(f.owner, grant_id='content', expected_revision=1)
             assert_withheld(acknowledge(client, task, pickup), 'gmail', SUBJECT)
@@ -198,3 +202,88 @@ def test_private_mcp_read_preserves_independent_settings_over_owner_ipc(owner_wo
         assert owner_mcp.READ_RECEIPT in saved['content'] and '21.6' not in saved['content']
         assert (SETTINGS in saved['content']) is (case != 'standalone')
     assert home.calls == [(HOME_CONTEXT_TOOL, {})] and not home.lamp_on
+
+
+def test_named_mcp_read_corrects_wrapper_query_before_any_remote_dispatch(owner_worker, tmp_path):
+    from alphonse.agent_v2.core.intelligence.simple_loop.prerequisite import (
+        MCP_QUERY_REQUIRES_LIVE_CONTEXT, READ_NOT_DISPATCHED,
+    )
+
+    class NamedRead(HomeFixture):
+        def request(self, method, url, **options):
+            response = super().request(method, url, **options)
+            request = json.loads(options['body']) if options.get('body') else {}
+            if request.get('method') == 'tools/list':
+                select = next(tool for tool in response.data['result']['tools'] if tool['name'] == self.context_tool_name)
+                select.update(title='Read living room temperature', description='Read the sensor without arguments.')
+                select['inputSchema']['additionalProperties'] = False
+            return response
+
+    home = NamedRead()
+    home.context_tool_name = 'homeassistant__ReadLivingRoomTemperature'
+    home.sensor = DEVICE_OBSERVATION
+
+    class CorrectingPlanner:
+        supports_image_input = False
+
+        def __init__(self):
+            self.step = 0
+            self.arguments = {}
+
+        def generate_json(self, request):
+            section = request.prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0]
+            catalog = {item['tool_id']: item for item in json.loads(section)}
+            step, self.step = self.step, self.step + 1
+            if step <= 2:
+                properties = catalog[owner_mcp.READ_TOOL]['argument_schema']['properties']
+                assert 'query' not in properties and 'independent_checks' in properties
+                assert not home.calls
+            if step in {1, 2}:
+                assert 'included a top-level query.' in request.prompt
+                assert 'only for GetLiveContext' in request.prompt
+            if step == 0:
+                args = {**self.arguments, 'query': 'living room temperature'}
+            elif step == 1:
+                args = {**self.arguments, 'arguments': {'query': 'living room temperature'}}
+            elif step == 2:
+                assert 'Its arguments or current access did not satisfy' in request.prompt
+                args = self.arguments
+            if step <= 2:
+                decision = {'kind': 'tool', 'tool_id': owner_mcp.READ_TOOL, 'arguments': args, 'text': None}
+            elif step == 3:
+                assert set(catalog) == {INVENTORY_TOOL_ID} and DEVICE_OBSERVATION not in request.prompt
+                decision = {'kind': 'tool', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {}, 'text': None}
+            else:
+                assert step == 4 and not catalog and DEVICE_OBSERVATION in request.prompt
+                decision = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': DEVICE_OBSERVATION}
+            return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    planner = CorrectingPlanner()
+
+    def bind(runtime):
+        runtime.integration_store.upsert(integration_id='independent-system', provider_key='fixture-status',
+                                         display_name='Synthetic status', config={}, secrets={}, enabled=True)
+        return McpManagement(runtime.integration_store, runtime.user_store, http=home, callback_factory=CallbackFixture)
+
+    socket = tmp_path / 'm.sock'
+    _, queue = owner_worker(planner, bind, socket_path=socket)
+    client = V2DaemonClient(socket)
+    prepared = client.request('mcp_management', action='prepare',
+                              values={'endpoint': ENDPOINT, 'bearer_token': home.access_token})
+    server = client.request('mcp_management', action='commit',
+                            values={'draft_id': prepared['id'], 'tool_names': [home.context_tool_name]})
+    planner.arguments = {'server_id': server['id'], 'revision': server['revision'], 'tool_name': home.context_tool_name,
+                         'arguments': {}, 'independent_checks': ['enabled_integrations']}
+    task = start_read(client, 'Read the living room temperature using the approved Home Assistant tool.', 'corrected')
+    prove_scope(queue, task, owner_mcp.READ_TOOL, 'corrected')
+    with queue._connect() as conn:
+        [raw] = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (task,)).fetchone()
+    state = json.loads(raw)['metadata']['single_loop_checkpoint']['state']
+    assert {entry['reason'] for entry in state['action_rejections'].values()} == {
+        MCP_QUERY_REQUIRES_LIVE_CONTEXT, READ_NOT_DISPATCHED,
+    }
+    pickup = client.request('experimental_owner_take_draft', message_id=task)
+    assert pickup['private_mcp_read'] and DEVICE_OBSERVATION in pickup['message'] and SETTINGS in pickup['message']
+    assert acknowledge(client, task, pickup)['status'] == 'client_acknowledged'
+    assert planner.step == 5 and home.calls == [(home.context_tool_name, {})] and not home.lamp_on

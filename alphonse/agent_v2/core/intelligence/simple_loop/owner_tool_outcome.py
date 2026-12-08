@@ -266,9 +266,10 @@ def device_state_guidance(conn, actor, bindings, mcp_service):
 
 
 def denied_read_sources(conn, actor, rejections):
-    from .prerequisite import READ_NOT_DISPATCHED
+    from .prerequisite import READ_DISPATCH_REFUSALS
 
     return {scoped_read_source(conn, actor,
                                {'tool_id': item.get('tool'), 'source_scope_sha256': item.get('source_scope_sha256')})
             for item in rejections.values()
-            if isinstance(item, dict) and item.get('reason') == READ_NOT_DISPATCHED}
+            if isinstance(item, dict) and isinstance(item.get('reason'), str)
+            and item['reason'] in READ_DISPATCH_REFUSALS}

@@ -21,7 +21,8 @@ from alphonse.agent_v2.core.intelligence.context_projection import ContextBudget
 from .evidence_projection import EvidenceAccessError, EvidenceSource, project_evidence
 from .task_budget import BudgetExhausted, SQLiteTaskBudgetStore, SyntheticEvaluationBudgetStore
 from .prerequisite import (
-    ActionRejected, FEEDBACK, MissingPrerequisite, PENDING_RESULT_OUTSTANDING, QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL,
+    ActionRejected, FEEDBACK, MCP_QUERY_REQUIRES_LIVE_CONTEXT, MissingPrerequisite, PENDING_RESULT_OUTSTANDING,
+    QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL,
     QUESTION_REFUSALS, QUESTION_REJECTED, READ_ALREADY_PENDING, READ_NOT_DISPATCHED, REJECTION_FEEDBACK,
     STUDY_READ_REFUSALS, proposal_key,
 )
@@ -928,7 +929,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         host_bash = (tool_id == 'native.bash' and not disposable and descriptor is not None
                      and descriptor.read_only is False and host.atomic_checkpoint is not None
                      and callable(host.authorize_host_bash) and callable(host.execute_host_bash))
-        from .owner_mcp import MCP_TOOLS, READ_TOOL, WRITE_TOOL, is_reconnect_receipt
+        from .owner_mcp import MCP_TOOLS, READ_TOOL, WRITE_TOOL, is_reconnect_receipt, unsupported_wrapper_query
         from .owner_mcp_effect_fence import UnreconciledMcpEffect
         mcp_write = (tool_id == WRITE_TOOL and descriptor is not None and descriptor.read_only is False
                      and descriptor.metadata.get('sensitive_content') is True
@@ -981,7 +982,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             action_key = proposal_key(decision)
             if scoped_mcp_write and action_key in state.action_rejections:
                 return _terminal(host, state, 'blocked', 'candidate_read_denied')
-            state.action_rejections.setdefault(action_key, {'tool': tool_id, 'reason': READ_NOT_DISPATCHED})
+            reason = (MCP_QUERY_REQUIRES_LIVE_CONTEXT if tool_id == READ_TOOL and unsupported_wrapper_query(args)
+                      else READ_NOT_DISPATCHED)
+            state.action_rejections.setdefault(action_key, {'tool': tool_id, 'reason': reason})
             _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
             continue
         if _cancelled(host):
