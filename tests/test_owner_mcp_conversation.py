@@ -1149,18 +1149,28 @@ def test_unconfirmed_mcp_effect_keeps_independent_work_and_refuses_repeat(owner_
     assert status == 'ready', daemon.owner_message_status_payload(message_id)
     assert len(provider.requests) == 4
     assert home.calls == [(WRITE, WRITE_ARGUMENTS)]
-    log = owner_work_log(queue, message_id)
+    log = owner_work_log(queue, message_id, mcp_service=management)
+    assert log['action_recovery'] == 'check_device_state'
     assert log['activity']['unconfirmed_effect_count'] == 1
     assert any(event['outcome'] == 'The action may have run. Its effect is unconfirmed' for event in log['events'])
     assert secret not in json.dumps(log)
     pickup = daemon.take_owner_desktop_draft(message_id)
     assert pickup['message'] == reported
+    assert pickup['action_recovery'] == 'check_device_state'
     daemon.acknowledge_owner_desktop_draft(message_id, pickup['acknowledgement_token'])
-    assert [row['content'] for row in daemon.desktop_conversation_history(user=actor)
-            if row['id'] == f'owner:{message_id}'] == [reported]
+    def original_turn(daemon, *, verified=True):
+        rows = daemon.desktop_conversation_history(user=actor, include_verified_private_cards=verified)
+        assert [row['content'] for row in rows if row['id'] == f'owner:{message_id}'] == [reported]
+        return next(row for row in rows if row['id'] == message_id)
+
+    assert original_turn(daemon)['action_recovery'] == 'check_device_state'
+    assert 'action_recovery' not in original_turn(daemon, verified=False)
 
     daemon.stop()
     restarted, _ = owner_worker(provider, service, daemon_id='mcp-fixture-restarted')
-    assert [row['content'] for row in restarted.desktop_conversation_history(user=actor)
-            if row['id'] == f'owner:{message_id}'] == [reported]
+    assert original_turn(restarted)['action_recovery'] == 'check_device_state'
+    management = restarted.runtime.mcp_management
+    management.change(actor, 'pause', server_id=server['id'], revision=server['revision'])
+    assert 'action_recovery' not in original_turn(restarted)
+    assert 'action_recovery' not in owner_work_log(queue, message_id, mcp_service=management)
     assert home.calls == [(WRITE, WRITE_ARGUMENTS)]

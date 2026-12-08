@@ -264,6 +264,10 @@ def test_rejected_read_reaches_study_without_dispatch(f, tmp_path):
         task = queue.enqueue_trusted_local_owner(prompt=GOAL, peer_uid=os.getuid())
         assert worker_status(lambda: daemon.owner_message_status(task)) == 'ready'
         assert daemon.take_owner_desktop_draft(task)['message'] == 'No pude comprobar ese intervalo.'
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_work_log import owner_work_log
+        events = owner_work_log(queue, task)['events']
+        assert any(event['label'] == 'Google Calendar check' and 'did not run' in event['outcome'] for event in events)
+        assert all('Checked Google Calendar' not in event['label'] for event in events)
     assert not wire.calls and planner.calls == 3
 
 
@@ -606,6 +610,7 @@ def test_scoped_execution_receipt_preserves_independent_work_and_original_turn(
 ):
     from alphonse.agent_v2.core.intelligence.simple_loop import owner_calendar, owner_read_processor
     from alphonse.agent_v2.core.intelligence.simple_loop.owner_tool_outcome import PendingOwnerRead
+    from test_owner_calendar import grant_calendar
 
     connect_calendar(f)
     f.store.upsert(integration_id='fixture-status', provider_key='fixture-status', display_name='Fixture status',
@@ -706,7 +711,13 @@ def test_scoped_execution_receipt_preserves_independent_work_and_original_turn(
         status = client.request('experimental_owner_status', message_id=task)
         report = status['failure_recovery']
         assert status['failure_code'] == 'model_unavailable'
-        assert {'source': 'evidence', 'status': disposition} in report['rows']
+        assert {'source': 'calendar', 'status': disposition} in report['rows']
+        assert report['open_checks'] == 1
+        assert report['open_criteria'] == [{'sources': ['calendar']}]
+        log = client.request('experimental_owner_work_log', message_id=task)
+        assert any(event['label'] == 'Google Calendar check' for event in log['events'])
+        if disposition == 'denied':
+            assert all('Checked Google Calendar' not in event['label'] for event in log['events'])
         assert {'source': 'inventory', 'status': 'configured', 'provider': 'fixture-status', 'count': 1} in report['rows']
         assert report['next_action'] is None and not report['unresolved_action']
         assert history(client, task)['failure_recovery'] == report
@@ -726,6 +737,18 @@ def test_scoped_execution_receipt_preserves_independent_work_and_original_turn(
     with calendar_worker(f, tmp_path, None, planner, socket=True, configure_runtime=configure) as (_, _, _, client):
         assert history(client, task)['failure_recovery'] == report
         assert correlation not in json.dumps(history(client, task))
+        f.accounts.revoke_grant(f.owner, grant_id='grant', expected_revision=1)
+        for replacement in (False, True):
+            if replacement:
+                grant_calendar(f, CALENDAR_ID, 'replacement-calendar-grant')
+            updated = history(client, task)['failure_recovery']
+            assert {'source': 'evidence', 'status': 'withheld'} in updated['rows']
+            assert not any(row['source'] == 'calendar' for row in updated['rows'])
+            assert updated['open_checks'] >= 1 and updated['open_criteria'] == []
+            assert updated['next_action'] is None
+            log = client.request('experimental_owner_work_log', message_id=task)
+            assert all('Calendar' not in event['label'] for event in log['events'])
+            assert {'label': 'Tool action', 'outcome': 'Earlier evidence is unavailable'} in log['events']
 
     assert planner.calls == (6 if disposition == 'pending' else 3) and dispositions == [disposition]
     assert calls == ([] if disposition == 'denied' else [WINDOW])

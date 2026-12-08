@@ -20,8 +20,9 @@ from typing import Any
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.messages.experimental_claim_checkpoint import _claim_digest
 from .owner_mcp_reply import unresolved_delivery_usage, valid_write_reply
-from .owner_tool_outcome import (accepts_pending_read, is_tool_outcome, status_only_read_field,
-                                 supports_execution_outcome, valid_pending_correlation)
+from .owner_tool_outcome import (accepts_pending_read, calendar_outcome_scope, device_state_guidance, is_tool_outcome,
+                                 status_only_read_field, supports_execution_outcome, valid_calendar_outcome_scope,
+                                 valid_pending_correlation)
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_available, inventory_locked
 from .single_loop_checkpoint import Checkpoint, CheckpointConflict, ExperimentalCheckpointStore, STATE_KEY, SCHEMA_VERSION
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
@@ -29,6 +30,7 @@ from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetEx
 
 _GMAIL_BATCH_MODEL = 'owner_gmail_batch_model'
 _MCP_WRITE_DECISION = 'owner_mcp_write_decision'
+_CALENDAR_OUTCOME_SCOPE = 'owner_calendar_outcome_scope'
 
 
 def observation_digest(observation: dict) -> str:
@@ -55,6 +57,11 @@ def valid_tool_outcome_binding(binding: object, actor: str, context: Any) -> boo
         if (status_only_read_field(tool_id) is None or not isinstance(previous_digest, str)
                 or not re.fullmatch(r'[0-9a-f]{64}', previous_digest)
                 or previous_digest == binding.get('observation_sha256')):
+            return False
+    if 'source_scope_sha256' in binding:
+        keys.add('source_scope_sha256')
+        if (outcome['status'] not in {'denied', 'failed', 'incomplete', 'pending'}
+                or not valid_calendar_outcome_scope(tool_id, binding['source_scope_sha256'])):
             return False
     if 'pending_correlation' in binding:
         keys.add('pending_correlation')
@@ -594,6 +601,10 @@ class OwnerAtomicCheckpoint:
                                                     preserve_mixed_report=selected.get('preserve_mixed_report') is True),
                         'kind': selected['kind'],
                         'delivery_status': 'started_unconfirmed', 'acknowledgement_token': acknowledgement_token}
+            if selected['kind'] == 'answer':
+                guidance = device_state_guidance(conn, state.actor, observations, getattr(context, 'owner_mcp_service', None))
+                if guidance:
+                    response['action_recovery'] = guidance
             card = render_private_card(self.task.message_id, state.response, source_bindings, timezone_name)
             if card is not None:
                 provider, envelopes = card
@@ -863,7 +874,7 @@ class OwnerAtomicCheckpoint:
                         or state.study_assessment['assessment'] != assessment):
                     raise CheckpointConflict('owner_atomic_study_update_unbound')
             if state.action_rejections != previous.action_rejections:
-                from .prerequisite import QUESTION_PROPOSAL, QUESTION_REFUSALS, STUDY_READ_REFUSALS, proposal_key
+                from .prerequisite import QUESTION_PROPOSAL, QUESTION_REFUSALS, READ_NOT_DISPATCHED, STUDY_READ_REFUSALS, proposal_key
                 if (not consume_decision or state.status != 'running' or state.inflight
                         or not isinstance(selected_decision, dict) or selected_decision.get('kind') not in ('tool', 'question')
                         or not _matches_decision(marker, self.receipt, selected_decision, projection_fingerprint)):
@@ -877,12 +888,17 @@ class OwnerAtomicCheckpoint:
                 rejected = state.action_rejections[key]
                 scope_key = rejected.get('scope_key', '')
                 prior_scope = previous.study_assessment.get('scope_key', previous.study_assessment.get('condition_key'))
-                if (rejected['tool'] != proposal or (rejected['reason'] in QUESTION_REFUSALS) != question
+                if ('source_scope_sha256' in rejected or rejected['tool'] != proposal
+                        or (rejected['reason'] in QUESTION_REFUSALS) != question
                         or (rejected['reason'] in STUDY_READ_REFUSALS and (not scope_key or scope_key != prior_scope))
                         or key != proposal_key(selected_decision, reason=rejected['reason'] if question else '',
                                                scope_key=scope_key)
                         or state.action_rejections != {**previous.action_rejections, key: rejected}):
                     raise CheckpointConflict('owner_atomic_action_rejection_unbound')
+                if rejected['reason'] == READ_NOT_DISPATCHED and not self.scheduled_origin and not self.telegram_origin:
+                    scope = calendar_outcome_scope(conn, state.actor, proposal)
+                    if scope:
+                        rejected['source_scope_sha256'] = scope
             if state.status in {'completed', 'waiting_user'}:
                 if budget.usage()['unknown_usage'] or not budget.within_work_limits():
                     raise CheckpointConflict('owner_atomic_model_budget_unavailable')
@@ -1034,6 +1050,10 @@ class OwnerAtomicCheckpoint:
                     'reservation_id': reservation_id, 'kind': kind,
                     'tool_id': tool_id, 'arguments': deepcopy(arguments), 'claim_digest': _claim_digest(self.receipt),
                 }
+                if kind == 'tool' and not self.scheduled_origin and not self.telegram_origin:
+                    scope = calendar_outcome_scope(conn, state.actor, tool_id)
+                    if scope:
+                        raw['metadata'][_CALENDAR_OUTCOME_SCOPE] = scope
                 # A separate, bounded presentation record preserves the exact
                 # dispatch contract. It is never used to authorize the tool.
                 raw['metadata'].pop('owner_activity_intent', None)
@@ -1365,8 +1385,11 @@ class OwnerAtomicCheckpoint:
             observations[evidence_ref] = {'actor': state.actor, 'tool_id': tool_id,
                                           'arguments': deepcopy(arguments),
                                           'observation_sha256': observation_digest(observation)}
+            scope = raw['metadata'].pop(_CALENDAR_OUTCOME_SCOPE, None)
             if bounded_outcome:
                 observations[evidence_ref]['tool_outcome'] = deepcopy(observation)
+                if valid_calendar_outcome_scope(tool_id, scope):
+                    observations[evidence_ref]['source_scope_sha256'] = scope
                 if pending_correlation is not None:
                     observations[evidence_ref]['pending_correlation'] = pending_correlation
             else:

@@ -671,10 +671,14 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           }
           if (!isCurrent()) return;
           let sawQuestion = false;
-          const acknowledgementRecovered = await ownerConversation.poll((messageId, answer, kind, committedEffect, privateReply, privateSurface, outlookInbox, mcpDraft) => {
+          const acknowledgementRecovered = await ownerConversation.poll((messageId, answer, kind, committedEffect, privateReply, privateSurface, outlookInbox, mcpDraft, actionRecovery) => {
             // Pickup belongs to the conversation owner. appendMessage checks
             // the currently displayed day if the view changed during pickup.
             if (ownerConversationRef.current !== ownerConversation) return;
+            if (actionRecovery) {
+              setMessages((current) => current.map((message) => message.id === messageId && message.role === "user"
+                ? { ...message, action_recovery: actionRecovery } : message));
+            }
             appendMessage({
               // Match the daemon's durable outbound:owner:<message_id> source
               // identity so a later history refresh does not duplicate it.
@@ -882,8 +886,11 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
 
   useEffect(() => {
     if (connected && isAdmin && user) setConversationHasUnseenMessages(true);
-    if (!connected) setMessages((current) => current.some((message) => decodePartialReport(message.failure_recovery))
-      ? current.map((message) => decodePartialReport(message.failure_recovery) ? { ...message, failure_recovery: undefined } : message)
+    if (!connected) setMessages((current) => current.some((message) => message.action_recovery || decodePartialReport(message.failure_recovery))
+      ? current.map((message) => ({
+        ...message, action_recovery: undefined,
+        failure_recovery: decodePartialReport(message.failure_recovery) ? undefined : message.failure_recovery,
+      }))
       : current);
   }, [connected, isAdmin, user]);
 

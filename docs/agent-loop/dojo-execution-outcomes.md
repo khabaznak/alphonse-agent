@@ -23,12 +23,19 @@ Expected evidence from the daemon and owner IPC:
 - The verified inventory and the disposition remain on the original
   Conversation turn after inference fails and the daemon restarts. A restored
   history read cannot cause another Calendar call or expose the correlation.
+  Each disposition names Google Calendar while the original Calendar grant
+  remains eligible. Revoking it or adding a replacement hides that label and
+  leaves the check unverified. A denied check is never described as having run.
 
 An independent synthetic Home Assistant provider applies one requested mutation
 and loses its acknowledgement. The same owner task then proposes the mutation
 with different wording. The harness records its refusal and allows the separate
 integration inventory check. The work log and answer preserve uncertainty and
-survive acknowledgement and restart. The provider records exactly one mutation.
+survive acknowledgement and restart. A read-only instruction to check the
+device’s current state appears on the original turn before another action
+is considered. No replay control exists. The provider records exactly one
+mutation. Pausing the approved connection removes the instruction on fresh
+history and Work Log reads.
 The normal MCP readback controls additionally check the returned device state
 independently. The resulting state alone cannot show that the original command
 caused it.

@@ -163,13 +163,17 @@ class CandidateState:
                 or not isinstance(state.reused_web_fetch_ref, str)
                 or (state.reused_web_fetch_ref and state.reused_web_fetch_ref not in state.evidence_sources)):
             raise ValueError('candidate_checkpoint_invalid')
+        from .owner_tool_outcome import valid_calendar_outcome_scope
         if (not valid_study_checkpoint(state.study_assessment, state.evidence_sources)
                 or not valid_working_checks(state.working_checks) or not isinstance(state.action_rejections, dict)
                 or any(not isinstance(key, str) or len(key) != 64
                        or any(letter not in '0123456789abcdef' for letter in key)
                        or not isinstance(item, dict)
-                       or set(item) != ({'tool', 'reason', 'scope_key'}
-                                        if 'scope_key' in item else {'tool', 'reason'})
+                       or set(item) - {'source_scope_sha256'} != ({'tool', 'reason', 'scope_key'}
+                                                                if 'scope_key' in item else {'tool', 'reason'})
+                       or ('source_scope_sha256' in item and (
+                           item['reason'] != READ_NOT_DISPATCHED
+                           or not valid_calendar_outcome_scope(item['tool'], item['source_scope_sha256'])))
                        or ('scope_key' in item) != (isinstance(item.get('reason'), str)
                                                     and item['reason'] in STUDY_READ_REFUSALS)
                        or ('scope_key' in item and (not isinstance(item['scope_key'], str)

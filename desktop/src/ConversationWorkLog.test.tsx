@@ -478,3 +478,32 @@ it("clears read status when switching the original turn before the next poll ret
     container.remove();
   }
 });
+
+it.each([
+  ["en-US", "Check the device’s current state before deciding whether to repeat the action.", "en"],
+  ["es-MX", "Revisa el estado actual del dispositivo antes de decidir si repites la acción.", "es"],
+])("shows the authorized device-state check outside the collapsed work log in %s", async (locale, instruction, language) => {
+  const localeSpy = vi.spyOn(navigator, "language", "get").mockReturnValue(locale);
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const request = vi.fn() as unknown as OwnerRequest;
+  const render = (actionRecovery?: "check_device_state") => root.render(
+    <ConversationWorkLog request={request} messageId={"a".repeat(32)} active={false} actionRecovery={actionRecovery} />);
+  try {
+    await act(async () => render("check_device_state"));
+    const note = container.querySelector<HTMLElement>('[role="note"]');
+    expect(note?.textContent).toBe(instruction);
+    expect(note?.lang).toBe(language);
+    expect(note?.closest("details")).toBeNull();
+    expect(container.querySelector("details")?.open).toBe(false);
+    expect(container.querySelector("button")).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+
+    await act(async () => render());
+    expect(container.querySelector('[role="note"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    localeSpy.mockRestore();
+  }
+});

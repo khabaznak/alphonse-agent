@@ -56,7 +56,7 @@ function decodePartialReportRow(value: unknown): PartialReportRow | undefined {
 
 function decodeOpenCriteria(value: unknown, rows: PartialReportRow[], count: number): PartialReport["open_criteria"] {
   if (!Array.isArray(value)) return [];
-  const available = new Set(rows.filter(row => row.status !== "withheld" && row.status !== "denied").map(row => row.source));
+  const available = new Set(rows.filter(row => row.status !== "withheld").map(row => row.source));
   if (rows.some(row => row.source === "inventory" && row.status === "withheld")) available.delete("inventory");
   const verified: PartialReport["open_criteria"] = [];
   const seen = new Set<string>();

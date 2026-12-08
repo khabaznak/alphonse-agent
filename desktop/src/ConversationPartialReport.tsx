@@ -80,7 +80,6 @@ function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.
   }
   if (row.status === "empty") return copy.empty;
   if (row.status === "withheld") return row.source === "inventory" ? copy.inventoryChanged : copy.withheld;
-  if (row.status === "denied") return copy.denied;
   const source = row.source === "calendar" ? copy.calendar : row.source === "gmail" ? copy.gmail : undefined;
   const detail = row.status === "failed" && row.reason === "credential_busy" ? copy.busy
     : row.status === "failed" && row.reason === "renewal_required" ? copy.renewal

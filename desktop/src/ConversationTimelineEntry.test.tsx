@@ -197,3 +197,18 @@ it("shows a checked unconfirmed action beneath its original request after reload
     vi.unstubAllGlobals();
   }
 });
+
+it.each([
+  ["en-US", "Google Calendar", "A check was blocked before it ran.", "Still to verify"],
+  ["es-MX", "Calendario de Google", "Una comprobación se bloqueó antes de ejecutarse.", "Falta verificar"],
+])("names the verified source of a denial and the open check in %s", (locale, source, description, open) => {
+  const report = decodePartialReport({ kind: "partial", interruption: "model_unavailable",
+    rows: [{ source: "calendar", status: "denied" }], open_checks: 1,
+    open_criteria: [{ sources: ["calendar"] }], unresolved_action: false, next_action: null });
+  expect(report?.open_criteria).toEqual([{ sources: ["calendar"] }]);
+  const html = renderToStaticMarkup(<ConversationPartialReport report={report!} locale={locale} onOpenIntegrations={() => {}} />);
+  expect(html).toContain(`<strong>${source}</strong> · ${description}`);
+  expect(html).toContain(open);
+  expect(html).not.toContain("Checked Google Calendar");
+  expect(html).not.toContain("<button");
+});

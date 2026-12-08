@@ -106,3 +106,13 @@ it("orders late unsequenced deliveries chronologically and deterministically", (
   expect(orderConversationMessages([...history].reverse())).toEqual(history);
   expect(mergeFreshConversationHistory(history, [messages[2]])).toEqual(history);
 });
+
+it("keeps a device-state check only from verified history on its original request", () => {
+  const original: ChatMessage = { id: "a".repeat(32), role: "user", source: "desktop", content: "Original request",
+    action_recovery: "check_device_state" };
+  expect(desktopHistoryMessages({ private_cards_checked: true, messages: [original] }, "owner")[0].action_recovery)
+    .toBe("check_device_state");
+  expect(desktopHistoryMessages({ messages: [original] }, "owner")[0].action_recovery).toBeUndefined();
+  const fresh = desktopHistoryMessages({ private_cards_checked: true, messages: [{ ...original, action_recovery: undefined }] }, "owner");
+  expect(mergeFreshConversationHistory(fresh, [original])[0].action_recovery).toBeUndefined();
+});

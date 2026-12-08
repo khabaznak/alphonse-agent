@@ -6,6 +6,7 @@ type WorkLog = {
   status: string; failure_code: string | null; notice: string; events: WorkEvent[];
   model_parse_stages?: string[];
   gmail_review?: unknown;
+  action_recovery?: "check_device_state";
   activity?: { recorded_action_count: number; unconfirmed_effect_count: number; pending_tool: boolean; progress?: "source_pending" | "unchanged"; pending_intent?: string | null; outcome_counts?: { tool_kind: string; outcome: string; count: number }[]; latest?: { tool_kind: string; outcome: string; effects: string; detail?: string | null; gmail_label?: string } | null };
 };
 type GmailReview = { lookbackDays: number; start: Date; end: Date; pagesChecked: number; messagesChecked: number };
@@ -23,8 +24,8 @@ const OUTCOME_LABELS: Record<string, string> = {
   timed_out: "timed out", interrupted: "was interrupted", exit_zero: "ended; what it achieved is unknown", exit_nonzero: "ended with a nonzero status; what that means for this request is unknown", unknown: "outcome is unknown",
 };
 const PROGRESS_LABELS = {
-  en: { source_pending: "A source reported a pending result.", unchanged: "The latest check added no new evidence.", unconfirmed_effects: "The log cannot confirm the effects of some recorded actions." },
-  es: { source_pending: "Una fuente informó que el resultado sigue pendiente.", unchanged: "La última comprobación no aportó evidencia nueva.", unconfirmed_effects: "El registro no confirma el efecto de algunas acciones." },
+  en: { check_device_state: "Check the device’s current state before deciding whether to repeat the action.", source_pending: "A source reported a pending result.", unchanged: "The latest check added no new evidence.", unconfirmed_effects: "The log cannot confirm the effects of some recorded actions." },
+  es: { check_device_state: "Revisa el estado actual del dispositivo antes de decidir si repites la acción.", source_pending: "Una fuente informó que el resultado sigue pendiente.", unchanged: "La última comprobación no aportó evidencia nueva.", unconfirmed_effects: "El registro no confirma el efecto de algunas acciones." },
 } as const;
 const COMMAND_OUTCOMES: Record<string, string> = {
   exit_zero: "reported a normal command exit", exit_nonzero: "returned a code that can indicate a problem",
@@ -91,7 +92,7 @@ export function focusRequestWorkLog(messageId: string): boolean {
 }
 
 /** Render only bounded descriptions and counts returned by the owner-scoped endpoint. */
-export function ConversationWorkLog({ request, messageId, active, timezone = "UTC", revealFailure = false, summary = "Work log", showEvidenceLimits = false, labelContextId, disclosureId, onActiveUpdate }: { request: OwnerRequest; messageId: string; active: boolean; timezone?: string; revealFailure?: boolean; summary?: string; showEvidenceLimits?: boolean; labelContextId?: string; disclosureId?: string; onActiveUpdate?: () => void }) {
+export function ConversationWorkLog({ request, messageId, active, timezone = "UTC", revealFailure = false, summary = "Work log", showEvidenceLimits = false, labelContextId, disclosureId, onActiveUpdate, actionRecovery }: { request: OwnerRequest; messageId: string; active: boolean; timezone?: string; revealFailure?: boolean; summary?: string; showEvidenceLimits?: boolean; labelContextId?: string; disclosureId?: string; onActiveUpdate?: () => void; actionRecovery?: "check_device_state" }) {
   const [open, setOpen] = useState(active || revealFailure);
   const wasVisible = useRef({ active, revealFailure });
   useEffect(() => {
@@ -116,6 +117,7 @@ export function ConversationWorkLog({ request, messageId, active, timezone = "UT
               && typeof event.outcome === "string" && event.outcome.length <= 100
               && (event.gmail_label === undefined || validGmailLabel(event.gmail_label)))
             || typeof result.notice !== "string" || result.notice.length > 200
+            || (result.action_recovery !== undefined && result.action_recovery !== "check_device_state")
             || !["running", "blocked", "completed", "waiting_user", "cancelled"].includes(result.status)
             || (result.failure_code !== null && typeof result.failure_code !== "string")
             || (result.model_parse_stages !== undefined && (!Array.isArray(result.model_parse_stages)
@@ -168,7 +170,9 @@ export function ConversationWorkLog({ request, messageId, active, timezone = "UT
   const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
   const progressLabel = progress === "source_pending" || progress === "unchanged"
     ? PROGRESS_LABELS[language][progress] : undefined;
-  return <>{progressLabel && <p className="conversation-work-log" role="status" lang={language}>{progressLabel}</p>}
+  const checkDeviceState = actionRecovery === "check_device_state" || active && log?.action_recovery === "check_device_state";
+  return <>{checkDeviceState && <p className="conversation-work-log" role="note" lang={language}>{PROGRESS_LABELS[language].check_device_state}</p>}
+  {progressLabel && <p className="conversation-work-log" role="status" lang={language}>{progressLabel}</p>}
   {review && <div className="conversation-gmail-progress" role="status">
     <strong>Gmail review · Past {review.lookbackDays} {review.lookbackDays === 1 ? "day" : "days"}</strong>
     <span>{gmailReviewDates(review, timezone)}</span>

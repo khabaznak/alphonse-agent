@@ -20,10 +20,11 @@ from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION
 from .owner_web import WEB_TOOL_IDS, is_web_failure_observation
-from .owner_tool_outcome import is_tool_outcome, valid_pending_correlation
+from .owner_tool_outcome import (denied_read_sources, device_state_guidance, is_tool_outcome, scoped_read_source,
+                                 valid_calendar_outcome_scope, valid_pending_correlation)
 from .study import valid_study_checkpoint
 from .candidate_decision_policy import ACTIVITY_INTENTS
-from .prerequisite import QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL, QUESTION_REFUSALS, READ_NOT_DISPATCHED
+from .prerequisite import QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL, QUESTION_REFUSALS
 
 _LABELS = {
     'native.search_memory': 'Searched conversation history',
@@ -179,6 +180,8 @@ def _scoped_outcome(item: dict) -> str | None:
         fields.add('pending_correlation')
     if status == 'withheld':
         fields.add('withheld_observation_sha256')
+    if valid_calendar_outcome_scope(item.get('tool_id'), item.get('source_scope_sha256')):
+        fields.add('source_scope_sha256')
     return status if set(item) == fields else None
 
 
@@ -186,13 +189,13 @@ def _reported_pending(item: dict) -> bool:
     return _scoped_outcome(item) == 'pending'
 
 
-def _recent_read_progress(refs: list, observations: dict, state: dict) -> str | None:
+def _recent_read_progress(conn, actor: str, refs: list, observations: dict, state: dict) -> str | None:
     """Expose only recent public-read status; an older receipt may be superseded."""
     if not refs or state.get('status') != 'running':
         return None
     ref = refs[-1]
     item = observations[ref]
-    if _reported_pending(item):
+    if _reported_pending(item) and scoped_read_source(conn, actor, item) != 'withheld':
         return 'source_pending'
     study = state.get('study_assessment')
     if not study or not valid_study_checkpoint(study, refs) or study['invalid_output']:
@@ -225,7 +228,7 @@ def _gmail_scope(item: dict) -> dict[str, str]:
     return {}
 
 
-def _activity(actor: str, refs: list, observations: dict, pending: object, *,
+def _activity(conn, actor: str, refs: list, observations: dict, pending: object, *,
               task_id: str = '', state: dict | None = None, intent_marker: object = None,
               live: bool = False) -> dict:
     """Summarize retained observations without interpreting arguments or output.
@@ -245,6 +248,11 @@ def _activity(actor: str, refs: list, observations: dict, pending: object, *,
         outcome, effects = 'recorded', 'not_reported'
         scoped = _scoped_outcome(item)
         if scoped:
+            source = scoped_read_source(conn, actor, item)
+            if source == 'withheld':
+                scoped = 'withheld'
+            if tool == 'native.owner_calendar_agenda' and source != 'calendar':
+                kind = 'other'
             outcome = _SCOPED_OUTCOMES[scoped][0]
             if scoped == 'unconfirmed':
                 unconfirmed_effect_count += 1
@@ -293,7 +301,7 @@ def _activity(actor: str, refs: list, observations: dict, pending: object, *,
             if (is_web_failure_observation(tool, web)
                     and item.get('observation_sha256') == observation_digest(web)):
                 latest['detail'] = _WEB_FAILURE_DETAILS[web['error_code']]
-    progress = _recent_read_progress(refs, observations, state or {}) if live else None
+    progress = _recent_read_progress(conn, actor, refs, observations, state or {}) if live else None
     return {'recorded_action_count': len(refs),
             'unconfirmed_effect_count': unconfirmed_effect_count,
             **({'progress': progress} if progress is not None else {}),
@@ -304,7 +312,7 @@ def _activity(actor: str, refs: list, observations: dict, pending: object, *,
             'latest': latest}
 
 
-def _events(actor: str, refs: list, observations: dict, pending: object) -> list[dict]:
+def _events(conn, actor: str, refs: list, observations: dict, pending: object) -> list[dict]:
     from .owner_mcp import WRITE_TOOL, write_work_log
 
     events = []
@@ -315,7 +323,14 @@ def _events(actor: str, refs: list, observations: dict, pending: object) -> list
         tool = item.get('tool_id')
         scoped = _scoped_outcome(item)
         if scoped:
-            events.append({'label': _LABELS.get(tool, 'Tool action'), 'outcome': _SCOPED_OUTCOMES[scoped][1]})
+            source = scoped_read_source(conn, actor, item)
+            if source == 'withheld':
+                scoped = 'withheld'
+            if tool == 'native.owner_calendar_agenda' or scoped in {'denied', 'withheld'}:
+                label = 'Google Calendar check' if source == 'calendar' else 'Tool action'
+            else:
+                label = _LABELS.get(tool, 'Tool action')
+            events.append({'label': label, 'outcome': _SCOPED_OUTCOMES[scoped][1]})
             continue
         if tool == WRITE_TOOL:
             observation = item.get('mcp_observation')
@@ -373,7 +388,7 @@ def _events(actor: str, refs: list, observations: dict, pending: object) -> list
     return events
 
 
-def owner_work_log(queue, message_id: str) -> dict:
+def owner_work_log(queue, message_id: str, *, mcp_service=None) -> dict:
     """Return safe facts only after matching owner ingress and durable history.
 
     This is a projection of retained checkpoint data, not a complete audit log.
@@ -382,6 +397,7 @@ def owner_work_log(queue, message_id: str) -> dict:
     if not isinstance(message_id, str) or not re.fullmatch(r'[0-9a-f]{32}', message_id):
         raise ValueError('owner_work_log_unavailable')
     with queue._connect() as conn:
+        conn.execute('BEGIN')
         row = conn.execute('''SELECT c.task_state_json, c.owner_id FROM v2_task_checkpoints c
             JOIN v2_trusted_owner_ingress o ON o.message_id=c.task_id AND o.owner_id=c.owner_id
             JOIN v2_user_settings s ON s.key='admin_user_id' AND s.value=c.owner_id
@@ -406,10 +422,10 @@ def owner_work_log(queue, message_id: str) -> dict:
                     or len(refs) > 100 or len(set(refs)) != len(refs)
                     or set(refs) != set(observations)):
                 raise ValueError('owner_work_log_unavailable')
-            events = _events(actor, refs, observations, metadata.get('owner_read_pending_action'))
+            events = _events(conn, actor, refs, observations, metadata.get('owner_read_pending_action'))
             claim = _active_claim(conn, message_id, actor)
             marker = metadata.get('owner_activity_intent')
-            activity = _activity(actor, refs, observations, metadata.get('owner_read_pending_action'),
+            activity = _activity(conn, actor, refs, observations, metadata.get('owner_read_pending_action'),
                                  task_id=message_id, state=state, live=claim is not None,
                                  intent_marker=marker if _claim_matches_marker(claim, marker) else None)
             status = state.get('status')
@@ -422,15 +438,18 @@ def owner_work_log(queue, message_id: str) -> dict:
                                    and row.get('status') == 'settled' and row.get('outcome') == 'failure'
                                    and type(stage := row.get('parse_stage')) is str and stage in RESPONSE_PARSE_STAGES})
             rejections = state.get('action_rejections', {})
-            if any(isinstance(item, dict) and item.get('reason') == READ_NOT_DISPATCHED
-                   for item in rejections.values()):
-                events.append({'label': 'Tool action', 'outcome': _SCOPED_OUTCOMES['denied'][1]})
+            for source in sorted(denied_read_sources(conn, actor, rejections)):
+                label = 'Google Calendar check' if source == 'calendar' else 'Tool action'
+                scoped = 'withheld' if source == 'withheld' else 'denied'
+                events.append({'label': label, 'outcome': _SCOPED_OUTCOMES[scoped][1]})
+            guidance = device_state_guidance(conn, actor, observations, mcp_service)
             question_reasons = {reason for item in rejections.values()
                 if isinstance(item, dict) and item.get('tool') == QUESTION_PROPOSAL
                 and isinstance(reason := item.get('reason'), str) and reason in QUESTION_REFUSALS}
             if state.get('blocker') == QUESTION_AUTHORITY_CHANGED:
                 question_reasons.add(QUESTION_AUTHORITY_CHANGED)
             return {'status': status, 'failure_code': failure, 'events': events, 'activity': activity,
+                    **({'action_recovery': guidance} if guidance else {}),
                     **({'model_parse_stages': parse_stages} if parse_stages else {}),
                     **({'question_withheld_reasons': sorted(question_reasons)} if question_reasons else {}),
                     'notice': 'This log shows recorded tool observations; it may not include every activity.'}
