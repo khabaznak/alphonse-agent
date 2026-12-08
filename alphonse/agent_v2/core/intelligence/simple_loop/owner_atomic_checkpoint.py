@@ -1336,6 +1336,7 @@ class OwnerAtomicCheckpoint:
                                                              self.task, mcp_write_context, telegram=self.telegram_origin)):
                     raise CheckpointConflict('owner_mcp_evidence_unavailable')
                 if terminal_write:
+                    raw['metadata'].pop(MODEL_VIEW_KEY, None)
                     state.status = 'completed'
                     state.response = owner_mcp.write_response(observation)
             failed = bounded_outcome or failed_web_read or mcp_write and (observation['status'] == 'unconfirmed'
@@ -1816,6 +1817,7 @@ class OwnerAtomicCheckpoint:
                              for item in local_reminder_receipts(receipts, zone)]
                     summary = ('Reminder saved: ' + lines[0] + '.' if len(lines) == 1 else
                                'Reminders saved:\n' + '\n'.join('- ' + line for line in lines))
+                    raw['metadata'].pop(MODEL_VIEW_KEY, None)
                     state.status = 'completed'
                     state.response = summary + '\n\nReminders appear when Desktop is open.'
                     raw['metadata']['owner_read_selected_draft'] = {
@@ -1966,6 +1968,7 @@ class OwnerAtomicCheckpoint:
                 'arguments': deepcopy(args), 'observation_sha256': observation_digest(observation),
                 'schedule_observation': deepcopy(observation)}
             state.evidence_sources.append(ref)
+            raw['metadata'].pop(MODEL_VIEW_KEY, None)
             state.status = 'completed'
             if reminder:
                 state.response = format_reminder_confirmation(reminder, due, zone)
