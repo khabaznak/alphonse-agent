@@ -27,6 +27,51 @@ def conversation_search_locators(results):
     return locators
 
 
+def current_conversation_searches(groups):
+    """Return the newest run of each exact filter set in its original order."""
+    return {conversation_search_scope(pages[0][1]): pages for pages in groups}
+
+
+def conversation_scope_review_evidence(projection, current_searches, read_sequences, observations):
+    """Pair each independent gap with later, model-visible evidence eligible for review."""
+    if projection is None:
+        return None
+    order = {ref: index for index, ref in enumerate(observations)}
+    complete_searches = {pages[-1][0] for pages in current_searches if pages[-1][2]['next_offset'] is None}
+    complete_reads = {source for source, pages in read_sequences.items() if pages[-1][2]['next_offset'] is None}
+    alternatives = {}
+    for record in projection.manifest['records']:
+        ref = record['source_id']
+        if ref not in observations or record['status'] != 'included':
+            continue
+        tool, arguments, _ = observations[ref]
+        if ref not in complete_searches and (tool != READ_MEMORY_SOURCE_TOOL_ID
+                                            or arguments['source_id'] not in complete_reads):
+            continue
+        bounds = record['input_range']
+        content = json.loads(projection.text[bounds['start_char']:bounds['end_char']].partition('\n')[2])
+        if 'results' in content:
+            # Recent context mixed into a search projection is not part of its completed scope.
+            content['results'] = [result for result in content['results'] if result.get('origin') != 'recent_context'
+                                  and (result.get('preview') or result.get('excerpt'))]
+        # A locator or a context-clipped body without text cannot ground an answer.
+        if content.get('results') or content.get('status') == 'empty' or content.get('content'):
+            alternatives[ref] = content
+    open_scopes = []
+    for pages in current_searches:
+        first_ref, arguments, _ = pages[0]
+        ref, _, last = pages[-1]
+        if last['next_offset'] is None:
+            continue
+        choices = [candidate for candidate in alternatives if order[candidate] > order[first_ref]]
+        if not choices:
+            return None
+        open_scopes.append({'ref': ref, 'filters': {key: value for key, value in arguments.items() if key != 'offset'},
+                            'checked_matches': last['next_offset'], 'total_matches': last['total_matches'],
+                            'eligible_evidence_refs': choices})
+    return {'open_searches': open_scopes, 'completed_alternatives': alternatives}
+
+
 def compact_conversation_search(content, limit):
     """Keep continuation fields and the last locator ranks inside the envelope."""
     if len(content.encode('utf-8')) <= limit:
@@ -162,13 +207,12 @@ def conversation_window(actor, tool_id, arguments, observation):
 
 
 def conversation_coverage_gaps(bindings, state):
-    """Find gaps in the latest search and in exact-source reads on this turn.
+    """Find gaps in scoped searches and exact-source reads on this turn.
 
     Only prior scoped read activity appears here. Queries, source IDs, omitted
     content, and any claims about current availability stay out of the report.
     """
     searches = {}
-    latest_search = None
     reads = {}
     for ref in state.evidence_sources:
         binding = bindings.get(ref, {})
@@ -179,11 +223,6 @@ def conversation_coverage_gaps(bindings, state):
         args = binding['arguments']
         window = binding.get('conversation_window')
         if not isinstance(window, dict):
-            if tool == SEARCH_MEMORY_TOOL_ID and 'tool_outcome' in binding:
-                prior = searches.get(conversation_search_scope(args))
-                if (prior is not None and prior[0]['end'] == args.get('offset', 0)
-                        and prior[0]['end'] < prior[0]['total']):
-                    latest_search = prior
             continue
         start, end, total = (window.get(key) for key in ('start', 'end', 'total'))
         if (set(window) != {'scope', 'start', 'end', 'total'} or window['scope'] != scope
@@ -194,15 +233,13 @@ def conversation_coverage_gaps(bindings, state):
             scope = conversation_search_scope(args)
             previous, _ = searches.get(scope, ({}, None))
             if start == 0 or (previous.get('end') == start and previous['total'] == total):
-                latest_search = searches[scope] = (window, ref)
+                searches[scope] = (window, ref)
         else:
             source_id = args['source_id']
             prior = reads.get(source_id)
             if start == 0 or (prior is not None and prior[0]['end'] == start and prior[0]['total'] == total):
                 reads[source_id] = (window, ref)
-    windows = list(reads.values())
-    if latest_search is not None:
-        windows.append(latest_search)
+    windows = [*reads.values(), *searches.values()]
     return {ref: {'source': 'conversation', 'status': 'incomplete', 'scope': window['scope'],
                   'checked': window['end'], 'total': window['total']}
             for window, ref in windows if window['end'] < window['total']}

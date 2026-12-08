@@ -254,7 +254,10 @@ def checkpoint_partial_report(conn, raw):
         return {
             'kind': 'partial',
             'interruption': public_failure_code(state.blocker),
-            'rows': list({json.dumps(row, sort_keys=True): row for row in rows}.values()),
+            'rows': list({
+                index if row['source'] == 'conversation' else json.dumps(row, sort_keys=True): row
+                for index, row in enumerate(rows)
+            }.values()),
             'open_checks': open_checks,
             'open_criteria': open_criteria,
             'unresolved_action': 'owner_read_pending_action' in metadata,

@@ -64,6 +64,7 @@ from .owner_private_knowledge_read import read_private_knowledge
 from .owner_tool_outcome import can_record_tool_outcome, is_tool_outcome
 from .owner_conversation_coverage import (
     compact_conversation_read, compact_conversation_search, conversation_projection_gaps, conversation_search_locators,
+    conversation_scope_review_evidence, current_conversation_searches,
 )
 from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
 from .study import REVISE_CHECKS_DESCRIPTOR, study_action_schema
@@ -72,7 +73,8 @@ from .owner_monitor import (
     OWNER_MONITOR_TOOL_ID, MONITOR_REVIEW, commit_monitor_action, normalize_monitor_action, monitor_review_context,
 )
 from .owner_reasoning_review import (
-    REMINDER_INSTRUCTIONS, REMINDER_REPLY_INSTRUCTIONS, REPLY_INSTRUCTIONS, review_owner_proposal,
+    CONVERSATION_SCOPE_INSTRUCTIONS, REMINDER_INSTRUCTIONS, REMINDER_REPLY_INSTRUCTIONS, REPLY_INSTRUCTIONS,
+    review_owner_proposal,
 )
 from .prerequisite import ActionRejected, QUESTION_AUTHORITY_CHANGED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP
 from datetime import datetime, timezone
@@ -735,9 +737,11 @@ class OwnerReadConversationProcessor:
         observe_tool_outcomes = atomic is not None and not scheduled_origin and not telegram_origin
 
         projected_message_gaps = {}
+        selected_projection = None
 
         def record_projection_coverage(projection):
-            nonlocal projected_message_gaps
+            nonlocal projected_message_gaps, selected_projection
+            selected_projection = projection
             returned = returned_observations()
             projected_message_gaps = conversation_projection_gaps(
                 projection, returned, conversation_read_sequences(actor, returned))
@@ -927,8 +931,7 @@ class OwnerReadConversationProcessor:
                 try:
                     scope = conversation_search_scope(args)
                     groups = conversation_search_sequences(actor, returned_observations())
-                    pages = next((group for group in reversed(groups)
-                                  if conversation_search_scope(group[0][1]) == scope), ())
+                    pages = current_conversation_searches(groups).get(scope, ())
                     return (bool(pages) and pages[-1][2]['next_offset'] == args['offset']
                             and all(valid(actor_id, SEARCH_MEMORY_TOOL_ID, prior_args, prior)
                                     for _, prior_args, prior in pages))
@@ -1236,7 +1239,7 @@ class OwnerReadConversationProcessor:
                     groups = conversation_search_sequences(actor_id, returned_observations())
                     pages = next(group for group in groups if any(page[0] == ref for page in group))
                     scope = conversation_search_scope(args)
-                    current = next(group for group in reversed(groups) if conversation_search_scope(group[0][1]) == scope)
+                    current = current_conversation_searches(groups)[scope]
                     if pages is not current:
                         return json.dumps({'status': 'superseded_search'})
                     latest = pages[-1][2]
@@ -1251,7 +1254,9 @@ class OwnerReadConversationProcessor:
                             'notice': 'Later matches may contain an update or correction. Continue with the same filters '
                                       'and next offset, try a materially different search, or read a relevant original. '
                                       'A locator is not the message itself. If the missing source is unavailable, say '
-                                      'which latest fact cannot be confirmed. Do not repeat a checked scope unchanged.'},
+                                      'which latest fact cannot be confirmed. A completed alternate search can support '
+                                      'a reply if its evidence resolves the same requirement. Do not repeat a checked '
+                                      'scope unchanged.'},
                             ensure_ascii=False)
                     if pages[-1][0] != ref:
                         return json.dumps({'query': payload['query'], 'status': 'assembled_elsewhere'})
@@ -1444,27 +1449,28 @@ class OwnerReadConversationProcessor:
             if name and skill_status not in {'activated', 'unavailable'}:
                 separate_scope_refused = separate
                 return False
-            sequences = conversation_read_sequences(actor, returned_observations())
-            search_groups = conversation_search_sequences(actor, returned_observations())
-            reads = {source_id for source_id, pages in sequences.items()
-                     if pages and pages[-1][2]['next_offset'] is None}
-            last_search = next((ref for ref, (tool, _, payload) in reversed(observations.items())
-                                if tool == SEARCH_MEMORY_TOOL_ID and not is_tool_outcome(payload)), None)
-            overflow_pending = any(group[-1][0] == last_search and group[-1][2]['next_offset'] is not None
-                                   for group in search_groups)
-            for tool, _, payload in returned_observations().values():
-                if tool == OWNER_SCHEDULES_TOOL_ID and payload.get('status') != 'complete':
-                    return False
-                if tool == SEARCH_MEMORY_TOOL_ID and payload.get('next_offset') is not None:
-                    continue
-                if tool == SEARCH_MEMORY_TOOL_ID and payload.get('truncated') is True:
-                    shortened = {item['source_id'] for item in payload['results'] if item['truncated'] is True}
-                    has_complete_result = any(item['truncated'] is False for item in payload['results'])
-                    if not has_complete_result and not reads.intersection(shortened):
-                        return False
-            if overflow_pending or any(pages[-1][2]['next_offset'] is not None
-                                       for pages in sequences.values()):
+            observed = returned_observations()
+            sequences = conversation_read_sequences(actor, observed)
+            searches = current_conversation_searches(conversation_search_sequences(actor, observed)).values()
+            if (any(pages[-1][2]['next_offset'] is not None for pages in sequences.values())
+                    or any(tool == OWNER_SCHEDULES_TOOL_ID and payload.get('status') != 'complete'
+                           for tool, _, payload in observed.values())):
                 return False
+            for pages in searches:
+                if pages[-1][2]['next_offset'] is not None:
+                    continue
+                results = [result for _, _, page in pages for result in page['results']]
+                if (results and all(item['truncated'] for item in results)
+                        and not any(item['source_id'] in sequences for item in results)):
+                    return False
+            if any(pages[-1][2]['next_offset'] is not None for pages in searches):
+                if atomic is None or scheduled_origin or telegram_origin:
+                    return False
+                evidence = conversation_scope_review_evidence(selected_projection, searches, sequences, observed)
+                if evidence is None or not reason_about(decision, fingerprint, 'conversation_scope',
+                        CONVERSATION_SCOPE_INSTRUCTIONS, {**evidence, 'owner_request': load(actor_id, 'goal'),
+                                                          'proposed_reply': text}):
+                    return False
             if saved_reminders:
                 return review_reminder_reply(decision, fingerprint, 'answer', saved_reminders)
             if (skill_status == 'unavailable' or after_withheld_question or followup is not None or clarification is not None

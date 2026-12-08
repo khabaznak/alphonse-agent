@@ -84,3 +84,37 @@ An input-rejection control verifies that a rejected envelope contributes no mode
 coverage. The interleaved-search control resumes each currently advertised cursor
 with its original filters and snapshot. The status copy identifies the possible
 missing update and the consequence that the latest information remains unconfirmed.
+
+
+## Resolving an unfinished search through another source
+
+A completed search settles its own filters and snapshot. A newer run with the
+same filters supersedes its older cursor. Independent filters retain their own
+coverage rows even when the checked and total counts happen to match. The
+coverage report avoids showing original queries and source identifiers.
+
+An authenticated Desktop turn can still finish after a broad search without
+reading every match. The bounded reply review receives the current owner request,
+exact open search scopes, eligible later results exposed to the model, and the
+proposed reply. It must cite eligible evidence for each outstanding scope. A
+completed narrower lookup or a verified original message can support the specific
+fact. A different filter with no relevant evidence leaves the original gap open.
+The review does not authorize actions and cannot use an earlier assistant message
+as proof of a decision. Missing or invalid review and a scope without eligible
+later evidence are handled through the original-turn partial report.
+
+The scripted socket controls distinguish a direct correction found with a narrower
+query, an unrelated result paired with an unsupported time, a reviewer citing the
+open search itself, and an old cursor superseded by a completed exact-filter run.
+They verify delivery and reload independently. This additional review costs one
+metered inference call when needed. It uses the existing review input envelope.
+If the relevant alternatives cannot fit, the loop can continue a verified cursor
+or hand off the coverage gap. The in-memory owner stub does not have the claim
+needed to use this replacement route.
+
+The frozen independent interleaved-search and equal-count fixture files passed
+all eight cases on the scoped-review candidate. This includes completing both
+cursors independently, refusing a cursor borrowed from a different filter, and
+preserving an unfinished scope even after another one completes. The scope review
+controls are scripted. The semantic choice remains subject to the model-selected
+Dojo and independent gate verdicts.

@@ -456,7 +456,7 @@ def test_search_projection_recent_unknown_time_keeps_search_order_and_empty_is_e
 
 
 @pytest.mark.parametrize('reverse', [False, True])
-def test_owner_can_narrow_an_overflowing_search_without_seeing_partial_results(tmp_path, reverse):
+def test_narrow_search_exposes_results_but_unfenced_owner_stub_cannot_clear_overflow(tmp_path, reverse):
     users = V2UserStore(':memory:')
     owner = users.onboard(display_name='Synthetic owner', users_root=tmp_path / 'users')
     store = SQLiteConversationStore(tmp_path / 'conversation.db')
@@ -491,14 +491,14 @@ def test_owner_can_narrow_an_overflowing_search_without_seeing_partial_results(t
     processor = OwnerReadConversationProcessor(users=users, budgets=SQLiteTaskBudgetStore(str(tmp_path / 'budget.db')),
         authorize_claim=lambda *_: True, save_checkpoint=lambda *_: None, now_ms=lambda: 100)
     result = processor.process(task, context)
-    assert len(provider.requests) == (4 if reverse else 3)
+    assert len(provider.requests) == 4
+    assert result.status == ProcessingStatus.FAILED
+    assert result.error == 'candidate_answer_unsupported'
     if reverse:
         # A complete older search cannot clear the later overflow.
-        assert result.status == ProcessingStatus.FAILED
-        assert result.error == 'candidate_answer_unsupported'
         assert 'next_offset' in provider.requests[2].prompt
     else:
-        assert result.status == ProcessingStatus.WAITING, result.error
+        # Production verifies a replacement under the owner claim before delivery.
         assert 'next_offset' in provider.requests[1].prompt
         assert 'Apples note' not in provider.requests[1].prompt
         assert '"locators"' in provider.requests[1].prompt

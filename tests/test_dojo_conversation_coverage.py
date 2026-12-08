@@ -258,3 +258,99 @@ def test_utf8_middle_omitted_after_successful_raw_read(f, socket_root, monkeypat
         else:
             [reply] = [row for row in history if row['id'] == 'owner:' + message_id]
             assert reply['content'] == canary
+
+
+@pytest.mark.parametrize('mode', ['grounded-refinement', 'unrelated', 'wrong-evidence', 'restart-same-filters'])
+def test_conversation_search_scope_requires_grounded_resolution(f, socket_root, mode):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_reasoning_review import _scope_review
+
+    correction = 'The final orchard pickup is Sunday at 16:40.'
+    unrelated = 'The beacon code is seven slow flashes.'
+    false_claim = 'The final orchard pickup is Wednesday at 07:15.'
+    answer = correction if mode in {'grounded-refinement', 'restart-same-filters'} else f'{false_claim} {unrelated}'
+    broad = {'query': 'orchard', 'source_types': ['conversation'], 'limit': 2}
+    target = {'query': 'rescheduled', 'source_types': ['conversation'], 'limit': 2}
+    other = {'query': 'beacon', 'source_types': ['conversation'], 'limit': 2}
+    actions = {'grounded-refinement': [broad, target], 'unrelated': [broad, other], 'wrong-evidence': [broad, other],
+               'restart-same-filters': [broad, broad, {**broad, 'offset': 2}, {**broad, 'offset': 4}]}
+    proposals = iter(actions[mode])
+    after_proposal = False
+    reviews = []
+
+    class Model:
+        supports_image_input = False
+
+        def generate_json(self, request):
+            nonlocal after_proposal
+            if request.metadata.get('owner_reasoning_review') == 'conversation_scope':
+                evidence = json.loads(request.prompt.rsplit('\n\n', 1)[1])
+                reviews.append(evidence)
+                [scope] = evidence['open_searches']
+                [eligible] = scope['eligible_evidence_refs']
+                assert scope['filters'] == broad
+                assert scope['checked_matches'] == 2 and scope['total_matches'] == 5
+                assert evidence['proposed_reply'] == answer
+                if mode == 'grounded-refinement':
+                    assert correction in json.dumps(evidence['completed_alternatives'][eligible])
+                    action = {'supported': True, 'resolutions': [{'scope_ref': scope['ref'], 'evidence_refs': [eligible]}]}
+                else:
+                    assert correction not in json.dumps(evidence['completed_alternatives'][eligible])
+                    assert unrelated in json.dumps(evidence['completed_alternatives'][eligible])
+                    action = {'supported': False, 'resolutions': []}
+                    if mode == 'wrong-evidence':
+                        action = {'supported': True, 'resolutions': [{'scope_ref': scope['ref'],
+                                                                     'evidence_refs': [scope['ref']]}]}
+                        assert _scope_review(action, evidence) is None
+            elif 'This decision is Study.' in request.prompt:
+                refs = re.findall(r'^\[(owner-read:[a-f0-9]+)\] Observation:', request.prompt, re.MULTILINE)
+                action = tool_action(REVISE_CHECKS_TOOL_ID, {'assessment': {'status': 'unknown', 'basis': 'unknown',
+                    'reason': 'The orchard correction is the required fact.', 'evidence_refs': refs, 'criteria': []}})
+            else:
+                search = next(proposals, None)
+                if search is not None:
+                    action = tool_action(SEARCH_MEMORY_TOOL_ID, search)
+                elif not after_proposal:
+                    after_proposal = True
+                    action = {'kind': 'answer', 'text': answer, 'tool_id': None, 'arguments': None}
+                else:
+                    raise RuntimeError('Fixture model went offline with the orchard scope open')
+            return InferenceResult(json_value=action, raw_response=json.dumps(action),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    success = mode in {'grounded-refinement', 'restart-same-filters'}
+    with calendar_worker(f, socket_root, None, Model(), socket=True) as (daemon, _, conversation, client):
+        for index in range(4):
+            conversation.record(owner_user_id='owner', role='user', content=f'Orchard reference {index}.',
+                                source='desktop', source_message_id=f'orchard-{index}')
+        conversation.record(owner_user_id='owner', role='user', content='Rescheduled reminder. ' + correction,
+                            source='desktop', source_message_id='orchard-correction')
+        conversation.record(owner_user_id='owner', role='user', content=unrelated,
+                            source='desktop', source_message_id='beacon-code')
+        for index in range(17):
+            conversation.record(owner_user_id='owner', role='user', content=f'Unrelated recipe {index}.',
+                                source='desktop', source_message_id=f'scope-recent-{index}')
+        prompt = 'When is my final orchard pickup?'
+        if not success:
+            prompt += ' Also, what beacon code did I set?'
+        message_id = client.request('experimental_owner_ingress', prompt=prompt)['message_id']
+        expected = 'ready' if success else 'failed'
+        assert worker_status(lambda: daemon.owner_message_status(message_id), timeout=25) == expected
+        assert len(reviews) == (0 if mode == 'restart-same-filters' else 1)
+        if success:
+            draft = client.request('experimental_owner_take_draft', message_id=message_id)
+            assert draft['message'] == correction
+            client.request('experimental_owner_ack_draft', message_id=message_id,
+                           acknowledgement_token=draft['acknowledgement_token'])
+        else:
+            status = client.request('experimental_owner_status', message_id=message_id)
+            assert {'source': 'conversation', 'status': 'incomplete', 'scope': 'search_matches', 'checked': 2, 'total': 5} in status['failure_recovery']['rows']
+            assert not any(text in json.dumps(status) for text in (correction, unrelated, false_claim))
+    with calendar_worker(f, socket_root, None, Model(), socket=True) as (_, _, _, client):
+        history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)['messages']
+        if success:
+            [reply] = [row for row in history if row['id'] == 'owner:' + message_id]
+            assert reply['content'] == correction
+        else:
+            [original] = [row for row in history if row['id'] == message_id]
+            assert original['failure_recovery'] == status['failure_recovery']
+            assert not any(row['id'] == 'owner:' + message_id for row in history)
