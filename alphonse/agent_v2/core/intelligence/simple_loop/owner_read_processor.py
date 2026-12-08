@@ -2007,8 +2007,8 @@ class OwnerReadConversationProcessor:
                     'request. The Inbox count checks and Settings inventory in the checked scope are settled '
                     'as results or unavailable observations. Do not repeat them, suggest wider provider access, '
                     'claim a private result, or ask a question whose answer is already in the owner’s request.',
-                    {'owner_request': task.goal, 'proposed_reply': proposed,
-                     'recorded_check_types': [tool for tool, _, _ in observations.values()]})
+                    {'owner_request': task.goal, 'owner_corrections': atomic.steering_context(),
+                     'proposed_reply': proposed, 'recorded_check_types': [tool for tool, _, _ in observations.values()]})
             if private_provider_observed() or any(tool == OWNER_GMAIL_TOOL_ID for tool, _, _ in observations.values()):
                 return QUESTION_PRIVATE_REPLY
             name = explicit_requested_name(task.goal)

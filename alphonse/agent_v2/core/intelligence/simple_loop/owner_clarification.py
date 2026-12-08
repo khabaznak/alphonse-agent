@@ -163,10 +163,17 @@ def resolve_owner_question(conn: Any, owner: str, message_id: str, *, allow_answ
                 or incoming['sequence'] >= outgoing['sequence']):
             raise ValueError('owner_question_context_unavailable')
         from .owner_private_history import finalized_owner_history_replacement
-        if finalized_owner_history_replacement(conn, owner, observations, outgoing['content'],
-                presented_at=datetime.fromisoformat(outgoing['created_at'])) is not None:
+        from .owner_status_followup import completed_status_checks
+        status_question = (state.status == 'waiting_user' and selected.get('status_question') is True
+                           and completed_status_checks(observations))
+        replacement = finalized_owner_history_replacement(conn, owner, observations, outgoing['content'],
+            presented_at=datetime.fromisoformat(outgoing['created_at']))
+        # Status questions are reviewed without private findings and are
+        # stored separately from the host-rendered provider report.
+        if replacement is not None and not (
+                status_question and replacement.endswith('\n\n' + state.response)):
             raise ValueError('owner_question_context_unavailable')
-        question = state.response if selected.get('status_question') is True else outgoing['content']
+        question = state.response if status_question else outgoing['content']
         content = [incoming['content'], question]
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_steering'").fetchone():
             steers = conn.execute('''SELECT * FROM v2_owner_steering WHERE message_id=? AND owner_id=?

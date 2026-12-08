@@ -381,6 +381,8 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
     surviving = 'outlook' if withdrawn == 'gmail' else 'gmail'
     grants = {'gmail': 'gmail-grant', 'outlook': 'grant-outlook'}
     question = 'Which dates should I check in Google Calendar?'
+    dates = 'July 12 through July 17. Please confirm the dates and wait before checking.'
+    date_acknowledgement = 'I have July 12 through July 17.'
     reads = [OWNER_GMAIL_TOOL_ID, OWNER_OUTLOOK_TOOL_ID] if gmail_first else [OWNER_OUTLOOK_TOOL_ID, OWNER_GMAIL_TOOL_ID]
     order = ([reads[0], INVENTORY_TOOL_ID, reads[1]] if case == 'question_outlook_denied'
              else reads + [INVENTORY_TOOL_ID])
@@ -394,6 +396,15 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
             self.question_reviews = 0
 
         def generate_json(self, request):
+            if dates in request.prompt:
+                assert 'Gmail INBOX unread messages: 4' not in request.prompt
+                assert question in request.prompt
+                if request.metadata.get('owner_reasoning_review') == 'answer':
+                    decision = {'supported': True}
+                else:
+                    decision = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': date_acknowledgement}
+                return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
             if request.metadata.get('owner_reasoning_review') == 'question':
                 self.question_reviews += 1
                 assert question in request.prompt and str(COUNT) not in request.prompt
@@ -531,6 +542,24 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
             if expected_question:
                 assert client.request('experimental_owner_questions')['questions'] == [
                     {'message_id': task, 'question': question, 'waiting_for_reply': True}]
+            if case == 'question_outlook_denied':
+                f.accounts.revoke_grant(f.owner, grant_id=grants['gmail'], expected_revision=1)
+                checked = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
+                [prior] = [row['content'] for row in checked['messages'] if row['id'] == 'owner:' + task]
+                assert 'The earlier Gmail Inbox count is unavailable.' in prior
+                assert 'Gmail INBOX unread messages: 4' not in prior and PRIVATE_MARKER not in prior
+                assert settings in prior and prior.endswith(question)
+                assert client.request('experimental_owner_questions')['questions'] == [
+                    {'message_id': task, 'question': question, 'waiting_for_reply': True}]
+
+                linked = client.request('experimental_owner_ingress', prompt=dates, reply_to_message_id=task)['message_id']
+                assert worker_status(lambda: client.request('experimental_owner_status', message_id=linked)['status']) == 'ready'
+                reply = client.request('experimental_owner_take_draft', message_id=linked)
+                assert reply['message'] == date_acknowledgement
+                assert client.request('experimental_owner_ack_draft', message_id=linked,
+                                      acknowledgement_token=reply['acknowledgement_token'])['status'] == 'client_acknowledged'
+                assert client.request('experimental_owner_questions')['questions'] == [
+                    {'message_id': task, 'question': question, 'waiting_for_reply': False}]
             assert len(gmail_wire.calls) == 1 and len(outlook_wire.calls) == int(case != 'outlook_no_grant')
 
 
