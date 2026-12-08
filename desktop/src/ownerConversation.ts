@@ -150,6 +150,9 @@ export function ownerFailureMessage(code?: string): string {
     action_unconfirmed: "An action may have happened. Check the relevant device or service before trying again.",
     source_incomplete: "A source could not be verified as complete.",
     unsupported_operation: "This request needs an operation that is not available in owner conversation mode.",
+    prerequisite_unavailable: separateConversationCopy().language === "es"
+      ? "Faltaba una comprobación necesaria. Consulta el registro para ver qué se pudo verificar."
+      : "A required check was still missing. Review the Work Log to see what could be verified.",
     action_limit: ownerActionLimitCopy().reached,
     answer_unverified: "Alphonse could not verify its proposed answer. The specific reason was not recorded.",
     clarification_unverified: "The follow-up question could not be checked, so it was not sent.",
