@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergeFreshConversationHistory, orderConversationMessages } from "./conversationHistory";
+import { desktopHistoryMessages, mergeFreshConversationHistory, orderConversationMessages } from "./conversationHistory";
 import type { ChatMessage } from "./types";
 
 describe("mergeFreshConversationHistory", () => {
