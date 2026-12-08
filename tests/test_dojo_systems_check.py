@@ -539,7 +539,7 @@ def test_partial_report_survives_inference_outage_restart_and_revocation(
         assert report == owner_history(client, task)['failure_recovery']
         assert 'failure_recovery' not in owner_history(client, task, verified=False)
         named = linked_criteria and not replace_before_report
-        expected_open_checks = 3 if named else 4 if real_study else 2
+        expected_open_checks = 3 if named or real_study else 2
         assert report['open_checks'] == expected_open_checks
         expected_criteria = [{'sources': ['gmail']}, {'sources': ['calendar']}] if named else []
         if named and not attempt_endpoint:
@@ -744,7 +744,7 @@ def test_scoped_execution_receipt_preserves_independent_work_and_original_turn(
             updated = history(client, task)['failure_recovery']
             assert {'source': 'evidence', 'status': 'withheld'} in updated['rows']
             assert not any(row['source'] == 'calendar' for row in updated['rows'])
-            assert updated['open_checks'] >= 1 and updated['open_criteria'] == []
+            assert updated['open_checks'] == 1 and updated['open_criteria'] == []
             assert updated['next_action'] is None
             log = client.request('experimental_owner_work_log', message_id=task)
             assert all('Calendar' not in event['label'] for event in log['events'])

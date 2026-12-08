@@ -25,7 +25,10 @@ Expected evidence from the daemon and owner IPC:
   history read cannot cause another Calendar call or expose the correlation.
   Each disposition names Google Calendar while the original Calendar grant
   remains eligible. Revoking it or adding a replacement hides that label and
-  leaves the check unverified. A denied check is never described as having run.
+  leaves that one check unverified. Refreshing checked history also drops the
+  old source label from an expanded Work Log while it rechecks the record.
+  The disclosures and keyboard focus stay in place. A denied check is never
+  described as having run.
 
 An independent synthetic Home Assistant provider applies one requested mutation
 and loses its acknowledgement. The same owner task then proposes the mutation

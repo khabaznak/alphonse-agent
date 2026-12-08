@@ -14,7 +14,7 @@ const OUTLOOK_RECOVERY = new Set([
 ]);
 
 /** Keep a locally observed failure directly after the matching conversation message. */
-export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery, showPartialReport, checkingAction, waitingForSource }: {
+export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, workLogHistoryRevision, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery, showPartialReport, checkingAction, waitingForSource }: {
   message: ChatMessage; questions: Question[]; user: string; timezone: string; onDone: () => Promise<void>;
   projectName: string; memoize: boolean; renderMarkdown: boolean; failures: ConversationFailureRecord[];
   onFailureDismissedChange: (messageId: string, dismissed: boolean) => void;
@@ -22,7 +22,7 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   showPartialReport?: boolean;
   checkingAction?: boolean;
   waitingForSource?: boolean;
-  workLogRequest?: OwnerRequest; active?: boolean; onReviewRecovery?: (messageId: string) => void; onOpenModelSettings?: () => void; onDraftQuestion?: (messageId: string, content: string, createdAt?: string) => void; onActiveLogUpdate?: () => void;
+  workLogRequest?: OwnerRequest; workLogHistoryRevision?: number; active?: boolean; onReviewRecovery?: (messageId: string) => void; onOpenModelSettings?: () => void; onDraftQuestion?: (messageId: string, content: string, createdAt?: string) => void; onActiveLogUpdate?: () => void;
   onOpenOutlookSettings?: () => void;
   onOpenGmailSettings?: () => void;
   onOpenMcpSetup?: (draft: McpSetupDraft) => void;
@@ -39,7 +39,7 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   const mcpStatus = mcpDraft && mcpConnectionStatus;
   const display = mcpStatus ? { ...message, content: mcpSetupStatus[mcpStatus] } : message;
   const messageView = <ConversationTimelineMessage message={display} questions={questions} user={user} timezone={timezone} onDone={onDone} projectName={projectName} memoize={memoize} renderMarkdown={renderMarkdown} />;
-  const workLog = workLogRequest && isDesktopRequest && <ConversationWorkLog request={workLogRequest} messageId={message.id} active={Boolean(active)} timezone={timezone} revealFailure={failure?.failureCode === "model_response_invalid" && !failure.dismissed} actionRecovery={showFailureRecovery ? message.action_recovery : undefined} onActiveUpdate={onActiveLogUpdate} disclosureId={`conversation-work-log-${message.id}`} />;
+  const workLog = workLogRequest && isDesktopRequest && <ConversationWorkLog request={workLogRequest} messageId={message.id} historyRevision={workLogHistoryRevision} active={Boolean(active)} timezone={timezone} revealFailure={failure?.failureCode === "model_response_invalid" && !failure.dismissed} actionRecovery={showFailureRecovery ? message.action_recovery : undefined} onActiveUpdate={onActiveLogUpdate} disclosureId={`conversation-work-log-${message.id}`} />;
   if (partial) return <>{messageView}<ConversationPartialReport report={partial} onOpenIntegrations={onManageMcp} onOpenGmail={onOpenGmailSettings} recoveryButtonId={"partial-report-recovery-" + message.id} />{workLog}</>;
   if (recovery) {
     const failureCode = message.failure_code ?? failure?.failureCode;

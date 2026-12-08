@@ -147,9 +147,12 @@ def _open_checks(state, visible_refs, scopes, endpoint):
     criteria = criteria_for_refs(state, visible_refs) if callable(criteria_for_refs) else ()
     if not criteria:
         assessment = getattr(state, 'study_assessment', {}).get('assessment')
-        # When source access changes, even a previously satisfied criterion
-        # is unverified here. Count the work without reusing any old labels.
-        return len(assessment['criteria'] if assessment else state.working_checks), []
+        # Losing one citation does not reopen an independently supported check.
+        # Keep the count without reusing the stale assessment’s labels.
+        if assessment:
+            return sum(item['status'] == 'open' or not set(item['evidence_refs']) <= visible_refs
+                       for item in assessment['criteria']), []
+        return len(state.working_checks), []
 
     pending = [item for item in criteria if item['status'] == 'open']
     named = {}

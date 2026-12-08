@@ -92,15 +92,19 @@ export function focusRequestWorkLog(messageId: string): boolean {
 }
 
 /** Render only bounded descriptions and counts returned by the owner-scoped endpoint. */
-export function ConversationWorkLog({ request, messageId, active, timezone = "UTC", revealFailure = false, summary = "Work log", showEvidenceLimits = false, labelContextId, disclosureId, onActiveUpdate, actionRecovery }: { request: OwnerRequest; messageId: string; active: boolean; timezone?: string; revealFailure?: boolean; summary?: string; showEvidenceLimits?: boolean; labelContextId?: string; disclosureId?: string; onActiveUpdate?: () => void; actionRecovery?: "check_device_state" }) {
+export function ConversationWorkLog({ request, messageId, historyRevision = 0, active, timezone = "UTC", revealFailure = false, summary = "Work log", showEvidenceLimits = false, labelContextId, disclosureId, onActiveUpdate, actionRecovery }: { request: OwnerRequest; messageId: string; historyRevision?: number; active: boolean; timezone?: string; revealFailure?: boolean; summary?: string; showEvidenceLimits?: boolean; labelContextId?: string; disclosureId?: string; onActiveUpdate?: () => void; actionRecovery?: "check_device_state" }) {
   const [open, setOpen] = useState(active || revealFailure);
   const wasVisible = useRef({ active, revealFailure });
   useEffect(() => {
     if ((active && !wasVisible.current.active) || (revealFailure && !wasVisible.current.revealFailure)) setOpen(true);
     wasVisible.current = { active, revealFailure };
   }, [active, revealFailure]);
-  const [response, setResponse] = useState<{ messageId: string; log: WorkLog | null } | null>(null);
-  const currentResponse = response?.messageId === messageId ? response : null;
+  const [response, setResponse] = useState<{ messageId: string; historyRevision: number; log: WorkLog | null } | null>(null);
+  const lastResponseForTurn = response?.messageId === messageId ? response : null;
+  const currentResponse = lastResponseForTurn?.historyRevision === historyRevision ? lastResponseForTurn : null;
+  // Keep the disclosure node and keyboard focus while dropping obsolete contents.
+  const detailsLog = (currentResponse ?? lastResponseForTurn)?.log;
+  const hasDetails = Boolean(detailsLog?.events.length || detailsLog?.model_parse_stages?.length);
   const log = currentResponse?.log;
   const unavailable = currentResponse !== null && log === null;
   useEffect(() => {
@@ -132,13 +136,13 @@ export function ConversationWorkLog({ request, messageId, active, timezone = "UT
                   typeof item.tool_kind === "string" && item.tool_kind.length <= 40 && typeof item.outcome === "string" && item.outcome.length <= 40 &&
                   Number.isSafeInteger(item.count) && item.count > 0 && item.count <= 100) ||
                 result.activity.outcome_counts.reduce((total, item) => total + item.count, 0) > 100))))) throw new Error("invalid");
-        if (!cancelled && sequence > applied) { applied = sequence; setResponse({ messageId, log: result }); }
-      } catch { if (!cancelled && sequence > applied) { applied = sequence; setResponse({ messageId, log: null }); } }
+        if (!cancelled && sequence > applied) { applied = sequence; setResponse({ messageId, historyRevision, log: result }); }
+      } catch { if (!cancelled && sequence > applied) { applied = sequence; setResponse({ messageId, historyRevision, log: null }); } }
     };
     void load();
     const timer = active ? window.setInterval(() => void load(), 2000) : undefined;
     return () => { cancelled = true; if (timer) window.clearInterval(timer); };
-  }, [request, messageId, active, open, revealFailure]);
+  }, [request, messageId, historyRevision, active, open, revealFailure]);
 
   useEffect(() => { if (active) onActiveUpdate?.(); }, [active, log, unavailable, onActiveUpdate]);
 
@@ -190,12 +194,12 @@ export function ConversationWorkLog({ request, messageId, active, timezone = "UT
       {latestLabel && latestOutcome && !latestIncludedInSearchOrder && progress !== "source_pending" && !(latest?.tool_kind === "local_command" && commandSummary) && <p>{latestLabel}{latestGmailLabel && ` · ${latestGmailLabel}`}: {latestOutcome}.{latestDetail && ` ${latestDetail}.`}</p>}
       {!review && Boolean(log.activity?.pending_tool) && <p>{intentLabel && `Alphonse says it plans to ${intentLabel}. `}A tool request was recorded; whether it ran is unconfirmed.</p>}
       {Boolean(log.activity?.unconfirmed_effect_count) && <p>{PROGRESS_LABELS[language].unconfirmed_effects}</p>}
-      {(groups.length > 0 || parseStages.length > 0) && <details className="conversation-work-log-details">
-        <summary>Technical details</summary>
-        {groups.length > 0 && <ol>{groups.map(({ event, count: groupCount }, index) => <li key={index}>{event.label}{event.gmail_label && ` · ${event.gmail_label}`} · {event.outcome}{groupCount > 1 && ` (${groupCount} times)`}</li>)}</ol>}
-        {parseStages.length > 0 && <ul>{parseStages.map((stage) => <li key={stage}>{PARSE_STAGE_LABELS[stage]}</li>)}</ul>}
-      </details>}
-      <small>{log.notice}</small>
     </>}
+    {hasDetails && <details className="conversation-work-log-details">
+      <summary>Technical details</summary>
+      {groups.length > 0 && <ol>{groups.map(({ event, count: groupCount }, index) => <li key={index}>{event.label}{event.gmail_label && ` · ${event.gmail_label}`} · {event.outcome}{groupCount > 1 && ` (${groupCount} times)`}</li>)}</ol>}
+      {parseStages.length > 0 && <ul>{parseStages.map((stage) => <li key={stage}>{PARSE_STAGE_LABELS[stage]}</li>)}</ul>}
+    </details>}
+    {log && <small>{log.notice}</small>}
   </details></>;
 }
