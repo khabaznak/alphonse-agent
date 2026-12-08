@@ -161,7 +161,10 @@ class RouterCandidateChooser:
         raw = result.raw_response if isinstance(result.raw_response, str) else ''
         if max(len(rendered.encode('utf-8')), len(raw.encode('utf-8'))) > max_output_tokens:
             raise ValueError('candidate_router_output_exceeds_reservation')
-        decision = normalize_action(result.json_value, self._tool_ids)
+        from .owner_mcp_inventory import POST_WRITE_CHECK
+
+        decision = normalize_action(result.json_value, self._tool_ids,
+            include_mcp_inventory_check=POST_WRITE_CHECK in self._output_schema.get('properties', {}))
         usage = result.usage if isinstance(result.usage, dict) else {}
         decision['usage'] = {key: usage.get(key) if type(usage.get(key)) is int and usage[key] >= 0 else None
                              for key in ('input_tokens', 'output_tokens')}

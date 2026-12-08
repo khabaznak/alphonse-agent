@@ -33,6 +33,7 @@ from .owner_atomic_checkpoint import OwnerAtomicCheckpoint
 from .owner_read_recovery import restore_owner_read_observations
 from .owner_clock import OWNER_CLOCK_TOOL_ID, valid_clock_observation
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_available, valid_inventory
+from .owner_mcp_inventory import compound_write_reply, inventory_followup, verified_power_result
 from .owner_named_skill import OWNER_NAMED_SKILL_TOOL_ID, explicit_requested_name, validate_owner_named_skill
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, valid_owner_gmail, owner_gmail_unit
 from .owner_outlook import (
@@ -498,13 +499,20 @@ class OwnerReadConversationProcessor:
                         'verify external effects. Inspect results and independently verify changes before '
                         'claiming completion.')),)
             def coordinator_chooser(tools):
+                from .candidate_decision_policy import action_schema
+
+                tool_ids = {item.tool_id for item in tools}
+                inventory_after_write = (mcp_channel == 'desktop'
+                                         and {owner_mcp.WRITE_TOOL, INVENTORY_TOOL_ID} <= tool_ids)
                 return RouterCandidateChooser(router=context.inference, task=task, tools=tools,
                     max_input_tokens=65536, cancellation_checker=context.is_cancelled,
                     allow_owner_reminder=any(item.tool_id == OWNER_REMINDER_CREATE_TOOL_ID for item in tools),
                     allow_disposable_bash=dojo_enabled, allow_owner_schedule=schedule_enabled,
                     allow_owner_host_bash=host_bash_enabled, allow_disposable_handoff=bool(handoff_scope),
                     allow_owner_mcp_write=mcp_write_descriptor is not None,
-                    allow_owner_monitor=any(item.tool_id == OWNER_MONITOR_TOOL_ID for item in tools))
+                    allow_owner_monitor=any(item.tool_id == OWNER_MONITOR_TOOL_ID for item in tools),
+                    output_schema=action_schema(include_activity_intent=bool(tools),
+                                                include_mcp_inventory_check=inventory_after_write))
 
             base_chooser = coordinator_chooser(descriptors)
             mail_summary_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
@@ -546,6 +554,22 @@ class OwnerReadConversationProcessor:
                                    'Remaining allowance for work before the final reporting reserve. '
                                    'Use it to weigh the next step against what that step could establish.\n'
                                    + json.dumps(remaining, ensure_ascii=False))
+                compound = mcp_inventory_bindings()
+                if compound is not None:
+                    pending = inventory_followup(compound) is None
+                    tools = (inventory_descriptor,) if pending and inventory_descriptor is not None else ()
+                    expected = compound_write_reply(compound)
+                    projection += ('\nThe verified Home Assistant power result covers one part of the owner request. '
+                                   'The independent check concerns enabled integration settings, not endpoint health. '
+                                   + ('Use the inventory read once to verify the remaining requested check.'
+                                      if pending else 'Finish this turn using both recorded findings.'))
+                    generate = coordinator_chooser(tools).prepare(projection, max_output_tokens)
+
+                    def finish_compound():
+                        decision = generate()
+                        return {**decision, 'text': expected} if expected is not None and decision.get('kind') == 'answer' else decision
+
+                    return finish_compound
                 if force_study:
                     schema = study_action_schema(study_inputs.source_digests,
                                                  tuple(target.id for target in study_inputs.targets))
@@ -824,6 +848,11 @@ class OwnerReadConversationProcessor:
             return next((payload for payload in matching if not content_free_lookup(payload)),
                         matching[-1] if matching else None)
 
+        def mcp_inventory_bindings():
+            if mcp_channel != 'desktop' or atomic is None or not verified_power_result(mcp_observation(owner_mcp.WRITE_TOOL)):
+                return None
+            return atomic.mcp_inventory_followup_bindings()
+
         def private_provider_observed() -> bool:
             return any(tool in (owner_mcp.MCP_TOOLS - {owner_mcp.CATALOG_TOOL}) | {
                                 OWNER_CALENDAR_TOOL_ID, OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_OUTLOOK_TOOL_ID,
@@ -861,6 +890,11 @@ class OwnerReadConversationProcessor:
                     OWNER_CALENDAR_EDIT_TOOL_ID}):
                 # Mixed private-provider result publication is a separate phase.
                 return False
+            compound = mcp_inventory_bindings()
+            if compound is not None:
+                return (tool_id == INVENTORY_TOOL_ID and args == {} and inventory_descriptor is not None
+                        and inventory_descriptor.read_only is True and inventory_available(context)
+                        and inventory_followup(compound) is None)
             if tool_id == OWNER_GMAIL_SEARCH_TOOL_ID:
                 if not gmail_search_enabled or atomic is None:
                     return False
@@ -1461,6 +1495,9 @@ class OwnerReadConversationProcessor:
             if owner_mcp.is_lookup_result(mcp_write) or owner_mcp.is_lookup_result(mcp_read):
                 return len(text.encode('utf-8')) <= 4096
             if mcp_write is not None:
+                compound = mcp_inventory_bindings()
+                if compound is not None:
+                    return text == compound_write_reply(compound)
                 return text == owner_mcp.write_response(mcp_write)
             if mcp_read is not None:
                 return (len(text.encode('utf-8')) <= 4096 if mcp_read['status'] == 'complete'

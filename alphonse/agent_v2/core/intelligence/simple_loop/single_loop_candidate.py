@@ -927,7 +927,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         host_bash = (tool_id == 'native.bash' and not disposable and descriptor is not None
                      and descriptor.read_only is False and host.atomic_checkpoint is not None
                      and callable(host.authorize_host_bash) and callable(host.execute_host_bash))
-        from .owner_mcp import MCP_TOOLS, READ_TOOL, WRITE_TOOL, is_lookup_result, is_reconnect_receipt, write_response
+        from .owner_mcp import MCP_TOOLS, READ_TOOL, WRITE_TOOL, is_reconnect_receipt
         from .owner_mcp_effect_fence import UnreconciledMcpEffect
         mcp_write = (tool_id == WRITE_TOOL and descriptor is not None and descriptor.read_only is False
                      and descriptor.metadata.get('sensitive_content') is True
@@ -1233,14 +1233,13 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     reservation_id=action_id, arguments=args, evidence_ref=ref,
                     authorize=host.authorize_host_bash, cancellation_checker=host.context.cancellation_checker)
             elif mcp_write:
-                host.atomic_checkpoint.settle_mcp_write(expected_version=host.atomic_checkpoint.version,
-                    reservation_id=action_id, arguments=args, evidence_ref=ref, observation=payload, context=host.context)
-                if not is_lookup_result(payload):
-                    state.evidence_sources.append(ref)
-                    state.inflight = ''
-                    state.status = 'completed'
-                    state.response = write_response(payload)
+                saved = host.atomic_checkpoint.settle_mcp_write(expected_version=host.atomic_checkpoint.version,
+                    reservation_id=action_id, arguments=args, evidence_ref=ref, observation=payload, context=host.context,
+                    selected_decision=decision, projection_fingerprint=fingerprint)
+                state = saved.state
+                if state.status != 'running':
                     return state
+                continue
             else:
                 if tool_id == INVENTORY_TOOL_ID or mcp_readback is not None:
                     extra['read_context'] = host.context

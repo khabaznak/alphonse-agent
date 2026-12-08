@@ -28,6 +28,7 @@ from .owner_calendar import OWNER_CALENDAR_TOOL_ID, valid_owner_calendar
 from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID, valid_calendar_edit_observation
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, valid_owner_gmail_search
 from . import owner_mcp
+from .owner_mcp_inventory import ENABLED_INTEGRATIONS, POST_WRITE_CHECK, verified_power_result
 from .owner_schedules import OWNER_SCHEDULES_TOOL_ID, execute_owner_schedules, valid_schedules_observation
 from alphonse.agent_v2.core.tools.registry.native.skill_catalog import SKILL_CATALOG_TOOL_ID, execute_skill_catalog, validate_skill_catalog_observation
 from .owner_named_skill import OWNER_NAMED_SKILL_TOOL_ID, execute_owner_named_skill, validate_owner_named_skill
@@ -138,6 +139,12 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                 keys.add('gmail_search_observation')
             if isinstance(item, dict) and item.get('tool_id') in owner_mcp.MCP_TOOLS:
                 keys.add('mcp_observation')
+                if POST_WRITE_CHECK in item:
+                    if (item['tool_id'] != owner_mcp.WRITE_TOOL or checkpoint.telegram_origin or checkpoint.scheduled_origin
+                            or item[POST_WRITE_CHECK] != ENABLED_INTEGRATIONS
+                            or not verified_power_result(item.get('mcp_observation'))):
+                        raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+                    keys.add(POST_WRITE_CHECK)
             if isinstance(item, dict) and item.get('tool_id') == OWNER_REMINDER_CREATE_TOOL_ID:
                 keys.add('reminder_rejection' if reminder_rejected else 'reminder_observation')
             if isinstance(item, dict) and item.get('tool_id') == OWNER_DISPOSABLE_HANDOFF_TOOL_ID:
