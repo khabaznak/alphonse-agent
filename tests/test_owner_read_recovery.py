@@ -55,7 +55,7 @@ def setup(tmp_path, request):
     mode = getattr(request, 'param', None)
     if mode in {'legacy-default', 'legacy-shaped-host'}:
         default = owner_task_budget(started_at_ms).limits
-        limits = replace(default, total={**default.total, 'actions': 10},
+        limits = replace(default, total=dict(actions=10, model_calls=None, input_tokens=786432, output_tokens=196608),
                          elapsed_ms=165000, final_reserve_ms=5000)
     initial = atomic.initialize(CandidateState(message_id, owner.user_id, 'goal'),
                                TaskBudget(limits, started_at_ms=started_at_ms),

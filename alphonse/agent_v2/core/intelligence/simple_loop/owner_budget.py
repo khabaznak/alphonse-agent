@@ -4,7 +4,7 @@ from .task_budget import DIMENSIONS, BudgetLimits, TaskBudget, _MAX_COUNTER
 
 ACTION_LIMIT_KEY = 'max_tool_actions'
 HOST_ACTION_LIMIT_KEY = 'owner_host_action_limit'
-_OWNER_TOTAL = dict(zip(DIMENSIONS, (None, None, 786432, 196608)))
+_OWNER_TOTAL = dict.fromkeys(DIMENSIONS)
 _OWNER_FINAL_RESERVE = dict(zip(DIMENSIONS, (0, 1, 65536, 16384)))
 
 # Persisted owner checkpoints from older builds carry the values rather than

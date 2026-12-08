@@ -33,10 +33,10 @@ def _integer(value: Any, name: str) -> int:
     return value
 
 
-def _vector(value: Mapping[str, Any], name: str, *, uncapped_counts: bool = False) -> dict[str, Any]:
+def _vector(value: Mapping[str, Any], name: str, *, allow_uncapped: bool = False) -> dict[str, Any]:
     if not isinstance(value, Mapping) or set(value) != set(DIMENSIONS):
         raise ValueError(f"budget_invalid:{name}")
-    return {key: (None if uncapped_counts and key not in TOKEN_DIMENSIONS and value[key] is None
+    return {key: (None if allow_uncapped and value[key] is None
                   else _integer(value[key], f"{name}.{key}")) for key in DIMENSIONS}
 
 
@@ -53,14 +53,14 @@ class BudgetExhausted(ValueError):
 
 @dataclass(frozen=True)
 class BudgetLimits:
-    # Counts remain measured and reserved even when no count ceiling applies.
+    # Usage remains measured and reserved for every dimension.
     total: Mapping[str, int | None]
     final_reserve: Mapping[str, int]
     elapsed_ms: int | None
     final_reserve_ms: int
 
     def __post_init__(self) -> None:
-        total = _vector(self.total, "total", uncapped_counts=True)
+        total = _vector(self.total, "total", allow_uncapped=True)
         final = _vector(self.final_reserve, "final_reserve")
         elapsed = None if self.elapsed_ms is None else _integer(self.elapsed_ms, "elapsed_ms")
         final_ms = _integer(self.final_reserve_ms, "final_reserve_ms")
@@ -258,7 +258,7 @@ class TaskBudget:
         return all(remaining is None or remaining >= 0 for remaining in self.remaining_work().values())
 
     def remaining_work(self) -> dict[str, int | None]:
-        """Return the measured allowance left, with None for an uncapped count."""
+        """Return the measured allowance left, with None for an uncapped dimension."""
         charged = self.usage()['charged']
         return {key: None if total is None else total - self.limits.final_reserve[key] - charged[key]
                 for key, total in self.limits.total.items()}
