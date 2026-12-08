@@ -31,6 +31,30 @@ def test_simple_loop_wire_encodes_and_decodes_arbitrary_tool_arguments(monkeypat
     assert result.json_value['arguments'] == {'query': 'apples', 'limit': 3}
 
 
+@pytest.mark.parametrize('include_reply_language', [False, True])
+def test_simple_loop_wire_preserves_mcp_continuation_and_reply_language(monkeypatch, include_reply_language):
+    from alphonse.agent_v2.core.intelligence.simple_loop.candidate_decision_policy import action_schema
+
+    wire = {'kind': 'tool', 'tool_id': 'native.owner_mcp_write', 'arguments': '{}', 'text': None,
+            'activity_intent': 'make_change', 'post_write_check': 'enabled_integrations'}
+    if include_reply_language:
+        wire['reply_language'] = 'es'
+
+    def run(_self, _prompt, request):
+        properties = request.output_schema['properties']
+        assert properties['arguments'] == {'type': ['string', 'null']}
+        assert 'enabled_integrations' in properties['post_write_check']['enum']
+        assert ('reply_language' in properties) == include_reply_language
+        return json.dumps(wire), {}
+
+    monkeypatch.setattr(OpenAICodexProvider, '_run_codex_with_usage', run)
+    schema = action_schema(include_activity_intent=True, include_mcp_inventory_check=True,
+                           include_reply_language=include_reply_language)
+    result = OpenAICodexProvider().generate_json(InferenceRequest(
+        prompt='fixture', purpose=InferencePurpose.SIMPLE_LOOP_ACTION, output_schema=schema))
+    assert result.json_value == {**wire, 'arguments': {}}
+
+
 @pytest.mark.parametrize(('arguments', 'stage'), [
     ('[]', 'arguments_not_object'), ('not json', 'arguments_invalid_json'),
     ({'bad': 'object'}, 'arguments_not_string'),
