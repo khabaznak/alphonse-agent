@@ -367,7 +367,7 @@ describe("confirmed conversation sends", () => {
       await act(async () => typeValue(textarea, "Check the Calendar"));
       await act(async () => { element.querySelector<HTMLButtonElement>('button[aria-label="Send"]')!.click(); await flush(); });
       expect(separateAction()?.disabled).toBe(true);
-      expect(element.querySelector('.conversation-send-active')?.textContent).toBe("Send after this task");
+      expect(element.querySelector('.conversation-send-active')?.textContent).toBe("Send after the waiting request");
       await act(async () => typeValue(textarea, "What nickname did I use earlier?"));
       await act(async () => { separateAction()!.click(); await flush(); });
       expect(service.ingress.mock.calls).toEqual([
@@ -379,7 +379,7 @@ describe("confirmed conversation sends", () => {
       expect(service.takeDraft.mock.calls).toEqual([[separate]]);
       expect(service.ackDraft).toHaveBeenCalledWith(expect.objectContaining({ message_id: separate }));
       expect(element.textContent).toContain("The nickname was Pip.");
-      expect(element.querySelector('.conversation-send-active')?.textContent).toBe("Send after this task");
+      expect(element.querySelector('.conversation-send-active')?.textContent).toBe("Send after the waiting request");
       const waiting = element.querySelector('[aria-label="Waiting for the source to respond."]')!;
       expect(waiting?.textContent).toContain("Waiting for the source to respond.");
       expect(separateAction()).toBeUndefined();

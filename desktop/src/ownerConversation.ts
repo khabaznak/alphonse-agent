@@ -26,12 +26,14 @@ export function separateConversationCopy() {
     ? "es" : "en";
   return language === "es" ? {
     language, ask: "Preguntar por separado usando el historial",
+    queue: "Enviar después de la solicitud en espera", steer: "Actualizar la solicitud en espera",
     waiting: "Esperando una respuesta de la fuente.", stop: "Detener esta solicitud",
     scopeUnavailable: "La consulta separada solo puede usar el historial y el reloj. Envía la solicitud en la conversación principal para usar otras herramientas.",
     stopping: "Solicitando la detención…", stopped: "Se solicitó detener esta solicitud.",
     finished: "Esta solicitud ya no está activa.", stopUnconfirmed: "No se pudo confirmar la detención.",
   } : {
     language, ask: "Ask separately using chat history",
+    queue: "Send after the waiting request", steer: "Update the waiting request",
     waiting: "Waiting for the source to respond.", stop: "Stop this request",
     scopeUnavailable: "A separate chat can only use conversation history and the clock. Send the request in the main conversation to use other tools.",
     stopping: "Requesting a stop…", stopped: "Stop requested.",
