@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import replace
 from urllib.parse import urlsplit
 
@@ -29,6 +31,7 @@ _READ_STORAGE_UNAVAILABLE = {'status': 'unavailable', 'reason': _STORAGE_UNAVAIL
 _RESULT_BYTES = 12_000
 _CATALOG_BYTES = 12_000
 _CATALOG_PAGE_BYTES = 16_000
+_READBACK_SINK = ContextVar('owner_mcp_readback_sink', default=None)
 _ERROR_MESSAGES = {
     'mcp_credential_echo': 'The MCP reply contained a credential and Alphonse withheld it.',
     _STORAGE_UNAVAILABLE: 'Alphonse could not read the saved MCP credential on this Mac. '
@@ -457,6 +460,16 @@ def format_write_output(observation):
     return write_response(observation) + '\n\nMCP tool output\n\n' + '\n'.join('    ' + line for line in text.splitlines())
 
 
+@contextmanager
+def capture_readback(sink):
+    """Keep a private callback on this invocation, outside registry results."""
+    token = _READBACK_SINK.set(sink)
+    try:
+        yield
+    finally:
+        _READBACK_SINK.reset(token)
+
+
 def _execute_read(arguments, *, context):
     actor = context.task.user
     service = context.owner_mcp_service
@@ -475,6 +488,9 @@ def _execute_read(arguments, *, context):
             return dict(_READ_STORAGE_UNAVAILABLE)
         return _lookup_result(arguments) or {'status': 'unavailable'}
     guard()
+    sink = _READBACK_SINK.get()
+    if sink is not None and is_live_context(arguments['tool_name']):
+        sink(result)
     return _lookup_result(arguments, result) or _project_result(result)
 
 

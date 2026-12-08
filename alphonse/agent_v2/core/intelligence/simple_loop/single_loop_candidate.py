@@ -239,6 +239,7 @@ class CandidateHost:
     commit_owner_monitor: Callable[[Any, dict, str], Any] | None = None
     commit_disposable_handoff: Callable[[Any, dict, str], Any] | None = None
     execute_mcp_write: Callable[[str, dict[str, Any], str], dict[str, Any]] | None = None
+    execute_mcp_read: Callable[[dict[str, Any], str], tuple[dict[str, Any], Any]] | None = None
     allow_question: Callable[[dict, str], bool | str] | None = None
     verify_selected_answer: Callable[[CandidateState, dict, str], bool] | None = None
     # Trusted owner host only. Neither callback is supplied by the model.
@@ -272,15 +273,18 @@ class CandidateHost:
     defer_work: Callable[[dict, str], None] | None = None
     resumed_work: dict[str, str] | None = None
     compact_source: Callable[[str, str, int], str] | None = None
+    record_projection_coverage: Callable[[Any], dict] | None = None
     observe_tool_outcomes: bool = False
     refresh_observations: Callable[[], None] | None = None
 
 
 def _save(host: CandidateHost, state: CandidateState, *, consume_decision: bool = False,
-          selected_decision: dict | None = None, projection_fingerprint: str = '') -> None:
+          selected_decision: dict | None = None, projection_fingerprint: str = '',
+          unprojected_conversation_gaps: dict | None = None) -> None:
     if host.atomic_checkpoint is not None:
         host.atomic_checkpoint.save_state(state, consume_decision=consume_decision,
-            selected_decision=selected_decision, projection_fingerprint=projection_fingerprint)
+            selected_decision=selected_decision, projection_fingerprint=projection_fingerprint,
+            **({'unprojected_conversation_gaps': unprojected_conversation_gaps} if unprojected_conversation_gaps else {}))
     else:
         host.checkpoint(state.snapshot())
 
@@ -299,10 +303,11 @@ def _settle_scoped_outcome(host: CandidateHost, state: CandidateState, *, tool_i
 
 
 def _terminal(host: CandidateHost, state: CandidateState, status: str, reason: str = '', response: str = '', *,
-              selected_decision: dict | None = None, projection_fingerprint: str = '') -> CandidateState:
+              selected_decision: dict | None = None, projection_fingerprint: str = '',
+              unprojected_conversation_gaps: dict | None = None) -> CandidateState:
     state.status, state.blocker, state.response = status, reason, response
     _save(host, state, consume_decision=True, selected_decision=selected_decision,
-          projection_fingerprint=projection_fingerprint)
+          projection_fingerprint=projection_fingerprint, unprojected_conversation_gaps=unprojected_conversation_gaps)
     return state
 
 
@@ -562,11 +567,16 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     raise
                 break
             if prepared is None:
-                return _terminal(host, state, 'blocked', repair_failure or 'candidate_input_reservation_too_small')
+                omissions = (host.record_projection_coverage(None)
+                             if not repair_failure and host.record_projection_coverage is not None else None)
+                return _terminal(host, state, 'blocked', repair_failure or 'candidate_input_reservation_too_small',
+                                 unprojected_conversation_gaps=omissions)
             fingerprint = _projection_fingerprint(projection)
             if ((prepare is not None or study_inputs is not None)
                     and not _is_fresh(host, state, fingerprint, compact_limit)):
                 return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+            projection_coverage = (host.record_projection_coverage(projection)
+                                   if host.record_projection_coverage is not None else None)
             call_id = 'model-' + uuid4().hex
             amounts = {'actions': 0, 'model_calls': 1, 'input_tokens': host.input_reservation,
                        'output_tokens': host.output_reservation}
@@ -579,7 +589,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             else:
                 host.atomic_checkpoint.reserve(expected_version=host.atomic_checkpoint.version,
                     reservation_id=call_id, kind='model', amounts=amounts, now_ms=host.now_ms(),
-                    projection_fingerprint=fingerprint)
+                    projection_fingerprint=fingerprint,
+                    **({'conversation_projection_gaps': projection_coverage} if projection_coverage is not None else {}))
             state.inflight = call_id
             # Consume the single review before dispatch and persist together
             # with the model marker. Crashes cannot silently replay it.
@@ -916,7 +927,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         host_bash = (tool_id == 'native.bash' and not disposable and descriptor is not None
                      and descriptor.read_only is False and host.atomic_checkpoint is not None
                      and callable(host.authorize_host_bash) and callable(host.execute_host_bash))
-        from .owner_mcp import MCP_TOOLS, WRITE_TOOL, is_lookup_result, is_reconnect_receipt, write_response
+        from .owner_mcp import MCP_TOOLS, READ_TOOL, WRITE_TOOL, is_lookup_result, is_reconnect_receipt, write_response
+        from .owner_mcp_effect_fence import UnreconciledMcpEffect
         mcp_write = (tool_id == WRITE_TOOL and descriptor is not None and descriptor.read_only is False
                      and descriptor.metadata.get('sensitive_content') is True
                      and host.atomic_checkpoint is not None and callable(host.execute_mcp_write))
@@ -928,7 +940,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         if (descriptor is None or getattr(getattr(descriptor, 'kind', None), 'value', '') != 'native'
                 or (descriptor.read_only is not True and not (disposable or host_bash or mcp_write))):
             return _terminal(host, state, 'blocked', 'candidate_requires_read_only_native_tool')
-        refusal = (host.atomic_checkpoint.execution_refusal(tool_id, args)
+        refusal = (host.atomic_checkpoint.execution_refusal(tool_id, args, context=host.context)
                    if state.evidence_sources and (scoped_disposition or
                       (host.observe_tool_outcomes and (host_bash or disposable))) else None)
         if refusal is not None:
@@ -1036,6 +1048,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 action_id, 'tool', tool_id=tool_id, arguments=args):
             return _terminal(host, state, 'blocked', 'candidate_claim_unavailable')
         private_digest = None
+        mcp_readback = None
         # The read-only outcome contract excludes staged effects, and the
         # dispatch checks above bind this attempt to the authorized claim.
         read_wait = getattr(host.context, 'owner_read_wait', nullcontext) if ordinary_read else nullcontext
@@ -1059,6 +1072,14 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         elif mcp_write:
             try:
                 result = {'status': 'success', 'result': host.execute_mcp_write(state.actor, deepcopy(args), action_id)}
+            except UnreconciledMcpEffect:
+                if _cancelled(host):
+                    return _terminal(host, state, 'cancelled', 'cancelled')
+                if not scoped_mcp_write:
+                    return _terminal(host, state, 'blocked', 'candidate_mcp_effect_unconfirmed')
+                _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args, undispatched=True,
+                    observation={'status': 'denied', 'reason': 'effect_reconciliation_required'})
+                continue
             except Exception:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
@@ -1073,7 +1094,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 return _terminal(host, state, 'blocked', 'candidate_private_read_unavailable')
             try:
                 with read_wait():
-                    payload = ToolInvocationService(context=host.context, task=host.task).execute_or_raise(tool_id, args)
+                    if tool_id == READ_TOOL and host.execute_mcp_read is not None:
+                        payload, mcp_readback = host.execute_mcp_read(deepcopy(args), action_id)
+                    else:
+                        payload = ToolInvocationService(context=host.context, task=host.task).execute_or_raise(tool_id, args)
             except Exception:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
@@ -1218,8 +1242,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     state.response = write_response(payload)
                     return state
             else:
-                if tool_id == INVENTORY_TOOL_ID:
+                if tool_id == INVENTORY_TOOL_ID or mcp_readback is not None:
                     extra['read_context'] = host.context
+                if mcp_readback is not None:
+                    extra['mcp_readback'] = mcp_readback
                 host.atomic_checkpoint.settle_read(expected_version=host.atomic_checkpoint.version,
                     reservation_id=action_id, tool_id=tool_id, arguments=args, evidence_ref=ref, observation=payload, **extra)
         state.evidence_sources.append(ref)

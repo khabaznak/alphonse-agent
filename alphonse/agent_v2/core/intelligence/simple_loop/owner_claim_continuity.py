@@ -11,6 +11,7 @@ from alphonse.agent_v2.core.messages.experimental_claim_checkpoint import _claim
 from alphonse.agent_v2.core.messages.sqlite_queue import _row_to_message
 
 from .owner_continuation_detached import _identity
+from .owner_conversation_coverage import MODEL_VIEW_KEY
 from .owner_deferred_work import RESUMED_KEY, _quiescent
 from .owner_mcp_reply import unresolved_delivery_usage
 from .single_loop_checkpoint import CheckpointConflict, SCHEMA_VERSION, STATE_KEY
@@ -154,7 +155,7 @@ def recover_quiescent_owner_claim(queue, store, *, lease_owner, clock):
                     continue
                 metadata = raw['metadata']
                 from .owner_budget import HOST_ACTION_LIMIT_KEY, owner_action_ceiling, respects_owner_action_limit
-                if set(metadata) - {HOST_ACTION_LIMIT_KEY} != set(task.metadata) | {STATE_KEY, 'owner_read_observations'}:
+                if set(metadata) - {MODEL_VIEW_KEY, HOST_ACTION_LIMIT_KEY} != set(task.metadata) | {STATE_KEY, 'owner_read_observations'}:
                     continue
                 state, budget = store._decode(raw, message_id, task.user)
                 if (not _quiescent(metadata, state, budget) or _has_other_work(conn, message_id)

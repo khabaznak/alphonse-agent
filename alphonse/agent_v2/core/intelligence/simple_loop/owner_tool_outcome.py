@@ -9,7 +9,7 @@ from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 
 
 _TOOL_OUTCOME_REASONS = {
-    'denied': frozenset({'not_dispatched'}),
+    'denied': frozenset({'not_dispatched', 'effect_reconciliation_required'}),
     'incomplete': frozenset({'invalid_result'}),
     'unconfirmed': frozenset({'effect_unconfirmed'}),
     'failed': frozenset({'read_unavailable', 'invalid_result'}),
@@ -34,12 +34,21 @@ def owner_history_read_binding(tool):
 def owner_history_read_deleted(conn, actor, binding):
     # A tombstone proves this exact direct source belonged to the owner and
     # was deleted. A changed search result or an unknown ID supplies no proof.
-    if (not isinstance(binding, dict) or set(binding) != {'actor', 'tool_id', 'arguments', 'observation_sha256'}
+    if (not isinstance(binding, dict)
+            or set(binding) - {'conversation_window'} != {'actor', 'tool_id', 'arguments', 'observation_sha256'}
             or binding['actor'] != actor or not owner_history_read_binding(binding['tool_id'])
             or not isinstance(binding['arguments'], dict)
             or not isinstance(binding['observation_sha256'], str)
             or not re.fullmatch(r'[0-9a-f]{64}', binding['observation_sha256'])):
         return False
+    if 'conversation_window' in binding:
+        window = binding['conversation_window']
+        if (not isinstance(window, dict) or set(window) != {'scope', 'start', 'end', 'total'}
+                or window['scope'] != 'message'
+                or any(type(window[key]) is not int for key in ('start', 'end', 'total'))
+                or not 0 <= window['start'] <= window['end'] <= window['total']
+                or window['start'] != binding['arguments'].get('offset', 0)):
+            return False
     source = binding['arguments'].get('source_id')
     if not isinstance(source, str) or not source.startswith('conversation:'):
         return False
@@ -179,6 +188,7 @@ def device_state_guidance(conn, actor, bindings, mcp_service):
     """Offer a read-only check for an unresolved, still-authorized power operation."""
     from .owner_atomic_checkpoint import observation_digest
     from .owner_mcp import WRITE_TOOL, _valid_argument_keys, expected_power_state, power_target
+    from .owner_mcp_effect_fence import current_blocker
 
     if mcp_service is None:
         return None
@@ -187,9 +197,16 @@ def device_state_guidance(conn, actor, bindings, mcp_service):
             continue
         outcome = item.get('tool_outcome')
         arguments = item.get('arguments')
-        if (outcome != {'status': 'unconfirmed', 'reason': 'effect_unconfirmed'}
+        if (not is_tool_outcome(outcome)
                 or item.get('observation_sha256') != observation_digest(outcome)
-                or not _valid_argument_keys(arguments)
+                or not _valid_argument_keys(arguments)):
+            continue
+        if outcome['reason'] == 'effect_reconciliation_required':
+            blocker = current_blocker(conn, mcp_service, actor, arguments)
+            if blocker is not None and blocker['power_selector'] is not None:
+                return 'check_device_state'
+            continue
+        if (outcome['reason'] != 'effect_unconfirmed'
                 or not expected_power_state(arguments['tool_name'])
                 or power_target(arguments['arguments']) is None):
             continue

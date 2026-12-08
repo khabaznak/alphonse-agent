@@ -140,6 +140,9 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
             reminder_rejected = (isinstance(item, dict) and item.get('tool_id') == OWNER_REMINDER_CREATE_TOOL_ID
                                  and 'reminder_rejection' in item)
             keys = {'actor', 'tool_id', 'arguments', 'observation_sha256'}
+            if (isinstance(item, dict) and item.get('tool_id') in {SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID}
+                    and 'conversation_window' in item):
+                keys.add('conversation_window')
             if isinstance(item, dict) and item.get('tool_id') == OWNER_CLOCK_TOOL_ID:
                 keys.add('clock_observation')
             if isinstance(item, dict) and item.get('tool_id') == INVENTORY_TOOL_ID:
@@ -307,6 +310,10 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                     continue
             else:
                 raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+            if 'conversation_window' in item:
+                from .owner_conversation_coverage import conversation_window
+                if conversation_window(state.actor, tool, args, observation) != item['conversation_window']:
+                    raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
             # Revalidation itself re-reads the source, so authorize it
             # separately instead of continuing after a mid-read revocation.
             recheck()

@@ -2,6 +2,8 @@
 
 from collections import Counter
 import hmac
+import json
+import re
 import sqlite3
 
 from . import study
@@ -9,6 +11,7 @@ from .owner_atomic_checkpoint import observation_digest
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _binding as calendar_binding
 from .owner_calendar import _failure_message as calendar_failure
 from .owner_check_targets import owner_endpoint_check, unattempted_endpoint_proof
+from .owner_conversation_coverage import MODEL_VIEW_KEY, conversation_coverage_gaps, valid_projection_gaps
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, gmail_authority_locked, owner_gmail_failure_message
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_locked
 from .owner_tool_outcome import denied_read_sources, is_tool_outcome, scoped_read_source
@@ -86,9 +89,25 @@ def _inventory_rows(conn, actor, binding):
     return rows
 
 
+def _conversation_model_gaps(metadata, state):
+    marker = metadata.get(MODEL_VIEW_KEY)
+    if not isinstance(marker, dict) or set(marker) != {'projection_sha256', 'gaps'}:
+        return {}
+    digest = marker['projection_sha256']
+    if digest is None:
+        if state.blocker != 'candidate_input_reservation_too_small':
+            return {}
+    elif not isinstance(digest, str) or re.fullmatch(r'[0-9a-f]{64}', digest) is None:
+        return {}
+    return marker['gaps'] if valid_projection_gaps(marker['gaps'], metadata['owner_read_observations'], state) else {}
+
+
 def _report_evidence(conn, raw, state):
     observations = raw['metadata'].get('owner_read_observations', {})
-    evidence = {}
+    evidence = {ref: {'digest': observation_digest(observations[ref])}
+                for ref in conversation_coverage_gaps(observations, state)}
+    for ref, gap in _conversation_model_gaps(raw['metadata'], state).items():
+        evidence[ref] = {'digest': observation_digest(observations[ref]), 'model_view_digest': observation_digest(gap)}
     for ref in state.evidence_sources:
         binding = observations.get(ref)
         if not isinstance(binding, dict) or binding.get('actor') != state.actor:
@@ -191,6 +210,8 @@ def checkpoint_partial_report(conn, raw):
         scopes = {}
         unverified_sources = set()
         withheld = marker['withheld'] is True
+        coverage_gaps = conversation_coverage_gaps(metadata['owner_read_observations'], state)
+        projection_gaps = _conversation_model_gaps(metadata, state)
         for ref, saved in marker['evidence'].items():
             binding = metadata['owner_read_observations'].get(ref)
             if (ref not in state.evidence_sources or not isinstance(binding, dict)
@@ -200,7 +221,17 @@ def checkpoint_partial_report(conn, raw):
                 continue
             tool = binding['tool_id']
             outcome = _saved_payload(binding, 'tool_outcome')
-            if is_tool_outcome(outcome):
+            if 'model_view_digest' in saved:
+                gap = projection_gaps.get(ref)
+                if gap is None or saved['model_view_digest'] != observation_digest(gap):
+                    withheld = True
+                else:
+                    visible_chars = gap['total'] - sum(end - start for start, end in gap['omitted_ranges'])
+                    rows.append({'source': 'conversation', 'status': 'incomplete', 'scope': 'message_context',
+                                 'checked': visible_chars, **gap})
+            elif ref in coverage_gaps:
+                rows.append(coverage_gaps[ref])
+            elif is_tool_outcome(outcome):
                 status = outcome['status']
                 source = scoped_read_source(conn, state.actor, binding)
                 if source == 'withheld':
@@ -255,7 +286,10 @@ def checkpoint_partial_report(conn, raw):
         return {
             'kind': 'partial',
             'interruption': public_failure_code(state.blocker),
-            'rows': list({tuple(row.items()): row for row in rows}.values()),
+            'rows': list({
+                index if row['source'] == 'conversation' else json.dumps(row, sort_keys=True): row
+                for index, row in enumerate(rows)
+            }.values()),
             'open_checks': open_checks,
             'open_criteria': open_criteria,
             'unresolved_action': 'owner_read_pending_action' in metadata,
