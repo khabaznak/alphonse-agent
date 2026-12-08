@@ -986,9 +986,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 action_id, 'tool', tool_id=tool_id, arguments=args):
             return _terminal(host, state, 'blocked', 'candidate_claim_unavailable')
         private_digest = None
-        read_wait = getattr(host.context, 'owner_read_wait', nullcontext)
+        # The read-only outcome contract excludes staged effects, and the
+        # dispatch checks above bind this attempt to the authorized claim.
+        read_wait = getattr(host.context, 'owner_read_wait', nullcontext) if ordinary_read else nullcontext
         from .owner_calendar import OWNER_CALENDAR_TOOL_ID
-        from .owner_web import WEB_TOOL_IDS
         from .owner_integration_inventory import INVENTORY_TOOL_ID
         from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID
         from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, is_gmail_reconnect_result
@@ -1018,8 +1019,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             if host.atomic_checkpoint is None or descriptor.metadata.get('sensitive_content') is not True:
                 return _terminal(host, state, 'blocked', 'candidate_private_read_unavailable')
             try:
-                waiting = read_wait() if ordinary_read and tool_id == OWNER_CALENDAR_TOOL_ID else nullcontext()
-                with waiting:
+                with read_wait():
                     payload = ToolInvocationService(context=host.context, task=host.task).execute_or_raise(tool_id, args)
             except Exception:
                 if _cancelled(host):
@@ -1047,8 +1047,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 # marker and reservation for explicit recovery, never replay.
                 return _terminal(host, state, 'blocked', 'candidate_host_bash_effect_unconfirmed')
         else:
-            waiting = read_wait() if ordinary_read and tool_id in WEB_TOOL_IDS else nullcontext()
-            with waiting:
+            with read_wait():
                 result = ToolInvocationService(context=host.context, task=host.task).invoke(tool_id, args, call_id=action_id)
         if host.atomic_checkpoint is None:
             budget = host.budgets.load(state.task_id)

@@ -11,16 +11,21 @@ import pytest
 from alphonse.agent_v2.core.inference.models import InferenceResult
 from alphonse.agent_v2.core.intelligence.simple_loop import owner_claim_continuity, owner_read_processor
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_calendar import OWNER_CALENDAR_TOOL_ID
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail import OWNER_GMAIL_TOOL_ID, OwnerGmailService
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import TaskBudget
 from alphonse.agent_v2.core.messages import sqlite_queue
 from alphonse.agent_v2.core.tools.registry.native.web import WEB_FETCH_TOOL_ID, build_web_fetch_tool_definition
 from alphonse.agent_v2.web_tools_settings import WebToolsSettings
 from test_calendar_acquisition import Wire
 from test_owner_calendar import CALENDAR_ID, PAGE, WINDOW, calendar_worker, connect_calendar, worker_status
+from test_gmail_adapter import Wire as GmailWire
+from test_gmail_unread import grant
+from test_oauth_lifecycle import connect
 from test_owner_gmail import f
 
 
 CALENDAR_REQUEST = 'Check the fixture Calendar in the requested interval and report what it shows.'
+GMAIL_REQUEST = 'How many unread messages are in my fixture Gmail inbox?'
 WEB_REQUEST = 'Check the fictional status endpoint at https://example.test/status.'
 STATUS_URL = 'https://example.test/status'
 WEB_RESULT = 'The fixture status endpoint is healthy.'
@@ -60,6 +65,7 @@ def _controlled_lease_and_budget_clock(daemon, monkeypatch):
 @pytest.mark.parametrize('source, stop_original, cross_cutoffs', [
     pytest.param('calendar', None, False, id='finish-read-calendar'),
     pytest.param('web', None, False, id='finish-read-web'),
+    pytest.param('gmail', None, False, id='gmail-with-cadence-and-two-separate-turns'),
     pytest.param('calendar', 'global', False, id='stop-read-calendar'),
     pytest.param('web', 'global', False, id='stop-read-web'),
     pytest.param('web', None, True, id='held-read-after-former-cutoffs'),
@@ -70,6 +76,11 @@ def test_held_owner_read_yields_to_a_separate_conversation(f, tmp_path, monkeypa
         connect_calendar(f)
         wire = Wire({**PAGE, 'events': []})
         prompt, tool, arguments = CALENDAR_REQUEST, OWNER_CALENDAR_TOOL_ID, WINDOW
+    elif source == 'gmail':
+        connect(f)
+        grant(f, 'one', 'inbox-grant')
+        wire = GmailWire({'id': 'INBOX', 'messagesUnread': 4})
+        prompt, tool, arguments = GMAIL_REQUEST, OWNER_GMAIL_TOOL_ID, {'unit': 'messages'}
     else:
         wire = None
         prompt, tool, arguments = WEB_REQUEST, WEB_FETCH_TOOL_ID, {'url': STATUS_URL}
@@ -82,14 +93,18 @@ def test_held_owner_read_yields_to_a_separate_conversation(f, tmp_path, monkeypa
         entered.set()
         assert release.wait(timeout=12), 'the simulated provider was never released'
 
-    if wire is not None:
+    if source == 'calendar':
         def calendar_response():
             name, request = wire.calls[-1]
             hold_provider(name, request['params']['calendarId'])
 
         wire.after = calendar_response
+    elif source == 'gmail':
+        wire.after = lambda: hold_provider(OWNER_GMAIL_TOOL_ID, wire.calls[-1][0])
 
     def configure(runtime):
+        if source == 'gmail':
+            runtime.owner_gmail_service = OwnerGmailService(f.accounts, lambda _: f.service, transport=wire)
         if source != 'web':
             return
 
@@ -127,8 +142,8 @@ def test_held_owner_read_yields_to_a_separate_conversation(f, tmp_path, monkeypa
                 assert not stop_original
                 if source == 'web':
                     assert WEB_RESULT in request.prompt
-                value = {'kind': 'answer', 'tool_id': None, 'arguments': None,
-                         'text': WEB_RESULT if source == 'web' else 'Calendar checked.'}
+                answer = {'web': WEB_RESULT, 'calendar': 'Calendar checked.', 'gmail': 'The inbox was checked.'}
+                value = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': answer[source]}
             return InferenceResult(json_value=value, raw_response=json.dumps(value),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
 
@@ -138,6 +153,10 @@ def test_held_owner_read_yields_to_a_separate_conversation(f, tmp_path, monkeypa
     ):
         if cross_cutoffs:
             origin, advance = _controlled_lease_and_budget_clock(daemon, monkeypatch)
+        if source == 'gmail':
+            settings = daemon.set_owner_continuation_settings({'enabled': True, 'metric': 'actions', 'interval': 3})
+            assert settings['enabled'] is True
+        separate_ids = []
 
         def status(message_id):
             return client.request('experimental_owner_status', message_id=message_id)
@@ -191,6 +210,7 @@ def test_held_owner_read_yields_to_a_separate_conversation(f, tmp_path, monkeypa
             separate = client.request(
                 'experimental_owner_ingress', prompt=SEPARATE_REQUEST, separate_conversation=True,
             )['message_id']
+            separate_ids.append(separate)
             if stop_original == 'named':
                 assert separate_entered.wait(timeout=3)
                 assert not release.is_set() and status(separate)['status'] == 'pending'
@@ -229,12 +249,21 @@ def test_held_owner_read_yields_to_a_separate_conversation(f, tmp_path, monkeypa
                 original_status = status(original)
                 assert original_status['status'] == 'pending'
                 assert original_status['foreground_waiting'] is True
-                assert 'foreground_yielded' not in original_status
+                assert worker_status(lambda: foreground_yielded(original), timeout=3) == 'yielded'
                 assert claim(queue, original)['claim_generation'] == original_generation
                 pending = client.request('experimental_owner_work_log', message_id=original)
                 assert pending['status'] == 'running'
                 assert pending['activity']['pending_tool'] is True
                 assert pending['activity']['recorded_action_count'] == 0
+            if source == 'gmail':
+                another = client.request(
+                    'experimental_owner_ingress', prompt=SEPARATE_REQUEST, separate_conversation=True,
+                )['message_id']
+                separate_ids.append(another)
+                assert worker_status(lambda: status(another)['status'], timeout=3) == 'ready'
+                assert claim(queue, another)['claim_generation'] not in {original_generation, separate_generation, ''}
+                assert acknowledge(another)['message'] == SEPARATE_ANSWER
+                assert not release.is_set() and status(original)['foreground_waiting'] is True
             if stop_original == 'global':
                 stopped = client.trigger_killswitch(actor_user_id='owner')
                 assert stopped['status'] == 'cancel_requested'
@@ -256,6 +285,8 @@ def test_held_owner_read_yields_to_a_separate_conversation(f, tmp_path, monkeypa
             if source == 'calendar':
                 assert draft['private_calendar'] is True
                 assert 'No events were returned' in draft['message']
+            elif source == 'gmail':
+                assert 'Gmail INBOX unread messages: 4' in draft['message']
             else:
                 assert draft['message'] == WEB_RESULT
 
@@ -271,12 +302,14 @@ def test_held_owner_read_yields_to_a_separate_conversation(f, tmp_path, monkeypa
         originals = [event for event in conversation.list(owner_user_id='owner')
                      if event.role == 'assistant' and event.source_message_id == 'outbound:owner:' + original]
         assert len(originals) == (0 if stop_original else 1)
-        separate_replies = [event.content for event in conversation.list(owner_user_id='owner')
-                            if event.role == 'assistant' and event.source_message_id == 'outbound:owner:' + separate]
-        assert separate_replies == [SEPARATE_ANSWER]
-    assert [task for task in planner.requests if task != original] == [separate]
-    expected_dispatch = ('list_events', CALENDAR_ID) if source == 'calendar' else (WEB_FETCH_TOOL_ID, STATUS_URL)
-    assert provider_calls == [expected_dispatch]
+        for separate_id in separate_ids:
+            separate_replies = [event.content for event in conversation.list(owner_user_id='owner')
+                                if event.role == 'assistant' and event.source_message_id == 'outbound:owner:' + separate_id]
+            assert separate_replies == [SEPARATE_ANSWER]
+    assert [task for task in planner.requests if task != original] == separate_ids
+    expected_dispatch = {'calendar': ('list_events', CALENDAR_ID), 'web': (WEB_FETCH_TOOL_ID, STATUS_URL),
+                         'gmail': (OWNER_GMAIL_TOOL_ID, 'labels/INBOX')}
+    assert provider_calls == [expected_dispatch[source]]
 
 
 def test_separate_request_keeps_local_scope_when_claimed_without_a_waiting_read(f, tmp_path):

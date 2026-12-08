@@ -235,7 +235,7 @@ class _OwnerReadWait:
     message_id: str
     owner: str
     cancelled: Callable[[], bool]
-    slot_available: bool
+    slot_available: bool = True
 
 
 @dataclass
@@ -804,9 +804,9 @@ class V2Daemon:
         return None
 
     @contextmanager
-    def _yield_owner_read(self, task, is_cancelled, *, slot_available):
+    def _yield_owner_read(self, task, is_cancelled):
         """Track the attested native read and any authorized separate slot."""
-        gap = _OwnerReadWait(task.message_id, task.user, is_cancelled, slot_available)
+        gap = _OwnerReadWait(task.message_id, task.user, is_cancelled)
         with self._owner_read_gap_lock:
             if not is_cancelled():
                 self._owner_read_gap = gap
@@ -869,15 +869,20 @@ class V2Daemon:
                         with self._owner_read_gap_lock:
                             if self._owner_read_gap is not gap or gap.cancelled():
                                 continue
-                            # Spend the slot once per read. Limit scope stays
-                            # fixed even if the primary read returns mid-claim.
+                            # Claim one slot at a time. The separate turn's
+                            # scope stays fixed if the primary read returns.
                             gap.slot_available = False
                         message_id = row['message_id']
-                        acquired = queue.claim_next(selector=MessageSelector(message_id=message_id),
-                            lease_owner=self.daemon_id, lease_seconds=int(OWNER_WORKER_LEASE.total_seconds()))
-                        if acquired is not None:
-                            self._run_owner_turn(acquired, message_id=message_id,
-                                continuation_config=None, secondary=True)
+                        try:
+                            acquired = queue.claim_next(selector=MessageSelector(message_id=message_id),
+                                lease_owner=self.daemon_id, lease_seconds=int(OWNER_WORKER_LEASE.total_seconds()))
+                            if acquired is not None:
+                                self._run_owner_turn(acquired, message_id=message_id,
+                                    continuation_config=None, secondary=True)
+                        finally:
+                            with self._owner_read_gap_lock:
+                                if self._owner_read_gap is gap:
+                                    gap.slot_available = True
                 except Exception:
                     logger.warning('separate owner conversation could not be scheduled')
             self._stop.wait(self.poll_interval_sec)
@@ -1100,8 +1105,7 @@ class V2Daemon:
                 separate_conversation=separate)
             context.owner_deferred_work_enabled = not separate and processor.atomic_checkpoints is not None
             if local_origin and not separate and not scheduled_occurrence:
-                context.owner_read_wait = lambda: self._yield_owner_read(
-                    task, context.is_cancelled, slot_available=continuation_config is None)
+                context.owner_read_wait = lambda: self._yield_owner_read(task, context.is_cancelled)
             context.owner_deferred_resume = deferred_resume
             if continuation_config is not None and not separate:
                 context.owner_continuation_config = continuation_config
