@@ -59,14 +59,17 @@ def resolve_owner_question(conn: Any, owner: str, message_id: str, *, allow_answ
         envelope = metadata[STATE_KEY]
         state = CandidateState.restore(envelope['state'])
         budget = TaskBudget.from_dict(envelope['budget'])
-        if not budget.within_work_limits():
+        from .owner_budget import ACTION_LIMIT_KEY, HOST_ACTION_LIMIT_KEY, owner_action_ceiling, respects_owner_action_limit
+        if (not budget.within_work_limits()
+                or not respects_owner_action_limit(budget, owner_action_ceiling(metadata, metadata))):
             raise ValueError('owner_question_context_unavailable')
         selected = metadata['owner_read_selected_draft']
         pickup = metadata['owner_read_desktop_pickup_started']
         observations = metadata['owner_read_observations']
         allowed_metadata = {'intelligence_engine', 'intelligence_schema_version', 'routing_disposition',
                             'owner_clarification', 'owner_followup', 'owner_failed_request', 'owner_steering_included_projection', 'owner_host_bash_history', STATE_KEY, 'owner_read_observations',
-                            'owner_read_selected_draft', 'owner_read_desktop_pickup_started'}
+                            'owner_read_selected_draft', 'owner_read_desktop_pickup_started',
+                            ACTION_LIMIT_KEY, HOST_ACTION_LIMIT_KEY}
         if (raw.get('task_id') != message_id or raw.get('message_id') != message_id
                 or raw.get('user') != owner or raw.get('intelligence_engine') != 'single_loop_experimental'
                 or type(raw.get('intelligence_schema_version')) is not int

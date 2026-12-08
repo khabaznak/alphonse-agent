@@ -26,13 +26,15 @@ def render_window_question(pause, window):
     # Old questions must retain their exact text for durable recovery.
     if pause.get('schema_version') == 1:
         progress = ''
+    action_allowance = (f"{amounts['actions']} tool actions, "
+                        if amounts['actions'] or pause.get('schema_version') == 1 else '')
     model_allowance = f"{amounts['model_calls']} model calls, " if amounts['model_calls'] else ''
     elapsed = window['elapsed_increment_ms']
     output = f"{amounts['output_tokens']} output tokens"
     tail = f"{output} and {elapsed // 1000} seconds of work" if elapsed else f"and {output}"
     return (progress + f"This request has reached a checkpoint after {pause['counter']} "
             f"{pause['metric'].replace('_', ' ')}. Increase this request’s work allowance by "
-            f"{amounts['actions']} tool actions, {model_allowance}"
+            f"{action_allowance}{model_allowance}"
             f"{amounts['input_tokens']} input tokens, {tail}?")
 
 

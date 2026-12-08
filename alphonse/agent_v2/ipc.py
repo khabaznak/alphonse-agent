@@ -739,7 +739,8 @@ class V2DaemonServer:
         if request.get('version') != PROTOCOL_VERSION:
             raise ValueError('daemon_protocol_version_unsupported')
         params = request.get('params')
-        allowed_fields = {'prompt', 'reply_to_message_id', 'failed_request_message_id', 'separate_conversation'}
+        allowed_fields = {'prompt', 'reply_to_message_id', 'failed_request_message_id',
+                          'separate_conversation', 'max_tool_actions'}
         if self.experimental_authority_ingress:
             allowed_fields |= {'message_id', 'authority_request_id'}
         if (not isinstance(params, dict) or 'prompt' not in params
@@ -750,6 +751,8 @@ class V2DaemonServer:
                 or not getattr(self.daemon, 'experimental_owner_only', False)
                 or {'reply_to_message_id', 'failed_request_message_id'} & params.keys()):
             raise ValueError('owner_separate_conversation_payload_denied')
+        if 'max_tool_actions' in params and params['max_tool_actions'] is None:
+            raise ValueError('owner_action_limit_invalid')
         binding = None
         if self.experimental_authority_ingress:
             if any(not isinstance(params.get(key), str) or re.fullmatch(r'[0-9a-f]{32}', params[key]) is None
@@ -777,7 +780,7 @@ class V2DaemonServer:
                     reply_to_message_id=params.get('reply_to_message_id'),
                     failed_request_message_id=params.get('failed_request_message_id'), return_receipt=True,
                     separate_conversation=params.get('separate_conversation', False),
-                    _authority_binding=binding)
+                    max_tool_actions=params.get('max_tool_actions'), _authority_binding=binding)
 
     def _legacy_notification_review(self, connection, request):
         """Review legacy deliveries as the authenticated local owner only."""

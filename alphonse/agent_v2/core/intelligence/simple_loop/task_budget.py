@@ -33,10 +33,10 @@ def _integer(value: Any, name: str) -> int:
     return value
 
 
-def _vector(value: Mapping[str, Any], name: str, *, uncapped_model_calls: bool = False) -> dict[str, Any]:
+def _vector(value: Mapping[str, Any], name: str, *, uncapped_counts: bool = False) -> dict[str, Any]:
     if not isinstance(value, Mapping) or set(value) != set(DIMENSIONS):
         raise ValueError(f"budget_invalid:{name}")
-    return {key: (None if uncapped_model_calls and key == 'model_calls' and value[key] is None
+    return {key: (None if uncapped_counts and key not in TOKEN_DIMENSIONS and value[key] is None
                   else _integer(value[key], f"{name}.{key}")) for key in DIMENSIONS}
 
 
@@ -53,19 +53,19 @@ class BudgetExhausted(ValueError):
 
 @dataclass(frozen=True)
 class BudgetLimits:
-    # An absent call-count ceiling still retains the measured call count,
-    # call reservations, token ceilings, and the single final response lane.
+    # Counts remain measured and reserved even when no count ceiling applies.
     total: Mapping[str, int | None]
     final_reserve: Mapping[str, int]
     elapsed_ms: int | None
     final_reserve_ms: int
 
     def __post_init__(self) -> None:
-        total = _vector(self.total, "total", uncapped_model_calls=True)
+        total = _vector(self.total, "total", uncapped_counts=True)
         final = _vector(self.final_reserve, "final_reserve")
         elapsed = None if self.elapsed_ms is None else _integer(self.elapsed_ms, "elapsed_ms")
         final_ms = _integer(self.final_reserve_ms, "final_reserve_ms")
         if (any(total[k] is not None and final[k] > total[k] for k in DIMENSIONS)
+                or (total['actions'] is None and final['actions'] != 0)
                 or final_ms > (elapsed if elapsed is not None else 0)):
             raise ValueError("budget_final_reserve_exceeds_total")
         object.__setattr__(self, "total", MappingProxyType(total))
@@ -193,8 +193,12 @@ class TaskBudget:
                 previous_end = end
             if (type(value['excluded_pause_ms']) is not int or value['excluded_pause_ms'] != excluded
                     or excluded > _MAX_COUNTER or obj.revision < len(rows) + len(windows)
-                    or any((added[key] != 0 if limit is None else not added[key] <= limit <= _MAX_COUNTER)
-                           for key, limit in obj.limits.total.items())
+                    or any(not added[key] <= limit <= _MAX_COUNTER
+                           for key, limit in obj.limits.total.items() if limit is not None)
+                    # A migrated default can retain grants that previously
+                    # increased its finite action allowance.
+                    or (obj.limits.total['actions'] is None and added['actions'] > _MAX_COUNTER)
+                    or (obj.limits.total['model_calls'] is None and added['model_calls'] != 0)
                     or added_elapsed > _MAX_COUNTER
                     or (obj.limits.elapsed_ms is not None
                         and not added_elapsed <= obj.limits.elapsed_ms <= _MAX_COUNTER)):
