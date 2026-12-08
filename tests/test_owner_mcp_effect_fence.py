@@ -6,7 +6,8 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from alphonse.agent_v2.core.inference.models import InferenceResult
-from alphonse.agent_v2.core.intelligence.simple_loop import owner_mcp
+from alphonse.agent_v2.core.intelligence.simple_loop import owner_mcp, owner_mcp_effect_fence
+from alphonse.agent_v2.integrations.mcp_client import McpError
 from alphonse.agent_v2.integrations.mcp_management import McpManagement
 from alphonse.agent_v2.ipc import V2DaemonClient
 from test_owner_calendar import worker_status
@@ -19,12 +20,16 @@ OTHER_ENDPOINT = 'http://other-fixture.local:8123/api/mcp'
 
 
 class LostAcknowledgementHome(HomeFixture):
+    old_receipt = False
+
     def request(self, method, url, **options):
         reply = super().request(method, url, **options)
         packet = json.loads(options['body'])
         if (packet['method'] == 'tools/call' and packet['params']['name'] == WRITE
                 and len(self.calls) == 1):
             assert self.lamp_on
+            if self.old_receipt:
+                raise McpError('mcp_endpoint_unreachable')
             raise RuntimeError(SECRET)
         return reply
 
@@ -53,8 +58,10 @@ class ScriptedPlanner:
                                usage={'input_tokens': 100, 'output_tokens': 20})
 
 
-@pytest.mark.parametrize('locale', ['en', 'es'])
-def test_owner_replay_needs_current_readback_even_after_ack_and_restart(owner_worker, locale):
+@pytest.mark.parametrize(('locale', 'prior_format'), [
+    ('en', 'fenced'), ('es', 'fenced'), ('en', 'typed'), ('en', 'receipt'),
+])
+def test_owner_replay_needs_current_readback_even_after_ack_and_restart(owner_worker, monkeypatch, locale, prior_format):
     first_prompt, repeat_prompt, alias_prompt, uncertain, read_prompt, read_answer = {
         'en': ('Turn on the synthetic porch light.', 'Repeat my earlier command for the same light.',
                'Turn on the light by the porch again.', 'I cannot confirm the effect of the earlier command.',
@@ -65,6 +72,7 @@ def test_owner_replay_needs_current_readback_even_after_ack_and_restart(owner_wo
     }[locale]
     current_name = 'Synthetic porch light' if locale == 'en' else 'Luz del porche'
     home, independent = LostAcknowledgementHome(), HomeFixture()
+    home.old_receipt = prior_format == 'receipt'
     independent.origin = independent.metadata_resource = OTHER_ENDPOINT.rsplit('/api/mcp', 1)[0]
 
     def fake_http(method, url, **kwargs):
@@ -118,11 +126,18 @@ def test_owner_replay_needs_current_readback_even_after_ack_and_restart(owner_wo
 
         try:
             server = connect(ENDPOINT, home)
-            original, draft = submit(first_prompt, server, WRITE, WRITE_ARGUMENTS)
-            assert draft['message'] == uncertain and draft['action_recovery'] == 'check_device_state'
+            with monkeypatch.context() as rollout:
+                if prior_format != 'fenced':
+                    rollout.setattr(owner_mcp_effect_fence, 'managed_write', lambda *_: False)
+                original, draft = submit(first_prompt, server, WRITE, WRITE_ARGUMENTS)
+            if prior_format == 'receipt':
+                assert 'check' in draft['message'].lower()
+            else:
+                assert draft['message'] == uncertain and draft['action_recovery'] == 'check_device_state'
             assert home.calls == [(WRITE, WRITE_ARGUMENTS)] and home.lamp_on
-            fence, = pending()
-            assert fence['message_id'] == original and fence['resolution'] is None
+            if prior_format != 'fenced':
+                with queue._connect() as connection:
+                    assert not owner_mcp_effect_fence._exists(connection)
 
             daemon.stop()
             daemon, queue = owner_worker(model, configure, socket_path=path, daemon_id='effect-fence-restarted')
@@ -131,6 +146,9 @@ def test_owner_replay_needs_current_readback_even_after_ack_and_restart(owner_wo
             retry, draft = submit(repeat_prompt, server, WRITE, WRITE_ARGUMENTS)
             assert draft['message'] == uncertain and draft['action_recovery'] == 'check_device_state'
             assert 'The proposed action was not run' in model.prompt_by_task[retry][-1]
+            fence, = pending()
+            assert fence['message_id'] == original and fence['resolution'] is None
+            assert fence['reservation_id'].startswith('legacy-') == (prior_format != 'fenced')
             alias, _ = submit(alias_prompt, server, WRITE, {'name': 'Alternate wording for the same fixture device'})
             assert 'The proposed action was not run' in model.prompt_by_task[alias][-1]
             assert home.calls == [(WRITE, WRITE_ARGUMENTS)]

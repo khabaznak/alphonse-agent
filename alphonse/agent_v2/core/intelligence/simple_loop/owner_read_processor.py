@@ -1805,13 +1805,14 @@ class OwnerReadConversationProcessor:
             return owner_mcp.execute_write(mcp_service, actor_id, args, guard=guard, before_dispatch=before_dispatch)
 
         def execute_mcp_read(args, action_id):
+            from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
             from alphonse.agent_v2.integrations.mcp_management import McpManagement
 
             target = (atomic.mcp_readback_target(reservation_id=action_id, arguments=args, context=context)
                       if isinstance(mcp_service, McpManagement) else None)
             readback = []
-            result = owner_mcp._execute_read(args, context=execution_context,
-                                             capture_readback=readback.append if target else None)
+            with owner_mcp.capture_readback(readback.append if target else None):
+                result = ToolInvocationService(context=context, task=task).execute_or_raise(owner_mcp.READ_TOOL, args)
             return result, (target, readback[0]) if readback else None
 
         host = CandidateHost(task, host_context, self.budgets, lambda snapshot: self.save_checkpoint(task, snapshot),

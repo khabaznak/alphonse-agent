@@ -79,13 +79,15 @@ def _check_live_write(connection, checkpoint, context, reservation_id, arguments
 
 def check_pending_effect(checkpoint, context, reservation_id, arguments):
     """Avoid even provider discovery if the reserved mutation is already fenced."""
-    from .owner_mcp_effect_fence import UnreconciledMcpEffect, current_blocker
+    from .owner_mcp_effect_fence import UnreconciledMcpEffect, current_blocker, migrate_legacy_effects
 
     with checkpoint._transaction() as connection:
         _check_live_write(connection, checkpoint, context, reservation_id, arguments)
-        if current_blocker(connection, context.owner_mcp_service, checkpoint.task.user, arguments,
-                           task_id=checkpoint.task.message_id) is not None:
-            raise UnreconciledMcpEffect('owner_mcp_effect_needs_reconciliation')
+        migrate_legacy_effects(connection, checkpoint.task.user)
+        blocked = current_blocker(connection, context.owner_mcp_service, checkpoint.task.user, arguments,
+                                  task_id=checkpoint.task.message_id) is not None
+    if blocked:
+        raise UnreconciledMcpEffect('owner_mcp_effect_needs_reconciliation')
 
 
 def record_dispatch_start(checkpoint, context, reservation_id, arguments):

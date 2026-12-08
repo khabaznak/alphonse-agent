@@ -58,10 +58,11 @@ selector. A write-shaped legacy lookup can serve ordinary searches where no
 effect remains open. Generic MCP writes without an acknowledgement stay open
 when the runtime has no supported readback. An acknowledgement can establish
 that a generic tool responded while the resulting external state remains
-unverified. The durable fence covers writes recorded at this version’s dispatch
-boundary. Existing in-flight legacy power recovery keeps its original readback
-path. Already removed legacy dispatch records lack an independent durable
-reservation from which to reconstruct a fence.
+unverified. A verified older Desktop acknowledgement can seed the fence from
+its original bounded effect receipt when the stable connection still exists.
+The upgrade control covers both older observation formats. Existing in-flight
+legacy power recovery keeps its original readback path. A connection deleted
+before upgrade lacks a retained endpoint identity for that older receipt.
 
 ## Decision trace
 

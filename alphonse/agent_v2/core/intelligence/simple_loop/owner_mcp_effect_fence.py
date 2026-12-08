@@ -1,11 +1,13 @@
 """Retain possible MCP effects independently of a turn's delivery lifecycle."""
 
 import json
+from hashlib import sha256
 
 from alphonse.agent_v2.integrations.mcp_management import McpManagement
 
 from . import owner_mcp
-from .owner_atomic_checkpoint import _decision_digest
+from .owner_atomic_checkpoint import _decision_digest, _finalized_owner_reply, observation_digest
+from .owner_tool_outcome import is_tool_outcome
 from .single_loop_checkpoint import CheckpointConflict
 
 
@@ -14,11 +16,12 @@ class UnreconciledMcpEffect(PermissionError):
 
 
 _TABLE = 'v2_owner_mcp_effect_fences'
+_MIGRATIONS = 'v2_owner_mcp_effect_migrations'
 
 
-def _exists(conn):
+def _exists(conn, table=_TABLE):
     return conn.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (_TABLE,)).fetchone() is not None
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is not None
 
 
 def _install(conn):
@@ -33,10 +36,83 @@ def _install(conn):
         resolution TEXT CHECK(resolution IN ('acknowledged','on','off')),
         reconciled_by TEXT
     ) STRICT""")
+    conn.execute("""CREATE TABLE IF NOT EXISTS v2_owner_mcp_effect_migrations (
+        owner_id TEXT PRIMARY KEY REFERENCES v2_users(user_id) ON DELETE CASCADE
+    ) STRICT""")
     conn.execute("""CREATE INDEX IF NOT EXISTS idx_owner_mcp_unresolved_effect
         ON v2_owner_mcp_effect_fences(owner_id, server_id, endpoint_sha256) WHERE resolution IS NULL""")
     conn.execute("""CREATE INDEX IF NOT EXISTS idx_owner_mcp_reconciled_effect
         ON v2_owner_mcp_effect_fences(reconciled_by) WHERE reconciled_by IS NOT NULL""")
+
+
+def _power_selector(arguments):
+    target = (owner_mcp.power_target(arguments['arguments'])
+              if owner_mcp.expected_power_state(arguments['tool_name']) else None)
+    return json.dumps((target[0], target[1], sorted(target[2]))) if target is not None else None
+
+
+def _legacy_effect_arguments(binding, actor):
+    arguments = binding.get('arguments')
+    if (binding.get('actor') != actor or binding.get('tool_id') != owner_mcp.WRITE_TOOL
+            or not owner_mcp._valid_argument_keys(arguments)
+            or not isinstance(arguments['tool_name'], str) or owner_mcp.is_live_context(arguments['tool_name'])):
+        return None
+    outcome = binding.get('tool_outcome')
+    if is_tool_outcome(outcome):
+        if outcome['status'] == 'unconfirmed' and observation_digest(outcome) == binding.get('observation_sha256'):
+            return arguments
+        return None
+    observation = binding.get('mcp_observation')
+    if (owner_mcp.valid_tool_result(owner_mcp.WRITE_TOOL, observation, arguments=arguments)
+            and observation_digest(observation) == binding.get('observation_sha256')
+            and (observation.get('verification') or {}).get('status') != 'observed'
+            and (observation['status'] == 'unconfirmed' or owner_mcp.expected_power_state(arguments['tool_name']))):
+        return arguments
+    return None
+
+
+def migrate_legacy_effects(conn, actor):
+    """Import finalized, owner-bound older outcomes before opening another operation."""
+    if not _exists(conn, _MIGRATIONS):
+        _install(conn)
+    if conn.execute('SELECT 1 FROM v2_owner_mcp_effect_migrations WHERE owner_id=?', (actor,)).fetchone():
+        return
+    candidates = conn.execute("""SELECT c.task_id FROM v2_task_checkpoints c
+        JOIN v2_trusted_owner_ingress o ON o.message_id=c.task_id AND o.owner_id=c.owner_id
+        WHERE c.owner_id=? AND c.task_state_json LIKE '%native.owner_mcp_write%'
+        AND c.task_state_json LIKE '%"client_acknowledged"%'""", (actor,))
+    for row in candidates:
+        task_id = row['task_id']
+        try:
+            finalized = _finalized_owner_reply(conn, task_id, owner=actor)
+            if finalized is None:
+                continue
+            state, bindings = finalized
+            if set(state.evidence_sources) != bindings.keys():
+                continue
+            for ref, binding in bindings.items():
+                arguments = _legacy_effect_arguments(binding, actor)
+                if arguments is None:
+                    continue
+                digest = _decision_digest(arguments)
+                server_id = arguments['server_id']
+                endpoint = conn.execute('SELECT endpoint FROM v2_mcp_servers WHERE owner=? AND server_id=?',
+                                        (actor, server_id)).fetchone()
+                if endpoint is None:
+                    continue
+                # The finalized receipt binds this exact action even when the
+                # original dispatch reservation has left the inbound queue.
+                legacy_id = 'legacy-' + _decision_digest([task_id, ref])
+                conn.execute("""INSERT INTO v2_owner_mcp_effect_fences
+                    (reservation_id, owner_id, server_id, endpoint_sha256, message_id, arguments_sha256, power_selector)
+                    SELECT ?, ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (
+                        SELECT 1 FROM v2_owner_mcp_effect_fences WHERE owner_id=? AND message_id=? AND arguments_sha256=?
+                    )""", (legacy_id, actor, server_id, sha256(endpoint['endpoint'].encode()).hexdigest(), task_id,
+                           digest, _power_selector(arguments), actor, task_id, digest))
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+            # Only sealed, validated evidence can seed an actor-owned fence.
+            continue
+    conn.execute('INSERT INTO v2_owner_mcp_effect_migrations VALUES (?)', (actor,))
 
 
 def managed_write(service, arguments):
@@ -69,20 +145,17 @@ def before_write(conn, service, actor, task_id, reservation_id, arguments):
     endpoint = _endpoint(conn, service, actor, arguments, read_only=False)
     if not endpoint:
         raise PermissionError('mcp_write_authority_unavailable')
-    _install(conn)
+    migrate_legacy_effects(conn, actor)
     if _overlapping_effect(conn, actor, arguments['server_id'], endpoint, task_id=task_id) is not None:
         raise UnreconciledMcpEffect('owner_mcp_effect_needs_reconciliation')
     if owner_mcp.is_live_context(arguments['tool_name']):
         # Preserve compatibility for an existing write-shaped lookup, while
         # requiring a read-only grant to inspect a connection with open effects.
         return
-    target = (owner_mcp.power_target(arguments['arguments'])
-              if owner_mcp.expected_power_state(arguments['tool_name']) else None)
-    selector = json.dumps((target[0], target[1], sorted(target[2]))) if target is not None else None
     conn.execute("""INSERT INTO v2_owner_mcp_effect_fences (
         reservation_id, owner_id, server_id, endpoint_sha256, message_id, arguments_sha256, power_selector)
         VALUES (?, ?, ?, ?, ?, ?, ?)""", (reservation_id, actor, arguments['server_id'], endpoint, task_id,
-                                          _decision_digest(arguments), selector))
+                                          _decision_digest(arguments), _power_selector(arguments)))
 
 
 def settle_write(conn, actor, task_id, reservation_id, arguments, observation):
@@ -106,7 +179,7 @@ def settle_write(conn, actor, task_id, reservation_id, arguments, observation):
 
 
 def _readback_endpoint(conn, service, actor, arguments):
-    if (not isinstance(service, McpManagement) or not _exists(conn)
+    if (not isinstance(service, McpManagement)
             or not owner_mcp._valid_argument_keys(arguments)
             or not owner_mcp.is_live_context(arguments['tool_name']) or arguments['arguments'] != {}):
         return None
@@ -120,6 +193,7 @@ def readback_target(conn, service, actor, arguments):
         return None
     if not isinstance(arguments.get('query'), str) or not arguments['query'].strip():
         return None
+    migrate_legacy_effects(conn, actor)
     pending = conn.execute("""SELECT f.reservation_id FROM v2_owner_mcp_effect_fences f
         WHERE f.owner_id=? AND f.server_id=? AND f.endpoint_sha256=?
         AND f.resolution IS NULL AND f.power_selector IS NOT NULL
@@ -127,7 +201,7 @@ def readback_target(conn, service, actor, arguments):
             SELECT 1 FROM v2_task_checkpoints c
             WHERE c.task_id=f.message_id AND c.owner_id=f.owner_id AND c.status='running'
             AND json_extract(c.task_state_json, '$.metadata.single_loop_checkpoint.state.inflight')=f.reservation_id
-        )""",
+        ) ORDER BY f.rowid LIMIT 1""",
         (actor, arguments['server_id'], endpoint)).fetchone()
     return pending['reservation_id'] if pending is not None else None
 
