@@ -28,7 +28,7 @@ from alphonse.agent_v2.integrations.mcp_management import McpManagement
 from alphonse.agent_v2.web_tools_settings import WebToolsSettings
 from test_calendar_acquisition import Wire
 from test_dojo_deferred_gmail import snapshot, wait_status
-from test_mcp_connections import CallbackFixture, HomeFixture
+from test_mcp_connections import CallbackFixture, HomeFixture, WRITE, WRITE_ARGUMENTS
 from test_oauth_lifecycle import connect
 from test_owner_calendar import CALENDAR_ID, PAGE, TITLE, WINDOW, calendar_worker, connect_calendar, worker_status
 from test_owner_gmail import f
@@ -404,6 +404,80 @@ def test_mixed_private_snapshot_can_park_with_independent_inventory(f, revoke):
             budget = snapshot(queue, task)['single_loop_checkpoint']['budget']
             assert TaskBudget.from_dict(budget).usage()['charged']['actions'] == 3
     assert len(wire.calls) == 1 and web_calls == [STATUS_URL]
+
+
+def test_parked_mcp_outcome_remains_fenced_after_restart(f):
+    class LostAcknowledgementHome(HomeFixture):
+        def request(self, method, url, **options):
+            result = super().request(method, url, **options)
+            action = json.loads(options['body'])
+            if action['method'] == 'tools/call' and action['params']['name'] == WRITE:
+                raise RuntimeError('disposable lost acknowledgement')
+            return result
+
+    home = LostAcknowledgementHome()
+    home.legacy = True
+    web_calls = []
+    write = {}
+    condition = 'Check the public status endpoint after the requested wait.'
+
+    def park(prompt):
+        assert 'effect_unconfirmed' in prompt and DEFER_TOOL_ID in prompt
+        assert '"provider": "fixture-status"' in prompt
+        wake = datetime.now(timezone.utc) + timedelta(seconds=3)
+        return _tool(DEFER_TOOL_ID, {'resume_at': wake.isoformat(), 'condition': condition})
+
+    def attempt_replay(prompt):
+        assert 'This same task resumed' in prompt and condition in prompt
+        assert 'effect_unconfirmed' in prompt
+        return _tool(owner_mcp.WRITE_TOOL, write)
+
+    def recheck(prompt):
+        assert 'The proposed action was not run' in prompt and 'effect_unconfirmed' in prompt
+        return _tool(WEB_FETCH_TOOL_ID, {'url': STATUS_URL})
+
+    def answer(prompt):
+        assert 'effect_unconfirmed' in prompt and HEALTHY_RESULT in prompt
+        return {'kind': 'answer', 'tool_id': None, 'arguments': None,
+                'text': 'The device change is unconfirmed. The public status endpoint is available.'}
+
+    planner = ScriptedStudy([lambda _: _tool(owner_mcp.WRITE_TOOL, write),
+                             lambda _: _tool(INVENTORY_TOOL_ID, {}), park, attempt_replay, recheck, answer])
+
+    from test_owner_mcp_conversation import ENDPOINT
+    f.store.upsert(integration_id='fixture-status', provider_key='fixture-status',
+                   display_name='Status fixture', enabled=True)
+
+    def configure(runtime):
+        _runtime_with_checks(runtime, f, web_calls)
+        runtime.mcp_management = McpManagement(f.store, f.accounts.users, http=home,
+                                               callback_factory=CallbackFixture)
+
+    with TemporaryDirectory(prefix='x322-mcp-', dir='/private/tmp') as directory:
+        root = Path(directory)
+        with calendar_worker(f, root, None, planner, socket=True, configure_runtime=configure) as (daemon, queue, _, client):
+            management = daemon.runtime.mcp_management
+            actor = daemon.runtime.user_store.admin_user().user_id
+            setup = management.prepare(actor, endpoint=ENDPOINT, bearer_token=home.access_token)
+            server = management.commit(actor, draft_id=setup['id'], tool_names=[WRITE])
+            write.update(server_id=server['id'], revision=server['revision'],
+                         tool_name=WRITE, arguments=WRITE_ARGUMENTS)
+            message = client.request('experimental_owner_ingress', prompt=(
+                'Turn on the synthetic porch light and check the configured integrations. '
+                f'Wait briefly before checking the public status endpoint {STATUS_URL}.'))['message_id']
+            assert wait_status(client, message, 'deferred')['condition'] == condition
+            assert home.calls == [(WRITE, WRITE_ARGUMENTS)] and web_calls == []
+            paused = snapshot(queue, message)
+            receipt = next(item for item in paused['owner_read_observations'].values() if item['tool_id'] == owner_mcp.WRITE_TOOL)
+            assert receipt['tool_outcome'] == {'status': 'unconfirmed', 'reason': 'effect_unconfirmed'}
+        with calendar_worker(f, root, None, planner, socket=True, configure_runtime=configure) as (_, _, _, client):
+            wait_status(client, message, 'ready')
+            draft = client.request('experimental_owner_take_draft', message_id=message)
+            assert draft['message'].startswith('The device change is unconfirmed.')
+            assert draft['action_recovery'] == 'check_device_state'
+            assert client.request('experimental_owner_ack_draft', message_id=message,
+                acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+    assert home.calls == [(WRITE, WRITE_ARGUMENTS)] and web_calls == [STATUS_URL]
 
 
 def test_planner_uses_authorized_inventory_and_study_passes_back_coverage_checks(f, tmp_path):

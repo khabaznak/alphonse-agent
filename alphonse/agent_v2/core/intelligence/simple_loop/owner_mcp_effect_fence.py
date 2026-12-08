@@ -138,6 +138,23 @@ def current_blocker(conn, service, actor, arguments, *, task_id=None):
     return None
 
 
+def recorded_unconfirmed_write(conn, actor, task_id, arguments, budget):
+    """Check the matching durable dispatch before carrying uncertainty across a wake."""
+    if not owner_mcp._valid_argument_keys(arguments) or not _exists(conn):
+        return False
+    table = conn.execute("""
+        SELECT reservation_id FROM v2_owner_mcp_effect_fences
+        WHERE owner_id=? AND message_id=? AND server_id=? AND arguments_sha256=? AND resolution IS NULL
+    """, (actor, task_id, arguments['server_id'], _decision_digest(arguments)))
+    reservations = budget.to_dict()['reservations']
+    for row in table:
+        settlement = reservations.get(row['reservation_id'], {})
+        if (settlement.get('kind') == 'tool' and settlement.get('status') == 'settled'
+                and settlement.get('outcome') == 'failure'):
+            return True
+    return False
+
+
 def before_write(conn, service, actor, task_id, reservation_id, arguments):
     """Insert once before wire dispatch; claim and exact reservation belong to the caller."""
     endpoint = _endpoint(conn, service, actor, arguments, read_only=False)

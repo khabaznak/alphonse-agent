@@ -16,6 +16,7 @@ from .owner_continuation_detached import _identity
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, gmail_search_can_refine
 from .owner_integration_inventory import INVENTORY_TOOL_ID
+from .owner_mcp import WRITE_TOOL
 from .owner_tool_outcome import is_tool_outcome, status_only_read_field
 from .single_loop_candidate import CandidateState
 from .single_loop_checkpoint import CheckpointConflict, STATE_KEY
@@ -49,7 +50,8 @@ _FORBIDDEN_MARKERS = (
 
 def restorable_deferred_observation(tool, payload):
     if is_tool_outcome(payload):
-        return payload['status'] in {'failed', 'withheld'}
+        return (payload['status'] in {'failed', 'withheld'}
+                or tool == WRITE_TOOL and payload['status'] == 'unconfirmed')
     return (tool in DEFERRED_RESTORABLE_TOOLS
             or tool == OWNER_CALENDAR_TOOL_ID and calendar_failure_message(payload) is not None
             or tool == OWNER_GMAIL_TOOL_ID and owner_gmail_failure_message(payload) is not None
@@ -97,10 +99,19 @@ def _fingerprints(metadata, state, budget):
             'prior_resume_sha256': _decision_digest(metadata.get(RESUMED_KEY))}
 
 
-def _partition_saved_reads(observations, actor, context):
+def _partition_saved_reads(conn, observations, state, budget, context):
     """Keep restorable receipts and withhold a private snapshot that may age."""
     if not isinstance(observations, dict):
         raise CheckpointConflict('owner_defer_unavailable')
+    from .owner_mcp_effect_fence import recorded_unconfirmed_write
+
+    actor = state.actor
+    for item in observations.values():
+        outcome = item.get('tool_outcome') if isinstance(item, dict) else None
+        if (is_tool_outcome(outcome) and outcome['status'] == 'unconfirmed' and item.get('tool_id') == WRITE_TOOL
+                and (not valid_tool_outcome_binding(item, actor, context)
+                     or not recorded_unconfirmed_write(conn, actor, state.task_id, item['arguments'], budget))):
+            raise CheckpointConflict('owner_defer_unavailable')
     if all(_restorable_binding(item) for item in observations.values()):
         return observations
     if not any(_restorable_binding(item) for item in observations.values()):
@@ -156,7 +167,7 @@ def pause_owner_work(atomic, *, decision, fingerprint, context, cancellation_che
         if cancellation_checker() is not False:
             raise CheckpointConflict('owner_defer_unavailable')
         metadata['owner_read_observations'] = _partition_saved_reads(
-            metadata.get('owner_read_observations'), state.actor, context)
+            conn, metadata.get('owner_read_observations'), state, budget, context)
         paused_at = atomic.clock().astimezone(timezone.utc)
         now_ms = int(paused_at.timestamp() * 1000)
         resume_ms = ceil(requested.timestamp() * 1000)
