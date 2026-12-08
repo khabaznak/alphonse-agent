@@ -744,6 +744,8 @@ class OwnerAtomicCheckpoint:
                 connection=conn)
             if incoming is None or outgoing is None:
                 raise CheckpointConflict('owner_desktop_history_unavailable')
+            from .owner_question_retirement import retire_questions_after_gmail_ack
+            retire_questions_after_gmail_ack(conn, self.task, context, state, raw['metadata']['owner_read_observations'])
             marker['status'] = 'client_acknowledged'
             result = self.store._write(conn, row, raw, state, budget)
         self.version = result.version

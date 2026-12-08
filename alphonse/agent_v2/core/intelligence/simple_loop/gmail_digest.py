@@ -21,12 +21,22 @@ class GmailDigestAction:
 
 
 @dataclass(frozen=True)
+class GmailQuestionResolution:
+    message_id: str
+    question_sha256: str
+    source: int
+    subject: str
+    quote: str
+
+
+@dataclass(frozen=True)
 class GmailDigest:
     summary: str
     actions: tuple[GmailDigestAction, ...] = ()
     title: str = ''
     replaced_sources: tuple[int, ...] = ()
     source_quotes: tuple[tuple[int, str], ...] = ()
+    question_resolutions: tuple[GmailQuestionResolution, ...] = ()
 
     def cited_sources(self, count: int) -> set[int]:
         return set(self.source_order(count))
@@ -68,7 +78,7 @@ def parse_gmail_digest(text: str, count: int) -> GmailDigest:
         value = json.loads(candidate)
     except (ValueError, RecursionError):
         return GmailDigest('')
-    if (not isinstance(value, dict) or set(value) - {'title', 'superseded_sources', 'source_quotes'} != {'summary', 'actions'}
+    if (not isinstance(value, dict) or set(value) - {'title', 'superseded_sources', 'source_quotes', 'resolved_questions'} != {'summary', 'actions'}
             or not isinstance(value['summary'], str) or len(value['summary']) > 2000
             or not isinstance(value['actions'], list) or len(value['actions']) > 12):
         return GmailDigest('')
@@ -115,4 +125,19 @@ def parse_gmail_digest(text: str, count: int) -> GmailDigest:
                     and type(quote['source']) is int and quote['source'] in cited and isinstance(quote['quote'], str)
                     and quote['quote'].strip() and len(quote['quote'].encode('utf-8', errors='replace')) <= GMAIL_EVIDENCE_QUOTE_BYTES):
                 quotes.append((quote['source'], quote['quote']))
-    return GmailDigest(summary, tuple(items), title, replaced, tuple(quotes))
+    resolutions = []
+    proposed = value.get('resolved_questions')
+    if isinstance(proposed, list) and len(proposed) <= 10:
+        for resolution in proposed:
+            if (isinstance(resolution, dict)
+                    and set(resolution) == {'message_id', 'question_sha256', 'source', 'subject', 'quote'}
+                    and isinstance(resolution['message_id'], str)
+                    and re.fullmatch(r'[0-9a-f]{32}', resolution['message_id'])
+                    and isinstance(resolution['question_sha256'], str)
+                    and re.fullmatch(r'[0-9a-f]{64}', resolution['question_sha256'])
+                    and type(resolution['source']) is int and resolution['source'] in cited
+                    and isinstance(resolution['subject'], str) and 4 <= len(resolution['subject'].strip()) <= 120
+                    and isinstance(resolution['quote'], str) and resolution['quote'].strip()
+                    and len(resolution['quote'].encode('utf-8', errors='replace')) <= GMAIL_EVIDENCE_QUOTE_BYTES):
+                resolutions.append(GmailQuestionResolution(**resolution))
+    return GmailDigest(summary, tuple(items), title, replaced, tuple(quotes), tuple(resolutions))

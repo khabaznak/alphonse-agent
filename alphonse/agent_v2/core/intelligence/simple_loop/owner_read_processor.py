@@ -602,6 +602,15 @@ class OwnerReadConversationProcessor:
                         request = {'current_user_request': str(task.goal or '')}
                         if language:
                             request['reply_language'] = language
+                        if selected is mail_summary_chooser and private_gmail_search_result(mail):
+                            from .owner_question_retirement import (
+                                GMAIL_QUESTION_RESOLUTION_INSTRUCTIONS, pending_questions_for_gmail_review,
+                            )
+                            with atomic._transaction() as conn:
+                                pending = pending_questions_for_gmail_review(conn, actor, task.message_id)
+                            if pending:
+                                request['pending_owner_questions'] = pending
+                                request['question_resolution_instructions'] = GMAIL_QUESTION_RESOLUTION_INSTRUCTIONS
                         projection += ('\nWrite all prose of the reply in the language identified by reply_language '
                                        'below. This language was selected from the owner’s request before viewing Gmail. '
                                        'If the tag is absent, use the language of the current user request below. '
