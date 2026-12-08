@@ -88,7 +88,9 @@ function ConversationParkedWork({ work, recoveryTriggerId, onReviewRecovery }: {
       <strong>{copy.title}</strong> <time dateTime={work.resume_at}>{wake}</time>
       <p>{copy.condition} <span dir="auto">{work.condition}</span></p>
     </div>
-    {onReviewRecovery && <button type="button" id={recoveryTriggerId} onClick={onReviewRecovery}>{copy.review}</button>}
+    {onReviewRecovery && <button type="button" id={recoveryTriggerId} onClick={onReviewRecovery}>
+      {work.can_abandon ? copy.review : copy.reviewOnly}
+    </button>}
   </section>;
 }
 

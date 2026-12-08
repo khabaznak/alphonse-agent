@@ -63,9 +63,10 @@ describe("confirmed conversation sends", () => {
   });
   afterEach(() => vi.restoreAllMocks());
   it.each([
-    ["en-US", "Waiting until the next check", "Review or stop request", "Stop this request?"],
-    ["es-MX", "En espera hasta la próxima comprobación", "Revisar o detener la solicitud", "¿Detener esta solicitud?"],
-  ])("restores parked work on its original turn and stops only that request in %s", async (locale, title, review, confirm) => {
+    ["en-US", "Waiting until the next check", "Review or stop request", "Stop this request?", true],
+    ["es-MX", "En espera hasta la próxima comprobación", "Revisar o detener la solicitud", "¿Detener esta solicitud?", true],
+    ["en-US", "Waiting until the next check", "Review request", "", false],
+  ])("restores the allowed parked request actions in %s (%s, %s)", async (locale, title, review, confirm, canAbandon) => {
     vi.spyOn(navigator, "language", "get").mockReturnValue(locale);
     const id = "9".repeat(32);
     const other = "8".repeat(32);
@@ -76,7 +77,7 @@ describe("confirmed conversation sends", () => {
       { id: other, role: "user", source: "desktop", created_at, content: "What is in my calendar?" },
     ] });
     service.recoveryList.mockResolvedValue({ items: [{
-      message_id: id, status: "deferred", can_abandon: true, prompt: "Check the status endpoint later.",
+      message_id: id, status: "deferred", can_abandon: canAbandon, prompt: "Check the status endpoint later.",
       resume_at, condition: "Wait for the service to be ready.",
     }] });
     service.stopParked.mockImplementation(async () => {
@@ -98,6 +99,11 @@ describe("confirmed conversation sends", () => {
       const exactCard = element.querySelector("#owner-recovery-" + id);
       expect(document.activeElement).toBe(exactCard);
       const stop = exactCard?.querySelector<HTMLButtonElement>("button");
+      if (!canAbandon) {
+        expect(stop).toBeNull();
+        expect(service.stopParked).not.toHaveBeenCalled();
+        return;
+      }
       await act(async () => { stop?.click(); await flush(); });
       const heading = [...(exactCard?.querySelectorAll("h4") ?? [])].find((node) => node.textContent === confirm);
       expect(document.activeElement).toBe(heading);
