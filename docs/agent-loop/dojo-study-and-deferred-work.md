@@ -110,13 +110,72 @@ spent waiting is not charged as work. Model and tool reservations, token
 charges, and the active work allowance persist. Each wake revalidates the
 owner and evidence. A deferred Gmail task can repeat its authorized search
 scope after a complete empty result. The provider result retains its observed
-time. Unconfirmed effects, unresolved usage, and private result types without
-a recovery path are excluded from automatic deferral.
+time. Unsettled dispatches, unresolved usage, and private result types without
+a recovery path prevent automatic deferral. A settled ambiguous MCP write can
+be retained alongside its existing effect fence.
 
 The email exercise simulates Gmail, inference, and the local client. It
 exercises the real daemon, owner IPC, mailbox authorization, and durable
 checkpoint. It does not assess live Gmail, live model choice of recheck
 cadence, or human receipt.
+
+### Recheck a public service after a wake
+
+Ask the owner conversation to check one explicit public HTTPS endpoint and wait
+before checking it again if the fixture reports that the condition is false.
+The test starts a new daemon worker on each wake and changes the service
+between wakes. A fresh read is available when the verified original request
+and persisted condition name the same exact URL. The checkpoint distinguishes
+observations gathered before the wake from the first matching read afterward.
+The second request in one wake uses the recorded result, even when it asks for
+more text. A condition naming a different URL leaves ordinary Web snapshot
+reuse in effect.
+
+The same exercise simulates an MCP write that changes a disposable device but
+loses its receipt. A later proposal to repeat the write is blocked. The next
+pause keeps the validated, content-free denial linked to the unresolved write.
+The fence still protects the device. The exact-URL run charges four tool
+actions (the write, inventory, and two Web reads). The mismatched-URL control
+charges three. Both produce one physical device write and one final owner
+acknowledgement.
+
+Run `tests/test_dojo_systems_check.py -k parked_mcp_outcome` with pytest.
+The fixture exercises trusted owner IPC, budget accounting, and durable
+checkpoint recovery. Its tool responses and inference are scripted. It does
+not assess live public Web, real devices, or live model judgment. Decisions
+005–008 apply throughout: the saved cadence does not grant additional work
+budget, content-free receipts preserve uncertainty, authorization and
+cancellation still fence dispatch, and Planner chooses when to wait or read.
+
+### Live Desktop feedback and question retirement
+
+The #322 Desktop follow-up starts from `b2b9f81d` and includes the managed
+Gmail token compatibility fix in #336. A checked deferred status displays
+the condition and next check beside its original Conversation turn. The
+recovery list independently controls whether the review can offer Stop.
+Resuming clears the old parked status and a later deferral supplies its
+own condition and wake time. Conversation and Work display the same time
+in the owner’s configured timezone and name that zone.
+
+The real owner IPC and Gmail fixture suite passed 40 tests. The 107
+focused Desktop tests and production build passed. Chromium replayed
+captured owner IPC through the regular composer and recovery panel
+with English at 1120 × 728 and Spanish at 390 × 844. All eight cases
+passed at each viewport. With the browser in America/Mexico_City and the
+owner in UTC, both deferrals appeared live and the first next check showed
+December 8 at 04:27 UTC in both views. The matching refund question stayed
+available until the verified Gmail acknowledgement and disappeared within
+the 600 ms post-acknowledgement observation. Different, older, and
+unattested refund receipts left their questions selectable, including
+after replacement. A confirmed Stop focused its outcome while leaving
+the neighboring request alone. Back returned to the corresponding
+Conversation control when it remained available.
+
+The replay used scripted inference, disposable mail, and captured daemon
+receipts. Desktop made a checked recovery-list read on parked-state changes
+and a checked question-list read after acknowledgement. It issued no extra
+provider call or retry. Configured models, real Gmail, native WebKit, and
+assistive speech are outside these checks.
 
 ## Study progress and unchanged results
 
@@ -208,3 +267,24 @@ its current disposition. The model can associate the criterion with that ID
 and retains its existing responsibility for acceptance evidence. Result
 delivery revalidates the target independently. Missing evidence alone does
 not establish that an operation was unattempted.
+
+### Repair a rejected pause without losing the current task
+
+At `0da5008e`, configured inference proposed a 251-character description
+of the next check. The 240-character tool contract refused it, yet the
+runtime stopped with a generic failure. An independent process-replacement
+fixture reproduced the refusal on a future requested timestamp. A separate
+live control supplied a valid description, reached the second wake, and
+then relied on stale feedback saying a same-wake duplicate could add no
+evidence. The service had changed and the owner had authorized a fresh
+check of that exact URL at the new wake.
+
+The recovery exercise deliberately proposes overlong text and a past time
+after an unchanged, authorized status check. Both proposals record a typed
+refusal without another provider dispatch or a new pause. Planner can
+correct the inputs in the same task, keeping the original scope and work
+allowance. The subsequent authorized wake drops earlier same-wake cache
+feedback for this exact bound URL. Earlier snapshots remain available as
+dated evidence. A same-wake duplicate still reuses its receipt. A mismatched
+URL, expired authorization, and an unresolved device write gain no authority
+from the pause or the correction.

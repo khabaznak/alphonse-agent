@@ -475,7 +475,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             if state.reused_web_fetch_ref:
                 decision_input += (f'\nA requested page is already recorded at {state.reused_web_fetch_ref}. '
                                    'Use the recorded text. If it leaves a material gap, choose a different source '
-                                   'or explain what remains uncertain. Repeating the same fetch cannot add evidence.')
+                                   'or explain what remains uncertain. Repeating the same fetch now cannot add evidence.')
+                if host.resumed_work:
+                    decision_input += (' This is a snapshot from its original check. A later wake can '
+                                       'make one fresh check of its exact saved URL if the owner authorized that check.')
             if repairing_parse:
                 decision_input += ('\nThe previous model response could not be decoded. Return one valid answer or '
                                    'question using the recorded observations. Explain any limits of the evidence. '
@@ -832,10 +835,26 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             return _terminal(host, state, 'blocked', repair_failure)
         from .owner_deferred_work import DEFER_TOOL_ID
         if tool_id == DEFER_TOOL_ID:
-            if host.defer_work is None or _cancelled(host) or _deadline_elapsed(host):
+            if _cancelled(host):
+                return _terminal(host, state, 'cancelled', 'cancelled')
+            if host.defer_work is None or _deadline_elapsed(host):
                 return _terminal(host, state, 'blocked', 'owner_defer_unavailable')
+            action_key = proposal_key(decision)
+            if action_key in state.action_rejections:
+                _save(host, state, consume_decision=True)
+                continue
             try:
                 host.defer_work(decision, fingerprint)
+            except ActionRejected as exc:
+                if _cancelled(host):
+                    return _terminal(host, state, 'cancelled', 'cancelled')
+                if not _is_fresh(host, state, fingerprint, compact_limit):
+                    return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+                state.action_rejections[action_key] = {'tool': tool_id, 'reason': exc.code}
+                _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
+                continue
+            except BudgetExhausted as exc:
+                return _terminal(host, state, 'blocked', 'BudgetExhausted:' + str(exc))
             except Exception:
                 return _terminal(host, state, 'blocked', 'owner_defer_unavailable')
             return state

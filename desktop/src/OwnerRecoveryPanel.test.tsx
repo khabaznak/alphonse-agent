@@ -17,14 +17,14 @@ it("shows a deferred request and uses the existing stop confirmation", async () 
   const item = { message_id: id, prompt: "Check the reference", status: "deferred", can_abandon: true,
     resume_at: "2026-12-03T10:00:00-06:00", condition: "The reference is available" };
   await act(async () => root.render(<OwnerRecovery items={[item]} stopping="" onStop={stop} onShow={show} />));
-  expect(element.textContent).toContain("Scheduled to resume");
+  expect(element.textContent).toContain("Waiting until the next check");
   expect(element.textContent).toContain(item.condition);
   expect(element.querySelector("time")?.dateTime).toBe(item.resume_at);
   expect(element.querySelector("details")).toBeNull();
   expect(element.querySelector('button[aria-label^="Show answer"]')).toBeNull();
   await act(async () => element.querySelector<HTMLButtonElement>('button[aria-label^="Stop request"]')!.click());
   expect(stop).not.toHaveBeenCalled();
-  await act(async () => element.querySelector<HTMLButtonElement>('button[aria-label^="Confirm stop request"]')!.click());
+  await act(async () => element.querySelector<HTMLButtonElement>('div[role="group"] button[aria-label^="Stop request"]')!.click());
   expect(stop).toHaveBeenCalledExactlyOnceWith(id);
   expect(show).not.toHaveBeenCalled();
   await act(async () => root.unmount());

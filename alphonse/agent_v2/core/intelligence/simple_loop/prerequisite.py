@@ -97,6 +97,9 @@ REJECTION_FEEDBACK = {
                                                  'No second task was created.',
     'owner_schedule_request_invalid': 'The scheduled action did not match the current request. '
                                       'Check the requested action and quote the current request exactly.',
+    'owner_defer_invalid': 'The work was not parked. Keep the authorized condition and requested check time. '
+                           'Use a condition of 1 to 240 characters and a future ISO datetime with an explicit offset. '
+                           'If the window has passed, explain that and choose a later time only if the owner already authorized it.',
     'owner_monitor_arguments_invalid': 'No monitor change was made. Check the literal query and requested action. '
                                        'Ask for an essential missing detail.',
     'owner_monitor_time_invalid': 'The question was not postponed. Use the owner clock to verify the requested return time.',

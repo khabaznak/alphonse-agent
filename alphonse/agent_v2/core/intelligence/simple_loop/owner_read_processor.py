@@ -68,7 +68,8 @@ from .owner_conversation_coverage import (
 )
 from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
 from .study import REVISE_CHECKS_DESCRIPTOR, study_action_schema
-from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, pause_owner_work, restorable_deferred_observation
+from .owner_deferred_work import (DEFER_DESCRIPTOR, DEFER_TOOL_ID, can_park_observations, deferred_web_url,
+                                  matches_deferred_web_url, pause_owner_work)
 from .owner_monitor import (
     OWNER_MONITOR_TOOL_ID, MONITOR_REVIEW, commit_monitor_action, normalize_monitor_action, monitor_review_context,
 )
@@ -609,6 +610,15 @@ class OwnerReadConversationProcessor:
                         request = {'current_user_request': str(task.goal or '')}
                         if language:
                             request['reply_language'] = language
+                        if selected is mail_summary_chooser and private_gmail_search_result(mail):
+                            from .owner_question_retirement import (
+                                GMAIL_QUESTION_RESOLUTION_INSTRUCTIONS, pending_questions_for_gmail_review,
+                            )
+                            with atomic._transaction() as conn:
+                                pending = pending_questions_for_gmail_review(conn, actor, task.message_id)
+                            if pending:
+                                request['pending_owner_questions'] = pending
+                                request['question_resolution_instructions'] = GMAIL_QUESTION_RESOLUTION_INSTRUCTIONS
                         projection += ('\nWrite all prose of the reply in the language identified by reply_language '
                                        'below. This language was selected from the owner’s request before viewing Gmail. '
                                        'If the tag is absent, use the language of the current user request below. '
@@ -813,6 +823,7 @@ class OwnerReadConversationProcessor:
 
         deferred_resume = getattr(context, 'owner_deferred_resume', None)
         prior_refs = frozenset(deferred_resume['evidence_refs']) if deferred_resume else frozenset()
+        periodic_web_url = deferred_web_url(task.goal, deferred_resume)
 
         def gmail_searches(*, include_earlier=False):
             return [(args, payload) for ref, (tool, args, payload) in returned_observations().items()
@@ -1767,9 +1778,24 @@ class OwnerReadConversationProcessor:
                                  'request. Reject an unnecessary request to repeat available information.')
             return reason_about(decision, fingerprint, 'question', instructions, evidence)
 
+        def periodic_web_observation(actor_id, refs):
+            for ref in reversed(refs):
+                bound = observations.get(ref)
+                if (ref not in prior_refs and bound and bound[0] == 'native.web_fetch'
+                        and matches_deferred_web_url(periodic_web_url, bound[1]) and access(actor_id, ref)):
+                    return ref
+            return None
+
         def defer_identical_failed_read(actor_id, tool_id, args, refs):
             if actor_id != actor or tool_id not in WEB_TOOL_IDS or not refs:
                 return False
+            if tool_id == 'native.web_fetch' and matches_deferred_web_url(periodic_web_url, args):
+                ref = periodic_web_observation(actor_id, refs)
+                if ref is None:
+                    return False
+                payload = observations[ref][2]
+                return (is_web_failure_observation(tool_id, payload)
+                        or is_tool_outcome(payload) and payload['status'] in {'failed', 'incomplete'})
             ref = refs[-1]
             bound = observations.get(ref)
             return bool(bound and bound[0] == tool_id and bound[1] == args
@@ -1778,6 +1804,11 @@ class OwnerReadConversationProcessor:
         def covered_web_fetch(actor_id, tool_id, args, refs):
             if tool_id != 'native.web_fetch' or not allowed(actor_id, tool_id, args):
                 return None
+            if matches_deferred_web_url(periodic_web_url, args):
+                ref = periodic_web_observation(actor_id, refs)
+                if ref is None or 'status_code' not in observations[ref][2]:
+                    return None
+                return ref
             descriptor = context.tools.get(tool_id)
             max_chars = descriptor.metadata.get('fetch_max_chars') if descriptor is not None else None
             for ref in reversed(refs):
@@ -1887,14 +1918,14 @@ class OwnerReadConversationProcessor:
             return bool(getattr(context, 'owner_deferred_work_enabled', False) and atomic is not None
                         and not scheduled_origin and not telegram_origin and followup is None
                         and not atomic.steering_context()
-                        and all(restorable_deferred_observation(tool, payload)
-                                for tool, _, payload in observations.values()))
+                        and can_park_observations(observations.values()))
 
         def defer_work(decision, fingerprint):
             nonlocal deferred
             if not allow_defer() or not self._authorized(task, context):
                 raise ValueError('owner_defer_unavailable')
-            pause_owner_work(atomic, decision=decision, fingerprint=fingerprint, cancellation_checker=context.is_cancelled)
+            pause_owner_work(atomic, decision=decision, fingerprint=fingerprint, context=context,
+                            cancellation_checker=context.is_cancelled)
             deferred = True
 
         def checkpoint_pause(state):
@@ -2039,8 +2070,20 @@ class OwnerReadConversationProcessor:
             if calendar_edit_enabled:
                 context.owner_calendar_edit_service.discard_pending_conversation_review(actor, task.message_id)
 
+        revoked_mail_condition = (deferred_resume is not None and not candidate_state.working_checks
+            and all(tool in {OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_CLOCK_TOOL_ID} for tool, _, _ in observations.values())
+            and any(tool == OWNER_GMAIL_SEARCH_TOOL_ID and is_tool_outcome(payload) and payload['status'] == 'withheld'
+                    for tool, _, payload in observations.values()))
         try:
-            result = run_candidate(candidate_state, host)
+            if revoked_mail_condition and context.is_cancelled() is False:
+                # The restored condition has no authorized route. Publish its
+                # checked withdrawal without asking Planner to repeat the Inbox check.
+                candidate_state.status = 'blocked'
+                candidate_state.blocker = 'candidate_evidence_changed_or_revoked'
+                atomic.save_state(candidate_state)
+                result = candidate_state
+            else:
+                result = run_candidate(candidate_state, host)
         except Exception:
             discard_calendar_review()
             return self._failure(task, 'owner_read_execution_unavailable')
