@@ -251,7 +251,10 @@ def _activity(conn, actor: str, refs: list, observations: dict, pending: object,
             source = scoped_read_source(conn, actor, item)
             if source == 'withheld':
                 scoped = 'withheld'
-            if tool == 'native.owner_calendar_agenda' and source != 'calendar':
+            if scoped == 'withheld':
+                kind = {'calendar': 'calendar', 'gmail': 'gmail', 'outlook': 'outlook',
+                        'mcp': 'approved_integration', 'conversation': 'conversation_source'}.get(source, 'other')
+            elif tool == 'native.owner_calendar_agenda' and source != 'calendar':
                 kind = 'other'
             outcome = _SCOPED_OUTCOMES[scoped][0]
             if scoped == 'unconfirmed':
@@ -326,7 +329,10 @@ def _events(conn, actor: str, refs: list, observations: dict, pending: object) -
             source = scoped_read_source(conn, actor, item)
             if source == 'withheld':
                 scoped = 'withheld'
-            if tool == 'native.owner_calendar_agenda' or scoped in {'denied', 'withheld'}:
+            if scoped == 'withheld':
+                label = {'calendar': 'Google Calendar check', 'gmail': 'Gmail check', 'outlook': 'Outlook / Hotmail check',
+                         'mcp': 'Approved integration check', 'conversation': 'Conversation source'}.get(source, 'Tool action')
+            elif tool == 'native.owner_calendar_agenda' or scoped == 'denied':
                 label = 'Google Calendar check' if source == 'calendar' else 'Tool action'
             elif tool == 'native.web_fetch':
                 label = 'Web source check'

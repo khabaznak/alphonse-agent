@@ -30,7 +30,7 @@ from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import SQLiteTa
 from .owner_budget import apply_owner_action_limit, explicit_owner_action_limit, owner_task_budget
 from .single_loop_checkpoint import ExperimentalCheckpointStore
 from .owner_atomic_checkpoint import OwnerAtomicCheckpoint
-from .owner_read_recovery import restore_owner_read_observations
+from .owner_read_recovery import restore_owner_running_work
 from .owner_clock import OWNER_CLOCK_TOOL_ID, valid_clock_observation
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_available, valid_inventory
 from .owner_mcp_inventory import compound_write_reply, inventory_followup, settings_reply, verified_power_result
@@ -789,7 +789,7 @@ class OwnerReadConversationProcessor:
                         configured = getattr(context, 'owner_continuation_config', None)
                         if isinstance(configured, dict):
                             continuation_start = activated.budget.usage()['charged'].get(configured.get('metric'), 0)
-                    recovered, restored_observations = restore_owner_read_observations(
+                    recovered, restored_observations = restore_owner_running_work(
                         atomic, context, expected_version=version)
                     candidate_state = recovered.state
                     atomic.version = recovered.version
@@ -1239,9 +1239,12 @@ class OwnerReadConversationProcessor:
             # Calendar and Outlook present content privately at pickup.
             # If access changes, Study can still see a content-free finding.
             for ref, (tool, args, payload) in returned_observations().items():
-                if (tool in (OWNER_CALENDAR_TOOL_ID, OWNER_OUTLOOK_TOOL_ID)
-                        and payload.get('status') in {'complete', 'partial'}
-                        and not valid(actor, tool, args, payload)):
+                provider_changed = (tool in (OWNER_CALENDAR_TOOL_ID, OWNER_OUTLOOK_TOOL_ID)
+                    and payload.get('status') in {'complete', 'partial'} and not valid(actor, tool, args, payload))
+                conversation_deleted = (atomic is not None and not scheduled_origin and not telegram_origin
+                    and tool in {SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID} and not is_tool_outcome(payload)
+                    and atomic.history_read_withdrawn(ref, context, expected_version=atomic.version))
+                if provider_changed or conversation_deleted:
                     atomic.withhold_read_observation(evidence_ref=ref, tool_id=tool, arguments=args,
                                                       observation=payload, context=context)
                     observations[ref] = (tool, args, {'status': 'withheld', 'reason': 'evidence_unavailable'})
@@ -1263,9 +1266,12 @@ class OwnerReadConversationProcessor:
                 if len(events) > 16:
                     coverage['earlier_turns_omitted'] = True
                     events = events[-16:]
+                from .owner_private_history import redactions_for_desktop_history
+                redactions = redactions_for_desktop_history(context.messages, owner=actor_id, events=events,
+                                                            connection=connection)
                 remaining = 5998
                 for event in reversed(events):
-                    text = str(event.content or '')
+                    text = str(redactions.get(event.event_id, event.content) or '')
                     truncated = False
                     if len(text) > 1500:
                         text = text[:700] + '\n[... earlier turn truncated ...]\n' + text[-700:]

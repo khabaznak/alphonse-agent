@@ -2,11 +2,15 @@ import type { ChatMessage } from "./types";
 import { decodePrivateProviderSurface } from "./a2ui";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
 
-type HistoryMessage = ChatMessage & { private_card?: { provider?: unknown; envelopes?: unknown; draft?: unknown } };
+type HistoryMessage = ChatMessage & { private_card?: { provider?: unknown; envelopes?: unknown; draft?: unknown; companion?: unknown } };
 export type HistoryResponse = { messages: HistoryMessage[]; private_cards_checked?: boolean };
 
+export function decodePrivateCardCompanion(value: unknown): string | undefined {
+  if (typeof value === "string" && value.trim() && value.length <= 4_000) return value;
+}
+
 export function desktopHistoryMessages(history: HistoryResponse, owner: string): ChatMessage[] {
-  return history.messages.map(({ private_card: card, action_recovery: actionRecovery, ...message }) => {
+  return history.messages.map(({ private_card: card, action_recovery: actionRecovery, private_card_companion: _companion, ...message }) => {
     if (history.private_cards_checked === true && owner && message.role === "user" && message.source === "desktop"
       && /^[0-9a-f]{32}$/.test(message.id) && actionRecovery === "check_device_state") {
       return { ...message, action_recovery: actionRecovery };
@@ -19,28 +23,43 @@ export function desktopHistoryMessages(history: HistoryResponse, owner: string):
     }
     if (card?.provider !== "gmail" && card?.provider !== "calendar") return message;
     const surface = decodePrivateProviderSurface(card.envelopes, message.id.slice(6), card.provider);
-    return surface ? { ...message, private_reply_owner: owner, private_reply_surface: surface } : message;
+    if (!surface) return message;
+    const companion = decodePrivateCardCompanion(card.companion);
+    return { ...message, private_reply_owner: owner, private_reply_surface: surface,
+      ...(companion ? { private_card_companion: companion } : {}) };
   });
 }
 
 export function mergeFreshConversationHistory(
   history: ChatMessage[],
   messagesReceivedDuringReload: ChatMessage[],
+  checked = false,
 ): ChatMessage[] {
   const merged = new Map(history.map((message) => [message.id, message]));
   for (const message of messagesReceivedDuringReload) {
     const previous = merged.get(message.id);
     if (!previous) merged.set(message.id, message);
-    else if (message.private_reply_owner && previous.role === "assistant") {
+    else if (!checked && message.private_reply_owner && previous.role === "assistant") {
       // A live, owner-scoped provider pickup can include private details. History stores the receipt.
       merged.set(message.id, { ...previous, content: message.content, private_reply_owner: message.private_reply_owner,
         ...(message.private_reply_plain_text ? { private_reply_plain_text: true } : {}),
         ...(message.private_reply_surface ? { private_reply_surface: message.private_reply_surface } : {}),
+        ...(message.private_card_companion ? { private_card_companion: message.private_card_companion } : {}),
         ...(message.private_outlook_inbox ? { private_outlook_inbox: message.private_outlook_inbox } : {}),
         ...(message.private_mcp_setup_draft ? { private_mcp_setup_draft: message.private_mcp_setup_draft } : {}) });
     }
   }
   return orderConversationMessages([...merged.values()]);
+}
+
+export function refreshCheckedConversationHistory(
+  history: ChatMessage[], current: ChatMessage[], receivedDuringRefresh: ChatMessage[],
+): ChatMessage[] {
+  // The checked history covers the entire selected day. Keep local entries
+  // that have no durable Conversation identity and arrivals that raced the read.
+  const local = current.filter(message => !message.sequence && !message.private_reply_owner
+    && !/^(?:owner:)?[0-9a-f]{32}$/.test(message.id));
+  return mergeFreshConversationHistory(history, [...local, ...receivedDuringRefresh], true);
 }
 
 export function orderConversationMessages(messages: ChatMessage[]): ChatMessage[] {

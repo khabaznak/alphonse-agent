@@ -270,6 +270,18 @@ def valid_owner_outlook_locked(conn, actor, arguments, payload, *, context):
         return False
 
 
+def valid_outlook_count_history(conn, actor, arguments, payload, *, presented_at):
+    try:
+        if not isinstance(payload, dict) or payload.get('status') != 'complete':
+            return False
+        observed = datetime.fromisoformat(payload['observed_at'])
+        now = datetime.now(timezone.utc)
+        return (observed <= presented_at <= now and _valid_payload(arguments, payload, observed)
+                and _binding(conn, actor, now)[0] == payload['authority'])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+
+
 def outlook_display_locale(value):
     """The model may supply an untrusted presentation hint, never visible copy."""
     if isinstance(value, str) and re.fullmatch(r'[a-zA-Z]{2,8}(?:-[a-zA-Z0-9]{1,8}){0,4}', value):

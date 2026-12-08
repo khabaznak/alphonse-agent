@@ -4,6 +4,7 @@ import { decodePrivateProviderSurface, type A2uiSurface } from "./a2ui";
 import { decodeFailureRecovery, decodePartialReport, type FailureRecovery, type PartialReport } from "./conversationFailures";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
 import { decodeOwnerDeferral } from "./ownerRecovery";
+import { decodePrivateCardCompanion } from "./conversationHistory";
 export type OwnerRequest = <T>(method: string, params?: Record<string, unknown>) => Promise<T>;
 
 type Pending = {
@@ -16,11 +17,12 @@ type Pending = {
   acknowledgementToken?: string;
   acknowledgementInFlight?: boolean;
   acknowledgementRetryAttempted?: boolean;
+  privateDraftPending?: boolean;
 };
 type Status = "pending" | "deferred" | "abandoned" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
 export type OwnerCapability = { owner_only?: boolean; processing_ready?: boolean; continuation_available?: boolean; blocking_reason?: string | null; paused_legacy_requests?: number };
 type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; background_readback?: unknown; foreground_yielded?: unknown; foreground_waiting?: unknown; resume_at?: unknown; condition?: unknown };
-type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_a2ui?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true; action_recovery?: unknown };
+type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_gmail_count?: true; private_history_read?: true; private_a2ui?: unknown; private_card_companion?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true; action_recovery?: unknown };
 export function separateConversationCopy() {
   const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es"
     ? "es" : "en";
@@ -86,7 +88,7 @@ type OwnerIngressReply = { message_id: string; accepted_at?: string };
 type OwnerAnswer = (
   messageId: string, answer: string, kind: "answer" | "question", effect?: CommittedEffect,
   privateReply?: "calendar" | "gmail" | "outlook" | "mcp", privateSurface?: A2uiSurface,
-  outlookInbox?: OutlookInboxOutcome, mcpDraft?: McpSetupDraft, actionRecovery?: "check_device_state",
+  outlookInbox?: OutlookInboxOutcome, mcpDraft?: McpSetupDraft, actionRecovery?: "check_device_state", privateCardCompanion?: string,
 ) => void;
 const OUTLOOK_INBOX_STATUSES: ReadonlySet<OutlookInboxStatus> = new Set([
   "complete", "inbox_access_required", "account_ambiguous", "paused", "refresh_required",
@@ -396,6 +398,7 @@ export class OwnerConversation {
       if (!pending.acknowledgementToken || pending.acknowledgementInFlight) return false;
       const state = await this.request<StatusReply>("experimental_owner_status", { message_id: pending.messageId });
       if (!this.pending.has(pending.messageId) || pending.acknowledgementInFlight) return false;
+      this.stopForWithheldSources(pending, state);
       if (state.status === "client_acknowledged") {
         this.pending.delete(pending.messageId);
         return true;
@@ -407,10 +410,10 @@ export class OwnerConversation {
       // retry is safe when status is unavailable too. This never repeats
       // the one-shot pickup or proves that a person read the answer.
       if (state.status !== "started_unconfirmed" && state.status !== "unavailable") {
-        throw new Error("The answer is shown, but saving it to conversation history could not be confirmed.");
+        throw this.unconfirmedAcknowledgement(pending);
       }
       if (pending.acknowledgementRetryAttempted) {
-        throw new Error("The answer is shown, but saving it to conversation history could not be confirmed.");
+        throw this.unconfirmedAcknowledgement(pending);
       }
       // A bounded same-token retry cannot start another pickup. Repeated
       // failures need explicit recovery rather than an endless retry loop.
@@ -447,12 +450,13 @@ export class OwnerConversation {
     // Mark locally before making the one-shot call, including if the network
     // fails after the server has durably started the response.
     pending.pickupStarted = true;
-    let pickup: Pickup;
+    let pickup: Pickup & StatusReply;
     try {
       pickup = await this.request("experimental_owner_take_draft", { message_id: pending.messageId });
     } catch {
       throw new Error("The answer could not be confirmed. It will not be fetched again automatically.");
     }
+    this.stopForWithheldSources(pending, pickup);
     const outlookStatus = pickup?.outlook_inbox_status;
     const mcpDraft = decodeMcpSetupDraft(pickup?.mcp_setup_draft);
     const hasMcp = pickup?.mcp_setup_draft !== undefined || pickup?.private_mcp_read !== undefined;
@@ -465,6 +469,8 @@ export class OwnerConversation {
         || (pickup.kind !== undefined && pickup.kind !== "answer" && pickup.kind !== "question")
         || (pickup.private_calendar !== undefined && (pickup.private_calendar !== true || pickup.kind !== "answer"))
         || (pickup.private_gmail !== undefined && (pickup.private_gmail !== true || pickup.kind !== "answer"))
+        || (pickup.private_gmail_count !== undefined && (pickup.private_gmail_count !== true || pickup.kind !== "answer"))
+        || (pickup.private_history_read !== undefined && pickup.private_history_read !== true)
         || (hasMcp && (pickup.kind !== "answer" || pickup.private_calendar !== undefined
           || pickup.private_gmail !== undefined || outlookStatus !== undefined || pickup.committed_effect !== undefined
           || (mcpDraft ? pickup.private_mcp_read !== undefined : pickup.private_mcp_read !== true || pickup.mcp_setup_draft !== undefined)))
@@ -480,9 +486,19 @@ export class OwnerConversation {
       throw new Error("The answer could not be confirmed. It will not be fetched again automatically.");
     }
     const provider = pickup.private_gmail ? "gmail" : pickup.private_calendar ? "calendar" : undefined;
+    pending.acknowledgementToken = pickup.acknowledgement_token;
+    pending.privateDraftPending = provider !== undefined || outlookStatus === "complete"
+      || pickup.private_gmail_count === true || pickup.private_mcp_read === true || pickup.private_history_read === true;
+    // The daemon checks these sources again during acknowledgement. Hold the
+    // private contents until it confirms the history write.
+    if (pending.privateDraftPending) await this.acknowledge(pending);
     if (provider) {
       const surface = decodePrivateProviderSurface(pickup.private_a2ui, pending.messageId, provider);
-      onAnswer(pending.messageId, pickup.message, "answer", pickup.committed_effect, provider, surface);
+      const companion = surface ? decodePrivateCardCompanion(pickup.private_card_companion) : undefined;
+      if (companion) {
+        onAnswer(pending.messageId, pickup.message, "answer", pickup.committed_effect, provider, surface,
+          undefined, undefined, undefined, companion);
+      } else onAnswer(pending.messageId, pickup.message, "answer", pickup.committed_effect, provider, surface);
     }
     else if (outlookInbox) {
       onAnswer(pending.messageId, pickup.message, "answer", undefined, "outlook", undefined, outlookInbox);
@@ -495,9 +511,25 @@ export class OwnerConversation {
       onAnswer(pending.messageId, pickup.message, "answer", undefined, undefined, undefined, undefined, undefined, pickup.action_recovery);
     }
     else onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer");
-    pending.acknowledgementToken = pickup.acknowledgement_token;
-    await this.acknowledge(pending);
+    if (!pending.privateDraftPending) await this.acknowledge(pending);
     return false;
+  }
+
+  private stopForWithheldSources(pending: Pending, state: StatusReply | undefined): void {
+    if (state?.failure_code !== "source_changed" || (state.status !== "failed" && state.status !== "started_unconfirmed")) return;
+    const partial = decodePartialReport(state.failure_recovery);
+    if (!partial || partial.interruption !== "source_changed") return;
+    this.pending.delete(pending.messageId);
+    throw new OwnerRequestFailed(pending.messageId, state.failure_code, undefined, partial);
+  }
+
+  private unconfirmedAcknowledgement(pending: Pending): Error {
+    if (pending.privateDraftPending) {
+      return new Error(separateConversationCopy().language === "es"
+        ? "No se pudo confirmar la respuesta privada. Su contenido sigue oculto."
+        : "The private reply could not be confirmed. Its contents are still hidden.");
+    }
+    return new Error("The answer is shown, but saving it to conversation history could not be confirmed.");
   }
 
   /** Retry only a previously received exact token; never repeat pickup or execution. */
@@ -512,13 +544,15 @@ export class OwnerConversation {
     if (!pending.acknowledgementToken || pending.acknowledgementInFlight) return;
     pending.acknowledgementInFlight = true;
     try {
-      const result = await this.request<{ status?: string }>("experimental_owner_ack_draft", {
+      const result = await this.request<StatusReply>("experimental_owner_ack_draft", {
         message_id: pending.messageId, acknowledgement_token: pending.acknowledgementToken,
       });
-      if (result?.status !== "client_acknowledged") throw new Error("acknowledgment unavailable");
+      this.stopForWithheldSources(pending, result);
+      if (result?.status !== "client_acknowledged") throw this.unconfirmedAcknowledgement(pending);
       this.pending.delete(pending.messageId);
-    } catch {
-      throw new Error("The answer is shown, but saving it to conversation history could not be confirmed.");
+    } catch (cause) {
+      if (cause instanceof OwnerRequestFailed) throw cause;
+      throw this.unconfirmedAcknowledgement(pending);
     } finally {
       pending.acknowledgementInFlight = false;
     }

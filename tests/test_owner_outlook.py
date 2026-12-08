@@ -13,7 +13,6 @@ from alphonse.agent_v2.core.inference.models import InferenceResult
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_outlook import (
     OWNER_OUTLOOK_TOOL_ID, OwnerOutlookService, execute_owner_outlook,
 )
-from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_ingress import enqueue_telegram_owner, verify_telegram_owner_claim
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
@@ -291,8 +290,9 @@ def test_owner_desktop_handlers_and_worker_pick_up_only_current_inbox_observatio
                 assert daemon._restore_owner_ready(message_id)
             if scenario == 'revoked_before_pickup':
                 f.accounts.revoke_grant(f.owner, grant_id='grant-one', expected_revision=1)
-                with pytest.raises((OwnerRecoveryUnavailable, ValueError, RuntimeError)):
-                    daemon.ipc._owner_take_draft(server, ipc_request(message_id=message_id))
+                rejected = daemon.ipc._owner_take_draft(server, ipc_request(message_id=message_id))
+                assert rejected['status'] == 'failed' and rejected['failure_code'] == 'source_changed'
+                assert {'message', 'acknowledgement_token', 'outlook_inbox_result'}.isdisjoint(rejected)
                 assert_bounded_inbox_request(wire)
                 return
             draft = daemon.ipc._owner_take_draft(server, ipc_request(message_id=message_id))
@@ -353,7 +353,8 @@ def test_private_pickup_uses_typed_facts_and_treats_model_language_as_presentati
     assert all(not re.search(rf'(?<![\w-]){COUNT}(?![\w-])', request.prompt) for request in model.requests)
 
 
-@pytest.mark.parametrize('case', ['outlook_no_grant', 'outlook_denied', 'gmail_first', 'stop', 'revoke_before_pickup'])
+@pytest.mark.parametrize('case', ['outlook_no_grant', 'outlook_denied', 'gmail_first', 'stop',
+    'revoke_outlook_before_pickup', 'revoke_outlook_after_pickup', 'revoke_gmail_after_pickup'])
 def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
     from pathlib import Path
     from tempfile import TemporaryDirectory
@@ -372,7 +373,10 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
     gmail_wire = Wire({'id': 'INBOX', 'messagesUnread': 4})
     outlook_wire = Transport(response({'error': {'message': PRIVATE_MARKER}}, 403)
                              if case == 'outlook_denied' else graph_inbox())
-    gmail_first = case in {'gmail_first', 'revoke_before_pickup'}
+    gmail_first = case in {'gmail_first', 'revoke_outlook_before_pickup', 'revoke_outlook_after_pickup'}
+    withdrawn = 'gmail' if case == 'revoke_gmail_after_pickup' else 'outlook'
+    surviving = 'outlook' if withdrawn == 'gmail' else 'gmail'
+    grants = {'gmail': 'gmail-grant', 'outlook': 'grant-outlook'}
     reads = [OWNER_GMAIL_TOOL_ID, OWNER_OUTLOOK_TOOL_ID] if gmail_first else [OWNER_OUTLOOK_TOOL_ID, OWNER_GMAIL_TOOL_ID]
     order = reads + [INVENTORY_TOOL_ID]
     after_first, release = Event(), Event()
@@ -429,12 +433,33 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
                 assert len(outlook_wire.calls) == 1 and not gmail_wire.calls
                 return
             assert status == 'ready'
-            if case == 'revoke_before_pickup':
-                f.accounts.revoke_grant(f.owner, grant_id='grant-outlook', expected_revision=1)
-                with pytest.raises(RuntimeError, match='outlook|unavailable'):
-                    client.request('experimental_owner_take_draft', message_id=task)
-                history = client.request('desktop_conversation_history', user='owner')['messages']
-                assert not any(row['id'] == 'owner:' + task for row in history)
+            if case.startswith('revoke_'):
+                before_pickup = case == 'revoke_outlook_before_pickup'
+                if not before_pickup:
+                    picked = client.request('experimental_owner_take_draft', message_id=task)
+                    assert picked['outlook_inbox_result']['count'] == COUNT and picked['private_gmail_count'] is True
+                f.accounts.revoke_grant(f.owner, grant_id=grants[withdrawn], expected_revision=1)
+                failure = (client.request('experimental_owner_take_draft', message_id=task) if before_pickup else
+                           client.request('experimental_owner_ack_draft', message_id=task,
+                                          acknowledgement_token=picked['acknowledgement_token']))
+                assert failure['status'] == ('failed' if before_pickup else 'started_unconfirmed')
+                assert failure['failure_code'] == 'source_changed'
+                assert {'message', 'acknowledgement_token', 'outlook_inbox_result'}.isdisjoint(failure)
+                report = failure['failure_recovery']
+                rows = report['rows']
+                assert {'source': withdrawn, 'status': 'withheld'} in rows
+                assert {'source': surviving, 'status': 'confirmed', 'unit': 'messages',
+                        'count': COUNT if surviving == 'outlook' else 4} in rows
+                assert any(row['source'] == 'inventory' and row['status'] == 'configured' for row in rows)
+                assert PRIVATE_MARKER not in repr(failure)
+                history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
+                [turn] = [row for row in history['messages'] if row['id'] == task]
+                assert turn['failure_recovery'] == report
+                assert not any(row['id'] == 'owner:' + task for row in history['messages'])
+                f.accounts.revoke_grant(f.owner, grant_id=grants[surviving], expected_revision=1)
+                updated = client.request('experimental_owner_status', message_id=task)['failure_recovery']['rows']
+                assert {'source': surviving, 'status': 'withheld'} in updated
+                assert not any(row['source'] == surviving and 'count' in row for row in updated)
                 assert len(gmail_wire.calls) == len(outlook_wire.calls) == 1
                 return
             draft = client.request('experimental_owner_take_draft', message_id=task)
@@ -463,3 +488,41 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
             assert settings in answer and 'Gmail INBOX unread messages: 4' in answer
             assert str(COUNT) not in answer and PRIVATE_MARKER not in answer
             assert len(gmail_wire.calls) == 1 and len(outlook_wire.calls) == int(case != 'outlook_no_grant')
+
+
+@pytest.mark.parametrize('after_pickup', [False, True])
+def test_outlook_revocation_withholds_result_and_history_through_desktop_ipc(f, tmp_path, after_pickup):
+    connect_inbox(f)
+    grant_inbox(f)
+    wire = Transport(graph_inbox())
+    model = ScriptedOutlookModel(reply='PRIVATE_OUTLOOK_SELECTED_DRAFT')
+    def configure(runtime):
+        runtime.owner_outlook_service = outlook_service(f, wire)
+
+    with calendar_worker(f, tmp_path, None, model, socket=True, configure_runtime=configure) as (_, queue, _, client):
+        task = client.request('experimental_owner_ingress', prompt=PROMPT)['message_id']
+        assert worker_status(lambda: client.request('experimental_owner_status', message_id=task)['status']) == 'ready'
+        if after_pickup:
+            draft = client.request('experimental_owner_take_draft', message_id=task)
+            assert draft['outlook_inbox_result']['count'] == COUNT
+        f.accounts.revoke_grant(f.owner, grant_id='grant-one', expected_revision=1)
+        if after_pickup:
+            rejected = client.request('experimental_owner_ack_draft', message_id=task,
+                                      acknowledgement_token=draft['acknowledgement_token'])
+        else:
+            rejected = client.request('experimental_owner_take_draft', message_id=task)
+        assert {'message', 'acknowledgement_token', 'outlook_inbox_result'}.isdisjoint(rejected)
+        status = client.request('experimental_owner_status', message_id=task)
+        assert rejected == status
+        assert status['status'] == ('started_unconfirmed' if after_pickup else 'failed')
+        assert status['failure_recovery']['rows'] == [{'source': 'outlook', 'status': 'withheld'}]
+        history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
+        [turn] = [row for row in history['messages'] if row['id'] == task]
+        assert turn['failure_recovery'] == status['failure_recovery']
+        assert not any(row['id'] == f'owner:{task}' for row in history['messages'])
+        with queue._connect() as conn:
+            saved = json.loads(conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?',
+                                            (task,)).fetchone()[0])['metadata']
+        assert str(COUNT) not in repr(saved['owner_read_observations'])
+        assert 'PRIVATE_OUTLOOK_SELECTED_DRAFT' not in repr(saved)
+    assert len(wire.calls) == 1 and len(model.requests) == 2

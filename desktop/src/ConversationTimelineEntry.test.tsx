@@ -329,3 +329,17 @@ it.each([
   expect(html).not.toContain("private");
   expect(html).not.toContain("<button");
 });
+
+it("shows only an independently checked Outlook count beside a withheld Gmail check", () => {
+  const report = decodePartialReport({ kind: "partial", interruption: "source_changed",
+    rows: [{ source: "gmail", status: "withheld" },
+      { source: "outlook", status: "confirmed", count: 18, unit: "messages" },
+      { source: "inventory", status: "configured", provider: "google", count: 1 }],
+    open_checks: 1, open_criteria: [], unresolved_action: false, next_action: null });
+  const html = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="en" />);
+  expect(html).toContain("Gmail");
+  expect(html).toContain("The earlier result is unavailable.");
+  expect(html).toContain("Outlook / Hotmail");
+  expect(html).toContain("18 unread messages at the time of the check");
+  expect(html).toContain("1 enabled connection in settings");
+});

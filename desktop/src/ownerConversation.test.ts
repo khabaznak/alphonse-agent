@@ -687,3 +687,32 @@ it("delivers the device-state check with the original answer and acknowledges it
   expect(seen.mock.calls.map((args) => [args[0], args[8]])).toEqual([[id, "check_device_state"]]);
   expect(request.mock.calls.filter(([method]) => method === "experimental_owner_ack_draft")).toHaveLength(1);
 });
+
+
+it("keeps a private reply hidden when the ACK transport is lost and checks its exact token once", async () => {
+  let attempts = 0;
+  const request = vi.fn(async (method: string, params?: Record<string, unknown>) => {
+    if (method === "experimental_owner_status") return params?.message_id
+      ? { status: attempts ? "started_unconfirmed" : "ready" } : { processing_ready: true };
+    if (method === "experimental_owner_ingress") return { message_id: id };
+    if (method === "experimental_owner_take_draft") return { message_id: id, kind: "answer",
+      message: "Private calendar reply", private_calendar: true, acknowledgement_token: token,
+      delivery_status: "started_unconfirmed" };
+    if (++attempts === 1) throw new Error("socket dropped");
+    return { status: "client_acknowledged" };
+  });
+  const client = new OwnerConversation(request as OwnerRequest);
+  const shown = vi.fn();
+  await client.send("Check my calendar");
+  await expect(client.poll(shown)).rejects.toThrow("The private reply could not be confirmed.");
+  expect(shown).not.toHaveBeenCalled();
+  expect(client.hasPending()).toBe(true);
+  expect(await client.poll(shown)).toBe(true);
+  expect(shown).not.toHaveBeenCalled();
+  expect(client.hasPending()).toBe(false);
+  expect(request.mock.calls.filter(([method]) => method === "experimental_owner_take_draft")).toHaveLength(1);
+  expect(request.mock.calls.filter(([method]) => method === "experimental_owner_ack_draft")).toEqual([
+    ["experimental_owner_ack_draft", { message_id: id, acknowledgement_token: token }],
+    ["experimental_owner_ack_draft", { message_id: id, acknowledgement_token: token }],
+  ]);
+});

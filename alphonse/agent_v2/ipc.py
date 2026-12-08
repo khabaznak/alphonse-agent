@@ -539,6 +539,8 @@ class V2DaemonServer:
                         result['active_owner_readback_message_id'] = self.daemon.active_owner_readback_id(actor.user_id)
                     if request['params'].get('include_owner_waiting') is True:
                         result['active_owner_waiting_message_id'] = self.daemon.active_owner_waiting_id(actor.user_id)
+                        result['conversation_deletion_revision'] = self.daemon.runtime.conversation_store.latest_deletion(
+                            owner_user_id=actor.user_id)
                 else:
                     result = self._dispatch(request)
                 response = {"version": PROTOCOL_VERSION, "request_id": _request_id(request), "ok": True, "result": result}
@@ -1010,7 +1012,12 @@ class V2DaemonServer:
         if not isinstance(params, dict) or set(params) != {'message_id'}:
             raise ValueError('owner_desktop_pickup_payload_denied')
         self._local_peer_uid(connection)
-        return self.daemon.take_owner_desktop_draft(params['message_id'])
+        from .core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerDesktopSourcesWithheld
+
+        try:
+            return self.daemon.take_owner_desktop_draft(params['message_id'])
+        except OwnerDesktopSourcesWithheld:
+            return self.daemon.owner_message_status_payload(params['message_id'])
 
     def _owner_questions(self, connection, request):
         if not self.experimental_owner_ingress:
@@ -1035,7 +1042,12 @@ class V2DaemonServer:
         if not isinstance(params, dict) or set(params) != {'message_id', 'acknowledgement_token'}:
             raise ValueError('owner_desktop_ack_payload_denied')
         self._local_peer_uid(connection)
-        self.daemon.acknowledge_owner_desktop_draft(params['message_id'], params['acknowledgement_token'])
+        from .core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerDesktopSourcesWithheld
+
+        try:
+            self.daemon.acknowledge_owner_desktop_draft(params['message_id'], params['acknowledgement_token'])
+        except OwnerDesktopSourcesWithheld:
+            return self.daemon.owner_message_status_payload(params['message_id'])
         return {'status': 'client_acknowledged'}
 
     @staticmethod

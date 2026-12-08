@@ -1,6 +1,7 @@
 """Durable, inference-free reporting from settled Desktop owner observations."""
 
 from collections import Counter
+from datetime import datetime, timezone
 import hmac
 import json
 import re
@@ -15,8 +16,10 @@ from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _binding as calendar_binding
 from .owner_calendar import _failure_message as calendar_failure
 from .owner_check_targets import owner_endpoint_check, unattempted_endpoint_proof
 from .owner_conversation_coverage import MODEL_VIEW_KEY, conversation_coverage_gaps, valid_projection_gaps
-from .owner_gmail import OWNER_GMAIL_TOOL_ID, gmail_authority_locked, owner_gmail_failure_message
+from .owner_gmail import OWNER_GMAIL_TOOL_ID, gmail_authority_locked, owner_gmail_failure_message, valid_gmail_count_history
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_locked
+from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, valid_outlook_count_history
+from .owner_status_followup import status_report
 from .owner_tool_outcome import denied_read_sources, is_tool_outcome, scoped_read_source
 from .prerequisite import READ_NOT_DISPATCHED
 from .single_loop_candidate import CandidateState
@@ -174,6 +177,38 @@ def _report_evidence(conn, raw, state, *, web_refs=()):
     return evidence
 
 
+_INDEPENDENT_INBOXES = {
+    OWNER_GMAIL_TOOL_ID: ('gmail', 'gmail_observation', valid_gmail_count_history),
+    OWNER_OUTLOOK_TOOL_ID: ('outlook', 'outlook_observation', valid_outlook_count_history),
+}
+
+
+def _independent_inbox_row(conn, actor, binding, *, presented_at):
+    source, field, verified = _INDEPENDENT_INBOXES[binding['tool_id']]
+    payload = _saved_payload(binding, field)
+    if (payload is None or payload.get('status') != 'complete'
+            or not verified(conn, actor, binding['arguments'], payload, presented_at=presented_at)):
+        return None
+    return {'source': source, 'status': 'confirmed',
+            'count': payload['count'], 'unit': payload.get('unit', 'messages')}
+
+
+def withheld_desktop_report(conn, actor, bindings):
+    # The selected prose may depend on the withdrawn source. Reuse only
+    # separately checked facts and content-free outcomes.
+    evidence = {ref: {'digest': observation_digest(binding)} for ref, binding in bindings.items()
+                if (binding['tool_id'] == INVENTORY_TOOL_ID
+                    or is_tool_outcome(_saved_payload(binding, 'tool_outcome')))}
+    if status_report(bindings) is not None:
+        presented_at = datetime.now(timezone.utc)
+        for ref, binding in bindings.items():
+            if ref not in evidence and binding['tool_id'] in _INDEPENDENT_INBOXES:
+                row = _independent_inbox_row(conn, actor, binding, presented_at=presented_at)
+                if row is not None:
+                    evidence[ref] = {'digest': observation_digest(binding), 'inbox_as_of': presented_at.isoformat()}
+    return {'schema_version': 1, 'evidence': evidence, 'withheld': False}
+
+
 def prepare_owner_partial_report(atomic, *, authorized, cancelled, authorized_web_refs=None):
     """Prepare a report for the daemon's fenced, cancellation-locked finish."""
     if atomic.scheduled_origin or atomic.telegram_origin or cancelled() or not authorized() or atomic.steering_context():
@@ -294,6 +329,16 @@ def checkpoint_partial_report(conn, raw):
                     rows.append(row)
                     if row['status'] == 'confirmed':
                         visible_refs.add(ref)
+            elif 'inbox_as_of' in saved and tool in _INDEPENDENT_INBOXES:
+                row = _independent_inbox_row(conn, state.actor, binding,
+                                             presented_at=datetime.fromisoformat(saved['inbox_as_of']))
+                if row is None:
+                    source = _INDEPENDENT_INBOXES[tool][0]
+                    rows.append({'source': source, 'status': 'withheld'})
+                    unverified_sources.add(source)
+                else:
+                    rows.append(row)
+                    visible_refs.add(ref)
             elif is_tool_outcome(outcome):
                 status = outcome['status']
                 source = scoped_read_source(conn, state.actor, binding)
@@ -336,8 +381,9 @@ def checkpoint_partial_report(conn, raw):
         if proof is not None and proof == unattempted_endpoint_proof(raw, state):
             endpoint = owner_endpoint_check(raw['goal'])
         open_checks, open_criteria = _open_checks(state, visible_refs, scopes, endpoint)
-        if 'calendar' in unverified_sources and not any(
-                'calendar' in criterion.get('sources', ()) for criterion in open_criteria):
+        if ('calendar' in unverified_sources
+                and any(row['source'] == 'calendar' and row['status'] != 'withheld' for row in rows)
+                and not any('calendar' in criterion.get('sources', ()) for criterion in open_criteria)):
             open_criteria.append({'sources': ['calendar']})
         open_checks = max(open_checks, len(open_criteria), int(bool(unverified_sources)))
         connection_issues = [row for row in rows if row.get('reason') in {'renewal_required', 'reconnect_required'}]
