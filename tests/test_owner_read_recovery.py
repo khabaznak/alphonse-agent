@@ -13,6 +13,7 @@ from alphonse.agent_v2.core.inference.models import InferenceResult, ModelProfil
 from alphonse.agent_v2.core.inference.router import InferenceRouter
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_budget import owner_task_budget
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable, restore_owner_read_observations
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_processor import OwnerReadConversationProcessor, authorize_trusted_owner_claim
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
@@ -29,7 +30,7 @@ from alphonse.agent_v2.users import V2UserStore
 
 
 @pytest.fixture
-def setup(tmp_path):
+def setup(tmp_path, request):
     path = tmp_path / 'runtime.sqlite'
     users = V2UserStore(path)
     owner = users.onboard(display_name='Fixture owner', users_root=tmp_path / 'users')
@@ -49,8 +50,12 @@ def setup(tmp_path):
                                    task, acquired.claim_receipt, clock=lambda: now)
     vector = dict(actions=5, model_calls=8, input_tokens=524288, output_tokens=131072)
     zero = dict(actions=0, model_calls=0, input_tokens=0, output_tokens=0)
+    started_at_ms = int(now.timestamp() * 1000)
+    limits = BudgetLimits(vector, zero, 100000, 0)
+    if getattr(request, 'param', None) == 'legacy-default':
+        limits = replace(owner_task_budget(started_at_ms).limits, elapsed_ms=165000, final_reserve_ms=5000)
     initial = atomic.initialize(CandidateState(message_id, owner.user_id, 'goal'),
-             TaskBudget(BudgetLimits(vector, zero, 100000, 0), started_at_ms=int(now.timestamp() * 1000)))
+                               TaskBudget(limits, started_at_ms=started_at_ms))
     return atomic, initial, ctx, conversations, owner
 
 
@@ -85,6 +90,31 @@ def test_recovery_reads_actor_bound_durable_source_and_returns_checkpoint(setup)
                               (atomic.task.task_id,)).fetchone()['task_state_json']
     assert 'Synthetic apples.' not in stored
     assert 'observation_sha256' in stored
+
+
+@pytest.mark.parametrize('setup', ['legacy-default', 'explicit'], indirect=True)
+def test_verified_owner_restore_only_retires_the_legacy_default_elapsed_limit(setup):
+    atomic, _, ctx, _, _ = setup
+    saved = settled_read(setup)
+    checkpoint, bindings = restore_owner_read_observations(atomic, ctx, expected_version=saved.version)
+    atomic.version = checkpoint.version
+
+    with pytest.raises(CheckpointConflict, match='owner_elapsed_policy_unavailable'):
+        atomic.retire_default_elapsed_after_restore(lambda: True)
+    assert atomic.version == checkpoint.version
+    atomic.retire_default_elapsed_after_restore(ctx.is_cancelled)
+    restored, _ = atomic.load(expected_version=atomic.version)
+    verified, revalidated = restore_owner_read_observations(atomic, ctx, expected_version=restored.version)
+
+    assert revalidated == bindings
+    assert verified.state.evidence_sources == checkpoint.state.evidence_sources
+    assert verified.budget.usage() == checkpoint.budget.usage()
+    if checkpoint.budget.limits.elapsed_ms == 165000:
+        assert verified.version == checkpoint.version + 1
+        assert verified.budget.limits.elapsed_ms is None
+    else:
+        assert verified.version == checkpoint.version
+        assert verified.budget.limits.elapsed_ms == 100000
 
 
 def test_owner_memory_excludes_current_request_from_search_read_and_neighbors(setup):

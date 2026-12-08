@@ -105,6 +105,7 @@ def activate_held_same_claim(checkpoint, *, expected_version, context, cancellat
                     or increments[metric] != increment_at_checkpoint
                     or type(elapsed_increment) is not int or elapsed_increment < 0
                     or (total_elapsed is not None and (type(total_elapsed) is not int or total_elapsed < 0
+                        or budget.limits.elapsed_ms is None
                         or budget.limits.elapsed_ms + elapsed_increment > total_elapsed))):
                 raise CheckpointConflict('owner_continuation_activation_unavailable')
         try:

@@ -3,6 +3,7 @@ import json
 
 import pytest
 
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_budget import owner_task_budget
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetExhausted, BudgetLimits, TaskBudget
 
 
@@ -132,6 +133,28 @@ def test_elapsed_includes_wait_and_downtime_and_protects_final_window():
         state.reserve('too-late', kind='model', amounts=model(10, 10), now_ms=11000, lane='final')
     with pytest.raises(ValueError, match='clock'):
         state.reserve('backwards', kind='tool', amounts=vector(actions=1), now_ms=9999)
+
+
+def test_owner_default_measures_elapsed_without_capping_work_or_final_lane():
+    state = owner_task_budget(1000)
+    assert state.limits.elapsed_ms is None
+    assert state.limits.final_reserve_ms == 0
+    assert state.remaining_elapsed_ms() is None
+    for elapsed in (160000, 165000, 181000):
+        action = f'read-{elapsed}'
+        state.reserve(action, kind='tool', amounts=vector(actions=1), now_ms=1000 + elapsed)
+        state.settle(action, outcome='success')
+        state = roundtrip(state)
+        assert state.elapsed_ms() == elapsed
+    assert state.elapsed_ms(now_ms=200000) == 199000
+    assert state.remaining_work()['actions'] == 7
+    with pytest.raises(ValueError, match='clock'):
+        state.elapsed_ms(now_ms=181000)
+    state.reserve('final', kind='model', amounts=model(100, 30), now_ms=200000, lane='final')
+    state.settle('final', outcome='success', input_tokens=100, output_tokens=30)
+    assert roundtrip(state).elapsed_ms() == 199000
+    with pytest.raises(BudgetExhausted, match='final_attempt'):
+        state.reserve('extra-final', kind='model', amounts=model(100, 30), now_ms=200001, lane='final')
 
 
 def test_only_known_undispatched_reservation_may_be_released():

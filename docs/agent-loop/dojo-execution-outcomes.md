@@ -61,3 +61,14 @@ review the rendered Desktop interaction.
 .venv/bin/python -m pytest --basetemp=/tmp/alphonse-320 \
   tests/test_dojo_systems_check.py tests/test_owner_mcp_conversation.py
 ```
+
+## Integration with the owner deadline change
+
+After #313 merged at `2f3a06ca`, the shared native invocation now enters the
+attested read wait while preserving diagnostic protection for unvalidated
+owner results. Waiting affects scheduling of a separate local chat. It does
+not change which original claim can authorize, dispatch, or settle the
+provider call. The integrated candidate passed 89 Python checks for the
+systems, MCP, yield, Study and telemetry paths, with two optional configured
+model checks skipped. All 431 Desktop tests and the production build passed.
+The independent personas have yet to review this integrated revision.

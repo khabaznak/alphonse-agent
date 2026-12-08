@@ -9,6 +9,7 @@ from alphonse.agent_v2.core.messages.claim_fence import ClaimReceipt, new_claim_
 from alphonse.agent_v2.core.messages.sqlite_queue import _row_to_message
 from .owner_atomic_checkpoint import _claim_digest, _decision_digest, _matches_decision
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _failure_message as calendar_failure_message
+from .owner_budget import retire_legacy_owner_elapsed
 from .owner_continuation_detached import _identity
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, gmail_search_can_refine
@@ -190,6 +191,7 @@ def wake_deferred_work(queue, store, message_id, *, lease_owner, now, cancellati
         budget.apply_continuation_window(grant_id=_decision_digest(pause),
             pause_started_ms=pause['paused_ms'], resumed_ms=now_ms, increment=zero, increment_caps=zero,
             elapsed_increment_ms=0, elapsed_increment_cap_ms=0)
+        retire_legacy_owner_elapsed(budget)
         metadata = raw['metadata']
         metadata[RESUMED_KEY] = {'resume_at': pause['resume_at'], 'condition': pause['condition'],
                                  'evidence_refs': list(state.evidence_sources)}
@@ -203,7 +205,8 @@ def wake_deferred_work(queue, store, message_id, *, lease_owner, now, cancellati
         if changed.rowcount != 1 or cancellation_checker() is not False:
             raise CheckpointConflict('owner_defer_unavailable')
         current = conn.execute('SELECT * FROM v2_inbound_messages WHERE message_id=?', (message_id,)).fetchone()
-        budget_deadline_ms = (budget.started_at_ms + budget.to_dict()['excluded_pause_ms']
-                              + budget.limits.elapsed_ms - budget.limits.final_reserve_ms)
-        return (_row_to_message(current, include_claim=True), saved.version,
-                {**metadata[RESUMED_KEY], 'work_deadline_ms': budget_deadline_ms})
+        resumed = dict(metadata[RESUMED_KEY])
+        time_left = budget.remaining_elapsed_ms(now_ms)
+        if time_left is not None:
+            resumed['work_deadline_ms'] = now_ms + time_left
+        return _row_to_message(current, include_claim=True), saved.version, resumed

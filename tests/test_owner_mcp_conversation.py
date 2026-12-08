@@ -205,6 +205,71 @@ def test_home_assistant_read_is_bound_to_current_access(owner_worker, revoke_bef
     assert service.calls == ['GetLiveContext']
 
 
+def test_held_private_mcp_read_yields_to_separate_conversation(owner_worker):
+    from tempfile import TemporaryDirectory
+    from threading import Event
+
+    from test_owner_calendar import worker_status
+
+    entered, release = Event(), Event()
+
+    class HeldRead(FixtureService):
+        def stop(self):
+            pass
+
+        def call_read(self, actor, **arguments):
+            response = super().call_read(actor, **arguments)
+            entered.set()
+            assert release.wait(10), 'the synthetic MCP read was never released'
+            return response
+
+    class Planner(ScriptedProvider):
+        def generate_json(self, request):
+            if self.requests and request.task_id != self.requests[0].task_id:
+                assert DEVICE_OBSERVATION not in request.prompt
+                assert owner_mcp.READ_TOOL not in {item.tool_id for item in request.tools}
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Seven.'}
+                return InferenceResult(json_value=action, raw_response=json.dumps(action),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
+            return super().generate_json(request)
+
+    service = HeldRead(True)
+    with TemporaryDirectory(prefix='mcp-yield-', dir='/tmp') as directory:
+        path = Path(directory) / 'owner.sock'
+        daemon, _ = owner_worker(Planner(owner_mcp.READ_TOOL, READ_ARGS), service, socket_path=path)
+        try:
+            client = V2DaemonClient(path)
+
+            def state(message_id):
+                return client.request('experimental_owner_status', message_id=message_id)
+
+            def delivered(message_id):
+                assert worker_status(lambda: state(message_id)['status']) == 'ready'
+                draft = client.request('experimental_owner_take_draft', message_id=message_id)
+                assert client.request('experimental_owner_ack_draft', message_id=message_id,
+                    acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+                return draft
+
+            original = client.request('experimental_owner_ingress', prompt='¿Cuál es la temperatura de la sala?')['message_id']
+            assert entered.wait(5)
+            assert state(original) == {'status': 'pending', 'foreground_waiting': True, 'foreground_yielded': True}
+            separate = client.request('experimental_owner_ingress', prompt='What is three plus four?',
+                                      separate_conversation=True)['message_id']
+            assert delivered(separate)['message'] == 'Seven.'
+            assert state(original)['foreground_waiting'] is True
+            assert service.calls == ['GetLiveContext']
+            assert not release.is_set()
+            release.set()
+            original_draft = delivered(original)
+            assert original_draft['private_mcp_read'] is True and '21.6 °C' in original_draft['message']
+            history = daemon.desktop_conversation_history(user=service.actor)
+            assert [item['content'] for item in history if item['role'] == 'assistant'] == ['Seven.', owner_mcp.READ_RECEIPT]
+            assert service.calls == ['GetLiveContext']
+        finally:
+            release.set()
+            daemon.stop()
+
+
 def test_owner_uses_home_assistant_connection_committed_via_admin_ipc(owner_worker):
     home = HomeFixture()
     provider = ScriptedProvider(owner_mcp.READ_TOOL, {})

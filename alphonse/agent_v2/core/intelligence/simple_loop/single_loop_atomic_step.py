@@ -34,6 +34,13 @@ class AtomicStepResult:
     checkpoint_version: int | None
 
 
+def _work_elapsed_available(budget, now_ms):
+    if type(now_ms) is not int or now_ms < budget.last_observed_at_ms:
+        return False
+    time_left = budget.remaining_elapsed_ms(now_ms)
+    return time_left is None or time_left > 0
+
+
 def run_atomic_step(state: CandidateState, host: CandidateHost, checkpoints: ExperimentalCheckpointStore,
                     *, expected_version: int, claim: ClaimReceipt | None = None,
                     claim_clock: Callable[[], datetime] | None = None,
@@ -131,8 +138,7 @@ def run_atomic_step(state: CandidateState, host: CandidateHost, checkpoints: Exp
         except Exception:
             return AtomicStepResult('blocked', 'deadline_or_clock_invalid_before_model', current.version)
         budget = current.budget
-        if (type(now) is not int or now < budget.last_observed_at_ms
-                or now - budget.started_at_ms >= budget.limits.elapsed_ms - budget.limits.final_reserve_ms):
+        if not _work_elapsed_available(budget, now):
             return AtomicStepResult('blocked', 'deadline_or_clock_invalid_before_model', current.version)
         if claim is not None:
             # Check the same actor-bound task and claim under one writer lock
@@ -166,14 +172,11 @@ def run_atomic_step(state: CandidateState, host: CandidateHost, checkpoints: Exp
                 latest = host.now_ms()
             except Exception:
                 return AtomicStepResult('blocked', 'deadline_or_clock_invalid_before_model', reserved.version)
-            if (type(latest) is not int or latest < now
-                    or latest - budget.started_at_ms >= budget.limits.elapsed_ms - budget.limits.final_reserve_ms):
+            if not _work_elapsed_available(budget, latest) or latest < now:
                 return AtomicStepResult('blocked', 'deadline_or_clock_invalid_before_model', reserved.version)
             claim_now = checked_clock()
             claim_now_ms = int(claim_now.timestamp() * 1000)
-            if (claim_now_ms < budget.last_observed_at_ms
-                    or claim_now >= lease_expires
-                    or claim_now_ms - budget.started_at_ms >= budget.limits.elapsed_ms - budget.limits.final_reserve_ms):
+            if claim_now >= lease_expires or not _work_elapsed_available(budget, claim_now_ms):
                 return AtomicStepResult('blocked', 'deadline_or_clock_invalid_before_model', reserved.version)
     except (CheckpointConflict, ClaimFenceUnavailable, ClaimSuperseded, sqlite3.Error, ValueError, KeyError, TypeError):
         return AtomicStepResult('blocked', 'checkpoint_changed_before_model', None)
