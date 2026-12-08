@@ -337,11 +337,11 @@ def recover_gmail_acquisition(queue, store, *, lease_owner, clock):
                 if _cancelled_locked(conn, task.message_id, task.user):
                     _record_disposition(conn, store, row, raw, state, budget, envelope, STOPPED)
                     continue
-                if journal['stage'] != 'paused':
-                    _record_disposition(conn, store, row, raw, state, budget, envelope, INTERRUPTED)
-                    continue
                 if not _same_grant(conn, state.actor, arguments, envelope):
                     _record_disposition(conn, store, row, raw, state, budget, envelope, ACCESS_CHANGED)
+                    continue
+                if journal['stage'] != 'paused':
+                    _record_disposition(conn, store, row, raw, state, budget, envelope, INTERRUPTED)
                     continue
                 state, budget = store._decode(raw, message_id, task.user)
                 if (not envelope['progress'] or budget.usage()['unknown_usage']

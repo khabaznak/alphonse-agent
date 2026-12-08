@@ -2142,8 +2142,8 @@ class OwnerReadConversationProcessor:
         except Exception:
             discard_calendar_review()
             return self._failure(task, 'owner_read_execution_unavailable')
-        if (result.blocker == 'candidate_read_revoked' and gmail_acquisition is not None
-                and result.status == 'blocked'):
+        if (gmail_acquisition is not None and result.status == 'blocked'
+                and result.blocker in {'candidate_read_revoked', 'candidate_evidence_changed_or_revoked'}):
             gmail_acquisition.record_access_change()
         if gmail_handoff:
             return ProcessingResult(snapshot=StateSnapshot(task_owner=actor,

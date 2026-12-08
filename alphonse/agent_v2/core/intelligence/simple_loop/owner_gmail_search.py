@@ -519,6 +519,10 @@ class OwnerGmailSearchService:
     @staticmethod
     def _review_page(page, arguments, *, days, started, since, binding, check, diagnostics, review_batch,
                      body_reader, include_window):
+        # A provider rate limit ends this acquisition. The verified previews
+        # still support a bounded private summary without another Gmail read.
+        if diagnostics.stopped_reason == 'gmail_provider_rate_limit':
+            body_reader = None
         messages, batch_coverage, depth = _gmail_review_messages(page.records, check=check, diagnostics=diagnostics,
             arguments=arguments, review_batch=review_batch, body_reader=body_reader)
         check()
@@ -1195,9 +1199,9 @@ def review_gmail_batch(chooser, atomic, *, arguments, messages, guard, deadline,
                         'clipped excerpt or a Gmail preview as a full body. If more text could change a material '
                         'finding, request that source in "deepen", an array of unique source numbers. Check titles '
                         'and senders for promising notices, even if their opening is routine or inconclusive. '
-                        'Request deeper reading for those sources without asking the user. Select short exact '
-                        'quotes directly from fully visible bodies. Use "deepen":[] if further text is unlikely '
-                        'to change the answer. ')
+                        'Select exact quotes from any visible excerpt that supports a finding, including a Gmail '
+                        'preview. Keep that supported evidence even when you also request deeper reading for '
+                        'missing details. Use "deepen":[] if further text is unlikely to change the answer. ')
     projection = json.dumps({
         'request': str(atomic.task.goal or ''), 'owner_corrections': corrections,
         'instruction': ('This is one batch in the same Gmail review. ' + instructions +
@@ -1206,7 +1210,8 @@ def review_gmail_batch(chooser, atomic, *, arguments, messages, guard, deadline,
                         f'key "sources", an array of up to {GMAIL_SUMMARY_BATCH_SOURCES} supporting selections. '
                         'Each selection is {"source": number, "quote": "an exact, contiguous passage from the excerpt"}. '
                         'Keep quotes short and preserve exact text, including punctuation and line breaks. You may '
-                        'use just the source number for a short, fully visible excerpt. Use [] if none support a finding.'),
+                        'use just the source number for a short, fully visible excerpt. Use [] if none support a finding. '
+                        'Return only the sources key and, when appropriate, the deepen key.'),
         **evidence,
     }, ensure_ascii=False)
     try:
@@ -1281,8 +1286,9 @@ def gmail_search_prompt(payload, *, refinement_arguments=None):
                            'the title, action text, and summary. A location or time zone mentioned by a sender does not '
                            'determine the reply language. Refer to the numbered sources and scope findings to the chosen '
                            'date range. When message_columns is present, each messages row follows those columns. '
-                           'A preview_only source is a Gmail preview. Say when a preview leaves an '
-                           'important detail uncertain. If necessary, report whether the reviewed evidence leaves a '
+                           'A preview_only source is a Gmail preview. Report concrete facts or actions stated '
+                           'in that preview and cite it. Identify which additional material details the preview '
+                           'leaves uncertain. If necessary, report whether the reviewed evidence leaves a '
                            'real question for the user. Use the verified status for any unfinished review. Ask about '
                            'looking further back only when it could materially help. When a material detail could not '
                            'be checked, name the affected email and explain which detail is missing in the summary. '

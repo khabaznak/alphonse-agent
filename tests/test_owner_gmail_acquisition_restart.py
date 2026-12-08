@@ -23,7 +23,7 @@ CURSOR = 'disposable-opaque-page-cursor'
 
 
 @pytest.mark.parametrize('case', ['resume', 'grant_changed', 'provider_quota', 'owner_cancelled', 'deadline_expired',
-     'approval_denied', 'provider_inflight'])
+     'approval_denied', 'provider_inflight', 'active_grant_changed'])
 def test_managed_gmail_graceful_restart_preserves_exact_page_scope(f, monkeypatch, caplog, case):
     seed_mail(f)
     if case == 'deadline_expired':
@@ -43,6 +43,7 @@ def test_managed_gmail_graceful_restart_preserves_exact_page_scope(f, monkeypatc
     daemon_ref = []
     page_saved = Event()
     dispatch_started = Event()
+    release_dispatch = Event()
 
     class BoundaryWire(McpWire):
         def call(self, product, tool, arguments, **options):
@@ -52,14 +53,18 @@ def test_managed_gmail_graceful_restart_preserves_exact_page_scope(f, monkeypatc
                     self.calls.append((tool, {'arguments': arguments}))
                     raise GoogleMcpError(403, 'approval_denied')
             result = super().call(product, tool, arguments, **options)
-            if case == 'provider_inflight' and tool == 'search_threads' and arguments.get('pageToken') == CURSOR:
-                dispatch_started.set()
-                assert daemon_ref[0]._stop.wait(5)
+            if tool == 'search_threads' and arguments.get('pageToken') == CURSOR:
+                if case == 'provider_inflight':
+                    dispatch_started.set()
+                    assert daemon_ref[0]._stop.wait(5)
+                elif case == 'active_grant_changed':
+                    dispatch_started.set()
+                    assert release_dispatch.wait(5)
             return result
 
     first_page = page(first, 'First workshop record', nextPageToken=CURSOR)
     second_page = page(second, 'Second workshop record')
-    original_pages = (first_page, second_page) if case == 'provider_inflight' else (first_page,)
+    original_pages = (first_page, second_page) if case in {'provider_inflight', 'active_grant_changed'} else (first_page,)
     original_wire = BoundaryWire(*original_pages)
     resumed_wire = BoundaryWire(*((
         GoogleMcpError(429, 'RESOURCE_EXHAUSTED'),
@@ -75,7 +80,7 @@ def test_managed_gmail_graceful_restart_preserves_exact_page_scope(f, monkeypatc
         save_page(journal, *args)
         if journal.checkpoint.receipt.lease_owner == 'gmail-before':
             page_saved.set()
-            if case != 'provider_inflight':
+            if case not in {'provider_inflight', 'active_grant_changed'}:
                 assert daemon_ref[0]._stop.wait(5)
 
     monkeypatch.setattr(OwnerGmailAcquisition, 'save_page', stop_after_committed_page)
@@ -119,18 +124,27 @@ def test_managed_gmail_graceful_restart_preserves_exact_page_scope(f, monkeypatc
                 assert client.request('owner_gmail_approval_choose', approval_id=old_approval,
                                       choice='ALLOW_ONCE') == {'status': 'accepted'}
             assert page_saved.wait(5)
-            if case == 'provider_inflight':
+            if case in {'provider_inflight', 'active_grant_changed'}:
                 assert dispatch_started.wait(5)
+            if case == 'active_grant_changed':
+                try:
+                    f.accounts.revoke_grant(f.owner, grant_id='content', expected_revision=1)
+                finally:
+                    release_dispatch.set()
+                assert worker_status(lambda: client.request('experimental_owner_status', message_id=mid)['status']) == 'failed'
+                withdrawn = client.request('experimental_owner_status', message_id=mid)
+                assert withdrawn['failure_code'] == 'gmail_review_access_changed'
+                assert withdrawn['failure_recovery']['next_action'] == 'open_gmail_settings'
             if case == 'owner_cancelled':
                 cancelled = client.request('experimental_owner_stop_conversation', message_id=mid)
                 assert cancelled['status'] == 'cancel_requested'
                 stopped = client.request('experimental_owner_status', message_id=mid)
                 assert stopped['failure_code'] == 'gmail_review_stopped'
         assert [tool for tool, _ in original_wire.calls] == ['search_threads'] * (
-            2 if case == 'provider_inflight' else 1)
+            2 if case in {'provider_inflight', 'active_grant_changed'} else 1)
         with queue._connect() as conn:
             held = conn.execute('SELECT * FROM v2_owner_gmail_acquisitions WHERE message_id=?', (mid,)).fetchone()
-            if case == 'owner_cancelled':
+            if case in {'owner_cancelled', 'active_grant_changed'}:
                 assert held is None
             else:
                 stage = 'active' if case == 'provider_inflight' else 'paused'
@@ -155,6 +169,7 @@ def test_managed_gmail_graceful_restart_preserves_exact_page_scope(f, monkeypatc
                              configure_runtime=setup(resumed_wire)) as (_, queue, _, client):
             disposition = {
                 'grant_changed': 'gmail_review_access_changed',
+                'active_grant_changed': 'gmail_review_access_changed',
                 'owner_cancelled': 'gmail_review_stopped',
                 'provider_inflight': 'gmail_review_interrupted',
             }.get(case)
@@ -180,7 +195,7 @@ def test_managed_gmail_graceful_restart_preserves_exact_page_scope(f, monkeypatc
                 report = live['failure_recovery']
                 assert report == {'kind': 'partial', 'interruption': disposition, 'scope_unverified': True,
                                   'rows': [], 'open_checks': 0, 'open_criteria': [], 'unresolved_action': False,
-                                  'next_action': 'open_gmail_settings' if case == 'grant_changed' else None}
+                                  'next_action': 'open_gmail_settings' if disposition == 'gmail_review_access_changed' else None}
                 checked = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
                 [original] = [item for item in checked['messages'] if item['id'] == mid]
                 assert original['failure_code'] == disposition and original['failure_recovery'] == report
@@ -225,6 +240,10 @@ def test_managed_gmail_graceful_restart_preserves_exact_page_scope(f, monkeypatc
                           'deadline_expired': 'The Gmail review reached its time limit.'}[case]
                 assert notice in draft['message']
                 assert 'Second workshop record' not in json.dumps(draft['private_a2ui'])
+            if case == 'provider_quota':
+                assert len(resumed_planner.prompts) == 1
+                assert 'Synthetic workshop finding.' in resumed_planner.prompts[0]
+                assert 'reviewed from previews' in draft['message']
             assert len(resumed_wire.calls) == {'resume': 5, 'provider_quota': 1, 'approval_denied': 1, 'deadline_expired': 0}[case]
             if resumed_wire.calls:
                 original = original_wire.calls[0][1]['arguments']
