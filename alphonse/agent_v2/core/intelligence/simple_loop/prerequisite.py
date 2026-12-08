@@ -68,7 +68,12 @@ REJECTION_FEEDBACK = {
     MCP_QUERY_REQUIRES_LIVE_CONTEXT: 'The proposed MCP read was not run because it included a top-level query. '
                                      'That field is only for GetLiveContext. For another approved tool, omit '
                                      'top-level query and use the tool’s input_schema inside arguments. '
-                                     'Use an empty arguments object if the tool accepts no input.',
+                                     'Use an empty arguments object if the tool accepts no input. '
+                                     'Re-read the entire current owner request and corrections before retrying. '
+                                     'If the owner also asked which integrations are enabled in Settings, '
+                                     'set the corrected read’s top-level independent_checks to '
+                                     '["enabled_integrations"], even if the rejected proposal omitted it or '
+                                     'the inventory was already checked. Omit it for a standalone read.',
     READ_ALREADY_PENDING: 'That read already has a pending outcome for the same target. No second '
                           'operation was started. Use a genuinely independent source or report the '
                           'pending condition and verified findings.',

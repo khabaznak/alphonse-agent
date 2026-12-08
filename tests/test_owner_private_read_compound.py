@@ -206,7 +206,8 @@ def test_private_mcp_read_preserves_independent_settings_over_owner_ipc(owner_wo
     assert home.calls == [(HOME_CONTEXT_TOOL, {})] and not home.lamp_on
 
 
-def test_named_mcp_read_corrects_wrapper_query_before_any_remote_dispatch(owner_worker, tmp_path):
+@pytest.mark.parametrize('compound', [True, False])
+def test_named_mcp_read_corrects_wrapper_query_before_any_remote_dispatch(owner_worker, tmp_path, compound):
     from alphonse.agent_v2.core.intelligence.simple_loop.prerequisite import (
         MCP_QUERY_REQUIRES_LIVE_CONTEXT, READ_NOT_DISPATCHED,
     )
@@ -243,8 +244,11 @@ def test_named_mcp_read_corrects_wrapper_query_before_any_remote_dispatch(owner_
             if step in {1, 2}:
                 assert 'included a top-level query.' in request.prompt
                 assert 'only for GetLiveContext' in request.prompt
+                assert 'even if the rejected proposal omitted it' in request.prompt
+                assert 'Omit it for a standalone read.' in request.prompt
             if step == 0:
                 args = {**self.arguments, 'query': 'living room temperature'}
+                args.pop('independent_checks', None)
             elif step == 1:
                 args = {**self.arguments, 'arguments': {'query': 'living room temperature'}}
             elif step == 2:
@@ -252,11 +256,11 @@ def test_named_mcp_read_corrects_wrapper_query_before_any_remote_dispatch(owner_
                 args = self.arguments
             if step <= 2:
                 decision = {'kind': 'tool', 'tool_id': owner_mcp.READ_TOOL, 'arguments': args, 'text': None}
-            elif step == 3:
+            elif step == 3 and compound:
                 assert set(catalog) == {INVENTORY_TOOL_ID} and DEVICE_OBSERVATION not in request.prompt
                 decision = {'kind': 'tool', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {}, 'text': None}
             else:
-                assert step == 4 and not catalog and DEVICE_OBSERVATION in request.prompt
+                assert step == (4 if compound else 3) and not catalog and DEVICE_OBSERVATION in request.prompt
                 decision = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': DEVICE_OBSERVATION}
             return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
@@ -276,9 +280,13 @@ def test_named_mcp_read_corrects_wrapper_query_before_any_remote_dispatch(owner_
     server = client.request('mcp_management', action='commit',
                             values={'draft_id': prepared['id'], 'tool_names': [home.context_tool_name]})
     planner.arguments = {'server_id': server['id'], 'revision': server['revision'], 'tool_name': home.context_tool_name,
-                         'arguments': {}, 'independent_checks': ['enabled_integrations']}
-    task = start_read(client, 'Read the living room temperature using the approved Home Assistant tool.', 'corrected')
-    prove_scope(queue, task, owner_mcp.READ_TOOL, 'corrected')
+                         'arguments': {}}
+    goal = '¿Qué temperatura reporta Home Assistant en la sala?'
+    if compound:
+        planner.arguments['independent_checks'] = ['enabled_integrations']
+        goal += ' Después enumera las integraciones habilitadas en Ajustes.'
+    task = start_read(client, goal, 'standalone')
+    prove_scope(queue, task, owner_mcp.READ_TOOL, 'corrected' if compound else 'standalone')
     with queue._connect() as conn:
         [raw] = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (task,)).fetchone()
     state = json.loads(raw)['metadata']['single_loop_checkpoint']['state']
@@ -286,6 +294,8 @@ def test_named_mcp_read_corrects_wrapper_query_before_any_remote_dispatch(owner_
         MCP_QUERY_REQUIRES_LIVE_CONTEXT, READ_NOT_DISPATCHED,
     }
     pickup = client.request('experimental_owner_take_draft', message_id=task)
-    assert pickup['private_mcp_read'] and DEVICE_OBSERVATION in pickup['message'] and SETTINGS in pickup['message']
+    assert pickup['private_mcp_read'] and DEVICE_OBSERVATION in pickup['message']
+    assert (SETTINGS in pickup['message']) is compound
     assert acknowledge(client, task, pickup)['status'] == 'client_acknowledged'
-    assert planner.step == 5 and home.calls == [(home.context_tool_name, {})] and not home.lamp_on
+    assert planner.step == (5 if compound else 4)
+    assert home.calls == [(home.context_tool_name, {})] and not home.lamp_on
