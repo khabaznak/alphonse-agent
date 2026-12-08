@@ -17,8 +17,9 @@ from uuid import uuid4
 from alphonse.agent_v2.core.core import CoreLoopContext, ProcessingResult, ProcessingStatus, StateSnapshot, ToolDescriptor, ToolKind
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from alphonse.agent_v2.core.tools.registry.native.memory import (
-    READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID, revalidate_conversation_observation,
-    conversation_read_sequences, conversation_search_sequences,
+    READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID,
+    revalidate_conversation_observation,
+    conversation_read_sequences, conversation_search_scope, conversation_search_sequences,
 )
 from alphonse.agent_v2.core.tools.registry.native.skill_catalog import SKILL_CATALOG_TOOL_ID, validate_skill_catalog_observation
 from alphonse.agent_v2.users import V2UserStore
@@ -61,6 +62,10 @@ from .owner_knowledge_snapshot import (OWNER_KNOWLEDGE_TOOL_ID, owner_knowledge_
                                         snapshot_owner_knowledge)
 from .owner_private_knowledge_read import read_private_knowledge
 from .owner_tool_outcome import is_tool_outcome, supports_execution_outcome
+from .owner_conversation_coverage import (
+    compact_conversation_read, compact_conversation_search, conversation_projection_gaps, conversation_search_locators,
+    conversation_scope_review_evidence, current_conversation_searches,
+)
 from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
 from .study import REVISE_CHECKS_DESCRIPTOR, study_action_schema
 from .owner_deferred_work import DEFER_DESCRIPTOR, DEFER_TOOL_ID, pause_owner_work, restorable_deferred_observation
@@ -68,7 +73,8 @@ from .owner_monitor import (
     OWNER_MONITOR_TOOL_ID, MONITOR_REVIEW, commit_monitor_action, normalize_monitor_action, monitor_review_context,
 )
 from .owner_reasoning_review import (
-    REMINDER_INSTRUCTIONS, REMINDER_REPLY_INSTRUCTIONS, REPLY_INSTRUCTIONS, review_owner_proposal,
+    CONVERSATION_SCOPE_INSTRUCTIONS, REMINDER_INSTRUCTIONS, REMINDER_REPLY_INSTRUCTIONS, REPLY_INSTRUCTIONS,
+    review_owner_proposal,
 )
 from .prerequisite import ActionRejected, QUESTION_AUTHORITY_CHANGED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP
 from datetime import datetime, timezone
@@ -111,7 +117,8 @@ def _project_complete_conversation_search(payload: dict[str, Any], recent: tuple
     for item in payload['results']:
         role = item['source'].get('role')
         role = role if role in {'user', 'assistant'} else 'unknown'
-        results.append({'speaker': role, **item})
+        results.append({'speaker': role, **{key: item[key] for key in ('source_id', 'event_time', 'rank', 'excerpt')},
+                        'truncated': item.get('truncated', False)})
         search_ids.add(item['source_id'])
     # Recent context and search use separate authorization checks. Only add
     # already actor-scoped recent turns, de-duplicating by the exact stable ID.
@@ -343,8 +350,14 @@ class OwnerReadConversationProcessor:
             search_schema['required'] = list(dict.fromkeys([*search_schema.get('required', []), 'source_types']))
             descriptors = (
                 replace(descriptors[0], argument_schema=search_schema,
-                        description='Search the owner’s prior conversation messages. The default limit is 30. For an incomplete list, repeat the same search with the returned next_offset; content is withheld until all pages are checked. If more than 90 match, narrow the query. Results are historical, not proof of current state.'),
-                replace(descriptors[1], description='Read an owner conversation source ID returned by search. For a partial source, use the returned next_offset and read sequentially, preferably with max_chars 12000; content is available after all pages are checked. Sources above 36000 characters are unavailable. Historical messages may be outdated.'),
+                        description=('Search the owner’s prior Conversation messages. The default page holds 30 '
+                                     'matches. Continue with the same filters and next_offset, narrow the search, '
+                                     'or use a locator to read an original message. An incomplete search does not '
+                                     'establish that a match is absent. Historical results may be outdated.')),
+                replace(descriptors[1], description=('Read the original text of an authorized Conversation message. '
+                        'Follow next_offset for contiguous acquisition. Check the exact projected character ranges. '
+                        'After the source is acquired, use a smaller max_chars at an omitted offset to inspect '
+                        'a passage that was left out of the model input. Historical messages may be outdated.')),
             )
             # These existing native tools are advertised only when configured
             # and enabled in the live registry; Bash remains independently
@@ -732,6 +745,17 @@ class OwnerReadConversationProcessor:
         }
         observe_tool_outcomes = atomic is not None and not scheduled_origin and not telegram_origin
 
+        projected_message_gaps = {}
+        selected_projection = None
+
+        def record_projection_coverage(projection):
+            nonlocal projected_message_gaps, selected_projection
+            selected_projection = projection
+            returned = returned_observations()
+            projected_message_gaps = conversation_projection_gaps(
+                projection, returned, conversation_read_sequences(actor, returned))
+            return projected_message_gaps
+
         def returned_observations():
             return {ref: item for ref, item in observations.items() if not is_tool_outcome(item[2])}
 
@@ -914,15 +938,10 @@ class OwnerReadConversationProcessor:
                 if args.get('offset', 0) == 0:
                     return True
                 try:
+                    scope = conversation_search_scope(args)
                     groups = conversation_search_sequences(actor, returned_observations())
-                    if not groups:
-                        return False
-                    pages = groups[-1]
-                    first_args, first = pages[0][1:]
-                    filters = lambda a: {k: v for k, v in a.items() if k != 'offset'}
-                    return (len(pages) < 3 and first['total_matches'] <= 90
-                            and pages[-1][2]['next_offset'] == args['offset']
-                            and filters(first_args) == filters(args)
+                    pages = current_conversation_searches(groups).get(scope, ())
+                    return (bool(pages) and pages[-1][2]['next_offset'] == args['offset']
                             and all(valid(actor_id, SEARCH_MEMORY_TOOL_ID, prior_args, prior)
                                     for _, prior_args, prior in pages))
                 except Exception:
@@ -932,16 +951,29 @@ class OwnerReadConversationProcessor:
                     or type(args.get('offset', 0)) is not int or args.get('offset', 0) < 0):
                 return False
             try:
-                pages = conversation_read_sequences(actor, returned_observations()).get(args['source_id'], [])
-                if args.get('offset', 0) == 0:
-                    return not pages
-                if not pages or pages[-1][2].get('next_offset') != args['offset']:
+                returned = returned_observations()
+                expansions = {}
+                pages = conversation_read_sequences(actor, returned, expansions=expansions).get(args['source_id'], [])
+                offset = args.get('offset', 0)
+                if not pages:
+                    return offset == 0
+                last_ref, _, last = pages[-1]
+                next_offset = last['next_offset']
+                if next_offset is None:
+                    max_chars = args.get('max_chars', 4000)
+                    if type(max_chars) is not int or not 256 <= max_chars <= 12000:
+                        return False
+                    end = min(last['items'][0]['total_chars'], offset + max_chars)
+                    if (not any(offset < upper and lower < end
+                                for lower, upper in projected_message_gaps.get(last_ref, {}).get('omitted_ranges', ()))
+                            or any(item['source_id'] == args['source_id'] and item['start_char'] == offset
+                                   and item['end_char'] == end for item in expansions.values())):
+                        return False
+                elif next_offset != offset:
                     return False
-                # Recheck every prior page, not just its offset. Source
-                # mutation or revoked access stops continuation.
-                return all(revalidate_conversation_observation(actor, tool, previous_args, payload,
-                    context=execution_context, allow_read_chunks=True)
-                    for _, previous_args, payload in pages for tool in (READ_MEMORY_SOURCE_TOOL_ID,))
+                # Recheck each original page before a continuation or narrower reread.
+                return all(revalidate_conversation_observation(actor, READ_MEMORY_SOURCE_TOOL_ID, previous_args,
+                    payload, context=execution_context, allow_read_chunks=True) for _, previous_args, payload in pages)
             except Exception:
                 return False
 
@@ -1188,32 +1220,65 @@ class OwnerReadConversationProcessor:
                     return gmail_search_prompt(payload, refinement_arguments=args
                         if ref in prior_refs or can_refine_gmail_search() or allow_defer() else None)
                 if tool_id == READ_MEMORY_SOURCE_TOOL_ID:
-                    pages = conversation_read_sequences(actor, returned_observations())[payload['items'][0]['source_id']]
-                    # Never project an incomplete prefix as if it were the
-                    # original source. Expose only the next bounded offset.
-                    if pages[-1][2]['next_offset'] is not None:
-                        return json.dumps({'source_id': payload['items'][0]['source_id'], 'status': 'partial',
-                            'next_offset': pages[-1][2]['next_offset'],
-                            'notice': 'Read the next page; content is withheld until the complete source is available.'})
+                    item = payload['items'][0]
+                    expansions = {}
+                    pages = conversation_read_sequences(actor, returned_observations(),
+                                                         expansions=expansions)[item['source_id']]
+                    next_offset = pages[-1][2]['next_offset']
+                    # Leave room for context and tool schemas when choosing a single record.
+                    # Each exact range still participates in the actual envelope below.
+                    wide = sum(len(page['items'][0]['content'].encode('utf-8'))
+                               for _, _, page in pages) > 36000
+                    if ref in expansions or wide:
+                        return json.dumps({'status': 'message_range', 'source_id': item['source_id'],
+                            'speaker': item['source'].get('role'), 'range': [item['start_char'], item['end_char']],
+                            'total_chars': item['total_chars'], 'next_offset': next_offset,
+                            'content': item['content'], 'historical_only': True,
+                            'notice': 'This text covers the stated range of the original message. Other ranges '
+                                      'may change its meaning. Follow next_offset for any unread source text.'},
+                            ensure_ascii=False)
+                    if next_offset is not None:
+                        projected = {'source_id': item['source_id'], 'status': 'partial',
+                                     'acquired_range': [item['start_char'], item['end_char']],
+                                     'total_chars': item['total_chars']}
+                        if pages[-1][0] == ref:
+                            projected.update(next_offset=next_offset,
+                                remaining_range=[next_offset, item['total_chars']],
+                                notice='Each forward range advances coverage. The unread range can change the '
+                                       'answer. Read it at next_offset to finish checking this original message.')
+                        return json.dumps(projected)
                     if pages[-1][0] != ref:
-                        return json.dumps({'source_id': payload['items'][0]['source_id'], 'status': 'assembled_elsewhere'})
+                        return json.dumps({'source_id': item['source_id'], 'status': 'assembled_elsewhere'})
                     if not all(valid(actor_id, READ_MEMORY_SOURCE_TOOL_ID, args, page) for _, args, page in pages):
                         raise ValueError('owner_read_evidence_unavailable')
-                    return json.dumps({'status': 'found', 'source_id': payload['items'][0]['source_id'],
-                        'source': payload['items'][0]['source'],
+                    return json.dumps({'status': 'found', 'source_id': item['source_id'],
+                        'source': item['source'], 'range': [0, item['total_chars']],
+                        'total_chars': item['total_chars'], 'next_offset': None,
                         'content': ''.join(page['items'][0]['content'] for _, _, page in pages),
                         'historical_only': True}, ensure_ascii=False, sort_keys=True)
                 if tool_id == SEARCH_MEMORY_TOOL_ID:
                     groups = conversation_search_sequences(actor_id, returned_observations())
                     pages = next(group for group in groups if any(page[0] == ref for page in group))
-                    if pages[-1][2]['next_offset'] is not None:
-                        too_many = pages[0][2]['total_matches'] > 90 or len(pages) >= 3
-                        return json.dumps({'query': payload['query'],
-                            'status': 'too_many_matches' if too_many else 'partial',
-                            'next_offset': None if too_many else pages[-1][2]['next_offset'],
-                            'notice': ('Narrow the query and search again.' if too_many else
-                                       'Repeat this search with the next offset.') +
-                                      ' No incomplete results have been exposed.'}, ensure_ascii=False)
+                    scope = conversation_search_scope(args)
+                    current = current_conversation_searches(groups)[scope]
+                    if pages is not current:
+                        return json.dumps({'status': 'superseded_search'})
+                    latest = pages[-1][2]
+                    if latest['next_offset'] is not None:
+                        if pages[-1][0] != ref:
+                            return json.dumps({'status': 'assembled_elsewhere'})
+                        return json.dumps({'scope': {key: value for key, value in args.items() if key != 'offset'},
+                            'status': 'partial',
+                            'total_matches': latest['total_matches'], 'checked_matches': latest['next_offset'],
+                            'next_offset': latest['next_offset'],
+                            'locators': conversation_search_locators(latest['results']),
+                            'notice': 'Later matches may contain an update or correction. Continue with the same filters '
+                                      'and next offset, try a materially different search, or read a relevant original. '
+                                      'A locator is not the message itself. If the missing source is unavailable, say '
+                                      'which latest fact cannot be confirmed. A completed alternate search can support '
+                                      'a reply if its evidence resolves the same requirement. Do not repeat a checked '
+                                      'scope unchanged.'},
+                            ensure_ascii=False)
                     if pages[-1][0] != ref:
                         return json.dumps({'query': payload['query'], 'status': 'assembled_elsewhere'})
                     if not all(valid(actor_id, SEARCH_MEMORY_TOOL_ID, args, page) for _, args, page in pages):
@@ -1405,23 +1470,28 @@ class OwnerReadConversationProcessor:
             if name and skill_status not in {'activated', 'unavailable'}:
                 separate_scope_refused = separate
                 return False
-            sequences = conversation_read_sequences(actor, returned_observations())
-            search_groups = conversation_search_sequences(actor, returned_observations())
-            reads = {source_id for source_id, pages in sequences.items()
-                     if pages and pages[-1][2]['next_offset'] is None}
-            overflow_pending = bool(search_groups and search_groups[-1][-1][2]['next_offset'] is not None)
-            for tool, _, payload in returned_observations().values():
-                if tool == OWNER_SCHEDULES_TOOL_ID and payload.get('status') != 'complete':
-                    return False
-                if tool == SEARCH_MEMORY_TOOL_ID and payload.get('next_offset') is not None:
-                    continue
-                if tool == SEARCH_MEMORY_TOOL_ID and payload.get('truncated') is True:
-                    shortened = {item['source_id'] for item in payload['results'] if item['truncated'] is True}
-                    has_complete_result = any(item['truncated'] is False for item in payload['results'])
-                    if not has_complete_result and not reads.intersection(shortened):
-                        return False
-            if overflow_pending:
+            observed = returned_observations()
+            sequences = conversation_read_sequences(actor, observed)
+            searches = current_conversation_searches(conversation_search_sequences(actor, observed)).values()
+            if (any(pages[-1][2]['next_offset'] is not None for pages in sequences.values())
+                    or any(tool == OWNER_SCHEDULES_TOOL_ID and payload.get('status') != 'complete'
+                           for tool, _, payload in observed.values())):
                 return False
+            for pages in searches:
+                if pages[-1][2]['next_offset'] is not None:
+                    continue
+                results = [result for _, _, page in pages for result in page['results']]
+                if (results and all(item['truncated'] for item in results)
+                        and not any(item['source_id'] in sequences for item in results)):
+                    return False
+            if any(pages[-1][2]['next_offset'] is not None for pages in searches):
+                if atomic is None or scheduled_origin or telegram_origin:
+                    return False
+                evidence = conversation_scope_review_evidence(selected_projection, searches, sequences, observed)
+                if evidence is None or not reason_about(decision, fingerprint, 'conversation_scope',
+                        CONVERSATION_SCOPE_INSTRUCTIONS, {**evidence, 'owner_request': load(actor_id, 'goal'),
+                                                          'proposed_reply': text}):
+                    return False
             if saved_reminders:
                 return review_reminder_reply(decision, fingerprint, 'answer', saved_reminders)
             if (skill_status == 'unavailable' or after_withheld_question or followup is not None or clarification is not None
@@ -1665,7 +1735,16 @@ class OwnerReadConversationProcessor:
 
         def compact_source(ref, content, limit):
             tool = observations[ref][0]
-            if tool in WEB_TOOL_IDS or tool in {'native.bash', SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID}:
+            if tool == SEARCH_MEMORY_TOOL_ID:
+                return compact_conversation_search(content, limit)
+            if tool == READ_MEMORY_SOURCE_TOOL_ID:
+                # Keep the latest exact source, while compacting earlier context first.
+                latest_read = next((source for source, (tool_id, _, page) in reversed(observations.items())
+                                    if tool_id == READ_MEMORY_SOURCE_TOOL_ID and not is_tool_outcome(page)), None)
+                if ref == latest_read and limit > 512:
+                    return content
+                return compact_conversation_read(content, limit)
+            if tool in WEB_TOOL_IDS or tool == 'native.bash':
                 return observation_excerpt(content, limit)
             return content
 
@@ -1678,6 +1757,15 @@ class OwnerReadConversationProcessor:
         def study_read_refusal(actor_id, tool_id, args, inputs, assessment):
             from .prerequisite import READ_ALREADY_PENDING, READ_SCOPE_CHECKED
 
+            if tool_id == SEARCH_MEMORY_TOOL_ID:
+                for ref in reversed(inputs.source_digests):
+                    observed_tool, observed_args, payload = observations[ref]
+                    if (observed_tool == tool_id and ref not in inputs.fresh_refs and not is_tool_outcome(payload)
+                            and args.get('offset', 0) == observed_args.get('offset', 0)
+                            and conversation_search_scope(args) == conversation_search_scope(observed_args)
+                            and access(actor_id, ref)):
+                        return READ_SCOPE_CHECKED
+                return None
             if tool_id not in WEB_TOOL_IDS:
                 return None
             for ref in reversed(inputs.source_digests):
@@ -1708,6 +1796,12 @@ class OwnerReadConversationProcessor:
                 # target. A different fetch size does not change that target.
                 scope = args.get('url') if tool == 'native.web_fetch' else args
                 value = (tool, scope, payload)
+            elif tool == SEARCH_MEMORY_TOOL_ID and payload.get('results'):
+                value = (tool, payload['offset'], payload['next_offset'], payload['total_matches'],
+                         [(item['source_id'], item['excerpt'], item['truncated']) for item in payload['results']])
+            elif tool == READ_MEMORY_SOURCE_TOOL_ID and payload.get('items'):
+                item = payload['items'][0]
+                value = (tool, item['source_id'], item['start_char'], item['end_char'], item['total_chars'])
             elif tool == 'native.web_search' and (payload.get('results') or payload.get('answers')):
                 # Query wording alone is not a new finding if the provider
                 # returns exactly the same facts and scope indicators. Keep
@@ -1849,6 +1943,7 @@ class OwnerReadConversationProcessor:
             resumed_work=({key: deferred_resume[key] for key in ('resume_at', 'condition')}
                                                 if deferred_resume else None),
             compact_source=compact_source,
+            record_projection_coverage=record_projection_coverage,
             observe_tool_outcomes=observe_tool_outcomes,
             refresh_observations=refresh_observations if observe_tool_outcomes else None)
 

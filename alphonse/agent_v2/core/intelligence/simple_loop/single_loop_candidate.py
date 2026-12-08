@@ -273,15 +273,18 @@ class CandidateHost:
     defer_work: Callable[[dict, str], None] | None = None
     resumed_work: dict[str, str] | None = None
     compact_source: Callable[[str, str, int], str] | None = None
+    record_projection_coverage: Callable[[Any], dict] | None = None
     observe_tool_outcomes: bool = False
     refresh_observations: Callable[[], None] | None = None
 
 
 def _save(host: CandidateHost, state: CandidateState, *, consume_decision: bool = False,
-          selected_decision: dict | None = None, projection_fingerprint: str = '') -> None:
+          selected_decision: dict | None = None, projection_fingerprint: str = '',
+          unprojected_conversation_gaps: dict | None = None) -> None:
     if host.atomic_checkpoint is not None:
         host.atomic_checkpoint.save_state(state, consume_decision=consume_decision,
-            selected_decision=selected_decision, projection_fingerprint=projection_fingerprint)
+            selected_decision=selected_decision, projection_fingerprint=projection_fingerprint,
+            **({'unprojected_conversation_gaps': unprojected_conversation_gaps} if unprojected_conversation_gaps else {}))
     else:
         host.checkpoint(state.snapshot())
 
@@ -300,10 +303,11 @@ def _settle_scoped_outcome(host: CandidateHost, state: CandidateState, *, tool_i
 
 
 def _terminal(host: CandidateHost, state: CandidateState, status: str, reason: str = '', response: str = '', *,
-              selected_decision: dict | None = None, projection_fingerprint: str = '') -> CandidateState:
+              selected_decision: dict | None = None, projection_fingerprint: str = '',
+              unprojected_conversation_gaps: dict | None = None) -> CandidateState:
     state.status, state.blocker, state.response = status, reason, response
     _save(host, state, consume_decision=True, selected_decision=selected_decision,
-          projection_fingerprint=projection_fingerprint)
+          projection_fingerprint=projection_fingerprint, unprojected_conversation_gaps=unprojected_conversation_gaps)
     return state
 
 
@@ -563,11 +567,16 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     raise
                 break
             if prepared is None:
-                return _terminal(host, state, 'blocked', repair_failure or 'candidate_input_reservation_too_small')
+                omissions = (host.record_projection_coverage(None)
+                             if not repair_failure and host.record_projection_coverage is not None else None)
+                return _terminal(host, state, 'blocked', repair_failure or 'candidate_input_reservation_too_small',
+                                 unprojected_conversation_gaps=omissions)
             fingerprint = _projection_fingerprint(projection)
             if ((prepare is not None or study_inputs is not None)
                     and not _is_fresh(host, state, fingerprint, compact_limit)):
                 return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+            projection_coverage = (host.record_projection_coverage(projection)
+                                   if host.record_projection_coverage is not None else None)
             call_id = 'model-' + uuid4().hex
             amounts = {'actions': 0, 'model_calls': 1, 'input_tokens': host.input_reservation,
                        'output_tokens': host.output_reservation}
@@ -580,7 +589,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             else:
                 host.atomic_checkpoint.reserve(expected_version=host.atomic_checkpoint.version,
                     reservation_id=call_id, kind='model', amounts=amounts, now_ms=host.now_ms(),
-                    projection_fingerprint=fingerprint)
+                    projection_fingerprint=fingerprint,
+                    **({'conversation_projection_gaps': projection_coverage} if projection_coverage is not None else {}))
             state.inflight = call_id
             # Consume the single review before dispatch and persist together
             # with the model marker. Crashes cannot silently replay it.

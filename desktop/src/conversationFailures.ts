@@ -23,6 +23,9 @@ export function decodeFailureRecovery(value: unknown): FailureRecovery | undefin
 export type PartialReportRow =
   | { source: "inventory"; status: "configured"; provider: string; count: number }
   | { source: "inventory"; status: "empty" | "withheld" }
+  | { source: "conversation"; status: "incomplete"; scope: "search_matches" | "message"; checked: number; total: number }
+  | { source: "conversation"; status: "incomplete"; scope: "message_context"; checked: number; total: number;
+      omitted_ranges: [number, number][] }
   | { source: "gmail" | "calendar" | "evidence"; status: "failed" | "pending" | "incomplete" | "confirmed" | "denied" | "withheld" | "unconfirmed";
       count?: number; unit?: "threads" | "messages"; reason?: "credential_busy" | "renewal_required" | "reconnect_required" };
 export type PartialCriterionSource = "inventory" | "gmail" | "calendar";
@@ -43,6 +46,25 @@ function decodePartialReportRow(value: unknown): PartialReportRow | undefined {
     if (status === "configured" && typeof provider === "string" && /^[a-z][a-z0-9_-]{0,63}$/.test(provider) && naturalNumber(count)) {
       return { source, status, provider, count };
     }
+    return;
+  }
+  if (source === "conversation") {
+    const { scope, checked, total, omitted_ranges } = value as Record<string, unknown>;
+    if (status !== "incomplete" || !naturalNumber(checked) || !naturalNumber(total) || checked >= total) return;
+    if (scope === "search_matches" || scope === "message") return { source, status, scope, checked, total };
+    if (scope !== "message_context" || !Array.isArray(omitted_ranges) || omitted_ranges.length === 0) return;
+    const ranges: [number, number][] = [];
+    let previousEnd = -1;
+    let omitted = 0;
+    for (const range of omitted_ranges) {
+      if (!Array.isArray(range) || range.length !== 2) return;
+      const [start, end] = range;
+      if (!naturalNumber(start) || !naturalNumber(end) || start <= previousEnd || start >= end || end > total) return;
+      ranges.push([start, end]);
+      previousEnd = end;
+      omitted += end - start;
+    }
+    if (checked === total - omitted) return { source, status, scope, checked, total, omitted_ranges: ranges };
     return;
   }
   if (source !== "gmail" && source !== "calendar" && source !== "evidence") return;

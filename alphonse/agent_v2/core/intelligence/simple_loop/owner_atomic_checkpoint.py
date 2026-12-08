@@ -23,6 +23,7 @@ from .owner_mcp_reply import unresolved_delivery_usage, valid_write_reply
 from .owner_tool_outcome import (accepts_pending_read, calendar_outcome_scope, device_state_guidance, is_tool_outcome,
                                  status_only_read_field, supports_execution_outcome, valid_calendar_outcome_scope,
                                  valid_pending_correlation)
+from .owner_conversation_coverage import MODEL_VIEW_KEY, valid_projection_gaps
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_available, inventory_locked
 from .single_loop_checkpoint import Checkpoint, CheckpointConflict, ExperimentalCheckpointStore, STATE_KEY, SCHEMA_VERSION
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
@@ -846,7 +847,8 @@ class OwnerAtomicCheckpoint:
         self.version = result.version
 
     def save_state(self, state: CandidateState, *, consume_decision: bool = False,
-                   selected_decision: dict | None = None, projection_fingerprint: str = '') -> Checkpoint:
+                   selected_decision: dict | None = None, projection_fingerprint: str = '',
+                   unprojected_conversation_gaps: dict | None = None) -> Checkpoint:
         """Save a non-I/O state change without changing evidence or accounting."""
         CandidateState.restore(state.snapshot())
         with self._transaction() as conn:
@@ -858,6 +860,13 @@ class OwnerAtomicCheckpoint:
                     or state.inflight != previous.inflight
                     or (state.inflight and (state.status in {'completed', 'waiting_user'} or state.response))):
                 raise CheckpointConflict('owner_atomic_state_transition_invalid')
+            if unprojected_conversation_gaps:
+                if (state.status != 'blocked' or state.blocker != 'candidate_input_reservation_too_small'
+                        or not valid_projection_gaps(unprojected_conversation_gaps,
+                                                     raw['metadata']['owner_read_observations'], state)):
+                    raise CheckpointConflict('owner_conversation_projection_unavailable')
+                raw['metadata'][MODEL_VIEW_KEY] = {'projection_sha256': None,
+                                                   'gaps': deepcopy(unprojected_conversation_gaps)}
             marker = raw['metadata'].get('owner_read_pending_decision')
             if (state.study_assessment != previous.study_assessment
                     or state.working_checks != previous.working_checks):
@@ -907,6 +916,7 @@ class OwnerAtomicCheckpoint:
                     if scope:
                         rejected['source_scope_sha256'] = scope
             if state.status in {'completed', 'waiting_user'}:
+                raw['metadata'].pop(MODEL_VIEW_KEY, None)
                 if budget.usage()['unknown_usage'] or not budget.within_work_limits():
                     raise CheckpointConflict('owner_atomic_model_budget_unavailable')
                 expected_kind = 'answer' if state.status == 'completed' else 'question'
@@ -998,7 +1008,8 @@ class OwnerAtomicCheckpoint:
 
     def reserve(self, *, expected_version: int, reservation_id: str, kind: str,
                 amounts: dict, now_ms: int, tool_id: str = '', arguments: dict | None = None,
-                selected_decision: dict | None = None, projection_fingerprint: str = '') -> Checkpoint:
+                selected_decision: dict | None = None, projection_fingerprint: str = '',
+                conversation_projection_gaps: dict | None = None) -> Checkpoint:
         if (not isinstance(reservation_id, str) or not reservation_id.strip()
                 or kind not in {'model', 'tool'}
                 or (kind == 'model' and (tool_id or arguments is not None))
@@ -1037,6 +1048,18 @@ class OwnerAtomicCheckpoint:
                     result = self.store._write(conn, row, raw, state, budget)
             else:
                 state.inflight = reservation_id
+                if conversation_projection_gaps is not None:
+                    if (kind != 'model' or reviewing or re.fullmatch(r'[0-9a-f]{64}', projection_fingerprint) is None
+                            or not valid_projection_gaps(conversation_projection_gaps,
+                                                         raw['metadata']['owner_read_observations'], state)):
+                        raise CheckpointConflict('owner_conversation_projection_unavailable')
+                    if conversation_projection_gaps:
+                        raw['metadata'][MODEL_VIEW_KEY] = {
+                            'projection_sha256': projection_fingerprint,
+                            'gaps': deepcopy(conversation_projection_gaps),
+                        }
+                    else:
+                        raw['metadata'].pop(MODEL_VIEW_KEY, None)
                 if pending_decision is not None and not reviewing:
                     del raw['metadata']['owner_read_pending_decision']
                     from .owner_mcp import WRITE_TOOL
@@ -1419,6 +1442,7 @@ class OwnerAtomicCheckpoint:
 
                 settle_write(conn, state.actor, state.task_id, reservation_id, arguments, observation)
                 if terminal_write:
+                    raw['metadata'].pop(MODEL_VIEW_KEY, None)
                     state.status = 'completed'
                     state.response = owner_mcp.write_response(observation)
             failed = bounded_outcome or failed_web_read or mcp_write and (observation['status'] == 'unconfirmed'
@@ -1438,6 +1462,10 @@ class OwnerAtomicCheckpoint:
                 if pending_correlation is not None:
                     observations[evidence_ref]['pending_correlation'] = pending_correlation
             else:
+                from .owner_conversation_coverage import conversation_window
+                window = conversation_window(state.actor, tool_id, arguments, observation)
+                if window is not None:
+                    observations[evidence_ref]['conversation_window'] = window
                 if tool_id == INVENTORY_TOOL_ID:
                     observations[evidence_ref]['inventory_observation'] = deepcopy(observation)
                 if tool_id == OWNER_KNOWLEDGE_TOOL_ID:
@@ -1903,6 +1931,7 @@ class OwnerAtomicCheckpoint:
                              for item in local_reminder_receipts(receipts, zone)]
                     summary = ('Reminder saved: ' + lines[0] + '.' if len(lines) == 1 else
                                'Reminders saved:\n' + '\n'.join('- ' + line for line in lines))
+                    raw['metadata'].pop(MODEL_VIEW_KEY, None)
                     state.status = 'completed'
                     state.response = summary + '\n\nReminders appear when Desktop is open.'
                     raw['metadata']['owner_read_selected_draft'] = {
@@ -2053,6 +2082,7 @@ class OwnerAtomicCheckpoint:
                 'arguments': deepcopy(args), 'observation_sha256': observation_digest(observation),
                 'schedule_observation': deepcopy(observation)}
             state.evidence_sources.append(ref)
+            raw['metadata'].pop(MODEL_VIEW_KEY, None)
             state.status = 'completed'
             if reminder:
                 state.response = format_reminder_confirmation(reminder, due, zone)
