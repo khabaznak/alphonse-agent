@@ -138,8 +138,13 @@ def test_reviewed_question_plus_targeted_time_preserves_executable_task(tmp_path
         received = datetime.fromisoformat(context['reply_received_local_time'])
         assert context['owner_timezone'] == owner_zone.key
         assert received.utcoffset() == received.astimezone(owner_zone).utcoffset()
-        assert received.date() + timedelta(days=1) == utc_due.astimezone(owner_zone).date()
+        due_date = utc_due.astimezone(owner_zone).date()
+        assert received.date() + timedelta(days=1) == due_date
         assert utc_due.astimezone(owner_zone).hour == 9
+        planner_prompt = calls[-2]
+        assert '"timing_reference_for_linked_schedule"' in planner_prompt
+        assert f'"next_local_calendar_date": "{due_date.isoformat()}"' in planner_prompt
+        assert f'"owner_timezone": "{owner_zone.key}"' in planner_prompt
     assert not dispatches and len(schedules) == 1
 
 
@@ -222,8 +227,10 @@ def test_a_linked_reply_cannot_broaden_replay_or_commit_after_losing_authority(t
         checkpoint = checkpoint_for(daemon, target)
         assert TaskBudget.from_dict(checkpoint['budget']).usage()['charged']['actions'] == 0
         reasons = {item['reason'] for item in checkpoint['state'].get('action_rejections', {}).values()}
-        if case in {'generic', 'changed_task', 'ambiguous_time', 'timezone_changed'}:
+        if case in {'generic', 'changed_task', 'ambiguous_time'}:
             assert 'owner_schedule_clarification_unverified' in reasons
+        if case == 'timezone_changed':
+            assert status['failure_code'] == 'source_changed'
         if case in {'different_instant', 'ambiguous_fold'}:
             assert 'owner_schedule_time' in reasons
         if case == 'duplicate':

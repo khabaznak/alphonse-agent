@@ -1363,6 +1363,15 @@ class OwnerReadConversationProcessor:
             if previous is not None:
                 payload['previous_request_and_corrections'] = previous[0]
                 payload['previous_assistant_question' if previous_is_question else 'previous_assistant_response'] = previous[1]
+            if clarification is not None and schedule_enabled and not telegram_origin:
+                from .owner_schedule_clarification import schedule_clarification_clock
+                with atomic._transaction() as conn:
+                    clock = schedule_clarification_clock(conn, task)
+                if clock is not None:
+                    payload['timing_reference_for_linked_schedule'] = {
+                        **clock, 'instruction': 'Resolve relative timing from the owner-local receipt date and timezone. '
+                        'For the next calendar day use next_local_calendar_date. This reference never establishes consent.',
+                    }
             # Describe observed coverage explicitly rather than requiring the
             # model to infer a fact from a boolean embedded in the JSON. The
             # unknown state must never imply that the history is complete.

@@ -1,6 +1,6 @@
 """Bind a timing reply to the one owner task it answers."""
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hmac
 import json
 from zoneinfo import ZoneInfo
@@ -52,6 +52,22 @@ def _schedule_reply_received_at(conn, owner, exchange):
         return None
     received = datetime.fromisoformat(row['created_at'])
     return received if received.utcoffset() is not None else None
+
+
+def schedule_clarification_clock(conn, task):
+    """Project the bound reply's local receipt time before Planner proposes an instant."""
+    try:
+        exchange = load_bound_owner_exchange(conn, task)
+        received = _schedule_reply_received_at(conn, task.user, exchange)
+        if received is None:
+            return None
+        zone = ZoneInfo(owner_schedule_timezone_locked(conn, task.user))
+        local = received.astimezone(zone)
+        return {'reply_received_local_time': local.isoformat(), 'owner_timezone': zone.key,
+                'reply_received_local_date': local.date().isoformat(),
+                'next_local_calendar_date': (local.date() + timedelta(days=1)).isoformat()}
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def schedule_clarification(conn, task, arguments):
