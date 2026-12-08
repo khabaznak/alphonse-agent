@@ -19,6 +19,7 @@ from typing import Any
 
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.messages.experimental_claim_checkpoint import _claim_digest
+from .candidate_decision_policy import OWNER_REPLY_LANGUAGE_KEY, reply_language_tag
 from .owner_mcp_reply import unresolved_delivery_usage, valid_write_reply
 from .owner_mcp_inventory import (
     ENABLED_INTEGRATIONS, POST_WRITE_CHECK, compound_write_reply, inventory_followup, verified_power_result, write_followup,
@@ -32,7 +33,8 @@ from .single_loop_checkpoint import Checkpoint, CheckpointConflict, Experimental
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetExhausted, TaskBudget
 from .owner_budget import (
-    HOST_ACTION_LIMIT_KEY, owner_action_ceiling, respects_owner_action_limit, retire_legacy_owner_budget,
+    HOST_ACTION_LIMIT_KEY, HOST_TOKEN_LIMITS_KEY, host_token_limits, owner_action_ceiling,
+    respects_owner_budget_limits, retire_legacy_owner_budget,
 )
 
 _GMAIL_BATCH_MODEL = 'owner_gmail_batch_model'
@@ -238,6 +240,10 @@ class OwnerAtomicCheckpoint:
             if self.scheduled_origin and self.telegram_origin:
                 raise ValueError('owner_atomic_checkpoint_origin_conflict')
         self.version = None
+        self._opening_language_candidate = None
+
+    def note_opening_reply_language(self, tag):
+        self._opening_language_candidate = reply_language_tag(tag)
 
     @contextmanager
     def _transaction(self, *, _finalize=None):
@@ -350,8 +356,8 @@ class OwnerAtomicCheckpoint:
             raise CheckpointConflict('owner_atomic_envelope_invalid')
         state = CandidateState.restore(envelope['state'])
         budget = TaskBudget.from_dict(envelope['budget'])
-        if not respects_owner_action_limit(budget, owner_action_ceiling(self.task.metadata, raw['metadata'])):
-            raise CheckpointConflict('owner_action_limit_mismatch')
+        if not respects_owner_budget_limits(budget, self.task.metadata, raw['metadata']):
+            raise CheckpointConflict('owner_budget_limit_mismatch')
         pending = budget.usage()['in_flight']
         expected_pending = {state.inflight} if state.inflight else set()
         if _GMAIL_BATCH_MODEL in raw['metadata']:
@@ -370,12 +376,15 @@ class OwnerAtomicCheckpoint:
             raise CheckpointConflict('owner_atomic_state_invalid')
         return row, raw, state, budget
 
-    def initialize(self, state: CandidateState, budget: TaskBudget, *, host_action_limit: int | None = None) -> Checkpoint:
+    def initialize(self, state: CandidateState, budget: TaskBudget, *, host_action_limit: int | None = None,
+                   token_limits: dict | None = None) -> Checkpoint:
         policy = {HOST_ACTION_LIMIT_KEY: host_action_limit} if host_action_limit is not None else {}
+        if token_limits:
+            policy[HOST_TOKEN_LIMITS_KEY] = token_limits
         if (state.task_id != self.task.task_id or state.actor != self.task.user
                 or state.status != 'running' or state.inflight or state.evidence_sources
                 or state.response or state.blocker or budget.revision != 0
-                or not respects_owner_action_limit(budget, owner_action_ceiling(self.task.metadata, policy))):
+                or not respects_owner_budget_limits(budget, self.task.metadata, policy)):
             raise ValueError('owner_atomic_initial_state_invalid')
         CandidateState.restore(state.snapshot())
         TaskBudget.from_dict(budget.to_dict())
@@ -864,7 +873,8 @@ class OwnerAtomicCheckpoint:
                     or 'owner_read_pending_decision' in raw['metadata'] or cancellation_checker() is not False):
                 raise CheckpointConflict('owner_budget_policy_unavailable')
             if not retire_legacy_owner_budget(budget,
-                    explicit_action_limit=owner_action_ceiling(self.task.metadata, raw['metadata'])):
+                    explicit_action_limit=owner_action_ceiling(self.task.metadata, raw['metadata']),
+                    explicit_token_limits=host_token_limits(raw['metadata'])):
                 return
             result = self.store._write(conn, row, raw, state, budget)
             if cancellation_checker() is not False:
@@ -1148,6 +1158,7 @@ class OwnerAtomicCheckpoint:
         if outcome not in {'success', 'failure', 'timeout'}:
             raise ValueError('owner_atomic_outcome_invalid')
         decision_digest = _decision_digest(decision)
+        language, self._opening_language_candidate = self._opening_language_candidate, None
         if projection_fingerprint and (not isinstance(projection_fingerprint, str)
                                        or re.fullmatch(r'[0-9a-f]{64}', projection_fingerprint) is None):
             raise ValueError('owner_atomic_projection_invalid')
@@ -1194,6 +1205,12 @@ class OwnerAtomicCheckpoint:
                         or projection_marker['steering_ids'] != [item['id'] for item in steering if item['reservation_id'] != reservation_id]
                         or projection_marker['steering_sha256'] != _decision_digest([[item['id'], item['content_digest']] for item in included])):
                     raise CheckpointConflict('owner_steering_projection_unavailable')
+            if (language is not None and not steering and not stale and outcome == 'success'
+                    and reviewed_decision is None and not state.evidence_sources and not budget.usage()['unknown_usage']
+                    and isinstance(decision, dict) and decision.get('kind') in {'answer', 'question', 'tool'}):
+                raw['metadata'].setdefault(OWNER_REPLY_LANGUAGE_KEY, {
+                    'tag': language, 'reservation_id': reservation_id, 'goal_sha256': _decision_digest(raw['goal']),
+                })
             retry_parse = parse_stage is not None and state.request_parse_repair(budget)
             if stale:
                 raw['metadata'].pop('owner_read_pending_decision', None)

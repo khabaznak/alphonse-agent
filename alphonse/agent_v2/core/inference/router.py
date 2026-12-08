@@ -27,6 +27,7 @@ _CODEX_FAILURES = {
     'openai_codex_auth_required': 'authentication_required',
     'openai_codex_cli_upgrade_required': 'cli_upgrade_required',
     'openai_codex_timeout': 'provider_timeout',
+    'openai_codex_usage_quota': 'provider_usage_quota',
     'openai_codex_empty_response': 'empty_response',
     'openai_codex_invalid_json': 'invalid_response',
     'inference_cancelled': 'cancelled',

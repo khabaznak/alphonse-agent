@@ -85,7 +85,11 @@ class OpenAICodexProvider:
             # Structured output requires closed objects, but host tool arguments
             # vary by tool. Encode only this wire field; host validation still
             # checks the decoded object against the selected native tool schema.
-            if request.output_schema in (action_schema(), action_schema(include_activity_intent=True)):
+            action_schemas = tuple(action_schema(include_activity_intent=intent, include_reply_language=language,
+                                                  include_mcp_inventory_check=inventory)
+                                   for intent in (False, True) for language in (False, True)
+                                   for inventory in (False, True))
+            if request.output_schema in action_schemas:
                 schema = {**request.output_schema, 'properties': {**request.output_schema['properties'],
                           'arguments': {'type': ['string', 'null']}}}
                 request = replace(request, output_schema=schema, prompt=request.prompt +
@@ -247,6 +251,8 @@ class OpenAICodexProvider:
         stdout = str(completed.stdout or "").strip()
         stderr = str(completed.stderr or "").strip()
         if completed.returncode != 0:
+            if collect_usage and _codex_reported_quota(stdout):
+                raise ValueError("openai_codex_usage_quota")
             text = f"{stdout}\n{stderr}".lower()
             if "requires a newer version of codex" in text:
                 raise ValueError("openai_codex_cli_upgrade_required")
@@ -284,6 +290,20 @@ class OpenAICodexProvider:
         if not stdout:
             raise ValueError("openai_codex_empty_response")
         return stdout, {}
+
+
+def _codex_reported_quota(jsonl: str) -> bool:
+    """Accept an explicit terminal provider code; free-text errors are ambiguous."""
+    try:
+        events = [json.loads(line) for line in jsonl.splitlines() if line.strip()]
+    except (TypeError, ValueError):
+        return False
+    if (not events or any(not isinstance(event, dict) for event in events)
+            or events[-1].get('type') != 'turn.failed'
+            or any(event.get('type') == 'turn.completed' for event in events)):
+        return False
+    error = events[-1].get('error')
+    return isinstance(error, dict) and error.get('code') in ('insufficient_quota', 'usage_limit_reached')
 
 
 def _reported_codex_usage(jsonl: str) -> dict[str, int]:
