@@ -358,6 +358,10 @@ def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start
                     if copy is not None:
                         blocker = raw['metadata'][STATE_KEY]['state']['blocker']
                         replies[request_id] = {'failure_code': public_failure_code(blocker), 'failure_recovery': copy}
+                        pickup = raw['metadata'].get('owner_read_desktop_pickup_started')
+                        if (blocker == 'candidate_evidence_changed_or_revoked' and isinstance(pickup, dict)
+                                and pickup.get('status') == 'started_unconfirmed'):
+                            replies[request_id]['delivery_status'] = 'started_unconfirmed'
                     metadata = raw['metadata']
                     state = metadata[STATE_KEY]['state']
                     observations = metadata.get('owner_read_observations', {})

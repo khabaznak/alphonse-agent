@@ -51,7 +51,7 @@ class _PrivateReadUnavailable(OwnerRecoveryUnavailable):
 
 
 def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: CoreLoopContext, *, expected_version: int,
-                                    allow_completed: bool = False):
+                                    allow_completed: bool = False, withheld_status_reads: set[str] | None = None):
     """Load a quiescent checkpoint and re-read each actor-bound source.
 
     The two claim-bound loads bracket source I/O, but cannot prevent source or
@@ -68,6 +68,9 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
             raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
         saved, bindings = checkpoint.load(expected_version=expected_version)
         state = saved.state
+        if (withheld_status_reads is not None and (not allow_completed
+                or checkpoint.scheduled_origin or checkpoint.telegram_origin or withheld_status_reads)):
+            raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
         if (type(allow_completed) is not bool
                 or state.status not in ({'running', 'completed', 'waiting_user'} if allow_completed else {'running'})
                 or state.inflight or (unresolved_delivery_usage(saved.budget) if allow_completed
@@ -93,6 +96,15 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                     or canonical(saved.budget.to_dict()) != canonical(current.budget.to_dict())
                     or canonical(bindings) != canonical(current_bindings)):
                 raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+
+        def mark_unavailable(ref, binding, observation):
+            if withheld_status_reads is None:
+                raise _PrivateReadUnavailable(ref)
+            if (not isinstance(observation, dict) or observation.get('status') not in {'complete', 'partial'}
+                    or observation_digest(observation) != binding['observation_sha256']):
+                raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+            recheck()
+            withheld_status_reads.add(ref)
 
         execution = context.tool_execution_context(checkpoint.task)
         service = getattr(context, '_dojo_handoff_service', None)
@@ -239,12 +251,14 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                 recheck()
                 observation = item['outlook_observation']
                 if not valid_owner_outlook(state.actor, args, observation, context=execution):
-                    raise _PrivateReadUnavailable(ref)
+                    mark_unavailable(ref, item, observation)
+                    continue
             elif tool == OWNER_CALENDAR_TOOL_ID:
                 recheck()
                 observation = item['calendar_observation']
                 if not valid_owner_calendar(state.actor, args, observation, context=execution):
-                    raise _PrivateReadUnavailable(ref)
+                    mark_unavailable(ref, item, observation)
+                    continue
             elif tool == OWNER_CALENDAR_EDIT_TOOL_ID:
                 recheck()
                 observation = item['calendar_edit_observation']
@@ -329,7 +343,8 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                                                                allow_search_pages=True))
             if not valid:
                 if status_only_read_field(tool) is not None:
-                    raise _PrivateReadUnavailable(ref)
+                    mark_unavailable(ref, item, observation)
+                    continue
                 raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
             recheck()
             reconstructed[ref] = {'actor': state.actor, 'tool_id': tool, 'arguments': args, 'observation': observation}

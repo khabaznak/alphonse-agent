@@ -104,6 +104,15 @@ def _report_evidence(conn, raw, state):
     return evidence
 
 
+def withheld_desktop_report(bindings):
+    # The selected prose may depend on the withdrawn source. Preserve only
+    # independently revalidated configuration and content-free receipts.
+    evidence = {ref: {'digest': observation_digest(binding)} for ref, binding in bindings.items()
+                if (binding['tool_id'] == INVENTORY_TOOL_ID
+                    or is_tool_outcome(_saved_payload(binding, 'tool_outcome')))}
+    return {'schema_version': 1, 'evidence': evidence, 'withheld': False}
+
+
 def prepare_owner_partial_report(atomic, *, authorized, cancelled):
     """Prepare a report for the daemon's fenced, cancellation-locked finish."""
     if atomic.scheduled_origin or atomic.telegram_origin or cancelled() or not authorized() or atomic.steering_context():
