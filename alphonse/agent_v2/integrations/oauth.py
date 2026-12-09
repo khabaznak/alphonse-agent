@@ -696,7 +696,7 @@ class OAuthService:
             authorized_record()
             return token['access_token']
 
-    def renew_gmail_inbox(self, session, binding, *, guard):
+    def renew_gmail_inbox(self, session, binding, *, guard, before_exchange=None):
         """Ensure current credentials for one already-authorized owner Inbox scope.
 
         This is a host operation. It takes a protected adapter binding, returns
@@ -722,7 +722,10 @@ class OAuthService:
             self._owned(session, connection_id)
             return record, grant
 
-        authorized()
+        # Join before inspecting the vault. The leader may be replacing the
+        # old credential reference while another request reaches this point.
+        guard()
+        self._owned(session, connection_id)
         if 'google' not in self.clients:
             raise OAuthError('oauth_provider_unconfigured')
         with self.lock:
@@ -751,6 +754,8 @@ class OAuthService:
                 token = self._read(record)
                 if not self._access_token_current(token):
                     guard()
+                    if before_exchange is not None:
+                        before_exchange()
                     self._exchange_inbox_refresh(session, record, grant, token)
                 generation = authorized()[0].credential_generation
             flight.set_result(generation)

@@ -23,8 +23,10 @@ the owner.
   distinguishes a temporary renewal failure, rejected consent, uncertain
   exchange, and a provider response that cannot verify the count.
 - [Decision 007](../decisions.md#decision-007--tool-execution-and-study)
-  keeps the maintenance and provider observations separate. It fences old
-  credentials on revocation, cancellation, or uncertain persistence.
+  keeps the maintenance and provider observations separate. A stop prevents
+  mailbox reads and delivery. If Google has already returned a rotation, the
+  host can persist it to reconcile that exchange while the grant still holds.
+  A revoked grant or uncertain persistence fences future use.
 - [Decision 008](../decisions.md#decision-008--planner-study-and-execution)
   puts credential work inside the trusted executor. Study receives the
   allowlisted facts and Planner addresses any remaining gap. The model can

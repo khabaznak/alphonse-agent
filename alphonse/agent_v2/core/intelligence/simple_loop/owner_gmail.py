@@ -264,7 +264,7 @@ def probe_owner_gmail(service, search_service, actor, *, guard, unit='messages',
             raise CheckStopped('blocked', 'owner_gmail_authority_changed')
 
     try:
-        generation = oauth.renew_gmail_inbox(session, binding, guard=renewal_guard)
+        generation = oauth.renew_gmail_inbox(session, binding, guard=guard, before_exchange=renewal_guard)
     except OAuthError as exc:
         guard()
         code = exc.args[0] if exc.args else ''

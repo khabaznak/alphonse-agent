@@ -91,9 +91,13 @@ def test_two_requests_share_one_refresh(f):
         entered.set()
         assert release.wait(4)
 
+    follower_checks = 0
+
     def follower_guard():
-        # First call is exact authorization. Subsequent checks include waiting.
-        if entered.is_set():
+        nonlocal follower_checks
+        follower_checks += 1
+        # The second check happens while waiting on the shared exchange.
+        if follower_checks == 2:
             joined.set()
 
     f.service.clients['google'].on_refresh = refresh
