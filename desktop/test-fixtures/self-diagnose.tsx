@@ -4,7 +4,9 @@ import App from "../src/App";
 import "../src/styles.css";
 
 const options = new URLSearchParams(location.search);
-const renewal = options.get("scenario") === "renewal";
+const scenario = options.get("scenario");
+const renewal = scenario === "renewal";
+const automatic = scenario === "automatic-zero" || scenario === "automatic-incomplete";
 const spanish = options.get("lang") === "es";
 const language = spanish ? "es-MX" : "en-US";
 Object.defineProperty(navigator, "language", { configurable: true, value: language });
@@ -43,6 +45,15 @@ function history() {
     phase: renewal ? "credential" : "preflight", disposition: renewal ? "renewal_required" : "missing_grant",
     authorization: renewal ? "granted" : "missing", credential: renewal ? "expired" : "unknown",
   };
+  const automaticReceipt = automatic ? {
+    ...base, phase: "verification", disposition: scenario === "automatic-zero" ? "verified" : "incomplete",
+    contact: "yes", authorization: "granted", credential: "current",
+    ...(scenario === "automatic-zero" ? { count: 0 } : {}),
+    maintenance: {
+      ...base, receipt_id: maintenanceId, phase: "credential", disposition: "maintenance_confirmed",
+      change: "credential", authorization: "granted", credential: "current",
+    },
+  } : undefined;
   const maintenance = state.maintained ? {
     ...base, receipt_id: maintenanceId, phase: "settings", disposition: "maintenance_confirmed",
     authorization: "granted", credential: "unknown", attempted_at: at(state.maintained), expires_at: until(state.maintained),
@@ -61,9 +72,12 @@ function history() {
       { id: messageId, role: "user", source: "desktop", created_at: at(state.started - 1000), sequence: 1,
         content: spanish ? "¿Puedes comprobar cuántos mensajes sin leer tengo en Recibidos de Gmail?" : "Could you check the unread count in my Gmail Inbox?" },
       { id: `owner:${messageId}`, role: "assistant", source: "desktop", created_at: at(state.started), sequence: 2,
-        content: spanish ? (renewal ? "El acceso a Gmail había vencido cuando intenté comprobar el conteo." : "La cuenta está configurada. Me falta acceso a Recibidos para comprobar el conteo.")
+        content: automatic ? (scenario === "automatic-zero"
+          ? (spanish ? "Verifiqué que hay cero mensajes sin leer." : "I verified zero unread messages.")
+          : (spanish ? "Recibidos respondió sin un conteo verificable." : "Gmail replied without a verifiable Inbox count."))
+          : spanish ? (renewal ? "El acceso a Gmail había vencido cuando intenté comprobar el conteo." : "La cuenta está configurada. Me falta acceso a Recibidos para comprobar el conteo.")
           : (renewal ? "I found that Gmail access had expired when I tried the Inbox check." : "The Gmail account is configured. I need Inbox access to check the count."),
-        integration_diagnostic: { ...base,
+        integration_diagnostic: automaticReceipt ?? { ...base,
           ...(!maintenance ? { action: { kind: actionKind, id: attemptId } }
             : { maintenance, ...(!checkDone && !state.checkStopped ? { action: {
                 kind: "recheck", id: maintenanceId, expires_at: maintenance.expires_at,

@@ -27,13 +27,15 @@ from alphonse.agent_v2.runtime import build_runtime_host
 from alphonse.agent_v2.users import V2UserStore
 
 
-CASES = ('missing-grant', 'authorized', 'expired-token', 'grant-recovery', 'renewal-incomplete')
+CASES = ('missing-grant', 'authorized', 'expired-token', 'grant-recovery', 'renewal-incomplete', 'automatic-zero', 'automatic-incomplete')
 GOALS = {
     'missing-grant': 'How many unread messages are in my Gmail inbox right now?',
     'authorized': 'Peux-tu me dire combien de messages non lus sont dans ma boîte de réception Gmail ?',
     'expired-token': 'Could you check how many unread messages I have in my Gmail inbox?',
     'grant-recovery': 'Could you check how many unread messages I have in my Gmail inbox?',
     'renewal-incomplete': '¿Puedes revisar cuántos mensajes no leídos tengo en la bandeja de entrada de Gmail?',
+    'automatic-zero': 'Could you check how many unread messages I have in my Gmail Inbox?',
+    'automatic-incomplete': '¿Puedes revisar cuántos mensajes no leídos tengo en Recibidos de Gmail?',
 }
 PRIVATE_MARKERS = ('fake-oauth-access', 'fake-oauth-refresh', 'FAKE_GMAIL_UNUSED_FIELD')
 
@@ -76,7 +78,7 @@ class FakeGoogle:
 def seed(accounts, session, case):
     account = accounts.create_connection(session, connection_id='dojo-gmail', provider_key='google',
         provider_subject='invented-subject', display_name='Synthetic Gmail')
-    seconds = -1 if case in {'expired-token', 'renewal-incomplete'} else 3600
+    seconds = -1 if case in {'expired-token', 'renewal-incomplete', 'automatic-zero', 'automatic-incomplete'} else 3600
     accounts.integrations.install_credentials('dojo-gmail',
         {'access_token': PRIVATE_MARKERS[0], 'refresh_token': PRIVATE_MARKERS[1],
          'expires_at': str(time.time() + seconds)}, expected_generation=0)
@@ -176,10 +178,11 @@ def run(router, case, *, timeout=100):
             owner = users.onboard(display_name='Synthetic owner', users_root=root / 'users')
             users.set_workspace_root(root / 'workspace')
             backend, google = MemoryBackend(), FakeGoogle()
-            if case == 'renewal-incomplete':
+            if case in {'automatic-zero', 'automatic-incomplete', 'renewal-incomplete', 'expired-token'}:
                 google.allow_refresh = True
+            if case in {'automatic-incomplete', 'renewal-incomplete'}:
                 del google.label['messagesUnread']
-            elif case == 'grant-recovery':
+            elif case in {'grant-recovery', 'automatic-zero'}:
                 google.label['messagesUnread'] = 0
             store = SQLiteIntegrationStore(db, credential_vault=CredentialVault(backend))
             accounts = AccountService(store, users)
@@ -207,19 +210,19 @@ def run(router, case, *, timeout=100):
                 answer = first.get('answer')
                 recovery = {}
                 followup = None
-                if case in {'renewal-incomplete', 'grant-recovery'} and first.get('acknowledgement') == 'client_acknowledged':
+                if first.get('acknowledgement') == 'client_acknowledged':
+                    recovery['original_turn_receipt'] = _card_receipt(client, owner.user_id, first['id'])
+                if case == 'grant-recovery' and first.get('acknowledgement') == 'client_acknowledged':
                     calls_before = len(google.gmail_reads)
                     try:
                         recovery = _recover(client, owner.user_id, first['id'], case, store.get('dojo-gmail'))
                     except RuntimeError:
                         recovery = {'status': 'settings_or_probe_ipc_failed'}
                     recovery['provider_reads_before_settings'] = calls_before
-                    # The evaluator makes the Settings and recheck choices. A
-                    # fresh model decision explains the existing evidence.
-                    if case == 'renewal-incomplete' and recovery.get('recheck_receipt'):
-                        followup = _acknowledge(client,
-                            'Based on what we already tried, what changed and what could you confirm? Please answer in English.',
-                            timeout)
+                if case in {'automatic-incomplete', 'renewal-incomplete'} and recovery.get('original_turn_receipt'):
+                    followup = _acknowledge(client,
+                        'Based on what we already tried, what changed and what could you confirm? Please answer in English.',
+                        timeout)
                 return {'case': case, 'goal': goal, 'ipc': first['ipc'], 'answer': answer, 'kind': first.get('kind'),
                         'client_acknowledgement': first.get('acknowledgement'), 'decisions': decisions,
                         'recovery': recovery, 'followup': followup,

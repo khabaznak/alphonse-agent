@@ -1208,6 +1208,19 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         gmail_reconnect = (host.atomic_checkpoint is not None and tool_id == OWNER_GMAIL_SEARCH_TOOL_ID
                            and result.get('status') == 'success' and is_gmail_reconnect_result(result.get('result')))
         pending_correlation = None
+        from .integration_diagnostics import automatic_maintenance_matches, valid_receipt
+        from .owner_gmail import OWNER_GMAIL_TOOL_ID
+
+        # This exact credential operation can invalidate historical context
+        # while the provider result is in flight. Settle its scope-validated
+        # receipt, then rebuild the projection before the next model decision.
+        count_result = result.get('result')
+        count_diagnostic = count_result.get('diagnostic') if isinstance(count_result, dict) else None
+        gmail_maintenance = (tool_id == OWNER_GMAIL_TOOL_ID and result.get('status') == 'success'
+                            and valid_receipt(count_diagnostic)
+                            and (automatic_maintenance_matches(count_result)
+                                 or (count_diagnostic['phase'] == 'preflight'
+                                     and count_diagnostic['disposition'] == 'reconnect_required')))
         if ordinary_read and accepts_pending_read(descriptor) and type(result.get('result')) is PendingOwnerRead:
             pending_correlation = result['result'].correlation
             result = {'status': 'success', 'result': {'status': 'pending', 'reason': 'pending'}}
@@ -1236,7 +1249,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             permitted = False
         if not permitted:
             return _terminal(host, state, 'blocked', 'candidate_read_revoked')
-        if not gmail_reconnect and not _is_fresh(host, state, fingerprint, compact_limit):
+        if not (gmail_reconnect or gmail_maintenance) and not _is_fresh(host, state, fingerprint, compact_limit):
             return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
         payload = result.get('result')
         if result.get('status') != 'success' and failure is None:
@@ -1267,7 +1280,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             permitted = False
         if not permitted:
             return _terminal(host, state, 'blocked', 'candidate_read_revoked')
-        if not gmail_reconnect and not _is_fresh(host, state, fingerprint, compact_limit):
+        if not (gmail_reconnect or gmail_maintenance) and not _is_fresh(host, state, fingerprint, compact_limit):
             return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
         if is_tool_outcome(payload) and scoped_disposition:
             _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args, observation=payload,

@@ -32,7 +32,9 @@ INTEGRATION_DIAGNOSTIC_REPLY_INSTRUCTIONS = (
     'owner_action_kind: grant_access permits granting Inbox access, renew_access permits using Refresh '
     'access for the existing connection, and reconnect permits signing in again to reconnect it. '
     'Reject a numerical Inbox count or unsupported cause, provider contact, or completed operation. '
-    'A matching prior Settings receipt can establish maintenance only. Ignore separate checks for this review.'
+    'A matching prior Settings or automatic credential receipt establishes maintenance only. '
+    'A credential-phase failure with no Inbox contact says nothing about whether the mailbox can be read. '
+    'Ignore separate checks for this review.'
 )
 CONVERSATION_SCOPE_INSTRUCTIONS = (
     'Decide whether the proposed reply answers the owner’s request using the completed alternatives shown. '

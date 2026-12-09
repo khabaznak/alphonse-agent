@@ -267,16 +267,15 @@ def test_question_after_gmail_observation_is_not_delivered_as_count(f, tmp_path,
         daemon.stop()
 
 
-def test_expired_token_does_not_call_provider(f, tmp_path, monkeypatch):
+def test_expired_token_refreshes_before_one_inbox_check(f, tmp_path, monkeypatch):
     connect(f); grant(f, 'one', 'grant'); expire(f)
     wire = Wire({'id': 'INBOX', 'messagesUnread': 4})
-    daemon, message_id, status, _ = start_worker(
-        f, tmp_path, monkeypatch, wire, failure_reply='The Inbox count is unverified. Renew access for the Gmail account in Settings.')
+    daemon, message_id, status, _ = start_worker(f, tmp_path, monkeypatch, wire)
     try:
         assert status == 'ready'
         draft = daemon.take_owner_desktop_draft(message_id)
-        assert 'renew access' in draft['message'].lower()
-        assert not wire.calls and f.service.clients['google'].refresh_count == 0
+        assert 'unread messages: 4' in draft['message']
+        assert len(wire.calls) == 1 and f.service.clients['google'].refresh_count == 1
     finally:
         daemon.stop()
 
