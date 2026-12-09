@@ -5,6 +5,7 @@ Only managed executors may consume token(); it is not an IPC/tool response.
 """
 from __future__ import annotations
 
+from concurrent.futures import Future, TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -250,6 +251,7 @@ class OAuthService:
                                      if client_factory is ProviderClient else client_factory(c)) for c in clients}
         self.pending = {}
         self.outlook_attempts = {}
+        self._gmail_inbox_renewals = {}
         self.lock = threading.RLock()
         with self.store._connect() as db:
             db.execute('CREATE TABLE IF NOT EXISTS v2_oauth_leases (connection_id TEXT PRIMARY KEY, nonce TEXT NOT NULL)')
@@ -397,19 +399,35 @@ class OAuthService:
         return self._outlook_attempt(session, provider, attempt_id, cancel=True)
 
     @contextmanager
-    def _lease(self, connection_id):
+    def _lease(self, connection_id, *, retain_uncertain=False):
         nonce = secrets.token_hex(16)
         with self.store._connect() as db:
             cursor = db.execute('INSERT OR IGNORE INTO v2_oauth_leases VALUES (?, ?)', (connection_id, nonce))
             if cursor.rowcount != 1:
                 raise OAuthError('oauth_operation_in_progress')
+        release = True
         try:
             yield
+        except OAuthError as exc:
+            # A dispatched exchange whose outcome is unknown must not replay
+            # a possibly consumed refresh credential after restart.
+            release = not (retain_uncertain and exc.args == ('oauth_inbox_refresh_unconfirmed',))
+            raise
         finally:
-            with self.store._connect() as db:
-                db.execute('DELETE FROM v2_oauth_leases WHERE connection_id=? AND nonce=?', (connection_id, nonce))
+            if release:
+                with self.store._connect() as db:
+                    db.execute('DELETE FROM v2_oauth_leases WHERE connection_id=? AND nonce=?', (connection_id, nonce))
 
-    def _persist(self, session, record, token, *, subject=None, capabilities=None, scopes=None, outlook_grant=None):
+    @staticmethod
+    def _live_grant_locked(db, connection_id, grant):
+        row = db.execute('SELECT revision, definition FROM v2_account_grants WHERE grant_id=? AND connection_id=?',
+                         (grant['grant_id'], connection_id)).fetchone()
+        return (row is not None and row['revision'] == grant['revision']
+                and json.loads(row['definition']) == grant
+                and account_grant_is_live(grant, datetime.now(timezone.utc)))
+
+    def _persist(self, session, record, token, *, subject=None, capabilities=None, scopes=None,
+                 outlook_grant=None, inbox_grant=None):
         # Validate trusted principal again after network I/O.
         current = self._owned(session, record.integration_id)
         if current.connection != record.connection or current.credential_generation != record.credential_generation:
@@ -438,13 +456,9 @@ class OAuthService:
                 db.execute('BEGIN IMMEDIATE')
                 if self.transaction_guard is not None and self.transaction_guard(db, session) is not True:
                     raise PermissionError('oauth_session_unavailable')
-                if outlook_grant is not None:
-                    row = db.execute('SELECT revision, definition FROM v2_account_grants WHERE grant_id=? AND connection_id=?',
-                                     (outlook_grant['grant_id'], record.integration_id)).fetchone()
-                    if (row is None or row['revision'] != outlook_grant['revision']
-                            or json.loads(row['definition']) != outlook_grant
-                            or not account_grant_is_live(outlook_grant, datetime.now(timezone.utc))):
-                        raise PermissionError('account_grant_denied')
+                grant = outlook_grant if outlook_grant is not None else inbox_grant
+                if grant is not None and not self._live_grant_locked(db, record.integration_id, grant):
+                    raise PermissionError('account_grant_denied')
                 cursor = db.execute('''UPDATE v2_integrations SET connection_json=?, credential_ref=?,
                     credential_generation=?, enabled=1, revocation_pending=0, credential_deletion_pending=0,
                     secret_json='{}', updated_at=? WHERE integration_id=? AND connection_json=?
@@ -682,6 +696,114 @@ class OAuthService:
             authorized_record()
             return token['access_token']
 
+    def renew_gmail_inbox(self, session, binding, *, guard, before_exchange=None):
+        """Ensure current credentials for one already-authorized owner Inbox scope.
+
+        This is a host operation. It takes a protected adapter binding, returns
+        only a credential generation, and never acquires data from Gmail.
+        """
+        resource = binding['resource']
+        content = binding.get('operation') == GMAIL_CONTENT_OPERATION
+        if resource not in {'INBOX', 'gmail:all'} or (content and resource != 'INBOX'):
+            raise PermissionError('account_grant_denied')
+        connection_id = binding['connection_id']
+
+        def authorized():
+            guard()
+            record, grant = self.accounts.authorize(session, connection_id=connection_id,
+                grant_id=binding['grant_id'], operation=GMAIL_CONTENT_OPERATION if content else 'mail_read',
+                resources=[resource], recipient_user_ids=[session.actor_user_id] if content else [],
+                required_scopes=[GMAIL_READ_SCOPE], expected_grant_revision=binding['grant_revision'],
+                owner_gmail_content=content)
+            if (record.provider_key != 'google' or record.connection['owner_user_id'] != session.actor_user_id
+                    or record.connection['revision'] != binding['connection_revision']
+                    or record.credential_generation < binding['credential_generation']):
+                raise PermissionError('account_grant_denied')
+            self._owned(session, connection_id)
+            return record, grant
+
+        # Join before inspecting the vault. The leader may be replacing the
+        # old credential reference while another request reaches this point.
+        guard()
+        self._owned(session, connection_id)
+        if 'google' not in self.clients:
+            raise OAuthError('oauth_provider_unconfigured')
+        with self.lock:
+            flight = self._gmail_inbox_renewals.get(connection_id)
+            leader = flight is None
+            if leader:
+                flight = self._gmail_inbox_renewals[connection_id] = Future()
+        if not leader:
+            until = time.monotonic() + 20  # Same bound as the OAuth token exchange.
+            while not flight.done():
+                guard()
+                if time.monotonic() >= until:
+                    raise OAuthError('oauth_operation_in_progress')
+                try:
+                    flight.result(timeout=min(.1, max(0, until - time.monotonic())))
+                except FutureTimeout:
+                    continue
+                except OAuthError:
+                    break
+            flight.result()
+            return authorized()[0].credential_generation
+
+        try:
+            with self._lease(connection_id, retain_uncertain=True):
+                record, grant = authorized()
+                token = self._read(record)
+                if not self._access_token_current(token):
+                    guard()
+                    if before_exchange is not None:
+                        before_exchange()
+                    self._exchange_inbox_refresh(session, record, grant, token)
+                generation = authorized()[0].credential_generation
+            flight.set_result(generation)
+            return generation
+        except Exception as exc:
+            # The leader's cancellation or grant change does not belong to
+            # waiting requests. They can safely report the shared attempt ended.
+            flight.set_exception(exc if isinstance(exc, OAuthError)
+                                 else OAuthError('oauth_operation_in_progress'))
+            raise
+        finally:
+            with self.lock:
+                self._gmail_inbox_renewals.pop(connection_id, None)
+
+    def _exchange_inbox_refresh(self, session, record, grant, token):
+        from requests.exceptions import ConnectTimeout, HTTPError
+
+        scopes = record.connection['granted_scopes']
+        try:
+            refreshed = self.clients['google'].refresh(token, scopes)
+        except OAuthError:
+            # The client could not load its local configuration.
+            raise
+        except Exception as exc:
+            code = _exchange_error_code(exc)
+            if code == 'oauth_exchange_invalid_grant':
+                if not self._mark_granted_reconnect(session, record, grant['grant_id'], grant['revision']):
+                    raise PermissionError('account_grant_denied') from None
+                raise OAuthError('oauth_reauth_required') from None
+            response = exc.response if isinstance(exc, HTTPError) else None
+            if (isinstance(exc, ConnectTimeout) or code == 'oauth_exchange_temporarily_unavailable'
+                    or getattr(exc, 'error', None) == 'server_error'
+                    or (response is not None and response.status_code == 429)):
+                raise OAuthError('oauth_provider_unavailable') from None
+            if code in {'oauth_exchange_invalid_client', 'oauth_exchange_unauthorized_client',
+                        'oauth_exchange_invalid_request', 'oauth_exchange_access_denied'}:
+                raise OAuthError('oauth_provider_unconfigured') from None
+            raise OAuthError('oauth_inbox_refresh_unconfirmed') from None
+        try:
+            refreshed, granted = self._validated(refreshed, scopes, old=token, provider='google')
+            if granted != sorted(scopes) or not self._access_token_current(refreshed):
+                raise OAuthError('oauth_scopes_changed')
+            self._persist(session, record, refreshed, scopes=scopes, inbox_grant=grant)
+        except Exception:
+            # Google may have rotated its refresh token. Keep the durable
+            # uncertainty fence if we could not safely store the result.
+            raise OAuthError('oauth_inbox_refresh_unconfirmed') from None
+
     def list_gmail_labels(self, session: AccountSession, *, connection_id: str, expected_revision: int):
         """List label names and IDs from the connected Gmail account for owner settings."""
         from alphonse.agent_v2.integrations.gmail import GmailHTTPError, GmailTransport
@@ -834,10 +956,14 @@ class OAuthService:
 
     def require_outlook_reconnect(self, session, record, *, grant_id, grant_revision):
         """Mark rejected Outlook credentials only while that generation remains current."""
+        if record.provider_key != 'microsoft' or record.connection['capabilities'] != [OUTLOOK_INBOX_OPERATION]:
+            return False
+        return self._mark_granted_reconnect(session, record, grant_id, grant_revision)
+
+    def _mark_granted_reconnect(self, session, record, grant_id, grant_revision):
         current = self._owned(session, record.integration_id)
         value = current.connection
-        if (current.provider_key != 'microsoft' or value != record.connection
-                or value['capabilities'] != [OUTLOOK_INBOX_OPERATION] or value['status'] != 'connected'
+        if (value != record.connection or value['status'] != 'connected'
                 or current.credential_generation != record.credential_generation or not current.enabled):
             return False
         from alphonse.agent_v2.integrations.store import _now_iso

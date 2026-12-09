@@ -27,7 +27,7 @@ export type DiagnosticReceipt = {
   count?: number;
 };
 export type IntegrationDiagnostic = DiagnosticReceipt & {
-  maintenance?: DiagnosticReceipt & { kind: MaintenanceKind; completed_at: string };
+  maintenance?: DiagnosticReceipt & ({ kind: MaintenanceKind; completed_at: string } | { kind: "automatic" });
   recheck_status?: "checking" | "complete" | "cancelled" | "failed" | "interrupted";
   recheck?: DiagnosticReceipt;
   action?: DiagnosticAction;
@@ -68,7 +68,10 @@ function decodeReceipt(item: Record<string, unknown>): DiagnosticReceipt | undef
     || !oneOf(["granted", "missing", "denied", "unknown"], item.authorization)
     || !oneOf(["current", "expired", "reconnect_required", "busy", "unknown"], item.credential)
     || !timestamp(item.attempted_at) || !timestamp(item.expires_at) || Date.parse(item.expires_at) <= Date.parse(item.attempted_at)) return;
-  if ((item.phase === "settings") !== (item.disposition === "maintenance_confirmed")) return;
+  if (item.phase === "settings" && item.disposition !== "maintenance_confirmed") return;
+  if (item.disposition === "maintenance_confirmed" && item.phase !== "settings"
+    && !(item.phase === "credential" && item.change === "credential" && item.credential === "current"
+         && item.authorization === "granted" && item.contact === "no" && item.configured === "yes")) return;
   const result: DiagnosticReceipt = {
     version: 1, receipt_id: item.receipt_id, provider: "gmail", capability: "inbox_unread", unit: item.unit,
     phase: item.phase, disposition: item.disposition, contact: item.contact, configured: item.configured,
@@ -93,6 +96,10 @@ export function decodeIntegrationDiagnostic(value: unknown): IntegrationDiagnost
   if (maintenance && maintenanceReceipt?.phase === "settings" && maintenanceReceipt.unit === receipt.unit
     && oneOf(maintenanceKinds, maintenance.kind) && timestamp(maintenance.completed_at)) {
     result.maintenance = { ...maintenanceReceipt, kind: maintenance.kind, completed_at: maintenance.completed_at };
+  } else if (maintenanceReceipt?.phase === "credential" && maintenanceReceipt.disposition === "maintenance_confirmed"
+    && maintenanceReceipt.unit === receipt.unit && maintenanceReceipt.receipt_id !== receipt.receipt_id
+    && Date.parse(maintenanceReceipt.attempted_at) <= Date.parse(receipt.attempted_at)) {
+    result.maintenance = { ...maintenanceReceipt, kind: "automatic" };
   }
   if (oneOf(["checking", "complete", "cancelled", "failed", "interrupted"], item.recheck_status)) result.recheck_status = item.recheck_status;
   const recheck = map(item.recheck);
@@ -105,7 +112,7 @@ export function decodeIntegrationDiagnostic(value: unknown): IntegrationDiagnost
     && ((action.kind === "grant_access" && item.disposition === "missing_grant")
       || (action.kind === "renew_access" && item.disposition === "renewal_required")
       || (action.kind === "reconnect" && item.disposition === "reconnect_required")
-      || (action.kind === "recheck" && result.maintenance !== undefined && (result.recheck_status === undefined || result.recheck_status === "checking")))) {
+      || (action.kind === "recheck" && result.maintenance?.phase === "settings" && (result.recheck_status === undefined || result.recheck_status === "checking")))) {
     result.action = { kind: action.kind, id: action.id, ...(timestamp(action.expires_at) ? { expires_at: action.expires_at } : {}) };
   }
   return result;
@@ -124,7 +131,8 @@ const copy = {
     missing: "Grant needed",
     denied: "Denied",
     checked: "Last check",
-    maintenance: { grant_access: "Inbox access saved", renew_access: "Gmail access refreshed", reconnect: "Gmail account reconnected" },
+    renewalUnavailable: "Gmail access renewal was temporarily unavailable",
+    maintenance: { automatic: "Gmail access renewed automatically", grant_access: "Inbox access saved", renew_access: "Gmail access refreshed", reconnect: "Gmail account reconnected" },
     action: { grant_access: "Review Inbox access", renew_access: "Review access renewal", reconnect: "Review reconnection", recheck: "Recheck Gmail Inbox" },
     result: {
       verified: "Verified",
@@ -182,7 +190,8 @@ const copy = {
     missing: "Falta autorización",
     denied: "Denegado",
     checked: "Última comprobación",
-    maintenance: { grant_access: "Se guardó el acceso a Recibidos", renew_access: "Se renovó el acceso a Gmail", reconnect: "Se reconectó la cuenta de Gmail" },
+    renewalUnavailable: "La renovación del acceso a Gmail no estuvo disponible temporalmente",
+    maintenance: { automatic: "Se renovó automáticamente el acceso a Gmail", grant_access: "Se guardó el acceso a Recibidos", renew_access: "Se renovó el acceso a Gmail", reconnect: "Se reconectó la cuenta de Gmail" },
     action: { grant_access: "Revisar acceso a Recibidos", renew_access: "Revisar renovación del acceso", reconnect: "Revisar reconexión", recheck: "Volver a comprobar Recibidos de Gmail" },
     result: {
       verified: "Verificada",

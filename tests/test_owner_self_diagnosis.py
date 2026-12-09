@@ -110,6 +110,13 @@ def test_missing_grant_uses_one_action_and_verifies_zero_on_original_turn_after_
 
 
 def test_renewal_then_incomplete_probe_does_not_offer_settings_again(f, tmp_path, monkeypatch):
+    # Historical manually offered renewal actions can still be completed
+    # after an upgrade. Recheck remains a separate, read-only operation.
+    from alphonse.agent_v2.core.intelligence.simple_loop import owner_gmail
+
+    probe = owner_gmail.probe_owner_gmail
+    monkeypatch.setattr(owner_gmail, 'probe_owner_gmail',
+                        lambda *args, **kwargs: probe(*args, **{**kwargs, 'renew': False}))
     connect(f)
     f.accounts.save_grant(f.owner, **dict(scope_values(GMAIL_CONTENT_OPERATION), grant_id='other-grant'))
     f.accounts.save_grant(f.owner, **dict(scope_values('mail_read'), grant_id='grant'))

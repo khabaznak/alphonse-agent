@@ -4,9 +4,11 @@ import { diagnosticCopy, type DiagnosticAction, type DiagnosticReceipt, type Int
 export function IntegrationCheckOutcome({ diagnostic, timezone }: { diagnostic: DiagnosticReceipt; timezone?: string }) {
   const copy = diagnosticCopy();
   const formatter = new Intl.DateTimeFormat(copy.language, { dateStyle: "medium", timeStyle: "short", timeZone: timezone });
+  const outcome = diagnostic.phase === "credential" && diagnostic.disposition === "transport_failed"
+    ? copy.renewalUnavailable : copy.result[diagnostic.disposition];
   return <>
     <dt>{copy.checked}</dt>
-    <dd>{copy.result[diagnostic.disposition]}{diagnostic.count !== undefined && <> · {diagnostic.count.toLocaleString(copy.language)} {copy[diagnostic.unit]}</>}
+    <dd>{outcome}{diagnostic.count !== undefined && <> · {diagnostic.count.toLocaleString(copy.language)} {copy[diagnostic.unit]}</>}
       {diagnostic.phase !== "settings" && <>{" · "}<time dateTime={diagnostic.attempted_at}>
         {formatter.format(new Date(diagnostic.attempted_at))}
       </time></>}
@@ -37,7 +39,7 @@ export function IntegrationDiagnosticCard({ diagnostic, messageId, timezone, pen
   const verifying = diagnostic.recheck_status === "checking" || (pending && action && action.kind === "recheck");
   const opening = pending && action && action.kind !== "recheck";
   const status = diagnostic.recheck_status;
-  const current = diagnostic.recheck ?? diagnostic.maintenance ?? diagnostic;
+  const current = diagnostic.recheck ?? (diagnostic.maintenance?.phase === "settings" ? diagnostic.maintenance : diagnostic);
   return <section className="conversation-readback-status integration-diagnostic-card" lang={copy.language}
       aria-label={copy.label} id={`integration-diagnostic-${messageId}`} tabIndex={-1}>
     <strong>{copy.label}</strong>

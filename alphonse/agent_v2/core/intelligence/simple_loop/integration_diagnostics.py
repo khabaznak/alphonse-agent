@@ -61,8 +61,11 @@ def valid_receipt(value) -> bool:
                     and value['authorization'] == 'granted' and type(value.get('count')) is int
                     and value['count'] >= 0 and 'change' not in value)
         if disposition == 'maintenance_confirmed':
-            return (value['phase'] == 'settings' and 'count' not in value
-                    and value.get('change') in {'credential', 'grant', 'unknown'})
+            return ('count' not in value and (
+                value['phase'] == 'settings' and value.get('change') in {'credential', 'grant', 'unknown'}
+                or value['phase'] == 'credential' and value.get('change') == 'credential'
+                and value['credential'] == 'current' and value['authorization'] == 'granted'
+                and value['configured'] == 'yes' and value['contact'] == 'no'))
         return value['phase'] != 'settings' and 'count' not in value and 'change' not in value
     except (TypeError, ValueError, OverflowError):
         return False
@@ -97,4 +100,18 @@ def model_projection(payload):
     value = payload.get('diagnostic') if type(payload) is dict else None
     if not valid_receipt(value):
         return None
-    return {key: field for key, field in value.items() if key != 'action'}
+    result = {key: field for key, field in value.items() if key != 'action'}
+    if automatic_maintenance_matches(payload):
+        result['maintenance'] = payload['automatic_maintenance'].copy()
+    return result
+
+
+def automatic_maintenance_matches(payload):
+    probe = payload.get('diagnostic')
+    maintenance = payload.get('automatic_maintenance')
+    return (valid_receipt(maintenance) and valid_receipt(probe)
+            and maintenance['phase'] == 'credential'
+            and maintenance['disposition'] == 'maintenance_confirmed'
+            and all(maintenance[key] == probe[key] for key in ('provider', 'capability', 'unit'))
+            and maintenance['receipt_id'] != probe['receipt_id']
+            and _timestamp(maintenance['attempted_at']) <= _timestamp(probe['attempted_at']))

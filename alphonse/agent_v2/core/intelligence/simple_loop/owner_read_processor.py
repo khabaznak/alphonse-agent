@@ -650,7 +650,8 @@ class OwnerReadConversationProcessor:
                     projection += (
                         '\nAn Inbox diagnostic records one capability at one point in time. Compare earlier '
                         'attempts only for the same provider, capability and count unit. A confirmed Settings '
-                        'change can justify a check. The change alone proves nothing about the count. '
+                        'change can justify a check. A nested credential maintenance receipt means access was '
+                        'renewed automatically. The change alone proves nothing about the count. '
                         'A response may establish provider contact while leaving the count unverified. '
                         'Keep an unresolved count open. A repeated result can justify a partial report or '
                         'another relevant authorized check, without repeating this Inbox probe in this turn. '

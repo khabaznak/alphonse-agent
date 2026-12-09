@@ -14,8 +14,9 @@ from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.tools.registry import ToolDefinition
 from alphonse.agent_v2.integrations.gmail import ALL_MAIL, SCOPE
 from alphonse.agent_v2.integrations.gmail_unread import GmailUnreadService
+from alphonse.agent_v2.integrations.oauth import OAuthError
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
-from .integration_diagnostics import is_fresh, receipt, valid_receipt
+from .integration_diagnostics import automatic_maintenance_matches, is_fresh, receipt, valid_receipt
 from .owner_direct_claim import verify_owner_execution_claim
 from .owner_status_followup import CHECK_SCHEMA, GMAIL_INBOX, INDEPENDENT_CHECKS, independent_checks
 
@@ -74,13 +75,15 @@ def _gmail_diagnostic(payload):
 
 def owner_gmail_failure_message(payload: Any) -> str | None:
     if (not isinstance(payload, dict)
-            or set(payload) - {'failure_scope_sha256', 'diagnostic', 'diagnostic_binding'}
+            or set(payload) - {'failure_scope_sha256', 'diagnostic', 'diagnostic_binding', 'automatic_maintenance'}
                 != {'schema_version', 'status', 'provider', 'reason'}
             or ('failure_scope_sha256' in payload and (not isinstance(payload['failure_scope_sha256'], str)
                 or not re.fullmatch(r'[0-9a-f]{64}', payload['failure_scope_sha256'])))
             or type(payload['schema_version']) is not int or payload['schema_version'] != 1
             or payload['status'] != 'unavailable' or payload['provider'] != 'gmail'
             or not isinstance(payload['reason'], str)):
+        return None
+    if 'automatic_maintenance' in payload and not automatic_maintenance_matches(payload):
         return None
     if 'diagnostic' in payload or 'diagnostic_binding' in payload:
         diagnostic = _gmail_diagnostic(payload)
@@ -126,6 +129,8 @@ _PROBE_FAILURES = {
     'gmail_provider_approval_denied': ('read_unavailable', 'denied', 'denied', 'current'),
     'gmail_authorization_unavailable': ('read_unavailable', 'denied', 'denied', 'unknown'),
     'gmail_credential_busy': ('read_unavailable', 'credential_busy', 'granted', 'busy'),
+    'gmail_renewal_temporarily_unavailable': ('read_unavailable', 'transport_failed', 'granted', 'expired'),
+    'gmail_renewal_unconfirmed': ('read_unavailable', 'unknown', 'granted', 'unknown'),
     'gmail_provider_rate_limit': ('read_unavailable', 'rate_limited', 'granted', 'current'),
     'gmail_throttled_or_unavailable': ('read_unavailable', 'transport_failed', 'granted', 'current'),
     'gmail_transport_unavailable': ('read_unavailable', 'transport_failed', 'granted', 'current'),
@@ -161,9 +166,10 @@ def label_count_observation(accounts, actor, binding, unit, result):
 
 
 class OwnerGmailService:
-    """Bounded label count; never activates account selection or token refresh."""
+    """Read-only label probe with scoped host credential maintenance."""
     def __init__(self, accounts, oauth_factory, *, transport=None, clock=None):
         self.accounts = accounts
+        self.oauth_factory = oauth_factory
         self.reader = GmailUnreadService(accounts, lambda session: _NoRefreshOAuth(oauth_factory(session)),
                                          transport=transport, clock=clock)
 
@@ -212,8 +218,7 @@ class OwnerGmailService:
         return label_count_observation(self.accounts, actor, before, unit, result)
 
 
-def probe_owner_gmail(service, search_service, actor, *, guard, unit='messages', expected_connection_id=None,
-                     context=None):
+def _probe_owner_gmail(service, search_service, actor, *, guard, unit, expected_connection_id, context):
     """Check Inbox with existing authority after a host-authorized entry point."""
     options = {} if expected_connection_id is None else {'expected_connection_id': expected_connection_id}
     result = service.observe(actor, guard=guard, unit=unit, **options)
@@ -228,6 +233,70 @@ def probe_owner_gmail(service, search_service, actor, *, guard, unit='messages',
                                             expected_connection_id=expected_connection_id)
     return result
 
+
+
+def probe_owner_gmail(service, search_service, actor, *, guard, unit='messages', expected_connection_id=None,
+                     context=None, renew=False):
+    options = dict(guard=guard, unit=unit, expected_connection_id=expected_connection_id, context=context)
+    result = _probe_owner_gmail(service, search_service, actor, **options)
+    diagnostic = _gmail_diagnostic(result)
+    binding = result.get('diagnostic_binding')
+    if (not renew or diagnostic is None or diagnostic['phase'] != 'credential'
+            or diagnostic['contact'] != 'no' or diagnostic['disposition'] not in {'renewal_required', 'credential_busy'}
+            or not isinstance(binding, dict)):
+        return result
+
+    session = AccountSession(actor)
+    # This is account maintenance on the owner's own connection. An Inbox
+    # share alone never authorizes changes to another owner's credentials.
+    record = service.accounts.integrations.get(binding['connection_id'])
+    if record is None or record.connection.get('owner_user_id') != actor:
+        return result
+    oauth = service.oauth_factory(session)
+
+    def renewal_guard():
+        guard()
+        current = (search_service.binding(actor)[0] if binding.get('operation') == GMAIL_CONTENT_OPERATION
+                   else service.binding(actor))
+        if (current is None or current['credential_generation'] < binding['credential_generation']
+                or any(current.get(key) != binding[key] for key in
+                       ('connection_id', 'connection_revision', 'grant_id', 'grant_revision'))):
+            raise CheckStopped('blocked', 'owner_gmail_authority_changed')
+
+    try:
+        generation = oauth.renew_gmail_inbox(session, binding, guard=guard, before_exchange=renewal_guard)
+    except OAuthError as exc:
+        guard()
+        code = exc.args[0] if exc.args else ''
+        if code == 'oauth_reauth_required':
+            return _preflight_observation(service.accounts, actor, unit)
+        reason = {'oauth_provider_unavailable': 'gmail_renewal_temporarily_unavailable',
+                  'oauth_operation_in_progress': 'gmail_credential_busy'}.get(code, 'gmail_renewal_unconfirmed')
+        return label_count_observation(service.accounts, actor, binding, unit, dict(
+            status='unknown', reason=reason, phase='credential', contact='no',
+            attempted_at=diagnostic['attempted_at']))
+    except PermissionError:
+        guard()
+        return _preflight_observation(service.accounts, actor, unit)
+    if generation < binding['credential_generation']:
+        raise CheckStopped('blocked', 'owner_gmail_authority_changed')
+    # Preserve the exact original authorization while allowing only the
+    # confirmed credential generation to change. The adapter guards each read.
+    if binding.get('operation') == GMAIL_CONTENT_OPERATION:
+        from .owner_gmail_search import count_with_inbox_content_grant
+
+        updated = count_with_inbox_content_grant(actor, unit, service=search_service, guard=renewal_guard,
+            context=context, otherwise=result, expected_connection_id=binding['connection_id'])
+    else:
+        updated = service.observe(actor, guard=renewal_guard, unit=unit,
+                                  expected_connection_id=binding['connection_id'])
+    observed = _gmail_diagnostic(updated)
+    if generation > binding['credential_generation'] and observed is not None:
+        updated['automatic_maintenance'] = _probe_receipt(
+            unit, phase='credential', disposition='maintenance_confirmed', configured='yes',
+            authorization='granted', credential='current', contact='no', change='credential',
+            attempted_at=diagnostic['attempted_at'])
+    return updated
 
 
 def _authorized(actor: str, context: Any) -> bool:
@@ -258,10 +327,10 @@ def execute_owner_gmail(arguments: dict[str, Any], *, context: Any) -> dict[str,
     def guard():
         if not _authorized(actor, context):
             raise CheckStopped('cancelled', 'owner_gmail_claim_unavailable')
+    desktop = context.messages.verify_trusted_local_owner_claim(context.claim_receipt, context.task)
     search_service = (getattr(context, 'owner_gmail_search_service', None)
-                      if context.messages.verify_trusted_local_owner_claim(context.claim_receipt, context.task)
-                      and context.task.project_id in ('', None) else None)
-    return probe_owner_gmail(service, search_service, actor, guard=guard, unit=unit, context=context)
+                      if desktop and context.task.project_id in ('', None) else None)
+    return probe_owner_gmail(service, search_service, actor, guard=guard, unit=unit, context=context, renew=desktop)
 
 
 def valid_gmail_receipt_scope(authority, fields):
@@ -276,13 +345,15 @@ def valid_gmail_receipt_scope(authority, fields):
 
 def saved_gmail_count_receipt(arguments, payload):
     try:
-        if (not isinstance(payload, dict) or set(payload) - {'diagnostic'} != {'schema_version', 'status', 'provider',
+        if (not isinstance(payload, dict) or set(payload) - {'diagnostic', 'automatic_maintenance'} != {'schema_version', 'status', 'provider',
                     'label_id', 'unit', 'count', 'observed_at', 'authority'}
                 or type(payload['schema_version']) is not int or payload['schema_version'] != 1
                 or payload['status'] != 'complete' or payload['provider'] != 'gmail'
                 or payload['label_id'] != 'INBOX' or payload['unit'] != owner_gmail_unit(arguments)
                 or type(payload['count']) is not int or payload['count'] < 0
                 or not isinstance(payload['observed_at'], str)):
+            return False
+        if 'automatic_maintenance' in payload and not automatic_maintenance_matches(payload):
             return False
         observed = datetime.fromisoformat(payload['observed_at'])
         if observed.tzinfo is None or observed > datetime.now(timezone.utc):
@@ -621,7 +692,8 @@ def valid_gmail_failure_history(conn, actor, payload, *, now=None):
 def build_owner_gmail_tool_definition() -> ToolDefinition:
     descriptor = ToolDescriptor(OWNER_GMAIL_TOOL_ID, 'owner_gmail_unread', ToolKind.NATIVE,
         'Read the current unread message or thread count in the owner’s Gmail INBOX when exactly one authorized account exists. '
-        'No message contents, new grants, account selection, credential refresh, or mailbox mutation. '
-        'Report the observed time; inaccessible or ambiguous accounts are unavailable.',
+        'For an authorized Desktop check the host can renew the saved credential for the same grant. '
+        'No message contents, new grants, account selection, or mailbox mutation. '
+        'Report the observed time and which capability was verified.',
         _SCHEMA, ('mail_read',), ('native', 'gmail'), read_only=True)
     return ToolDefinition(descriptor, execute_owner_gmail, _SCHEMA, accepts_context=True)
