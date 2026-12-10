@@ -10,8 +10,12 @@ from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 
 
 _TOOL_OUTCOME_REASONS = {
-    'denied': frozenset({'not_dispatched', 'effect_reconciliation_required'}),
-    'incomplete': frozenset({'invalid_result'}),
+    'denied': frozenset({'not_dispatched', 'effect_reconciliation_required',
+                         'candidate_evidence_changed_or_revoked', 'candidate_evidence_recheck_failed',
+                         'candidate_evidence_access_unverified', 'candidate_evidence_storage_unavailable'}),
+    'incomplete': frozenset({'invalid_result', 'candidate_evidence_changed_or_revoked',
+                             'candidate_evidence_recheck_failed', 'candidate_evidence_access_unverified',
+                             'candidate_evidence_storage_unavailable'}),
     'unconfirmed': frozenset({'effect_unconfirmed'}),
     'failed': frozenset({'read_unavailable', 'invalid_result'}),
     'pending': frozenset({'pending'}),
@@ -125,7 +129,7 @@ def withdrawable_read_receipt(tool, arguments, payload):
         except (TypeError, ValueError):
             return False
         return (owner_mcp._valid_argument_keys(arguments)
-                and (payload.get('status') == 'complete' or (owner_mcp.is_lookup_result(payload)
+                and (payload.get('status') in {'complete', 'unavailable'} or (owner_mcp.is_lookup_result(payload)
                      and payload.get('coverage') != 'unavailable'))
                 and owner_mcp.valid_tool_result(tool, payload, arguments=arguments))
     return withdrawable_read_field(tool) is not None and payload.get('status') in {'complete', 'partial'}

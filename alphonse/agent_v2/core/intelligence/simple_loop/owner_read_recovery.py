@@ -241,7 +241,7 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
             elif tool == INVENTORY_TOOL_ID:
                 recheck()
                 observation = item['inventory_observation']
-                if not valid_inventory(state.actor, args, observation, context=execution):
+                if not valid_inventory(state.actor, args, observation, context=execution, historical=True):
                     raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
             elif tool == OWNER_REMINDER_CREATE_TOOL_ID:
                 recheck()
@@ -347,7 +347,7 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                             valid_clock_observation(state.actor, args, observation, context=execution,
                                                     allow_expired=historical_clock)
                             if tool == OWNER_CLOCK_TOOL_ID else
-                            valid_inventory(state.actor, args, observation, context=execution)
+                            valid_inventory(state.actor, args, observation, context=execution, historical=True)
                             if tool == INVENTORY_TOOL_ID else
                             (reminder_rejected or valid_reminder_observation(state.actor, args, observation, context=execution))
                             if tool == OWNER_REMINDER_CREATE_TOOL_ID else

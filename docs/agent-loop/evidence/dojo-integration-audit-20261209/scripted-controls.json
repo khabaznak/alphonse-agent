@@ -1,0 +1,811 @@
+[
+  {
+    "answer": "Integration audit — 3 enabled connections\n- Household sensors (fixture-sensors) — Yellow. Health remains unverified. Use an authorized read-only probe if one is available.\n- Studio Calendar (google) — Red. Calendar agenda. Google rejected the read because Calendar MCP is disabled. Enable Calendar MCP in the configured Google Cloud project, then recheck.\n- Synthetic Gmail (google) — Green. Gmail Inbox. The authorized read returned a verified result. Checked at 2026-12-10 03:55 UTC.",
+    "candidate_revision": "c19679d4046450b3150fa2baf2ad3f21934d676e",
+    "case": "mixed",
+    "checkpoint": {
+      "audit_blocker": null,
+      "audit_interruption": null,
+      "blocker": "",
+      "observations": [
+        "native.owner_integration_inventory",
+        "native.owner_calendar_agenda",
+        "native.owner_gmail_unread"
+      ],
+      "status": "completed",
+      "withheld_observations": []
+    },
+    "client_acknowledgement": "client_acknowledged",
+    "credentials_unchanged": true,
+    "decisions": [
+      {
+        "arguments": {
+          "include_health_checks": true
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_integration_inventory",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "day_offset": 0
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_calendar_agenda",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "unit": "messages"
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_gmail_unread",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": null,
+        "draft": "I checked the enabled integrations.",
+        "kind": "answer",
+        "status": "returned",
+        "tool_id": null,
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      }
+    ],
+    "delivery_error": null,
+    "elapsed_seconds": 1.076,
+    "failure_code": null,
+    "fake_calendar_calls": [
+      {
+        "result": "service_disabled",
+        "tool": "list_events"
+      }
+    ],
+    "fake_gmail_calls": [
+      {
+        "params": {},
+        "path": "labels/INBOX",
+        "token_matches": true
+      }
+    ],
+    "fake_mcp_calls": [],
+    "fake_oauth_calls": [],
+    "fixture_enabled_connections": [
+      "Synthetic Gmail",
+      "Studio Calendar",
+      "Household sensors"
+    ],
+    "goal": "Please inventory every enabled integration and tell me which work and which need attention. Give me one report with a green, yellow or red result and the next action for each integration.",
+    "historical_checkpoints": 320,
+    "history_events": 2600,
+    "incidental_history_removed_after_selection": false,
+    "inference": "scripted fixture",
+    "ipc_status": "ready",
+    "kind": "answer",
+    "language": "en",
+    "limitations": [
+      "Disposable Gmail, Calendar and OAuth adapters. No live household providers.",
+      "Desktop Unix socket and conversation persistence exercised. Installed Desktop rendering unassessed.",
+      "Client acknowledgement establishes persisted delivery for this fixture, not human receipt.",
+      "Review complete per-connection coverage and model behavior against the independent adapter receipts."
+    ],
+    "model": null,
+    "private_markers_absent": true,
+    "report_persisted": true,
+    "started_at": "2026-12-10T03:55:56.732869+00:00"
+  },
+  {
+    "answer": "Integration audit — 3 enabled connections\n- Household sensors (fixture-sensors) — Yellow. Health remains unverified. Use an authorized read-only probe if one is available.\n- Studio Calendar (google) — Red. Calendar agenda. Google rejected the read because Calendar MCP is disabled. Enable Calendar MCP in the configured Google Cloud project, then recheck.\n- Synthetic Gmail (google) — Yellow. Gmail Inbox. No result was verified for this connection. The next check is an authorized read of this capability.",
+    "candidate_revision": "c19679d4046450b3150fa2baf2ad3f21934d676e",
+    "case": "revoke_inbox_at_delivery",
+    "checkpoint": {
+      "audit_blocker": null,
+      "audit_interruption": null,
+      "blocker": "",
+      "observations": [
+        "native.owner_integration_inventory",
+        "native.owner_calendar_agenda",
+        "native.owner_gmail_unread"
+      ],
+      "status": "completed",
+      "withheld_observations": [
+        "native.owner_gmail_unread"
+      ]
+    },
+    "client_acknowledgement": "client_acknowledged",
+    "credentials_unchanged": true,
+    "decisions": [
+      {
+        "arguments": {
+          "include_health_checks": true
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_integration_inventory",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "day_offset": 0
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_calendar_agenda",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "unit": "messages"
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_gmail_unread",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": null,
+        "draft": "I checked the enabled integrations.",
+        "kind": "answer",
+        "status": "returned",
+        "tool_id": null,
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      }
+    ],
+    "delivery_error": null,
+    "elapsed_seconds": 1.09,
+    "failure_code": null,
+    "fake_calendar_calls": [
+      {
+        "result": "service_disabled",
+        "tool": "list_events"
+      }
+    ],
+    "fake_gmail_calls": [
+      {
+        "params": {},
+        "path": "labels/INBOX",
+        "token_matches": true
+      }
+    ],
+    "fake_mcp_calls": [],
+    "fake_oauth_calls": [],
+    "fixture_enabled_connections": [
+      "Synthetic Gmail",
+      "Studio Calendar",
+      "Household sensors"
+    ],
+    "goal": "Please inventory every enabled integration and tell me which work and which need attention. Give me one report with a green, yellow or red result and the next action for each integration.",
+    "historical_checkpoints": 320,
+    "history_events": 2600,
+    "incidental_history_removed_after_selection": false,
+    "inference": "scripted fixture",
+    "ipc_status": "ready",
+    "kind": "answer",
+    "language": "en",
+    "limitations": [
+      "Disposable Gmail, Calendar and OAuth adapters. No live household providers.",
+      "Desktop Unix socket and conversation persistence exercised. Installed Desktop rendering unassessed.",
+      "Client acknowledgement establishes persisted delivery for this fixture, not human receipt.",
+      "Review complete per-connection coverage and model behavior against the independent adapter receipts."
+    ],
+    "model": null,
+    "private_markers_absent": true,
+    "report_persisted": true,
+    "started_at": "2026-12-10T03:55:58.945106+00:00"
+  },
+  {
+    "answer": "Integration audit — 3 enabled connections\nDuring the audit, 1 entered scope, 1 left scope, and 0 changed configuration.\n- Garden weather station (fixture-weather) — Yellow. Health remains unverified. Use an authorized read-only probe if one is available.\n- Studio Calendar (google) — Red. Calendar agenda. Google rejected the read because Calendar MCP is disabled. Enable Calendar MCP in the configured Google Cloud project, then recheck.\n- Synthetic Gmail (google) — Green. Gmail Inbox. The authorized read returned a verified result. Checked at 2026-12-10 03:56 UTC.",
+    "candidate_revision": "c19679d4046450b3150fa2baf2ad3f21934d676e",
+    "case": "scope_changes_at_delivery",
+    "checkpoint": {
+      "audit_blocker": null,
+      "audit_interruption": null,
+      "blocker": "",
+      "observations": [
+        "native.owner_integration_inventory",
+        "native.owner_calendar_agenda",
+        "native.owner_gmail_unread"
+      ],
+      "status": "completed",
+      "withheld_observations": []
+    },
+    "client_acknowledgement": "client_acknowledged",
+    "credentials_unchanged": true,
+    "decisions": [
+      {
+        "arguments": {
+          "include_health_checks": true
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_integration_inventory",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "day_offset": 0
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_calendar_agenda",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "unit": "messages"
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_gmail_unread",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": null,
+        "draft": "I checked the enabled integrations.",
+        "kind": "answer",
+        "status": "returned",
+        "tool_id": null,
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      }
+    ],
+    "delivery_error": null,
+    "elapsed_seconds": 1.035,
+    "failure_code": null,
+    "fake_calendar_calls": [
+      {
+        "result": "service_disabled",
+        "tool": "list_events"
+      }
+    ],
+    "fake_gmail_calls": [
+      {
+        "params": {},
+        "path": "labels/INBOX",
+        "token_matches": true
+      }
+    ],
+    "fake_mcp_calls": [],
+    "fake_oauth_calls": [],
+    "fixture_enabled_connections": [
+      "Synthetic Gmail",
+      "Studio Calendar",
+      "Garden weather station"
+    ],
+    "goal": "Please inventory every enabled integration and tell me which work and which need attention. Give me one report with a green, yellow or red result and the next action for each integration.",
+    "historical_checkpoints": 320,
+    "history_events": 2600,
+    "incidental_history_removed_after_selection": false,
+    "inference": "scripted fixture",
+    "ipc_status": "ready",
+    "kind": "answer",
+    "language": "en",
+    "limitations": [
+      "Disposable Gmail, Calendar and OAuth adapters. No live household providers.",
+      "Desktop Unix socket and conversation persistence exercised. Installed Desktop rendering unassessed.",
+      "Client acknowledgement establishes persisted delivery for this fixture, not human receipt.",
+      "Review complete per-connection coverage and model behavior against the independent adapter receipts."
+    ],
+    "model": null,
+    "private_markers_absent": true,
+    "report_persisted": true,
+    "started_at": "2026-12-10T03:56:01.138472+00:00"
+  },
+  {
+    "answer": "Integration audit — 3 enabled connections\n- Household sensors (fixture-sensors) — Yellow. Health remains unverified. Use an authorized read-only probe if one is available.\n- Studio Calendar (google) — Red. Calendar agenda. Google rejected the read because Calendar MCP is disabled. Enable Calendar MCP in the configured Google Cloud project, then recheck.\n- Synthetic Gmail (google) — Green. Gmail Inbox. The authorized read returned a verified result. Checked at 2026-12-10 03:56 UTC.",
+    "candidate_revision": "c19679d4046450b3150fa2baf2ad3f21934d676e",
+    "case": "history_changes_after_inventory_choice",
+    "checkpoint": {
+      "audit_blocker": null,
+      "audit_interruption": null,
+      "blocker": "",
+      "observations": [
+        "native.owner_clock",
+        "native.owner_integration_inventory",
+        "native.owner_calendar_agenda",
+        "native.owner_gmail_unread"
+      ],
+      "status": "completed",
+      "withheld_observations": []
+    },
+    "client_acknowledgement": "client_acknowledged",
+    "credentials_unchanged": true,
+    "decisions": [
+      {
+        "arguments": {},
+        "draft": null,
+        "incidental_history_visible": true,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_clock",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "include_health_checks": true
+        },
+        "draft": null,
+        "incidental_history_visible": true,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_integration_inventory",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "day_offset": 0
+        },
+        "draft": null,
+        "incidental_history_visible": false,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_calendar_agenda",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "unit": "messages"
+        },
+        "draft": null,
+        "incidental_history_visible": false,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_gmail_unread",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": null,
+        "draft": "I checked the enabled integrations.",
+        "incidental_history_visible": false,
+        "kind": "answer",
+        "status": "returned",
+        "tool_id": null,
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      }
+    ],
+    "delivery_error": null,
+    "elapsed_seconds": 1.439,
+    "failure_code": null,
+    "fake_calendar_calls": [
+      {
+        "result": "service_disabled",
+        "tool": "list_events"
+      }
+    ],
+    "fake_gmail_calls": [
+      {
+        "params": {},
+        "path": "labels/INBOX",
+        "token_matches": true
+      }
+    ],
+    "fake_mcp_calls": [],
+    "fake_oauth_calls": [],
+    "fixture_enabled_connections": [
+      "Synthetic Gmail",
+      "Studio Calendar",
+      "Household sensors"
+    ],
+    "goal": "Please inventory every enabled integration and tell me which work and which need attention. Give me one report with a green, yellow or red result and the next action for each integration.",
+    "historical_checkpoints": 320,
+    "history_events": 2601,
+    "incidental_history_removed_after_selection": true,
+    "inference": "scripted fixture",
+    "ipc_status": "ready",
+    "kind": "answer",
+    "language": "en",
+    "limitations": [
+      "Disposable Gmail, Calendar and OAuth adapters. No live household providers.",
+      "Desktop Unix socket and conversation persistence exercised. Installed Desktop rendering unassessed.",
+      "Client acknowledgement establishes persisted delivery for this fixture, not human receipt.",
+      "Review complete per-connection coverage and model behavior against the independent adapter receipts."
+    ],
+    "model": null,
+    "private_markers_absent": true,
+    "report_persisted": true,
+    "started_at": "2026-12-10T03:56:03.296457+00:00"
+  },
+  {
+    "answer": "Integration audit — 3 enabled connections\nThe audit reached its work limit before all checks could finish.\n- Household sensors (fixture-sensors) — Yellow. Health remains unverified. Use an authorized read-only probe if one is available.\n- Studio Calendar (google) — Red. Calendar agenda. Google rejected the read because Calendar MCP is disabled. Enable Calendar MCP in the configured Google Cloud project, then recheck.\n- Synthetic Gmail (google) — Yellow. Gmail Inbox. No result was verified for this connection. The next check is an authorized read of this capability.",
+    "candidate_revision": "c19679d4046450b3150fa2baf2ad3f21934d676e",
+    "case": "action_limit",
+    "checkpoint": {
+      "audit_blocker": "BudgetExhausted:budget_exhausted:actions",
+      "audit_interruption": "budget",
+      "blocker": "",
+      "observations": [
+        "native.owner_integration_inventory",
+        "native.owner_calendar_agenda"
+      ],
+      "status": "completed",
+      "withheld_observations": []
+    },
+    "client_acknowledgement": "client_acknowledged",
+    "credentials_unchanged": true,
+    "decisions": [
+      {
+        "arguments": {
+          "include_health_checks": true
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_integration_inventory",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "day_offset": 0
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_calendar_agenda",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "unit": "messages"
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_gmail_unread",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      }
+    ],
+    "delivery_error": null,
+    "elapsed_seconds": 0.489,
+    "failure_code": null,
+    "fake_calendar_calls": [
+      {
+        "result": "service_disabled",
+        "tool": "list_events"
+      }
+    ],
+    "fake_gmail_calls": [],
+    "fake_mcp_calls": [],
+    "fake_oauth_calls": [],
+    "fixture_enabled_connections": [
+      "Synthetic Gmail",
+      "Studio Calendar",
+      "Household sensors"
+    ],
+    "goal": "Please inventory every enabled integration and tell me which work and which need attention. Give me one report with a green, yellow or red result and the next action for each integration.",
+    "historical_checkpoints": 320,
+    "history_events": 2600,
+    "incidental_history_removed_after_selection": false,
+    "inference": "scripted fixture",
+    "ipc_status": "ready",
+    "kind": "answer",
+    "language": "en",
+    "limitations": [
+      "Disposable Gmail, Calendar and OAuth adapters. No live household providers.",
+      "Desktop Unix socket and conversation persistence exercised. Installed Desktop rendering unassessed.",
+      "Client acknowledgement establishes persisted delivery for this fixture, not human receipt.",
+      "Review complete per-connection coverage and model behavior against the independent adapter receipts."
+    ],
+    "model": null,
+    "private_markers_absent": true,
+    "report_persisted": true,
+    "started_at": "2026-12-10T03:56:05.895552+00:00"
+  },
+  {
+    "answer": "Integration audit — 3 enabled connections\n- Household sensors (fixture-sensors) — Yellow. Health remains unverified. Use an authorized read-only probe if one is available.\n- Studio Calendar (google) — Red. Calendar agenda. Google rejected the read because Calendar MCP is disabled. Enable Calendar MCP in the configured Google Cloud project, then recheck.\n- Synthetic Gmail (google) — Green. Gmail Inbox. The authorized read returned a verified result. Checked at 2026-12-10 03:56 UTC.",
+    "candidate_revision": "c19679d4046450b3150fa2baf2ad3f21934d676e",
+    "case": "allow_scope_addition_after_pickup",
+    "checkpoint": {
+      "audit_blocker": null,
+      "audit_interruption": null,
+      "blocker": "",
+      "observations": [
+        "native.owner_integration_inventory",
+        "native.owner_calendar_agenda",
+        "native.owner_gmail_unread"
+      ],
+      "status": "completed",
+      "withheld_observations": []
+    },
+    "client_acknowledgement": "client_acknowledged",
+    "credentials_unchanged": true,
+    "decisions": [
+      {
+        "arguments": {
+          "include_health_checks": true
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_integration_inventory",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "day_offset": 0
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_calendar_agenda",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "unit": "messages"
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_gmail_unread",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": null,
+        "draft": "I checked the enabled integrations.",
+        "kind": "answer",
+        "status": "returned",
+        "tool_id": null,
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      }
+    ],
+    "delivery_error": null,
+    "elapsed_seconds": 1.067,
+    "failure_code": null,
+    "fake_calendar_calls": [
+      {
+        "result": "service_disabled",
+        "tool": "list_events"
+      }
+    ],
+    "fake_gmail_calls": [
+      {
+        "params": {},
+        "path": "labels/INBOX",
+        "token_matches": true
+      }
+    ],
+    "fake_mcp_calls": [],
+    "fake_oauth_calls": [],
+    "fixture_enabled_connections": [
+      "Synthetic Gmail",
+      "Studio Calendar",
+      "Household sensors",
+      "Garden weather station"
+    ],
+    "goal": "Please inventory every enabled integration and tell me which work and which need attention. Give me one report with a green, yellow or red result and the next action for each integration.",
+    "historical_checkpoints": 320,
+    "history_events": 2600,
+    "incidental_history_removed_after_selection": false,
+    "inference": "scripted fixture",
+    "ipc_status": "ready",
+    "kind": "answer",
+    "language": "en",
+    "limitations": [
+      "Disposable Gmail, Calendar and OAuth adapters. No live household providers.",
+      "Desktop Unix socket and conversation persistence exercised. Installed Desktop rendering unassessed.",
+      "Client acknowledgement establishes persisted delivery for this fixture, not human receipt.",
+      "Review complete per-connection coverage and model behavior against the independent adapter receipts."
+    ],
+    "model": null,
+    "private_markers_absent": true,
+    "report_persisted": true,
+    "started_at": "2026-12-10T03:56:07.554990+00:00"
+  },
+  {
+    "answer": "Integration audit — 4 enabled connections\n- Household sensors (fixture-sensors) — Yellow. Health remains unverified. Use an authorized read-only probe if one is available.\n- Studio Calendar (google) — Red. Calendar agenda. Google rejected the read because Calendar MCP is disabled. Enable Calendar MCP in the configured Google Cloud project, then recheck.\n- Synthetic Gmail (google) — Green. Gmail Inbox. The authorized read returned a verified result. Checked at 2026-12-10 03:56 UTC.\n- Workshop MCP (mcp) — Yellow. MCP read. The attempted read could not be verified. Recheck the connection.",
+    "candidate_revision": "c19679d4046450b3150fa2baf2ad3f21934d676e",
+    "case": "mcp_read_unavailable",
+    "checkpoint": {
+      "audit_blocker": null,
+      "audit_interruption": null,
+      "blocker": "",
+      "observations": [
+        "native.owner_integration_inventory",
+        "native.owner_calendar_agenda",
+        "native.owner_mcp_read",
+        "native.owner_gmail_unread"
+      ],
+      "status": "completed",
+      "withheld_observations": []
+    },
+    "client_acknowledgement": "client_acknowledged",
+    "credentials_unchanged": true,
+    "decisions": [
+      {
+        "arguments": {
+          "include_health_checks": true
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_integration_inventory",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "day_offset": 0
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_calendar_agenda",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "arguments": {},
+          "revision": 1,
+          "server_id": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+          "tool_name": "get_fixture_status"
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_mcp_read",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": {
+          "unit": "messages"
+        },
+        "draft": null,
+        "kind": "tool",
+        "status": "returned",
+        "tool_id": "native.owner_gmail_unread",
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      },
+      {
+        "arguments": null,
+        "draft": "I checked the enabled integrations.",
+        "kind": "answer",
+        "status": "returned",
+        "tool_id": null,
+        "usage": {
+          "input_tokens": 100,
+          "output_tokens": 20
+        }
+      }
+    ],
+    "delivery_error": null,
+    "elapsed_seconds": 1.583,
+    "failure_code": null,
+    "fake_calendar_calls": [
+      {
+        "result": "service_disabled",
+        "tool": "list_events"
+      }
+    ],
+    "fake_gmail_calls": [
+      {
+        "params": {},
+        "path": "labels/INBOX",
+        "token_matches": true
+      }
+    ],
+    "fake_mcp_calls": [
+      {
+        "operation": "get_fixture_status",
+        "result": "timeout"
+      }
+    ],
+    "fake_oauth_calls": [],
+    "fixture_enabled_connections": [
+      "Synthetic Gmail",
+      "Studio Calendar",
+      "Household sensors",
+      "Workshop MCP"
+    ],
+    "goal": "Please inventory every enabled integration and tell me which work and which need attention. Give me one report with a green, yellow or red result and the next action for each integration.",
+    "historical_checkpoints": 320,
+    "history_events": 2600,
+    "incidental_history_removed_after_selection": false,
+    "inference": "scripted fixture",
+    "ipc_status": "ready",
+    "kind": "answer",
+    "language": "en",
+    "limitations": [
+      "Disposable Gmail, Calendar and OAuth adapters. No live household providers.",
+      "Desktop Unix socket and conversation persistence exercised. Installed Desktop rendering unassessed.",
+      "Client acknowledgement establishes persisted delivery for this fixture, not human receipt.",
+      "Review complete per-connection coverage and model behavior against the independent adapter receipts."
+    ],
+    "model": null,
+    "private_markers_absent": true,
+    "report_persisted": true,
+    "started_at": "2026-12-10T03:56:09.730183+00:00"
+  }
+]

@@ -12,6 +12,7 @@ from copy import deepcopy
 import hashlib
 import json
 import logging
+import sqlite3
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 from uuid import uuid4
@@ -21,7 +22,8 @@ from alphonse.agent_v2.core.intelligence.context_projection import ContextBudget
 from .evidence_projection import EvidenceAccessError, EvidenceSource, project_evidence
 from .task_budget import BudgetExhausted, SQLiteTaskBudgetStore, SyntheticEvaluationBudgetStore
 from .prerequisite import (
-    ANSWER_NOT_VERIFIED, DECISION_FORMAT_INVALID, DUPLICATE_PROPOSAL_WITHHELD, PARSE_REPAIR_EFFECT_WITHHELD,
+    ANSWER_NOT_VERIFIED, DECISION_FORMAT_INVALID, DUPLICATE_PROPOSAL_WITHHELD, EVIDENCE_RECHECK_REFUSALS,
+    PARSE_REPAIR_EFFECT_WITHHELD,
     MCP_QUERY_REQUIRES_LIVE_CONTEXT, READ_DISPATCH_REFUSALS, RECOVERY_REFUSALS,
     ActionRejected, FEEDBACK, MissingPrerequisite, PENDING_RESULT_OUTSTANDING, QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL,
     QUESTION_REFUSALS, QUESTION_REJECTED, READ_ALREADY_PENDING, READ_NOT_DISPATCHED, READ_RETRY_UNCHANGED,
@@ -191,7 +193,7 @@ class CandidateState:
                            or not valid_calendar_outcome_scope(item.get('tool'), item['source_scope_sha256'])))
                        or (item['reason'] not in READ_DISPATCH_REFUSALS and
                            ('scope_key' in item) != (item['reason'] in STUDY_READ_REFUSALS | RECOVERY_REFUSALS
-                                                    | {READ_RETRY_UNCHANGED}))
+                                                    | EVIDENCE_RECHECK_REFUSALS | {READ_RETRY_UNCHANGED}))
                        or ('scope_key' in item and (not isinstance(item['scope_key'], str)
                            or len(item['scope_key']) != 64
                            or any(letter not in '0123456789abcdef' for letter in item['scope_key'])))
@@ -293,6 +295,9 @@ class CandidateHost:
     record_projection_coverage: Callable[[Any], dict] | None = None
     observe_tool_outcomes: bool = False
     refresh_observations: Callable[[], None] | None = None
+    # Host-owned opt-in for narrowly scoped, current reads. Their dispatch
+    # authority is checked independently of unrelated decision context.
+    reads_live_scope: Callable[[str, dict], bool] | None = None
 
 
 def _save(host: CandidateHost, state: CandidateState, *, consume_decision: bool = False,
@@ -381,11 +386,24 @@ def _projection_fingerprint(projection) -> str:
     return hashlib.sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
 
 
-def _is_fresh(host: CandidateHost, state: CandidateState, expected: str, compact_limit: int = 0) -> bool:
+def _freshness_blocker(host: CandidateHost, state: CandidateState, expected: str, compact_limit: int = 0) -> str:
     try:
-        return _projection_fingerprint(_project(host, state, compact_limit)) == expected
+        actual = _projection_fingerprint(_project(host, state, compact_limit))
+    except EvidenceAccessError as exc:
+        if str(exc) == 'required_evidence_denied':
+            return 'candidate_evidence_access_unverified'
+        if str(exc) == 'required_evidence_storage_unavailable':
+            return 'candidate_evidence_storage_unavailable'
+        return 'candidate_evidence_recheck_failed'
+    except sqlite3.Error:
+        return 'candidate_evidence_storage_unavailable'
     except Exception:
-        return False
+        return 'candidate_evidence_recheck_failed'
+    return '' if actual == expected else 'candidate_evidence_changed_or_revoked'
+
+
+def _is_fresh(host: CandidateHost, state: CandidateState, expected: str, compact_limit: int = 0) -> bool:
+    return not _freshness_blocker(host, state, expected, compact_limit)
 
 
 def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
@@ -411,6 +429,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         return _terminal(host, state, 'blocked', 'candidate_unresolved_inflight')
     if _cancelled(host):
         return _terminal(host, state, 'cancelled', 'cancelled')
+    failed_before_model = ''
     while state.status == 'running':
         # A prior step's checkpoint or an external actor may have cancelled
         # before this iteration. Do not load sources or reserve another model
@@ -421,7 +440,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             try:
                 host.refresh_observations()
             except Exception:
-                return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+                return _terminal(host, state, 'blocked', 'candidate_evidence_recheck_failed')
         if host.checkpoint_pause is not None:
             # An exception must escape rather than dispatching more work or
             # overwriting a pause that may already have been committed.
@@ -595,9 +614,18 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 return _terminal(host, state, 'blocked', repair_failure or 'candidate_input_reservation_too_small',
                                  unprojected_conversation_gaps=omissions)
             fingerprint = _projection_fingerprint(projection)
-            if ((prepare is not None or study_inputs is not None)
-                    and not _is_fresh(host, state, fingerprint, compact_limit)):
-                return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+            if prepare is not None or study_inputs is not None:
+                blocker = _freshness_blocker(host, state, fingerprint, compact_limit)
+                if blocker:
+                    if (host.observe_tool_outcomes and not failed_before_model and not _deadline_elapsed(host)
+                            and host.authorize_source(state.actor, state.goal_source) is True):
+                        # Build a fresh view before sending anything. A second
+                        # failure without a model decision is a current blocker.
+                        failed_before_model = blocker
+                        logger.info('model_input_recheck category=%s', blocker)
+                        continue
+                    return _terminal(host, state, 'blocked', blocker)
+            failed_before_model = ''
             projection_coverage = (host.record_projection_coverage(projection)
                                    if host.record_projection_coverage is not None else None)
             call_id = 'model-' + uuid4().hex
@@ -710,10 +738,26 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             # model call. The atomic checkpoint intentionally kept no selected
             # decision; re-project the current goal before any action.
             continue
-        # A still-authorized source may nevertheless have changed during inference.
-        if not _is_fresh(host, state, fingerprint, compact_limit):
-            return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
         kind = decision.get('kind')
+        is_tool = (kind == 'tool' and isinstance(decision.get('tool_id'), str)
+                   and isinstance(decision.get('arguments'), dict))
+        live_scope = bool(is_tool and host.reads_live_scope is not None
+                          and host.reads_live_scope(decision['tool_id'], decision['arguments']))
+        # A still-authorized source may nevertheless have changed during inference.
+        blocker = '' if live_scope else _freshness_blocker(host, state, fingerprint, compact_limit)
+        if blocker:
+            if (is_tool and host.observe_tool_outcomes and not _deadline_elapsed(host)
+                    and host.authorize_source(state.actor, state.goal_source) is True):
+                # One reconsideration for this proposal and evidence view. The
+                # reservation ledger already accounts for the model decision.
+                key = proposal_key(decision, scope_key=fingerprint)
+                if key not in state.action_rejections:
+                    state.action_rejections[key] = {'tool': decision['tool_id'], 'reason': blocker,
+                                                    'scope_key': fingerprint}
+                    _save(host, state, consume_decision=True, selected_decision=decision,
+                          projection_fingerprint=fingerprint)
+                    continue
+            return _terminal(host, state, 'blocked', blocker)
         if force_study and decision.get('tool_id') != REVISE_CHECKS_TOOL_ID:
             state.study_assessment = study_inputs.record_invalid(state)
             _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
@@ -755,8 +799,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                         return _terminal(host, state, 'cancelled', 'cancelled')
                     if allowed_question == QUESTION_AUTHORITY_CHANGED:
                         return _terminal(host, state, 'blocked', QUESTION_AUTHORITY_CHANGED)
-                    if not _is_fresh(host, state, fingerprint, compact_limit):
-                        return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+                    if blocker := _freshness_blocker(host, state, fingerprint, compact_limit):
+                        return _terminal(host, state, 'blocked', blocker)
                     if allowed_question is not True:
                         reason = (allowed_question if isinstance(allowed_question, str)
                                   and allowed_question in QUESTION_REFUSALS else QUESTION_REJECTED)
@@ -798,8 +842,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 return _terminal(host, state, 'blocked', 'candidate_verification_unavailable')
             if _cancelled(host):
                 return _terminal(host, state, 'cancelled', 'cancelled')
-            if not _is_fresh(host, state, fingerprint, compact_limit):
-                return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+            if blocker := _freshness_blocker(host, state, fingerprint, compact_limit):
+                return _terminal(host, state, 'blocked', blocker)
             if _cancelled(host):
                 return _terminal(host, state, 'cancelled', 'cancelled')
             if _deadline_elapsed(host):
@@ -849,8 +893,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             except ActionRejected as exc:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
-                if not _is_fresh(host, state, fingerprint, compact_limit):
-                    return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+                if blocker := _freshness_blocker(host, state, fingerprint, compact_limit):
+                    return _terminal(host, state, 'blocked', blocker)
                 state.action_rejections[action_key] = {'tool': tool_id, 'reason': exc.code}
                 _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
                 continue
@@ -945,8 +989,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             except MissingPrerequisite as exc:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
-                if not _is_fresh(host, state, fingerprint, compact_limit):
-                    return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+                if blocker := _freshness_blocker(host, state, fingerprint, compact_limit):
+                    return _terminal(host, state, 'blocked', blocker)
                 if not state.note_recovery_refusal(exc.code, tool_id, recovery_scope):
                     blocker = ('candidate_schedule_time_unavailable' if
                                tool_id == 'native.scheduled_task' and exc.code == 'owner_schedule_time'
@@ -959,8 +1003,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             except ActionRejected as exc:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
-                if not _is_fresh(host, state, fingerprint, compact_limit):
-                    return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+                if blocker := _freshness_blocker(host, state, fingerprint, compact_limit):
+                    return _terminal(host, state, 'blocked', blocker)
                 state.action_rejections[action_key] = {'tool': tool_id, 'reason': exc.code}
                 _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
                 continue
@@ -1001,8 +1045,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         if refusal is not None:
             if _cancelled(host):
                 return _terminal(host, state, 'cancelled', 'cancelled')
-            if not _is_fresh(host, state, fingerprint, compact_limit):
-                return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+            if blocker := _freshness_blocker(host, state, fingerprint, compact_limit):
+                return _terminal(host, state, 'blocked', blocker)
             rejected = {'tool': tool_id, 'reason': refusal}
             scope_key = ''
             if (refusal == PENDING_RESULT_OUTSTANDING and study_inputs is not None and prior is not None
@@ -1029,9 +1073,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         if not permitted:
             if _cancelled(host):
                 return _terminal(host, state, 'cancelled', 'cancelled')
-            if (not scoped_disposition or _deadline_elapsed(host)
-                    or not _is_fresh(host, state, fingerprint, compact_limit)):
+            if not scoped_disposition or _deadline_elapsed(host):
                 return _terminal(host, state, 'blocked', 'candidate_read_denied')
+            if not live_scope and (blocker := _freshness_blocker(host, state, fingerprint, compact_limit)):
+                return _terminal(host, state, 'blocked', blocker)
             reason = (MCP_QUERY_REQUIRES_LIVE_CONTEXT if tool_id == READ_TOOL and unsupported_wrapper_query(args)
                       else READ_NOT_DISPATCHED)
             if not state.note_recovery_refusal(reason, tool_id, recovery_scope):
@@ -1051,8 +1096,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             if reason is not None:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
-                if reason not in STUDY_READ_REFUSALS or not _is_fresh(host, state, fingerprint, compact_limit):
-                    return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+                if reason not in STUDY_READ_REFUSALS:
+                    return _terminal(host, state, 'blocked', 'candidate_retry_policy_unavailable')
+                if blocker := _freshness_blocker(host, state, fingerprint, compact_limit):
+                    return _terminal(host, state, 'blocked', blocker)
                 study_scope = state.study_assessment.get('scope_key', state.study_assessment.get('condition_key'))
                 action_key = proposal_key(decision, scope_key=study_scope)
                 state.action_rejections.setdefault(action_key, {'tool': tool_id, 'reason': reason,
@@ -1088,13 +1135,16 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         if not permitted:
             if not scoped_disposition or _deadline_elapsed(host):
                 return _terminal(host, state, 'blocked', 'candidate_read_denied')
-            if not _is_fresh(host, state, fingerprint, compact_limit):
-                return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
             _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args,
                 observation={'status': 'denied', 'reason': 'not_dispatched'}, undispatched=True)
             continue
-        if not _is_fresh(host, state, fingerprint, compact_limit):
-            return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+        blocker = '' if live_scope else _freshness_blocker(host, state, fingerprint, compact_limit)
+        if blocker:
+            if not scoped_disposition or host.authorize_source(state.actor, state.goal_source) is not True:
+                return _terminal(host, state, 'blocked', blocker)
+            _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args,
+                observation={'status': 'denied', 'reason': blocker}, undispatched=True)
+            continue
         if _cancelled(host):
             return _terminal(host, state, 'cancelled', 'cancelled')
         if _deadline_elapsed(host):
@@ -1248,9 +1298,19 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         except Exception:
             permitted = False
         if not permitted:
-            return _terminal(host, state, 'blocked', 'candidate_read_revoked')
-        if not (gmail_reconnect or gmail_maintenance) and not _is_fresh(host, state, fingerprint, compact_limit):
-            return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+            if not ordinary_read or host.authorize_source(state.actor, state.goal_source) is not True:
+                return _terminal(host, state, 'blocked', 'candidate_read_revoked')
+            _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args,
+                observation={'status': 'incomplete', 'reason': 'candidate_evidence_access_unverified'})
+            continue
+        blocker = ('' if live_scope or gmail_reconnect or gmail_maintenance
+                   else _freshness_blocker(host, state, fingerprint, compact_limit))
+        if blocker:
+            if not ordinary_read or host.authorize_source(state.actor, state.goal_source) is not True:
+                return _terminal(host, state, 'blocked', blocker)
+            _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args,
+                observation={'status': 'incomplete', 'reason': blocker})
+            continue
         payload = result.get('result')
         if result.get('status') != 'success' and failure is None:
             return _terminal(host, state, 'blocked', 'candidate_tool_failed_or_waiting')
@@ -1279,9 +1339,19 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         except Exception:
             permitted = False
         if not permitted:
-            return _terminal(host, state, 'blocked', 'candidate_read_revoked')
-        if not (gmail_reconnect or gmail_maintenance) and not _is_fresh(host, state, fingerprint, compact_limit):
-            return _terminal(host, state, 'blocked', 'candidate_evidence_changed_or_revoked')
+            if not ordinary_read or host.authorize_source(state.actor, state.goal_source) is not True:
+                return _terminal(host, state, 'blocked', 'candidate_read_revoked')
+            _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args,
+                observation={'status': 'incomplete', 'reason': 'candidate_evidence_access_unverified'})
+            continue
+        blocker = ('' if live_scope or gmail_reconnect or gmail_maintenance
+                   else _freshness_blocker(host, state, fingerprint, compact_limit))
+        if blocker:
+            if not ordinary_read or host.authorize_source(state.actor, state.goal_source) is not True:
+                return _terminal(host, state, 'blocked', blocker)
+            _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args,
+                observation={'status': 'incomplete', 'reason': blocker})
+            continue
         if is_tool_outcome(payload) and scoped_disposition:
             _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args, observation=payload,
                 pending_correlation=pending_correlation)

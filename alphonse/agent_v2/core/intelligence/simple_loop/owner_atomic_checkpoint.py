@@ -30,7 +30,7 @@ from .owner_tool_outcome import (accepts_pending_read, calendar_outcome_scope, d
                                  withdrawable_read_receipt)
 from .owner_conversation_coverage import MODEL_VIEW_KEY, valid_projection_gaps
 from .owner_status_followup import completed_status_checks, outlook_independent_findings, use_task_status_report
-from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_available, inventory_locked
+from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_arguments, inventory_available, inventory_locked
 from .single_loop_checkpoint import Checkpoint, CheckpointConflict, ExperimentalCheckpointStore, STATE_KEY, SCHEMA_VERSION
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetExhausted, TaskBudget
@@ -476,6 +476,80 @@ class OwnerAtomicCheckpoint:
             result = self.store._write(conn, row, raw, state, budget)
         self.version = result.version
 
+    def _integration_audit_scope(self, conn, actor):
+        connections = inventory_locked(conn, actor, include_health_checks=True)['connections']
+        return {observation_digest(item): item for item in connections}
+
+    def _render_integration_audit(self, conn, raw, state, budget, context, *, interruption=None,
+                                  connections=None):
+        from .owner_failure_recovery import _opening_reply_language
+        from .owner_integration_audit import render_inventory_audit
+
+        if self.scheduled_origin or self.telegram_origin or not inventory_available(context):
+            raise CheckpointConflict('owner_integration_inventory_unavailable')
+        observations = raw['metadata']['owner_read_observations']
+        inventories = [item for item in observations.values()
+                       if item.get('tool_id') == INVENTORY_TOOL_ID
+                       and item.get('arguments') == {'include_health_checks': True}]
+        if len(inventories) != 1:
+            raise CheckpointConflict('owner_integration_inventory_unavailable')
+        inventory = inventories[0].get('inventory_observation')
+        if inventory is None or observation_digest(inventory) != inventories[0]['observation_sha256']:
+            raise CheckpointConflict('owner_integration_inventory_unavailable')
+        receipts = []
+        for binding in observations.values():
+            field = withdrawable_read_field(binding['tool_id'])
+            payload = binding.get(field) if field is not None else None
+            if payload is not None:
+                if observation_digest(payload) != binding['observation_sha256']:
+                    raise CheckpointConflict('owner_integration_inventory_unavailable')
+                receipts.append((binding['tool_id'], binding['arguments'], payload))
+        return render_inventory_audit(conn, state.actor, inventory, receipts,
+                                      language=_opening_reply_language(raw, budget) or 'en',
+                                      mcp_service=getattr(context, 'owner_mcp_service', None),
+                                      interruption=interruption, current_connections=connections)
+
+    def finish_blocked_integration_audit(self, context):
+        """Select a partial report for an interrupted, fully accounted read-only audit."""
+        from .owner_integration_audit import AUDIT_REPLY
+
+        with self._transaction() as conn:
+            row, raw, state, budget = self._load(conn, self.version)
+            metadata = raw['metadata']
+            if (self.scheduled_origin or self.telegram_origin or state.status != 'blocked'
+                    or state.inflight or budget.usage()['in_flight'] or unresolved_delivery_usage(budget)
+                    or context.cancellation_checker() is not False
+                    or any(key in metadata for key in ('owner_read_pending_decision', 'owner_read_pending_action',
+                                                       'owner_read_selected_draft', 'owner_steering_included_projection'))
+                    or self._has_steering_locked(conn)):
+                return None
+            observations = metadata['owner_read_observations']
+            self._render_integration_audit(conn, raw, state, budget, context)
+            blocker = state.blocker
+            if 'budget' in blocker.lower() or blocker in {'candidate_deadline_exceeded', 'candidate_input_reservation_too_small'}:
+                interruption = 'budget'
+            else:
+                # A failed or unavailable model decision gives no direct
+                # proof the inference provider itself was out of service.
+                interruption = 'loop'
+            state.status, state.blocker, state.response = 'completed', '', AUDIT_REPLY
+            metadata['owner_read_selected_draft'] = {
+                'schema_version': 1, 'kind': 'answer', 'integration_audit': True,
+                'audit_interruption': interruption, 'audit_blocker': blocker,
+                'claim_digest': _claim_digest(self.receipt),
+                'answer_sha256': hashlib.sha256(AUDIT_REPLY.encode('utf-8')).hexdigest(),
+                'evidence_refs': list(state.evidence_sources), 'evidence_bindings_sha256': _decision_digest(observations),
+            }
+            result = self.store._write(conn, row, raw, state, budget)
+        self.version = result.version
+        return result.state
+
+    def _has_steering_locked(self, conn):
+        if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_steering'").fetchone():
+            return False
+        return conn.execute('SELECT 1 FROM v2_owner_steering WHERE message_id=? AND owner_id=? LIMIT 1',
+                            (self.task.message_id, self.task.user)).fetchone() is not None
+
     def _withhold_desktop_draft(self, conn, row, raw, state, budget, refs, context, *, picked_up):
         from .owner_partial_report import PARTIAL_REPORT_KEY, withheld_desktop_report
 
@@ -612,6 +686,9 @@ class OwnerAtomicCheckpoint:
                     or not isinstance(observations, dict) or set(observations) != set(state.evidence_sources)
                     or selected.get('evidence_bindings_sha256') != _decision_digest(observations)):
                 raise CheckpointConflict('owner_desktop_pickup_unavailable')
+            audit = selected.get('integration_audit') is True
+            if audit and (self.scheduled_origin or state.status != 'completed'):
+                raise CheckpointConflict('owner_integration_inventory_unavailable')
             from .owner_gmail import OWNER_GMAIL_TOOL_ID
             from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, outlook_inbox_result
             from .owner_calendar import OWNER_CALENDAR_TOOL_ID
@@ -637,8 +714,9 @@ class OwnerAtomicCheckpoint:
                     continue
                 if (binding.get('tool_id') == INVENTORY_TOOL_ID
                         and (self.scheduled_origin or self.telegram_origin or not inventory_available(context)
-                             or binding.get('arguments') != {}
-                             or binding.get('inventory_observation') != inventory_locked(conn, state.actor))):
+                             or not inventory_arguments(binding.get('arguments'))
+                             or (binding['arguments'] == {}
+                                 and binding.get('inventory_observation') != inventory_locked(conn, state.actor)))):
                     raise CheckpointConflict('owner_integration_inventory_unavailable')
                 if (binding.get('tool_id') == OWNER_KNOWLEDGE_TOOL_ID
                         and (binding.get('arguments') != {} or not matches_owner_knowledge_locked(
@@ -676,7 +754,7 @@ class OwnerAtomicCheckpoint:
                                and (state.response != compound_write_reply(observations) if write_followup(observations)
                                 else not valid_write_reply(state.response, observation, selected, budget))
                             or tool_id == owner_mcp.READ_TOOL and observation['status'] == 'unavailable'
-                            and (state.status != 'completed' or state.response != owner_mcp.read_unavailable_response(observation))):
+                            and not audit and state.response != owner_mcp.read_unavailable_response(observation)):
                         raise CheckpointConflict('owner_mcp_evidence_unavailable')
                 if binding.get('tool_id') == OWNER_REMINDER_CREATE_TOOL_ID:
                     if (binding.get('arguments') == {} and binding.get('reminder_rejection') == REMINDER_REJECTION
@@ -690,6 +768,22 @@ class OwnerAtomicCheckpoint:
                                  else valid_schedule_locked)(conn, self.task.user, binding.get('arguments'),
                                                               binding.get('schedule_observation'), task=self.task)):
                     raise CheckpointConflict('owner_schedule_unavailable')
+            if audit:
+                from .owner_integration_audit import AUDIT_REPLY
+
+                if state.response != AUDIT_REPLY:
+                    raise CheckpointConflict('owner_integration_inventory_unavailable')
+                for ref in withheld:
+                    self._withdraw_read_locked(conn, state.actor, observations[ref], context)
+                withheld.clear()
+                scope = self._integration_audit_scope(conn, state.actor)
+                state.response = self._render_integration_audit(conn, raw, state, budget, context,
+                    interruption=selected.get('audit_interruption'), connections=list(scope.values()))
+                # The report covers the rows visible at pickup. Save their exact
+                # identities so an unrelated addition cannot change delivery.
+                selected['audit_scope'] = list(scope)
+                selected['answer_sha256'] = hashlib.sha256(state.response.encode('utf-8')).hexdigest()
+                selected['evidence_bindings_sha256'] = _decision_digest(observations)
             if withheld:
                 result = self._withhold_desktop_draft(conn, row, raw, state, budget, withheld, context, picked_up=False)
             else:
@@ -902,6 +996,18 @@ class OwnerAtomicCheckpoint:
             if withheld:
                 result = self._withhold_desktop_draft(conn, row, raw, state, budget, withheld, context, picked_up=True)
             else:
+                if selected.get('integration_audit') is True:
+                    scope = self._integration_audit_scope(conn, state.actor)
+                    disclosed = selected.get('audit_scope')
+                    if (not isinstance(disclosed, list)
+                            or any(not isinstance(digest, str) or digest not in scope for digest in disclosed)
+                            or len(disclosed) != len(set(disclosed))):
+                        raise CheckpointConflict('owner_integration_inventory_unavailable')
+                    report = self._render_integration_audit(conn, raw, state, budget, context,
+                        interruption=selected.get('audit_interruption'),
+                        connections=[scope[digest] for digest in disclosed])
+                    if state.response != report:
+                        raise CheckpointConflict('owner_integration_inventory_unavailable')
                 from .owner_private_read_followup import private_read_settings_plan
 
                 if private_read_settings_plan((item['tool_id'], item['arguments'])
@@ -1091,7 +1197,8 @@ class OwnerAtomicCheckpoint:
                         or state.study_assessment['assessment'] != assessment):
                     raise CheckpointConflict('owner_atomic_study_update_unbound')
             if state.action_rejections != previous.action_rejections:
-                from .prerequisite import (DUPLICATE_PROPOSAL_WITHHELD, PARSE_REPAIR_EFFECT_WITHHELD,
+                from .prerequisite import (DUPLICATE_PROPOSAL_WITHHELD, EVIDENCE_RECHECK_REFUSALS,
+                                           PARSE_REPAIR_EFFECT_WITHHELD,
                                            QUESTION_PROPOSAL, QUESTION_REFUSALS, READ_DISPATCH_REFUSALS, READ_NOT_DISPATCHED, READ_RETRY_UNCHANGED,
                                            RECOVERY_REFUSALS, STUDY_READ_REFUSALS, proposal_key,
                                            recovery_key, recovery_subject)
@@ -1123,6 +1230,7 @@ class OwnerAtomicCheckpoint:
                     valid = (kind in ('tool', 'question') and rejected['tool'] == proposal
                              and (reason in QUESTION_REFUSALS) == question
                              and (reason not in STUDY_READ_REFUSALS or bool(scope_key and scope_key == prior_scope))
+                             and (reason not in EVIDENCE_RECHECK_REFUSALS or scope_key == projection_fingerprint)
                              and (reason != READ_RETRY_UNCHANGED
                                   or latest is not None and scope_key == hashlib.sha256(latest.encode()).hexdigest())
                              and key == proposal_key(selected_decision, reason=reason if question else '', scope_key=scope_key))
@@ -1163,6 +1271,11 @@ class OwnerAtomicCheckpoint:
                     'evidence_bindings_sha256': _decision_digest(observations),
                 }
                 if not self.scheduled_origin and not self.telegram_origin and expected_kind == 'answer':
+                    from .owner_integration_audit import AUDIT_REPLY
+                    if (state.response == AUDIT_REPLY and any(item.get('tool_id') == INVENTORY_TOOL_ID
+                            and item.get('arguments') == {'include_health_checks': True}
+                            and 'inventory_observation' in item for item in observations.values())):
+                        raw['metadata']['owner_read_selected_draft']['integration_audit'] = True
                     raw['metadata']['owner_read_selected_draft']['preserve_mixed_report'] = True
                     raw['metadata']['owner_read_selected_draft']['report_unavailable_lookup'] = True
                     if use_task_status_report(state, (
@@ -1645,9 +1758,10 @@ class OwnerAtomicCheckpoint:
                     or not valid_pending_correlation(pending_correlation)):
                 raise CheckpointConflict('owner_atomic_pending_correlation_invalid')
             if (tool_id == INVENTORY_TOOL_ID and not bounded_outcome
-                    and (self.scheduled_origin or self.telegram_origin or arguments != {}
+                    and (self.scheduled_origin or self.telegram_origin or not inventory_arguments(arguments)
                          or not self._active_read_outcome_context(read_context, tool_id)
-                         or not inventory_available(read_context) or inventory_locked(conn, state.actor) != observation)):
+                         or not inventory_available(read_context)
+                         or inventory_locked(conn, state.actor, include_health_checks=bool(arguments)) != observation)):
                 raise CheckpointConflict('owner_integration_inventory_unavailable')
             from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, valid_owner_gmail_search_locked
             if (tool_id == OWNER_GMAIL_SEARCH_TOOL_ID and read_context is not None

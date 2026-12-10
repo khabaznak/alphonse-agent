@@ -63,6 +63,10 @@ The [systems check controls](evidence/dojo-systems-check-sensei-20261206.md#impl
 exercise recording failed reads, continuing independent checks, withholding
 revoked evidence, and rechecking a temporary blocker after a restart.
 
+The [enabled integration audit](dojo-integration-audit.md) checks one report
+against simulated provider responses and the exact owner's enabled settings,
+including coverage for a connection with no available probe.
+
 The [question freshness exercise](dojo-question-freshness.md) tests whether
 a postponed decision returns only while it can unblock an open acceptance
 criterion. The Inbox monitor exercises use a refund and a grocery delivery

@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import sqlite3
 from typing import Callable, Iterable
 
 from alphonse.agent_v2.core.intelligence.context_projection import Record, assemble
@@ -124,9 +125,11 @@ def project_evidence(
             content = load(actor, row.source_id)
             if not isinstance(content, str) or not content.strip():
                 raise ValueError("evidence_empty")
-        except Exception:
+        except Exception as exc:
             if required:
-                raise EvidenceAccessError("required_evidence_unavailable") from None
+                code = ("required_evidence_storage_unavailable" if isinstance(exc, sqlite3.Error)
+                        else "required_evidence_unavailable")
+                raise EvidenceAccessError(code) from None
             unavailable_count += 1
             continue
         # A source can be revoked while it is loaded. Do not return its contents.

@@ -1,0 +1,65 @@
+{
+  "duplicate_ack": {
+    "second_ack": "client_acknowledged",
+    "repeated_pickup": false,
+    "saved_reply_count": 1
+  },
+  "revoked_after_pickup": {
+    "client_acknowledgement": "started_unconfirmed",
+    "report_persisted": false,
+    "checkpoint": {
+      "status": "blocked",
+      "blocker": "candidate_evidence_changed_or_revoked",
+      "audit_interruption": null,
+      "audit_blocker": null,
+      "observations": [
+        "native.owner_integration_inventory",
+        "native.owner_calendar_agenda",
+        "native.owner_gmail_unread"
+      ],
+      "withheld_observations": [
+        "native.owner_gmail_unread"
+      ]
+    },
+    "elapsed_seconds": 0.591
+  },
+  "mcp_revoked_at_return": {
+    "client_acknowledgement": "client_acknowledged",
+    "report_persisted": true,
+    "checkpoint": {
+      "status": "completed",
+      "blocker": "",
+      "audit_interruption": null,
+      "audit_blocker": null,
+      "observations": [
+        "native.owner_integration_inventory",
+        "native.owner_calendar_agenda",
+        "native.owner_mcp_read",
+        "native.owner_gmail_unread"
+      ],
+      "withheld_observations": []
+    },
+    "fake_mcp_calls": [
+      {
+        "operation": "get_fixture_status",
+        "result": "grant_revoked_at_provider_return"
+      }
+    ],
+    "fake_gmail_calls": [
+      {
+        "path": "labels/INBOX",
+        "params": {},
+        "token_matches": true
+      }
+    ],
+    "fake_calendar_calls": [
+      {
+        "tool": "list_events",
+        "result": "service_disabled"
+      }
+    ],
+    "answer": "Integration audit — 4 enabled connections\n- Household sensors (fixture-sensors) — Yellow. Health remains unverified. Use an authorized read-only probe if one is available.\n- Studio Calendar (google) — Red. Calendar agenda. Google rejected the read because Calendar MCP is disabled. Enable Calendar MCP in the configured Google Cloud project, then recheck.\n- Synthetic Gmail (google) — Green. Gmail Inbox. The authorized read returned a verified result. Checked at 2026-12-10 03:57 UTC.\n- Workshop MCP (mcp) — Yellow. Health remains unverified. Use an authorized read-only probe if one is available.",
+    "elapsed_seconds": 0.942,
+    "delivery_error": null
+  }
+}
