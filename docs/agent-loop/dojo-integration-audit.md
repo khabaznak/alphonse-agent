@@ -70,3 +70,22 @@ observation first. After the model chooses detailed inventory, it deletes an
 unrelated prior Conversation event that was visible for that choice. The next
 model decision sees the new history and the committed inventory. Both provider
 checks still reach the acknowledged coverage report.
+
+The `--case action_limit` control caps the owner turn at two tool actions.
+It checks that a failed Calendar probe still appears in an acknowledged
+report alongside the named unchecked connections.
+
+The `--case allow_scope_addition_after_pickup` control adds an unrelated
+enabled connection after Desktop picks up the report. Acknowledgement
+preserves the exact report as delivered and performs no new provider reads.
+The acknowledgement fence still checks the disclosed scope and read
+permissions.
+
+The `--case mcp_read_unavailable` control exposes an approved read on a
+fourth connection and injects a timeout. The acknowledged report includes
+the attempted MCP read as unverified alongside the independent Calendar
+and Gmail results.
+
+See the [December 9 exercise results](evidence/dojo-integration-audit-20261209/README.md)
+for the model-selected report, scripted receipts, independent verdicts and
+earlier attempts.

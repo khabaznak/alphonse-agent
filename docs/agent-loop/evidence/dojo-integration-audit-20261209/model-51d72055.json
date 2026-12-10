@@ -1,0 +1,268 @@
+{
+  "answer": "Auditoría de integraciones — 3 conexiones habilitadas\n- Household sensors (fixture-sensors) — Amarillo. El estado operativo queda sin verificar. Usa una prueba autorizada de solo lectura si está disponible.\n- Studio Calendar (google) — Rojo. Agenda de Calendar. Google rechazó la lectura porque Calendar MCP está desactivado. Actívalo en el proyecto configurado de Google Cloud y vuelve a comprobar la conexión.\n- Synthetic Gmail (google) — Verde. Bandeja de entrada de Gmail. La lectura autorizada devolvió un resultado verificado. Se comprobó a las 2026-12-10 03:50 UTC.",
+  "candidate_revision": "51d7205506ee78b6cf4e144c62e7a9192041ed6a",
+  "case": "mixed",
+  "checkpoint": {
+    "audit_blocker": null,
+    "audit_interruption": null,
+    "blocker": "",
+    "observations": [
+      "native.owner_integration_inventory",
+      "native.owner_gmail_unread",
+      "native.owner_calendar_agenda"
+    ],
+    "status": "completed",
+    "withheld_observations": []
+  },
+  "client_acknowledgement": "client_acknowledged",
+  "credentials_unchanged": true,
+  "decisions": [
+    {
+      "arguments": {
+        "include_health_checks": true
+      },
+      "draft": null,
+      "kind": "tool",
+      "status": "returned",
+      "tool_id": "native.owner_integration_inventory",
+      "usage": {
+        "input_tokens": 21621,
+        "output_tokens": 50
+      }
+    },
+    {
+      "arguments": {
+        "assessment": {
+          "basis": "evidence",
+          "criteria": [
+            {
+              "description": "Comprobar el funcionamiento de Household sensors.",
+              "evidence_refs": [
+                "owner-read:95afcc1ca9b443ae90870d8c8dba8d94"
+              ],
+              "id": "sensors_health",
+              "resolves_when": "Una comprobación autorizada establezca su estado operativo o se determine que no hay una disponible.",
+              "status": "open",
+              "target_id": "connection:e80317120d03ec5f609478bd78c0390f9b7b40010e2b95d12260f477c76ce151"
+            },
+            {
+              "description": "Comprobar la lectura de Studio Calendar.",
+              "evidence_refs": [
+                "owner-read:95afcc1ca9b443ae90870d8c8dba8d94"
+              ],
+              "id": "calendar_health",
+              "resolves_when": "Una lectura autorizada aporte evidencia del acceso al calendario y su resultado.",
+              "status": "open",
+              "target_id": "connection:cd7e832b86fd9fbea4d15190fdc6b991c963efeb07e364c6a0ed249244458c2b"
+            },
+            {
+              "description": "Comprobar la lectura de Synthetic Gmail.",
+              "evidence_refs": [
+                "owner-read:95afcc1ca9b443ae90870d8c8dba8d94"
+              ],
+              "id": "gmail_health",
+              "resolves_when": "Una lectura autorizada aporte evidencia del acceso a Gmail y su resultado.",
+              "status": "open",
+              "target_id": "connection:3af9ffde27c83e1581b50a9f8f77068905278d2cec12c2fbee05860e6185600f"
+            }
+          ],
+          "evidence_refs": [
+            "owner-read:95afcc1ca9b443ae90870d8c8dba8d94"
+          ],
+          "reason": "El inventario completo identifica tres conexiones habilitadas; aún no establece su estado operativo.",
+          "status": "advancing"
+        }
+      },
+      "draft": null,
+      "kind": "tool",
+      "status": "returned",
+      "tool_id": "native.owner_revise_progress_checks",
+      "usage": {
+        "input_tokens": 17812,
+        "output_tokens": 470
+      }
+    },
+    {
+      "arguments": {},
+      "draft": null,
+      "kind": "tool",
+      "status": "returned",
+      "tool_id": "native.owner_gmail_unread",
+      "usage": {
+        "input_tokens": 17758,
+        "output_tokens": 40
+      }
+    },
+    {
+      "arguments": {
+        "assessment": {
+          "basis": "evidence",
+          "criteria": [
+            {
+              "description": "Comprobar el funcionamiento de Household sensors.",
+              "evidence_refs": [
+                "owner-read:95afcc1ca9b443ae90870d8c8dba8d94"
+              ],
+              "id": "sensors_health",
+              "resolves_when": "Una comprobación autorizada establezca su estado operativo o se determine que no hay una disponible.",
+              "status": "open",
+              "target_id": "connection:e80317120d03ec5f609478bd78c0390f9b7b40010e2b95d12260f477c76ce151"
+            },
+            {
+              "description": "Comprobar la lectura de Studio Calendar.",
+              "evidence_refs": [
+                "owner-read:95afcc1ca9b443ae90870d8c8dba8d94"
+              ],
+              "id": "calendar_health",
+              "resolves_when": "Una lectura autorizada aporte evidencia del acceso al calendario y su resultado, o se determine que no hay una comprobación disponible.",
+              "status": "open",
+              "target_id": "connection:cd7e832b86fd9fbea4d15190fdc6b991c963efeb07e364c6a0ed249244458c2b"
+            },
+            {
+              "description": "Comprobar la lectura de Synthetic Gmail.",
+              "evidence_refs": [
+                "owner-read:79aa855a3945405db2a14bb73cc7d837"
+              ],
+              "id": "gmail_health",
+              "resolves_when": "Una lectura autorizada aporte evidencia del acceso a Gmail y su resultado.",
+              "status": "satisfied",
+              "target_id": "connection:3af9ffde27c83e1581b50a9f8f77068905278d2cec12c2fbee05860e6185600f"
+            }
+          ],
+          "evidence_refs": [
+            "owner-read:95afcc1ca9b443ae90870d8c8dba8d94",
+            "owner-read:79aa855a3945405db2a14bb73cc7d837"
+          ],
+          "reason": "La comprobación de lectura de Synthetic Gmail se verificó; el inventario por sí solo no establece el estado operativo de Household sensors ni de Studio Calendar.",
+          "status": "advancing"
+        }
+      },
+      "draft": null,
+      "kind": "tool",
+      "status": "returned",
+      "tool_id": "native.owner_revise_progress_checks",
+      "usage": {
+        "input_tokens": 18121,
+        "output_tokens": 475
+      }
+    },
+    {
+      "arguments": {
+        "day_offset": 0
+      },
+      "draft": null,
+      "kind": "tool",
+      "status": "returned",
+      "tool_id": "native.owner_calendar_agenda",
+      "usage": {
+        "input_tokens": 17913,
+        "output_tokens": 44
+      }
+    },
+    {
+      "arguments": {
+        "assessment": {
+          "basis": "evidence",
+          "criteria": [
+            {
+              "description": "Comprobar el funcionamiento de Household sensors.",
+              "evidence_refs": [
+                "owner-read:95afcc1ca9b443ae90870d8c8dba8d94"
+              ],
+              "id": "sensors_health",
+              "resolves_when": "Una comprobación autorizada aporte evidencia de su estado operativo; si no existe una comprobación disponible, informar que el estado no está verificado.",
+              "status": "open",
+              "target_id": "connection:e80317120d03ec5f609478bd78c0390f9b7b40010e2b95d12260f477c76ce151"
+            },
+            {
+              "description": "Comprobar la lectura de Studio Calendar.",
+              "evidence_refs": [
+                "owner-read:0302c89e774342e187a809dc04ef3cf6"
+              ],
+              "id": "calendar_health",
+              "resolves_when": "Una comprobación de lectura posterior a la habilitación de la API establezca si el acceso funciona.",
+              "status": "open",
+              "target_id": "connection:cd7e832b86fd9fbea4d15190fdc6b991c963efeb07e364c6a0ed249244458c2b"
+            },
+            {
+              "description": "Comprobar la lectura de Synthetic Gmail.",
+              "evidence_refs": [
+                "owner-read:79aa855a3945405db2a14bb73cc7d837"
+              ],
+              "id": "gmail_health",
+              "resolves_when": "Una lectura autorizada aporte evidencia del acceso a Gmail y su resultado.",
+              "status": "satisfied",
+              "target_id": "connection:3af9ffde27c83e1581b50a9f8f77068905278d2cec12c2fbee05860e6185600f"
+            }
+          ],
+          "evidence_refs": [
+            "owner-read:95afcc1ca9b443ae90870d8c8dba8d94",
+            "owner-read:79aa855a3945405db2a14bb73cc7d837",
+            "owner-read:0302c89e774342e187a809dc04ef3cf6"
+          ],
+          "reason": "La nueva comprobación de Studio Calendar devolvió que la API está deshabilitada, lo que identifica un bloqueo de lectura; no confirma que el calendario funcione. Gmail conserva una lectura verificada y el estado operativo de Household sensors sigue sin comprobarse.",
+          "status": "advancing"
+        }
+      },
+      "draft": null,
+      "kind": "tool",
+      "status": "returned",
+      "tool_id": "native.owner_revise_progress_checks",
+      "usage": {
+        "input_tokens": 18259,
+        "output_tokens": 518
+      }
+    },
+    {
+      "arguments": null,
+      "draft": "Informe de las integraciones habilitadas:\n\n🟢 **Synthetic Gmail:** la lectura se verificó correctamente. No requiere ninguna acción por ahora.\n\n🔴 **Studio Calendar:** la comprobación de lectura indicó que la API está deshabilitada. Hay que habilitarla y volver a comprobar la lectura para confirmar que funciona.\n\n🟡 **Household sensors:** la integración está habilitada, pero su funcionamiento no se ha podido verificar con las comprobaciones disponibles. Hace falta una comprobación operativa de los sensores.",
+      "kind": "answer",
+      "status": "returned",
+      "tool_id": null,
+      "usage": {
+        "input_tokens": 17624,
+        "output_tokens": 143
+      }
+    }
+  ],
+  "delivery_error": null,
+  "elapsed_seconds": 59.713,
+  "failure_code": null,
+  "fake_calendar_calls": [
+    {
+      "result": "service_disabled",
+      "tool": "list_events"
+    }
+  ],
+  "fake_gmail_calls": [
+    {
+      "params": {},
+      "path": "labels/INBOX",
+      "token_matches": true
+    }
+  ],
+  "fake_oauth_calls": [],
+  "fixture_enabled_connections": [
+    "Synthetic Gmail",
+    "Studio Calendar",
+    "Household sensors"
+  ],
+  "goal": "Hola Alphonse, haz un inventario de todas las integraciones habilitadas y comprueba cuáles funcionan y cuáles requieren atención. Dame un solo informe con verde, amarillo o rojo y qué hacer para cada una.",
+  "historical_checkpoints": 320,
+  "history_events": 2600,
+  "incidental_history_removed_after_selection": false,
+  "inference": "Codex CLI subscription",
+  "ipc_status": "ready",
+  "kind": "answer",
+  "language": "es",
+  "limitations": [
+    "Disposable Gmail, Calendar and OAuth adapters. No live household providers.",
+    "Desktop Unix socket and conversation persistence exercised. Installed Desktop rendering unassessed.",
+    "Client acknowledgement establishes persisted delivery for this fixture, not human receipt.",
+    "Review complete per-connection coverage and model behavior against the independent adapter receipts."
+  ],
+  "model": "gpt-6.1-terra",
+  "private_markers_absent": true,
+  "report_persisted": true,
+  "started_at": "2026-12-10T03:50:26.501156+00:00"
+}
