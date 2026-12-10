@@ -368,6 +368,8 @@ def unavailable_lookup(observation):
 
 def report_sources(bindings, selected):
     """Keep scoped prerequisite snapshots out of delivery rendering."""
+    if selected.get('integration_audit') is True:
+        return {}  # The sealed audit renders connection-scoped findings directly.
     return {ref: item for ref, item in bindings.items() if not (
         item.get('tool_id') in {READ_TOOL, WRITE_TOOL} and is_lookup_result(item.get('mcp_observation')) and (
             planned_lookup_power(item['arguments']) is not None

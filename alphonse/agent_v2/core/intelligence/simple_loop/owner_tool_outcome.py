@@ -10,8 +10,12 @@ from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 
 
 _TOOL_OUTCOME_REASONS = {
-    'denied': frozenset({'not_dispatched', 'effect_reconciliation_required'}),
-    'incomplete': frozenset({'invalid_result'}),
+    'denied': frozenset({'not_dispatched', 'effect_reconciliation_required',
+                         'candidate_evidence_changed_or_revoked', 'candidate_evidence_recheck_failed',
+                         'candidate_evidence_access_unverified', 'candidate_evidence_storage_unavailable'}),
+    'incomplete': frozenset({'invalid_result', 'candidate_evidence_changed_or_revoked',
+                             'candidate_evidence_recheck_failed', 'candidate_evidence_access_unverified',
+                             'candidate_evidence_storage_unavailable'}),
     'unconfirmed': frozenset({'effect_unconfirmed'}),
     'failed': frozenset({'read_unavailable', 'invalid_result'}),
     'pending': frozenset({'pending'}),

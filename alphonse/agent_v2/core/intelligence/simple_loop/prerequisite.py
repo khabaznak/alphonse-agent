@@ -49,8 +49,21 @@ DUPLICATE_PROPOSAL_WITHHELD = 'duplicate_proposal_withheld'
 RECOVERY_REFUSALS = frozenset({DECISION_FORMAT_INVALID, ANSWER_NOT_VERIFIED,
                               PARSE_REPAIR_EFFECT_WITHHELD, DUPLICATE_PROPOSAL_WITHHELD, *FEEDBACK})
 
+EVIDENCE_RECHECK_REFUSALS = frozenset({
+    'candidate_evidence_changed_or_revoked', 'candidate_evidence_recheck_failed',
+    'candidate_evidence_access_unverified', 'candidate_evidence_storage_unavailable',
+})
+
 REJECTION_FEEDBACK = {
     **FEEDBACK,
+    'candidate_evidence_changed_or_revoked': (
+        'The evidence no longer matched the decision context before dispatch. Reconsider the action using the current evidence.'),
+    'candidate_evidence_recheck_failed': (
+        'The attempt to recheck the evidence failed before dispatch. Its contents and currentness are unverified.'),
+    'candidate_evidence_access_unverified': (
+        'Evidence access could not be established before dispatch. Work only from sources currently authorized.'),
+    'candidate_evidence_storage_unavailable': (
+        'Local storage could not supply the evidence before dispatch. Preserve independent verified results.'),
     DECISION_FORMAT_INVALID: 'The next decision could not be read or validated. Its contents were not used.',
     ANSWER_NOT_VERIFIED: 'The proposed answer did not pass grounding checks and was not delivered.',
     PARSE_REPAIR_EFFECT_WITHHELD: 'The proposed action was withheld because repair can only check evidence.',

@@ -190,8 +190,9 @@ def for_desktop_history(queue, *, owner, events, run_id):
 def recent_diagnostics_locked(conn, owner, *, project_id, current_message_id, limit=6):
     """Safe prior facts for the claim-authenticated conversation context."""
     rows = conn.execute("""SELECT e.source_message_id FROM v2_conversation_events e
-        JOIN v2_task_checkpoints c ON c.owner_id=e.owner_user_id AND
-            e.source_message_id='outbound:owner:' || c.task_id
+        JOIN v2_task_checkpoints c ON c.owner_id=e.owner_user_id
+            AND e.source_message_id GLOB 'outbound:owner:*'
+            AND c.task_id=substr(e.source_message_id,length('outbound:owner:')+1)
         WHERE e.owner_user_id=? AND e.project_id=? AND e.source='desktop' AND e.role='assistant'
           AND e.visibility='private' AND e.shared_with='[]'
           AND instr(c.task_state_json, '"diagnostic"') > 0

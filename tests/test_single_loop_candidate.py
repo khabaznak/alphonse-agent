@@ -375,7 +375,7 @@ def test_candidate_revalidates_action_bound_search_before_answer(tmp_path, fixtu
             actor, tool, args, payload, context=fixture.host.context.tool_execution_context(fixture.host.task)),
         record_bound_observation=record)
     result = run_candidate(fixture.state, host)
-    assert (result.status, result.blocker) == ('blocked', 'candidate_evidence_changed_or_revoked')
+    assert (result.status, result.blocker) == ('blocked', 'candidate_evidence_access_unverified')
     assert len(observations) == 1
     assert next(iter(observations.values()))[2] == {'query': 'pharmacy', 'source_types': ['conversation']}
 
@@ -752,7 +752,7 @@ def test_source_revocation_during_model_call_blocks_action(fixture):
         return {'kind': 'tool', 'tool_id': 'native.read', 'arguments': {'key': 'x'},
                 'usage': {'input_tokens': 10, 'output_tokens': 10}}
     result = run_candidate(fixture.state, replace(fixture.host, choose=choose))
-    assert result.blocker == 'candidate_evidence_changed_or_revoked'
+    assert result.blocker == 'candidate_evidence_access_unverified'
     assert fixture.calls == []
 
 
@@ -773,6 +773,41 @@ def test_incomplete_usage_prevents_next_model_call_and_never_claims_success(fixt
     assert host.budgets.load('task').usage()['unknown_usage']
 
 
+def test_context_recheck_error_does_not_claim_a_source_changed(fixture):
+    import sqlite3
+
+    original = fixture.host.load_source
+    unavailable = False
+
+    def load(actor, ref):
+        if unavailable:
+            raise sqlite3.OperationalError('private database path')
+        return original(actor, ref)
+
+    def choose(prompt, cap):
+        nonlocal unavailable
+        unavailable = True
+        return fixture.host.choose(prompt, cap)
+
+    result = run_candidate(fixture.state, replace(fixture.host, choose=choose, load_source=load))
+    assert result.blocker == 'candidate_evidence_storage_unavailable'
+    assert 'private database path' not in str(fixture.snapshots)
+    assert fixture.calls == []
+
+
+def test_host_scoped_read_can_use_live_settings_after_context_changes(fixture):
+    def choose(prompt, cap):
+        decision = fixture.host.choose(prompt, cap)
+        if decision['kind'] == 'tool':
+            fixture.sources['goal'] += '\nA prior diagnostics summary changed.'
+        return decision
+
+    result = run_candidate(fixture.state, replace(fixture.host, choose=choose,
+        reads_live_scope=lambda tool, args: tool == 'native.read' and args == {'key': 'x'}))
+    assert result.status == 'completed'
+    assert fixture.calls == [{'key': 'x'}]
+
+
 def test_changed_authorized_goal_during_model_call_blocks_decision(fixture):
     def choose(_, cap):
         fixture.sources['goal'] = 'A changed user request'
@@ -790,7 +825,7 @@ def test_revocation_during_answer_verification_prevents_completion(fixture):
     host = replace(fixture.host, verify_response=verify)
     result = run_candidate(fixture.state, host)
     assert result.status == 'blocked'
-    assert result.blocker == 'candidate_evidence_changed_or_revoked'
+    assert result.blocker == 'candidate_evidence_access_unverified'
     assert result.response == ''
 
 
