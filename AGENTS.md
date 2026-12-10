@@ -64,6 +64,16 @@ against observed evidence. The review explains what Alphonse should have done
 given what it knew and identifies a reusable improvement to exercise in the
 Dojo. Keep The Sensei independent of the implementation under review.
 
+### Flo the minimalist
+
+Use [Flo the minimalist](.codex/agents/flo.toml) as the independent reviewer
+of the agent loop and harness in project design reviews and Dojo rehearsals.
+Simplicity is a design value for the harness. Flo asks what each preset buys,
+which decisions the model can make from evidence during the task, and how
+to test a simpler design with household protections enforced. Keep Flo
+independent of the implementation under review. See the
+[Dojo review guide](docs/agent-loop/dojo.md#harness-review-by-flo).
+
 ### The Dojo
 
 Use the [Dojo guide](docs/agent-loop/dojo.md) to rehearse realistic situations
