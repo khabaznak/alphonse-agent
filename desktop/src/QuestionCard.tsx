@@ -19,7 +19,7 @@ export async function submitQuestionAnswer(question: Question, user: string, pay
   }
 }
 
-export function QuestionCard({ question, user, timezone, onDone }: { question: Question; user: string; timezone: string; onDone: () => Promise<void> }) {
+export function QuestionCard({ question, user, timezone, projectName, onDone }: { question: Question; user: string; timezone: string; projectName?: string; onDone: () => Promise<void> }) {
   const id = useId();
   const [value, setValue] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
@@ -92,7 +92,7 @@ export function QuestionCard({ question, user, timezone, onDone }: { question: Q
   return <section className="question-card question-input-card" data-question-id={question.question_id} aria-label="Question from Alphonse"
     aria-describedby={`${id}-prompt`} tabIndex={-1}>
     <header className="question-input-meta">
-      <span><CircleHelp size={14} aria-hidden="true" />Alphonse needs your input</span>
+      <span><CircleHelp size={14} aria-hidden="true" />{projectName || "Alphonse needs your input"}</span>
       {timestamp && <time className="message-timestamp" dateTime={question.created_at} title={timestamp.tooltip}>{timestamp.visible}</time>}
     </header>
     <h3 id={`${id}-prompt`} className="question-input-prompt">{question.message}</h3>

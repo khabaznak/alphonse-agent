@@ -1576,6 +1576,13 @@ button.agenda-today-event:hover { background: var(--surface-subtle); }
 }
 .desktop-shell .shell-navigation .work-navigation-link > span { min-width: 0; overflow-wrap: anywhere; }
 .desktop-shell.work-dashboard-active .shell-navigation .work-navigation-link:has(.work-navigation-count) { gap: 6px; padding-inline-end: 5px; }
+@media (min-width: 1061px) {
+  .desktop-shell.work-dashboard-active .shell-navigation .work-navigation-link:has(.work-navigation-count) {
+    gap: 5px;
+    padding-inline: 7px 5px;
+  }
+  .desktop-shell.work-dashboard-active .shell-navigation .work-navigation-link > span { white-space: nowrap; }
+}
 .desktop-shell.sidebar-collapsed .shell-navigation button .work-navigation-count {
   position: absolute;
   inset-block-start: 2px;
@@ -2010,6 +2017,13 @@ button.mockup-skill-card > p { flex: 1; }
 .composer-support { max-height: min(16vh, 120px); overflow-y: auto; overscroll-behavior: contain; }
 .composer-support:empty { display: none; }
 .composer-support:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.owner-question-selection {
+  padding: 8px 12px;
+  border-inline-start: 2px solid var(--warning);
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.owner-question-selection p { margin: 0 0 6px; white-space: pre-wrap; }
 .calendar-edit-reviews { grid-area: calendar-review; min-width: 0; min-height: 0; display: flex; flex-direction: column; container-type: inline-size; }
 .calendar-edit-reviews article, .calendar-review-result { border: 1px solid var(--border); border-radius: 12px; background: var(--surface); }
 .calendar-edit-reviews article { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }

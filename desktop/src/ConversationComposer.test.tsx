@@ -45,6 +45,20 @@ describe("conversation composer routing", () => {
     expect(send).toHaveBeenCalledWith("normal", undefined);
     await act(async () => root.unmount());
   });
+  it("presents the kill switch as immediate cancellation during an active task", async () => {
+    const element = document.createElement("div"), root = createRoot(element), send = vi.fn();
+    await act(async () => root.render(
+      <ConversationComposer prompt="/killswitch" task="task-1" mode="queue" enterToSend reviewDraft={false} killSwitchRequested canSendSeparateRequest waitingTask
+        textareaRef={createRef()} commandMenuRef={createRef()} suggestions={[]} commands={[]} context={null}
+        suggestion={<button type="button">Suggested send route</button>} onChange={() => {}} onSend={send} onReview={() => {}} />,
+    ));
+    const submit = element.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    expect(submit.textContent).toBe("Cancel conversation task");
+    expect(element.textContent).not.toMatch(/Send after|Send as update|Separate conversation|Suggested send route/);
+    await act(async () => submit.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
+    expect(send).toHaveBeenCalledExactlyOnceWith("normal", "task-1");
+    await act(async () => root.unmount());
+  });
   it("sends the suggested route and exact task only when its bubble button is pressed", async () => {
     const element = document.createElement("div"), root = createRoot(element), send = vi.fn();
     const request = vi.fn(async () => ({ suggestion: "steer" })) as unknown as OwnerRequest;

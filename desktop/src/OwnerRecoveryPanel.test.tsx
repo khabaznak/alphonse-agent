@@ -53,7 +53,7 @@ it("withdraws the stop confirmation if eligibility changes", async () => {
   await openEarlierRequests(element);
   await act(async () => element.querySelector<HTMLButtonElement>("button")!.click());
   await act(async () => root.render(render(false)));
-  expect(element.textContent).toContain("No stop action is available here");
+  expect(element.textContent).toContain("Result unavailable");
   expect(element.querySelector("button")).toBeNull();
   expect(stop).not.toHaveBeenCalled();
   await act(async () => root.unmount());
@@ -101,7 +101,7 @@ it("moves focus to the request when stop eligibility disappears during confirmat
   expect(document.activeElement?.textContent).toBe("Stop this request?");
   await act(async () => root.render(render(false)));
   expect(document.activeElement).toBe(element.querySelector(`#owner-recovery-${id}`));
-  expect(element.textContent).toContain("No stop action is available here");
+  expect(element.querySelector("button")).toBeNull();
   expect(stop).not.toHaveBeenCalled();
   await act(async () => root.render(render(true)));
   expect(element.querySelector('[role="group"]')).toBeNull();
@@ -122,11 +122,36 @@ it("withholds stale stop and answer actions until requests are checked again", a
   expect(document.activeElement?.textContent).toBe("Stop this request?");
   await act(async () => root.render(render(false)));
   expect(element.querySelectorAll("button")).toHaveLength(0);
-  expect(element.textContent?.match(/Check requests again before acting/g)).toHaveLength(2);
+  expect(element.textContent).toContain("An answer is ready");
   expect(document.activeElement).toBe(element.querySelector(`#owner-recovery-${id}`));
   expect(stop).not.toHaveBeenCalled(); expect(show).not.toHaveBeenCalled();
   await act(async () => root.render(render(true)));
   expect(element.querySelector('[role="group"]')).toBeNull();
   expect(element.querySelector('button[aria-label^="Show answer for request 2"]')).not.toBeNull();
   await act(async () => root.unmount()); element.remove();
+});
+
+it("keeps a live readback stop separate from Telegram warning dismissal", async () => {
+  const element = document.createElement("div");
+  const root = createRoot(element), stop = vi.fn(), triage = vi.fn(async () => {});
+  const warningId = "b".repeat(32);
+  await act(async () => root.render(<OwnerRecovery items={[
+    { message_id: id, prompt: "Check an earlier action", status: "pending", can_abandon: false, can_cancel_active: true },
+    { message_id: warningId, prompt: "Telegram response", status: "telegram_delivery_unconfirmed", can_abandon: false, can_dismiss: true },
+  ]} stopping="" onStop={stop} onShow={() => {}} onTriage={triage} />));
+  expect(element.textContent).toContain("Checking the earlier action");
+  expect(element.querySelector(`#owner-recovery-${id} input`)).toBeNull();
+  const warning = element.querySelector(`#owner-recovery-${warningId}`)!;
+  expect(warning.querySelector('button[aria-label^="Stop"]')).toBeNull();
+  await act(async () => warning.querySelector<HTMLInputElement>("input")!.click());
+  const dismiss = [...element.querySelectorAll("button")].find(button => button.textContent === "Dismiss selected (1)")!;
+  await act(async () => dismiss.click());
+  expect(triage).toHaveBeenCalledExactlyOnceWith([warningId], true);
+  expect(stop).not.toHaveBeenCalled();
+  await act(async () => element.querySelector<HTMLButtonElement>('button[aria-label="Stop check: Check an earlier action"]')!.click());
+  expect(stop).not.toHaveBeenCalled();
+  await act(async () => element.querySelector<HTMLButtonElement>('div[role="group"] button[aria-label="Stop check: Check an earlier action"]')!.click());
+  expect(stop).toHaveBeenCalledExactlyOnceWith(id);
+  expect(triage).toHaveBeenCalledOnce();
+  await act(async () => root.unmount());
 });

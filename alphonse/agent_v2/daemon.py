@@ -1790,92 +1790,161 @@ class V2Daemon:
                 raise CheckpointConflict('owner_continuation_choice_unavailable')
         return {'status': 'accepted' if approve else 'declined'}
 
-    def owner_recovery_list(self) -> list[dict[str, Any]]:
+    def owner_recovery_list(self, *, include_triage: bool = False) -> list[dict[str, Any]]:
         """List current owner's unresolved requests without exposing claim tokens."""
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_recovery_triage import active_owner_id, recovery_rows
+
         try:
             with self.runtime.queue._connect() as conn:
-                exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_trusted_owner_ingress'").fetchone()
-                rows = conn.execute("""SELECT q.message_id,q.user_id,q.prompt,q.status,q.lease_expires_at,c.task_state_json
-                    FROM v2_inbound_messages q JOIN v2_trusted_owner_ingress o ON o.message_id=q.message_id
-                    JOIN v2_user_settings s ON s.key='admin_user_id' AND s.value=q.user_id
-                    JOIN v2_users u ON u.user_id=q.user_id AND u.role IN ('admin','owner') AND u.is_active=1
-                    LEFT JOIN v2_task_checkpoints c ON c.task_id=q.message_id AND c.owner_id=q.user_id
-                    WHERE o.owner_id=q.user_id AND o.peer_uid=? AND q.status IN ('pending','processing')
-                    ORDER BY q.sequence DESC LIMIT 50""", (os.getuid(),)).fetchall() if exists else []
-                telegram_table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_telegram_replies'").fetchone()
-                schedule_table = conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_scheduled_tasks'").fetchone()
-                from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
-                reminder_join = ("""LEFT JOIN v2_scheduled_tasks t ON t.scheduled_task_id=r.message_id
-                    AND t.owner_user_id=r.owner_id AND t.job_kind=?""" if schedule_table else '')
-                reminder_prompt = ("CASE WHEN t.scheduled_task_id IS NOT NULL THEN 'Telegram reminder · ' || substr(r.text,1,220) "
-                                   "ELSE 'Telegram response' END" if schedule_table else "'Telegram response'")
-                unfinished_reminder = " OR t.status='active'" if schedule_table else ''
-                uncertain_telegram = conn.execute(f"""SELECT r.message_id,r.status,{reminder_prompt} AS prompt
-                    FROM v2_owner_telegram_replies r
-                    JOIN v2_user_settings s ON s.key='admin_user_id' AND s.value=r.owner_id
-                    JOIN v2_users u ON u.user_id=r.owner_id AND u.role IN ('admin','owner') AND u.is_active=1
-                    {reminder_join}
-                    WHERE r.status='started_unconfirmed' OR (r.status='provider_accepted' AND (EXISTS
-                      (SELECT 1 FROM v2_inbound_messages q WHERE q.message_id=r.message_id){unfinished_reminder}))
-                    ORDER BY r.rowid DESC LIMIT 50""", (OWNER_TELEGRAM_REMINDER,) if schedule_table else ()).fetchall() if telegram_table else []
-                telegram_ingress = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_telegram_ingress'").fetchone()
-                unfinished_telegram = conn.execute("""SELECT q.message_id
-                    FROM v2_inbound_messages q JOIN v2_owner_telegram_ingress o ON o.message_id=q.message_id
-                    JOIN v2_user_settings s ON s.key='admin_user_id' AND s.value=o.owner_id
-                    JOIN v2_users u ON u.user_id=o.owner_id AND u.role IN ('admin','owner') AND u.is_active=1
-                    LEFT JOIN v2_owner_telegram_replies r ON r.message_id=q.message_id
-                    WHERE o.owner_id=q.user_id AND (r.status IS NULL OR r.status='pending')
-                      AND (q.status='failed' OR (q.status='processing' AND datetime(q.lease_expires_at)<=datetime('now')))
-                    ORDER BY q.sequence DESC LIMIT 50""").fetchall() if telegram_table and telegram_ingress else []
-            eligibility = self.runtime.queue.can_abandon_trusted_owner_messages([row['message_id'] for row in rows])
-            readback_id = self.active_owner_readback_id()
-            items = []
-            for row in rows:
-                # A pending status or expired lease alone says nothing about
-                # in-flight actions, outbox state or checkpoint integrity.
-                # The same read-only validation used by abandonment checks
-                # those conditions; the action still rechecks transactionally.
-                can_abandon = eligibility.get(row['message_id'], False)
-                status = self.owner_message_status(row['message_id'])
-                if status in {'unavailable', 'failed'} and row['task_state_json']:
-                    try:
-                        raw = json.loads(row['task_state_json'])
-                        if (_owner_bash_action_unconfirmed(raw, message_id=row['message_id'], actor=row['user_id'])
-                                or self._unconfirmed_owner_mcp_action(row['message_id'])):
-                            status = 'action_unconfirmed'
-                            can_abandon = False
-                        elif status == 'unavailable':
-                            marker = raw.get('metadata', {}).get('owner_read_desktop_pickup_started', {})
-                            if marker.get('status') == 'started_unconfirmed':
-                                status = 'started_unconfirmed'
-                    except (AttributeError, TypeError, ValueError):
-                        pass
-                item = {'message_id': row['message_id'], 'prompt': str(row['prompt'])[:240],
-                        'status': status, 'can_abandon': bool(can_abandon)}
-                if status == 'pending' and readback_id == row['message_id']:
-                    item.update(can_abandon=False, can_cancel_active=True)
-                if status == 'deferred':
-                    pause = self._owner_deferral(row['message_id'])
-                    if pause is not None:
-                        item.update(pause)
-                    else:
-                        item['status'] = 'pending'
-                if status in {'failed', 'unavailable'}:
-                    from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_cancel import committed_cancel_for_recovery
-                    effect = committed_cancel_for_recovery(self.runtime.queue, row['message_id'], row['user_id'])
-                    if effect is not None:
-                        item.update({'status': 'effect_committed', 'can_abandon': False, 'committed_effect': effect})
-                items.append(item)
-            items.extend({'message_id': row['message_id'], 'prompt': row['prompt'],
-                          'status': ('telegram_delivery_unconfirmed' if row['status'] == 'started_unconfirmed'
-                                     else 'telegram_reconciliation_required'), 'can_abandon': False}
-                         for row in uncertain_telegram)
-            items.extend({'message_id': row['message_id'], 'prompt': 'Telegram request',
-                          'status': 'telegram_reply_unavailable', 'can_abandon': False}
-                         for row in unfinished_telegram)
-            return items
+                conn.execute('BEGIN')
+                owner_id = active_owner_id(conn)
+                if owner_id is None:
+                    return []
+                rows = recovery_rows(conn, owner_id, os.getuid())
+            items = self._owner_recovery_items(rows, include_triage=include_triage)
+            with self.runtime.queue._connect() as conn:
+                return items if active_owner_id(conn) == owner_id else []
         except Exception:
             raise RuntimeError('owner_recovery_unavailable') from None
+
+    def _owner_recovery_items(
+        self, rows: dict[str, list[sqlite3.Row]], *, include_triage: bool,
+    ) -> list[dict[str, Any]]:
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_recovery_triage import DISMISSIBLE_STATUSES
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_cancel import committed_cancel_for_recovery
+
+        desktop_ids = [row['message_id'] for row in rows['desktop']]
+        readback_id = self.active_owner_readback_id() if desktop_ids else None
+        eligibility = {}
+        for start in range(0, len(desktop_ids), 50):
+            eligibility.update(self.runtime.queue.can_abandon_trusted_owner_messages(desktop_ids[start:start + 50]))
+
+        items = []
+
+        def add(row: sqlite3.Row, item: dict[str, Any], channel: str) -> None:
+            dismissible = item['status'] in DISMISSIBLE_STATUSES
+            dismissed = dismissible and row['dismissed'] == 1 and row['reviewed_status'] == item['status']
+            if include_triage:
+                item.update(channel=channel, can_dismiss=dismissible, dismissed=dismissed)
+                try:
+                    timestamp = datetime.fromisoformat(row['requested_at'])
+                    if timestamp.utcoffset() is not None:
+                        item['requested_at'] = timestamp.astimezone(timezone.utc).isoformat()
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            if include_triage or not dismissed:
+                items.append(item)
+
+        for row in rows['desktop']:
+            message_id = row['message_id']
+            # Queue eligibility remains advisory. The stop action rechecks it
+            # transactionally and the review action only changes visibility.
+            can_abandon = eligibility.get(message_id, False)
+            status = self.owner_message_status(message_id)
+            if status in {'unavailable', 'failed'} and row['task_state_json']:
+                try:
+                    raw = json.loads(row['task_state_json'])
+                    if (_owner_bash_action_unconfirmed(raw, message_id=message_id, actor=row['owner_id'])
+                            or self._unconfirmed_owner_mcp_action(message_id)):
+                        status = 'action_unconfirmed'
+                        can_abandon = False
+                    elif status == 'unavailable':
+                        marker = raw.get('metadata', {}).get('owner_read_desktop_pickup_started', {})
+                        if marker.get('status') == 'started_unconfirmed':
+                            status = 'started_unconfirmed'
+                except (AttributeError, TypeError, ValueError):
+                    pass
+            item = {'message_id': message_id, 'prompt': str(row['prompt'])[:240],
+                    'status': status, 'can_abandon': bool(can_abandon)}
+            if status == 'pending' and readback_id == message_id:
+                item.update(can_abandon=False, can_cancel_active=True)
+            if status == 'deferred':
+                pause = self._owner_deferral(message_id)
+                if pause is not None:
+                    item.update(pause)
+                else:
+                    item['status'] = 'pending'
+            if status in {'failed', 'unavailable'}:
+                effect = committed_cancel_for_recovery(self.runtime.queue, message_id, row['owner_id'])
+                if effect is not None:
+                    item.update(status='effect_committed', can_abandon=False, committed_effect=effect)
+            add(row, item, 'desktop')
+
+        for row in rows['telegram_replies']:
+            status = ('telegram_delivery_unconfirmed' if row['status'] == 'started_unconfirmed'
+                      else 'telegram_reconciliation_required')
+            prompt = (row['original_prompt'] if include_triage else None) or row['prompt']
+            add(row, {'message_id': row['message_id'], 'prompt': prompt, 'status': status,
+                      'can_abandon': False}, 'telegram')
+        for row in rows['telegram_requests']:
+            prompt = (row['original_prompt'] if include_triage else None) or row['prompt']
+            add(row, {'message_id': row['message_id'], 'prompt': prompt, 'status': 'telegram_reply_unavailable',
+                      'can_abandon': False}, 'telegram')
+        return items
+
+    def triage_owner_recovery(
+        self, message_ids: list[str], dismissed: bool, *, expected_statuses: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Change review visibility for the statuses the owner saw."""
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_recovery_triage import (
+            DISMISSIBLE_STATUSES, MAX_TRIAGE_SELECTION, active_owner_id,
+            dismiss_recovery_statuses, recovery_rows, restore_recovery_notices,
+        )
+
+        if (type(dismissed) is not bool or not isinstance(message_ids, list)
+                or not 1 <= len(message_ids) <= MAX_TRIAGE_SELECTION
+                or any(not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{32}', value) for value in message_ids)
+                or len(set(message_ids)) != len(message_ids)):
+            raise ValueError('owner_recovery_triage_payload_denied')
+        if dismissed:
+            if (not isinstance(expected_statuses, dict) or expected_statuses.keys() != set(message_ids)
+                    or any(not isinstance(status, str) or status not in DISMISSIBLE_STATUSES
+                           for status in expected_statuses.values())):
+                raise ValueError('owner_recovery_triage_payload_denied')
+        elif expected_statuses is not None:
+            raise ValueError('owner_recovery_triage_payload_denied')
+
+        queue = self.runtime.queue
+        if not queue.experimental_claim_fencing or queue.db_path == ':memory:':
+            raise ValueError('owner_recovery_triage_unavailable')
+        try:
+            if expected_statuses is not None:
+                # Some Desktop statuses consult the worker, so classify outside
+                # the write lock and recheck the selected durable inputs within it.
+                with queue._connect() as conn:
+                    conn.execute('BEGIN')
+                    owner_id = active_owner_id(conn)
+                    if owner_id is None:
+                        raise ValueError
+                    rows = recovery_rows(conn, owner_id, os.getuid(), message_ids=message_ids)
+                eligible = {item['message_id']: item['status']
+                            for item in self._owner_recovery_items(rows, include_triage=True) if item['can_dismiss']}
+                if expected_statuses != eligible:
+                    raise ValueError
+
+            with queue._connect() as conn:
+                conn.execute('BEGIN IMMEDIATE')
+                current_owner = active_owner_id(conn)
+                if current_owner is None:
+                    raise ValueError
+                if expected_statuses is not None:
+                    if current_owner != owner_id:
+                        raise ValueError
+                    current_rows = recovery_rows(conn, current_owner, os.getuid(), message_ids=message_ids)
+
+                    def source_inputs(grouped):
+                        return {source: [tuple(row[key] for key in row.keys()
+                                               if key not in {'dismissed', 'reviewed_status'}) for row in records]
+                                for source, records in grouped.items()}
+
+                    if source_inputs(current_rows) != source_inputs(rows):
+                        raise ValueError
+                    dismiss_recovery_statuses(conn, current_owner, expected_statuses)
+                else:
+                    restore_recovery_notices(conn, current_owner, message_ids)
+            return {'message_ids': message_ids, 'dismissed': dismissed}
+        except Exception:
+            raise ValueError('owner_recovery_triage_unavailable') from None
 
     def start(self) -> None:
         if self.experimental_owner_only:

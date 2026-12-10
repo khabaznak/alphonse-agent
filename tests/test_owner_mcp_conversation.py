@@ -968,6 +968,10 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
             active = next(item for item in client.request('experimental_owner_recovery_list')['items']
                           if item['message_id'] == message_id)
             assert active['can_cancel_active'] is True and active['can_abandon'] is False
+            review = next(item for item in client.request('experimental_owner_recovery_list', include_triage=True)['items']
+                          if item['message_id'] == message_id)
+            assert review['can_cancel_active'] is True and review['can_abandon'] is False
+            assert review['can_dismiss'] is False and review['dismissed'] is False
             assert poll_readback(client)['active_owner_readback_message_id'] == message_id
             assert 'active_owner_readback_message_id' not in poll_readback(client, verified=False)
             with pytest.raises(RuntimeError, match='owner_readback_status_unavailable'):

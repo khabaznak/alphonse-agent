@@ -277,6 +277,8 @@
 .work-agenda-badge[data-tone="done"] { background: var(--agenda-sage); color: var(--agenda-green); }
 .work-agenda-badge[data-tone="waiting"] { background: var(--agenda-amber-soft); color: var(--agenda-amber); }
 .work-agenda-badge[data-tone="appointment"] { background: var(--agenda-blue-soft); color: var(--agenda-blue); }
+.work-agenda-badge[data-tone="active"] { background: var(--agenda-sage); color: var(--agenda-green-deep); }
+.work-agenda-badge[data-tone="expired"] { color: var(--agenda-muted); }
 .work-agenda-footer {
   padding: 10px 16px 12px;
   border-top: 1px solid var(--agenda-row-divider);
@@ -337,6 +339,9 @@
 .work-dashboard-agenda button.work-agenda-week-event:hover { filter: brightness(.96); }
 .work-agenda-week-event :is(strong, span) { display: block; }
 .work-agenda-week-event span { margin-top: 3px; font-size: 9px; color: var(--agenda-neutral-text); }
+.work-agenda-week-event .work-agenda-week-status { font-size: 11px; font-weight: 700; }
+.work-agenda-week-status[data-tone="waiting"] { color: var(--agenda-amber); }
+.work-agenda-week-status[data-tone="expired"] { color: var(--agenda-muted); }
 .work-agenda-week-empty { padding: 4px 1px; text-align: center; font-size: 11px; line-height: 1.3; color: var(--agenda-muted); }
 .work-agenda-week-detail .work-agenda-day-heading { border-top: 0; }
 .work-agenda-week-compact button.work-agenda-day { min-height: 60px; gap: 1px; }

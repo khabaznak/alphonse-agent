@@ -50,9 +50,13 @@ def work_dashboard(runtime: Any, event_store: Any, *, actor: str) -> dict[str, A
         try:
             page = project_work_items(runtime, actor=actor, owner=owner, view="active", limit=_WORK_LIMIT, offset=0)
             visible_work = [row for row in page["items"] if allowed(owner, row["project_id"])]
-            if owner_projects[owner]:
+            if owner == actor or owner_projects[owner]:
                 history = project_work_items(runtime, actor=actor, owner=owner, view="history", limit=_WORK_LIMIT, offset=0)
-                visible_work.extend(row for row in history["items"] if not row["everyday"] and allowed(owner, row["project_id"]))
+                visible_work.extend(
+                    row for row in history["items"]
+                    if allowed(owner, row["project_id"])
+                    and (not row["everyday"] or (owner == actor and "expired_question_at" in row))
+                )
                 truncated = truncated or history["has_more"]
             remaining = _RESULT_LIMIT - len(work)
             work.extend(visible_work[:remaining])

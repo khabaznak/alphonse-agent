@@ -6,6 +6,7 @@ import type { AgendaItem } from "./agendaDates";
 import { drawerStorageKey } from "./atHandState";
 import type { OwnerRecoveryItem } from "./ownerRecovery";
 import type { WidgetContext } from "./widgetContext";
+import type { DashboardResponse } from "./workDashboardData";
 
 type WidgetReply = { daemon_id: string; widget_context: WidgetContext | null };
 const service = vi.hoisted(() => ({
@@ -13,11 +14,15 @@ const service = vi.hoisted(() => ({
   quiet: false, pendingQuestion: false,
   questionExtras: [] as Array<Record<string, unknown>>,
   ownerQuestions: [] as Array<{ message_id: string; question: string; waiting_for_reply: boolean }>,
+  killSwitchStatus: "cancel_requested",
   dismissQuestionFails: false,
+  triageFails: false,
+  triageWait: null as Promise<void> | null,
   recoveryItems: undefined as OwnerRecoveryItem[] | undefined,
   legacy: undefined as { owner_scoped: number; ambiguous: number; unassigned: number } | undefined,
   reminders: [] as Array<{ id: string; message: string; due_at: string; state: "pending" | "offered" }>,
   agendaItems: [] as AgendaItem[],
+  dashboard: undefined as DashboardResponse | undefined,
   reminderLookup: null as { id: string; message: string; due_at: string; state: "offered" | "pending" } | null,
   daemonId: "fixture", bootstrapFailures: 0, widgetRead: null as (() => Promise<WidgetReply>) | null, embeddedWidgets: undefined as WidgetContext | undefined,
 }));
@@ -48,9 +53,24 @@ vi.mock("./api", () => ({
         ? { ...item, status: "action_unconfirmed", can_cancel_active: false } : item);
       return { status: "cancel_requested" };
     }
+    if (method === "experimental_owner_recovery_triage") {
+      if (service.triageFails) throw new Error("fixture triage unavailable");
+      const ids = params.message_ids as string[];
+      if (params.dismissed) {
+        const expectedStatuses = params.expected_statuses as Record<string, string> | undefined;
+        if (!expectedStatuses || ids.some(id => service.recoveryItems?.find(item => item.message_id === id)?.status !== expectedStatuses[id])) {
+          throw new Error("fixture recovery status changed");
+        }
+      }
+      service.recoveryItems = service.recoveryItems?.map(item => ids.includes(item.message_id) ? { ...item, dismissed: params.dismissed === true } : item);
+      if (service.triageWait) await service.triageWait;
+      return { message_ids: ids, dismissed: params.dismissed };
+    }
     if (method === "legacy_notification_list") return { items: [] };
     if (method === "desktop_conversation_history") return { messages: [] };
     if (method === "experimental_owner_questions") return { questions: service.ownerQuestions };
+    if (method === "trigger_killswitch") return { status: service.killSwitchStatus };
+    if (method === "experimental_owner_ingress") return { message_id: "f".repeat(32) };
     if (method === "experimental_owner_dismiss_question") {
       if (service.dismissQuestionFails) throw new Error("fixture dismissal unavailable");
       service.ownerQuestions = service.ownerQuestions.filter(question => question.message_id !== params.message_id);
@@ -66,7 +86,12 @@ vi.mock("./api", () => ({
     if (method === "owner_scheduled_results_list") return { results: [] };
     if (method === "timezone_settings") return { timezone: "UTC" };
     if (method === "manageable_projects") return { projects: [] };
-    if (method === "work_dashboard") return { members: [], projects: [], work_items: [], project_summaries: {}, schedules: [], events: [], truncated: false, unavailable: [] };
+    if (method === "work_dashboard") return service.dashboard ?? { members: [], projects: [], work_items: [], project_summaries: {}, schedules: [], events: [], truncated: false, unavailable: [] };
+    if (method === "answer_question") {
+      const question = service.questionExtras.find(item => item.question_id === params.question_id);
+      service.questionExtras = service.questionExtras.filter(item => item !== question);
+      return { handled: true, question_id: params.question_id, task_id: question?.task_id, answer: params.payload };
+    }
     if (method === "agenda") return { items: service.agendaItems, timezone: "UTC", truncated: false, unavailable_sources: [] };
     if (method.startsWith("experimental_owner_")) return { items: [] };
     return {};
@@ -99,7 +124,7 @@ async function mountWorkRecovery() {
   const nav = el.querySelector<HTMLButtonElement>('button[title="Alphonse’s work"]')!;
   await act(async () => { nav.click(); await flush(); });
   const workspace = el.querySelector('[aria-label="Alphonse’s work workspace"]:not([hidden])')!;
-  const review = [...workspace.querySelectorAll("button")].find(button => button.textContent === "Review requests")!;
+  const review = workspace.querySelector<HTMLButtonElement>(".wd-summary-link")!;
   await act(async () => { review.click(); await flush(); });
   const earlierWork = [...workspace.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(button => button.textContent === "Review earlier work")!;
   await act(async () => { earlierWork.click(); await flush(); });
@@ -116,8 +141,56 @@ describe("work dashboard attention and recovery integration", () => {
     HTMLElement.prototype.scrollTo = vi.fn(); service.request.mockReset(); service.recoveryFails = false; service.pollFails = false; service.actionable = false; service.recoveryWait = null;
     service.daemonId = "fixture"; service.bootstrapFailures = 0; service.widgetRead = null; service.embeddedWidgets = undefined;
     service.quiet = false; service.pendingQuestion = false;
-    service.questionExtras = []; service.ownerQuestions = []; service.dismissQuestionFails = false;
-    service.recoveryItems = undefined; service.legacy = undefined; service.reminders = []; service.reminderLookup = null; service.agendaItems = [];
+    service.questionExtras = []; service.ownerQuestions = []; service.dismissQuestionFails = false; service.killSwitchStatus = "cancel_requested";
+    service.triageFails = false; service.triageWait = null; service.recoveryItems = undefined; service.legacy = undefined; service.reminders = []; service.reminderLookup = null; service.agendaItems = [];
+    service.dashboard = undefined;
+  });
+  it("engages the kill switch from a selected owner reply and keeps other slash text as a reply", async () => {
+    service.quiet = true;
+    const messageId = "a".repeat(32);
+    const question = "Which path should I use?";
+    service.ownerQuestions = [{ message_id: messageId, question, waiting_for_reply: true }];
+    const { el, root } = await mountApp();
+    try {
+      await act(async () => { el.querySelector<HTMLButtonElement>('button[title="Alphonse’s work"]')!.click(); await flush(); });
+      const reply = [...el.querySelectorAll("button")].find(button => button.textContent?.trim() === "Reply in Conversation")!;
+      await act(async () => { reply.click(); await flush(); });
+      const editor = el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      const submit = async (text: string) => {
+        await act(async () => {
+          Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, text);
+          editor.dispatchEvent(new Event("input", { bubbles: true }));
+        });
+        const button = editor.closest("form")!.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+        if (text === "/killswitch") expect(button.textContent).toBe("Cancel conversation task");
+        await act(async () => { button.click(); await flush(); });
+      };
+      const outcomes = [
+        ["cancel_requested", "Kill switch engaged. The conversation task is being cancelled."],
+        ["cancel_unconfirmed", "Cancellation was requested, but recovery protection could not be confirmed."],
+        ["effect_already_committed", "The task already took its action. Cancellation was too late."],
+        ["denied", "Only an administrator can use the kill switch."],
+        ["unrecognized_fixture_status", "The kill switch result could not be confirmed."],
+        ["no_active_task", "Kill switch checked: no conversation task is running."],
+      ];
+      for (const [status, message] of outcomes) {
+        service.killSwitchStatus = status;
+        await submit("/killswitch");
+        expect(el.textContent).toContain(message);
+        expect(el.textContent).toContain(`Replying to: ${question}`);
+      }
+      expect(service.request.mock.calls.filter(([method]) => method === "trigger_killswitch")).toEqual(
+        outcomes.map(() => ["trigger_killswitch", { actor_user_id: "fixture" }]),
+      );
+      expect(service.request).not.toHaveBeenCalledWith("experimental_owner_ingress", expect.anything());
+      await submit("/settings");
+      expect(service.request).toHaveBeenCalledWith("experimental_owner_ingress", {
+        prompt: "/settings", reply_to_message_id: messageId, require_pending_question: true, pending_question_text: question,
+      });
+    } finally {
+      await act(async () => root.unmount());
+      el.remove();
+    }
   });
   it("shows the full owner question once and clears only a confirmed dismissal from the attention count", async () => {
     service.quiet = true;
@@ -161,6 +234,10 @@ describe("work dashboard attention and recovery integration", () => {
       expect(badge()).toBe("1");
       expect(dialog().textContent).toContain("¿Cuál de las opciones prefieres?");
       expect(dialog().textContent).not.toContain("¿Podrías indicar");
+      await click(dialog().querySelector<HTMLButtonElement>('button[aria-label="Close"]')!);
+      await click(el.querySelector<HTMLButtonElement>(".wd-notice")!);
+      expect(dialog().textContent).toContain("¿Cuál de las opciones prefieres?");
+      expect(button(dialog(), "Dismiss question…")).toBeDefined();
     } finally {
       await act(async () => root.unmount());
       el.remove();
@@ -232,6 +309,55 @@ describe("work dashboard attention and recovery integration", () => {
       await act(async () => root.unmount()); el.remove();
     }
   });
+  it("opens the exact project blocker in Conversation and clears live attention after a verified answer", async () => {
+    const createdAt = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 60_000).toISOString();
+    const task = { owner_user_id: "fixture", project_id: "guest-visit", project_name: "Guest visit", everyday: false,
+      blocked: false, next_action: "", completed_criteria: 0, criteria: [], created_at: createdAt, updated_at: createdAt, conversation_day: null };
+    service.dashboard = {
+      members: [], projects: [{ project_id: task.project_id, name: task.project_name, owner_user_id: "fixture",
+        description: "", visibility: "private", status: "active" }],
+      work_items: [
+        { ...task, task_id: "instructions", goal: "Send arrival instructions", status: "waiting_user" },
+        { ...task, task_id: "old-window", goal: "Earlier arrival slot", status: "cancelled", expired_question_at: createdAt },
+      ],
+      project_summaries: {}, schedules: [], events: [], truncated: false, unavailable: [],
+    };
+    service.questionExtras = [{
+      question_id: "parking-question", task_id: "instructions", project_id: task.project_id, respondent_user_id: "fixture",
+      created_at: createdAt, expires_at: expiresAt, message: "Where should the guests park?",
+      context: { text: "I need the parking choice to send the arrival instructions." }, kind: "single_choice",
+      choices: [{ id: "garage", label: "Garage" }, { id: "street", label: "Street parking" }],
+    }];
+    const { el, root } = await mountApp();
+    const click = async (button: HTMLElement) => { await act(async () => { button.click(); await flush(); }); };
+    const nav = el.querySelector<HTMLButtonElement>(".work-navigation-link")!;
+    try {
+      await click(nav);
+      const projects = el.querySelector("#wd-projects")!.closest("section")!;
+      expect(projects.textContent).toContain("Needs your reply · Send arrival instructions");
+      expect(projects.textContent).toContain("Question expired · Earlier arrival slot");
+      expect(nav.querySelector(".work-navigation-count")?.textContent).toBe("1");
+      await click(projects.querySelector<HTMLButtonElement>(".wd-item-button")!);
+      expect(el.querySelector('dialog[open]')).toBeNull();
+      const question = el.querySelector<HTMLElement>('[data-question-id="parking-question"]')!;
+      expect(question.closest('[aria-label="Conversation workspace"]')?.hasAttribute("hidden")).toBe(false);
+      expect(document.activeElement).toBe(question);
+      expect(question.textContent).toContain("I need the parking choice to send the arrival instructions.");
+      await click(question.querySelector<HTMLInputElement>('input[value="garage"]')!);
+      await click(question.querySelector<HTMLButtonElement>('button[type="submit"]')!);
+      expect(service.request).toHaveBeenCalledWith("answer_question", {
+        user: "fixture", question_id: "parking-question", payload: { choice_id: "garage" },
+      });
+      expect(nav.querySelector(".work-navigation-count")).toBeNull();
+      await click(nav);
+      expect(projects.textContent).not.toContain("Needs your reply");
+      expect(projects.textContent).toContain("Question expired · Earlier arrival slot");
+    } finally {
+      await act(async () => root.unmount());
+      el.remove();
+    }
+  });
   it("shares one confirmed count across the sidebar and dashboard while deduplicating requests", async () => {
     service.pendingQuestion = true;
     service.questionExtras = [
@@ -258,12 +384,12 @@ describe("work dashboard attention and recovery integration", () => {
     const { el, root } = await mountApp();
     try {
       const nav = el.querySelector<HTMLButtonElement>(".work-navigation-link")!;
-      expect(nav.querySelector(".work-navigation-count")?.textContent).toBe("17");
-      expect(nav.getAttribute("aria-label")).toBe("Alphonse’s work, 17 items need your input");
+      expect(nav.querySelector(".work-navigation-count")?.textContent).toBe("2");
+      expect(nav.getAttribute("aria-label")).toBe("Alphonse’s work, 2 items need your input");
       await act(async () => { nav.click(); await flush(); });
       const headerCount = () => el.querySelector(".wd-notice")?.getAttribute("aria-label");
       expect(nav.getAttribute("aria-current")).toBe("page");
-      expect(headerCount()).toBe("17 need you");
+      expect(headerCount()).toBe("2 need you");
       service.pollFails = true;
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 950)); });
       expect(nav.querySelector(".work-navigation-count")).toBeNull();
@@ -289,10 +415,7 @@ describe("work dashboard attention and recovery integration", () => {
       await act(async () => root.unmount()); el.remove();
     }
   });
-  it.each([
-    { recordId: "shared", expected: "1" },
-    { recordId: "independent", expected: "2" },
-  ])("checks saved request identity before counting identical reminders ($recordId)", async ({ recordId, expected }) => {
+  it.each(["shared", "independent"])("checks saved reminder identity without marking the reminder as a question (%s)", async (recordId) => {
     service.quiet = true;
     const details = { message: "Review the fixture", due_at: "2020-01-01T00:00:00Z" };
     const requestId = "a".repeat(32);
@@ -301,7 +424,7 @@ describe("work dashboard attention and recovery integration", () => {
     service.reminderLookup = { ...details, id: recordId, state: recordId === "shared" ? "offered" : "pending" };
     const { el, root } = await mountApp();
     try {
-      expect(el.querySelector(".work-navigation-count")?.textContent).toBe(expected);
+      expect(el.querySelector(".work-navigation-count")).toBeNull();
       expect(service.request).toHaveBeenCalledWith("owner_reminder_lookup", { request_id: requestId });
       expect(service.request.mock.calls.some(([method]) => ["owner_reminder_resolve", "owner_reminder_create", "owner_reminder_ack"].includes(method))).toBe(false);
     } finally {
@@ -311,8 +434,7 @@ describe("work dashboard attention and recovery integration", () => {
   it("separates questions, notification review, paused work, and uncertain requests without running recovery actions", async () => {
     const { el, root, page } = await mountWorkRecovery();
     const attention = el.querySelector('[aria-label="Needs your attention"]');
-    expect(attention?.textContent).toContain("Earlier work needs your input");
-    expect(attention?.textContent).not.toContain("No replies needed");
+    expect(attention).toBeNull();
     expect(page.textContent).toContain("Notifications to review");
     expect(page.textContent).toContain("3 earlier notifications need review");
     expect(page.textContent).toContain("4 earlier requests are paused");
@@ -320,6 +442,92 @@ describe("work dashboard attention and recovery integration", () => {
     expect([...page.querySelectorAll('details')].find(detail => detail.querySelector('summary')?.textContent === 'Earlier work records and technical details')?.hasAttribute('open')).toBe(false);
     expect(service.request.mock.calls.some(([method]) => ["legacy_state_inventory", "legacy_state_items", "legacy_notification_list", "experimental_owner_abandon"].includes(method))).toBe(false);
     await act(async () => root.unmount()); el.remove();
+  });
+  it("dismisses the exact selected requests, persists after remount and keeps their records restorable", async () => {
+    service.quiet = true;
+    const [device, ...telegram] = ["a", "b", "c", "d"].map(value => value.repeat(32));
+    service.recoveryItems = [
+      { message_id: device, prompt: "Check the fixture device", status: "action_unconfirmed", can_abandon: false, can_dismiss: true, channel: "desktop" },
+      ...telegram.map((message_id, index) => ({
+        message_id, prompt: `Telegram request ${index + 1}`, status: "telegram_reply_unavailable", can_abandon: false,
+        can_dismiss: true, channel: "telegram" as const, requested_at: `2026-12-03T13:0${index}:00Z`,
+      })),
+    ];
+    let fixture = await mountWorkRecovery();
+    const click = async (element: HTMLElement) => { await act(async () => { element.click(); await flush(); }); };
+    const button = (label: string) => [...fixture.page.querySelectorAll("button")].find(element => element.textContent?.trim() === label)!;
+    const row = (id: string) => fixture.page.querySelector(`#owner-recovery-${id}`);
+    const count = () => fixture.el.querySelector(".work-navigation-count")?.textContent;
+    const close = async () => { await act(async () => fixture.root.unmount()); fixture.el.remove(); };
+    try {
+      expect(count()).toBeUndefined();
+      for (const id of telegram) await click(row(id)!.querySelector("input")!);
+      service.triageFails = true;
+      await click(button("Dismiss selected (3)"));
+      expect(fixture.page.querySelector('[role="alert"]')?.textContent).toContain("Could not confirm dismissal");
+      expect(count()).toBeUndefined();
+      service.triageFails = false;
+      await click(button("Dismiss selected (3)"));
+      expect(count()).toBeUndefined();
+      expect(telegram.every(id => !row(id))).toBe(true);
+      expect(row(device)).toBeTruthy();
+      expect(service.request).toHaveBeenCalledWith("experimental_owner_recovery_triage", {
+        message_ids: telegram, dismissed: true,
+        expected_statuses: Object.fromEntries(telegram.map(id => [id, "telegram_reply_unavailable"])),
+      });
+      await click(button("Undo"));
+      expect(count()).toBeUndefined();
+      expect(telegram.every(id => row(id))).toBe(true);
+
+      for (const id of telegram) await click(row(id)!.querySelector("input")!);
+      await click(button("Dismiss selected (3)"));
+      await close();
+      fixture = await mountWorkRecovery();
+      expect(count()).toBeUndefined();
+      expect(row(device)).toBeTruthy();
+      await click(button("Dismissed (3)"));
+      expect(row(device)).toBeNull();
+      expect(row(telegram[0])?.textContent).toContain("No Telegram reply was recorded");
+      await click(fixture.page.querySelector('.owner-recovery-selection input')!);
+      await click(button("Restore selected (3)"));
+      expect(count()).toBeUndefined();
+      expect(fixture.page.textContent).toContain("No dismissed requests.");
+      expect(service.request).not.toHaveBeenCalledWith("experimental_owner_abandon", expect.anything());
+    } finally {
+      await close();
+    }
+  });
+  it("keeps a newer Telegram warning visible when an earlier dismissal receipt arrives", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    service.quiet = true;
+    const messageId = "a".repeat(32);
+    const item: OwnerRecoveryItem = { message_id: messageId, prompt: "Review the fixture delivery", status: "telegram_delivery_unconfirmed",
+      can_abandon: false, can_dismiss: true, channel: "telegram" };
+    service.recoveryItems = [item];
+    let confirmDismissal!: () => void;
+    let confirmRefresh: (() => void) | undefined;
+    const { el, root, page } = await mountWorkRecovery();
+    try {
+      service.triageWait = new Promise<void>(resolve => { confirmDismissal = resolve; });
+      const dismiss = [...page.querySelectorAll("button")].find(button => button.textContent === "Dismiss")!;
+      await act(async () => dismiss.click());
+      expect(service.request).toHaveBeenCalledWith("experimental_owner_recovery_triage", {
+        message_ids: [messageId], dismissed: true, expected_statuses: { [messageId]: "telegram_delivery_unconfirmed" },
+      });
+      service.recoveryItems = [{ ...item, status: "telegram_reconciliation_required", dismissed: false }];
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
+      const card = () => page.querySelector(`#owner-recovery-${messageId}`);
+      expect(card()?.textContent).toContain("Telegram accepted the response");
+
+      service.recoveryWait = new Promise<void>(resolve => { confirmRefresh = resolve; });
+      await act(async () => confirmDismissal());
+      expect(card()?.textContent).toContain("Telegram accepted the response");
+      expect(page.textContent).not.toContain("Dismissed (1)");
+    } finally {
+      await act(async () => { confirmRefresh?.(); root.unmount(); });
+      el.remove();
+      vi.useRealTimers();
+    }
   });
   it("does not present a failed recovery check as an empty request list", async () => {
     service.recoveryFails = true;

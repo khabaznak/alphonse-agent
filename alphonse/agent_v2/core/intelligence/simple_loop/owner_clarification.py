@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+_MAX_QUESTION_BINDING_BYTES = 16384
+
 
 def resolve_owner_question(conn: Any, owner: str, message_id: str, *, allow_answer: bool = False,
                            _visited: frozenset[str] = frozenset()) -> tuple[str, str, str]:
@@ -204,21 +206,40 @@ def resolve_owner_question(conn: Any, owner: str, message_id: str, *, allow_answ
             raise ValueError('owner_question_context_unavailable')
         payload = json.dumps([owner, message_id, *content], ensure_ascii=False,
                              separators=(',', ':')).encode('utf-8')
-        if len(payload) > 16384:
+        if len(payload) > _MAX_QUESTION_BINDING_BYTES:
             raise ValueError('owner_question_context_unavailable')
         return content[0], content[1], hashlib.sha256(payload).hexdigest()
     except Exception:
         raise ValueError('owner_question_context_unavailable') from None
 
 
-def bind_owner_question(conn: Any, owner: str, message_id: str) -> dict[str, str]:
+def bind_owner_question(
+    conn: Any, owner: str, message_id: str, *, pending_question_text: str | None = None,
+    pending_question_revision: str | None = None,
+) -> dict[str, str]:
+    """Bind a prior question, optionally requiring the exact question to be pending at admission."""
     from alphonse.agent_v2.monitor import active_monitor_question_locked
 
-    monitor_question = active_monitor_question_locked(conn, owner, message_id)
-    if monitor_question is not None:
-        return {'message_id': message_id, 'sha256': monitor_question[2]}
-    _, _, digest = resolve_owner_question(conn, owner, message_id)
-    if owner_question_is_dismissed(conn, owner, message_id, digest):
+    strict = pending_question_text is not None
+    if strict and (not isinstance(pending_question_text, str) or not pending_question_text
+                   or len(pending_question_text) > _MAX_QUESTION_BINDING_BYTES
+                   or len(pending_question_text.encode('utf-8', 'surrogatepass')) > _MAX_QUESTION_BINDING_BYTES):
+        raise ValueError('owner_question_context_unavailable')
+    if pending_question_revision is not None and (
+            not strict or not isinstance(pending_question_revision, str)
+            or re.fullmatch(r'[0-9a-f]{64}', pending_question_revision) is None):
+        raise ValueError('owner_question_context_unavailable')
+    monitor_question = active_monitor_question_locked(conn, owner, message_id, require_open=strict)
+    if monitor_question is None:
+        _, question, digest = resolve_owner_question(conn, owner, message_id)
+        if owner_question_is_dismissed(conn, owner, message_id, digest):
+            raise ValueError('owner_question_context_unavailable')
+    else:
+        _, question, digest = monitor_question
+    if strict and (
+            pending_question_text != question
+            or (pending_question_revision is not None and not hmac.compare_digest(pending_question_revision, digest))
+            or owner_question_has_reply(conn, owner, message_id, digest, monitor_question=monitor_question is not None)):
         raise ValueError('owner_question_context_unavailable')
     return {'message_id': message_id, 'sha256': digest}
 
@@ -244,7 +265,9 @@ def dismiss_owner_question(conn: Any, owner: str, message_id: str) -> dict[str, 
     return {'message_id': message_id, 'status': 'dismissed'}
 
 
-def owner_question_has_reply(conn: Any, owner: str, message_id: str, digest: str) -> bool:
+def owner_question_has_reply(
+    conn: Any, owner: str, message_id: str, digest: str, *, monitor_question: bool = False,
+) -> bool:
     """Prove receipt of an explicitly bound reply while retaining the original turn."""
     from alphonse.agent_v2.core.messages.sqlite_queue import finalized_owner_history_matches
 
@@ -253,8 +276,8 @@ def owner_question_has_reply(conn: Any, owner: str, message_id: str, digest: str
         FROM v2_trusted_owner_ingress o
         LEFT JOIN v2_inbound_messages q ON q.message_id=o.message_id
         LEFT JOIN v2_task_checkpoints c ON c.task_id=o.message_id
-        WHERE o.owner_id=? AND o.peer_uid=? AND o.created_at>(
-            SELECT created_at FROM v2_trusted_owner_ingress WHERE message_id=?)
+        WHERE o.owner_id=? AND o.peer_uid=? AND (? OR o.created_at>(
+            SELECT created_at FROM v2_trusted_owner_ingress WHERE message_id=?))
           AND ((q.user_id=? AND q.status IN ('pending','retry_wait','processing')
                 AND json_extract(q.metadata_json, '$.owner_clarification.message_id')=?)
             OR (q.message_id IS NULL AND c.owner_id=?
@@ -262,7 +285,7 @@ def owner_question_has_reply(conn: Any, owner: str, message_id: str, digest: str
                     AND json_extract(c.task_state_json, '$.metadata.single_loop_checkpoint.state.status') IN ('completed','waiting_user')
                     AND json_extract(c.task_state_json, '$.metadata.owner_read_desktop_pickup_started.status')='client_acknowledged'))
                 AND json_extract(c.task_state_json, '$.metadata.owner_clarification.message_id')=?))''',
-        (owner, os.getuid(), message_id, owner, message_id, owner, message_id))
+        (owner, os.getuid(), monitor_question, message_id, owner, message_id, owner, message_id))
     for row in replies:
         try:
             if row['metadata_json'] is not None:

@@ -15,7 +15,7 @@ export type DashboardOccurrence = {
   owner?: { name: string; initials?: string; variant?: "primary" | "shared" };
   kind: "appointment" | "recurring" | "success" | "dated" | "event" | "ongoing" | "adhoc";
   status: string;
-  statusTone?: "done" | "waiting" | "appointment";
+  statusTone?: "done" | "waiting" | "appointment" | "active" | "expired";
 };
 
 type Props = {
@@ -169,6 +169,8 @@ export function WorkDashboardAgenda({ today, timezoneLabel, items, onRangeChange
                 title={item.title} onClick={event => onSelect(item, event.currentTarget)}
                 aria-label={`${item.title}, ${fullDate.format(civilDate(date))}, ${item.time}${item.owner ? `, for ${item.owner.name}` : ""}, ${item.status}`}>
                 <strong>{item.shortTitle || item.title}</strong><span>{item.time}{item.owner && ` · ${item.owner.name}`}</span>
+                {(item.statusTone === "active" || item.statusTone === "expired" || item.status === "Needs your reply") &&
+                  <span className="work-agenda-week-status" data-tone={item.statusTone}>{item.status}</span>}
               </button>)}
               {!unknown && entriesFor(date).length === 0 && <span className="work-agenda-week-empty">No items</span>}
             </div>

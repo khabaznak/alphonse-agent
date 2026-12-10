@@ -176,6 +176,22 @@ describe("explicit owner conversation transport", () => {
     await client.send("A different topic");
     expect(request).toHaveBeenCalledWith("experimental_owner_ingress", { prompt: "A different topic" });
   });
+  it("requires the exact pending question for a Work reply and handles a definitive stale rejection", async () => {
+    const question = "Where should the guests park?";
+    const target = "c".repeat(32);
+    const revision = "a".repeat(64);
+    const request = vi.fn(async (method: string) => {
+      if (method === "experimental_owner_status") return { processing_ready: true };
+      throw new Error("ValueError: owner_question_context_unavailable");
+    });
+    const client = new OwnerConversation(request as OwnerRequest);
+    await expect(client.send("Street parking", target, undefined, undefined, undefined, { message: question, revision })).rejects.toThrow("Your draft was kept.");
+    expect(request).toHaveBeenCalledWith("experimental_owner_ingress", {
+      prompt: "Street parking", reply_to_message_id: target, require_pending_question: true, pending_question_text: question,
+      pending_question_revision: revision,
+    });
+    expect(client.blockingState()).toBe("idle");
+  });
   it("does not submit unless the daemon confirms a connected owner worker", async () => {
     const request = vi.fn(async () => ({ processing_ready: false }));
     const client = new OwnerConversation(request as OwnerRequest);

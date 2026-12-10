@@ -13,6 +13,7 @@ type DashboardWorkItem = WorkItem & {
   description?: string;
   trigger?: string;
   timing?: string;
+  expired_question_at?: string;
 };
 
 export type DashboardSchedule = {
@@ -81,12 +82,19 @@ export type DashboardTask = {
   scheduleId?: string;
   source?: string;
   updatedAt?: string;
+  blockedCriterion?: string;
+  expiredQuestionAt?: string;
 };
 
 export type DashboardSlot = DashboardOccurrence & {
   task: DashboardTask;
   timing: string;
+  questionId?: string;
 };
+
+export type DashboardEvidence = { tone: "active" | "blocked" | "expired"; label: string; detail?: string };
+
+type QuestionWindow = { id: string; taskId?: string; expiresAt?: string };
 
 export const workKindLabel: Record<DashboardKind, string> = {
   appointment: "Appointment", recurring: "Recurring", success: "Repeats until done",
@@ -95,7 +103,9 @@ export const workKindLabel: Record<DashboardKind, string> = {
 
 export function statusName(status: string): string {
   return ({
-    queued: "Queued", pending: "Pending", running: "In progress", waiting_user: "Waiting for your reply",
+    queued: "Queued", pending: "Pending", enqueued: "Queued", claimed: "Preparing",
+    running: "In progress", processing: "In progress", response_pending: "Delivering result",
+    retry_wait: "Retry scheduled", waiting_user: "Awaiting input",
     done: "Done", succeeded: "Done", completed: "Done", active: "Scheduled", paused: "Paused",
     armed: "Armed", enabled: "Armed", monitoring: "Monitoring", failed: "Failed", cancelled: "Cancelled",
     delivered: "Sent", unconfirmed: "Delivery unconfirmed", delivery_failed: "Delivery failed",
@@ -175,13 +185,15 @@ function projectedStatus(kind: string, status: string | null, scheduleStatus: st
 function slotTone(status: string): DashboardOccurrence["statusTone"] {
   if (["Run recorded", "Sent"].includes(status)) return "done";
   if (status === "On the calendar") return "appointment";
-  if (["No run recorded", "Pickup unconfirmed", "Delivery unconfirmed", "Delivery failed", "Failed", "Waiting for your reply"].includes(status)) return "waiting";
+  if (status === "In progress") return "active";
+  if (status === "Question expired") return "expired";
+  if (["No run recorded", "Pickup unconfirmed", "Delivery unconfirmed", "Delivery failed", "Failed", "Needs your reply"].includes(status)) return "waiting";
   return undefined;
 }
 
 export function buildDashboard(
   response: DashboardResponse | undefined, agenda: AgendaResult | undefined, reminders: DashboardReminder[],
-  actor: string, memberName: string, timezone: string, start: string, scope: string,
+  actor: string, memberName: string, timezone: string, start: string, scope: string, questions: QuestionWindow[] = [],
 ) {
   const members = new Map((response?.members || []).map(person => [person.user_id, person.display_name]));
   const memberInitials = new Map((response?.members || []).map(person => [person.user_id, person.initials]));
@@ -199,6 +211,8 @@ export function buildDashboard(
     timing: item.timing || (item.kind === "ongoing" ? "Ongoing" : item.kind === "event" ? undefined : "No date available"),
     trigger: item.trigger, description: item.description || item.next_action,
     conversationDay: item.conversation_day, questionTaskId: item.task_id, updatedAt: item.updated_at,
+    blockedCriterion: item.criteria?.find(criterion => criterion.status === "blocked")?.statement,
+    expiredQuestionAt: item.expired_question_at,
   }));
   const events: DashboardTask[] = (response?.events || []).map(event => ({
     id: `event:${event.automation_id}`, name: event.name, shortTitle: event.short_title, ownerId: event.owner_user_id, projectId: event.project_id,
@@ -210,7 +224,7 @@ export function buildDashboard(
     .sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
   const days = agendaRange(start, "Week").days;
   const slots: DashboardSlot[] = [];
-  const addSlot = (id: string, day: string, task: DashboardTask, at: string, relation: string, status: string, allDay = false, end?: string) => {
+  const addSlot = (id: string, day: string, task: DashboardTask, at: string, relation: string, status: string, allDay = false, end?: string, questionId?: string) => {
     if (!inScope(task.ownerId)) return;
     const time = allDay ? "All day" : clock(at, timezone);
     const ends = end && clock(end, timezone);
@@ -220,7 +234,7 @@ export function buildDashboard(
       title: task.name, shortTitle: task.shortTitle,
       detail: task.kind === "appointment" ? task.source : [projectNames.get(task.projectId || ""), workKindLabel[task.kind]].filter(Boolean).join(" · "),
       owner: name ? { name, initials: memberInitials.get(task.ownerId) || ownerInitials(name), variant: task.ownerId === actor ? "primary" : "shared" } : undefined,
-      kind: task.kind, status, statusTone: slotTone(status), task, timing: ends ? `${time}–${ends}` : time,
+      kind: task.kind, status, statusTone: slotTone(status), task, timing: ends ? `${time}–${ends}` : time, questionId,
     });
   };
   if (agenda) for (const [day, entries] of agendaEntriesByDay(agenda, days, timezone)) {
@@ -255,6 +269,23 @@ export function buildDashboard(
     if (!Number.isFinite(Date.parse(reminder.due_at))) continue;
     const day = dayInZone(timezone, new Date(reminder.due_at));
     if (days.includes(day)) addSlot(task.id, day, task, reminder.due_at, "Reminder", reminder.state === "pending" ? "Planned" : "Pickup unconfirmed");
+  }
+  // Question cutoffs come from a live question or a recorded expiry. A
+  // scheduled time passing with no execution does not establish expiry.
+  const visibleTasks = new Map(tasks.filter(task => task.questionTaskId).map(task => [task.questionTaskId, task]));
+  const liveTaskIds = new Set(questions.map(question => question.taskId));
+  for (const question of questions) {
+    const task = visibleTasks.get(question.taskId);
+    const at = question.expiresAt;
+    if (!task || !at || !(Date.parse(at) > Date.now())) continue;
+    const day = dayInZone(timezone, new Date(at));
+    if (days.includes(day)) addSlot(`reply:${question.id}`, day, task, at, "Reply by", "Needs your reply", false, undefined, question.id);
+  }
+  for (const task of tasks) {
+    const at = task.expiredQuestionAt;
+    if (!at || !Number.isFinite(Date.parse(at)) || liveTaskIds.has(task.questionTaskId)) continue;
+    const day = dayInZone(timezone, new Date(at));
+    if (days.includes(day)) addSlot(`expired:${task.id}`, day, task, at, "Reply window", "Question expired");
   }
   return {
     members, tasks, slots,

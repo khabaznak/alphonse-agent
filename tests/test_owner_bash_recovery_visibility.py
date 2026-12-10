@@ -51,6 +51,13 @@ def test_expired_owner_bash_reservation_is_visible_without_replay_or_command(tmp
     assert items == [{'message_id': message_id, 'prompt': 'Synthetic request',
                       'status': 'action_unconfirmed', 'can_abandon': False}]
     assert 'synthetic-private-command' not in repr(items)
+    [review] = daemon.owner_recovery_list(include_triage=True)
+    assert review['channel'] == 'desktop' and review['can_dismiss'] and not review['dismissed']
+    daemon.triage_owner_recovery([message_id], True, expected_statuses={message_id: 'action_unconfirmed'})
+    assert daemon.owner_recovery_list() == []
+    assert daemon.owner_recovery_list(include_triage=True) == [review | {'dismissed': True}]
+    daemon.triage_owner_recovery([message_id], False)
+    assert daemon.owner_recovery_list(include_triage=True) == [review]
     with queue._connect() as conn:
         assert conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (message_id,)).fetchone()[0] == original
     raw = json.loads(original)

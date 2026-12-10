@@ -260,13 +260,17 @@ def start_monitor_locked(conn, *, owner, monitor_id, query, acceptance_criterion
             'response': _text({'query': query, 'language': language}, 'started', interval=interval_minutes)}
 
 
-def active_monitor_question_locked(conn, owner, question_id):
+def _question_revision(owner, row):
+    return _digest([owner, row['monitor_id'], row['question_version'], row['question_text']])
+
+
+def active_monitor_question_locked(conn, owner, question_id, *, require_open=False):
     row = _monitor(conn, owner, question_id)
-    if (row is None or row['status'] != 'watching' or row['question_state'] not in ('open', 'snoozed')
+    states = ('open',) if require_open else ('open', 'snoozed')
+    if (row is None or row['status'] != 'watching' or row['question_state'] not in states
             or row['verification_state'] != 'current' or not _scope_matches(conn, row)):
         return None
-    binding = _digest([owner, question_id, row['question_version'], row['question_text']])
-    return row['goal'], row['question_text'], binding
+    return row['goal'], row['question_text'], _question_revision(owner, row)
 
 
 def list_monitor_questions_locked(conn, owner):
@@ -275,10 +279,11 @@ def list_monitor_questions_locked(conn, owner):
     current_scope = _current_scope(conn, owner)
     if current_scope is None:
         return []
-    rows = conn.execute('''SELECT monitor_id,question_text,authority_json FROM v2_owner_monitors
+    rows = conn.execute('''SELECT monitor_id,question_text,question_version,authority_json FROM v2_owner_monitors
         WHERE owner_id=? AND status='watching' AND question_state='open' AND verification_state='current'
         ORDER BY created_at,monitor_id''', (owner,)).fetchall()
-    return [{'message_id': row['monitor_id'], 'question': row['question_text'], 'waiting_for_reply': True}
+    return [{'message_id': row['monitor_id'], 'question': row['question_text'], 'waiting_for_reply': True,
+             'question_revision': _question_revision(owner, row)}
             for row in rows if json.loads(row['authority_json']) == current_scope]
 
 

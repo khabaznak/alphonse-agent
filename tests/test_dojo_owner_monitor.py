@@ -320,12 +320,20 @@ def test_owner_monitor_survives_restart_and_keeps_conversation_responsive(f, mon
             [question] = eventually(lambda: waiting_questions(client), because='the initial decision')
             assert question['question'] == scenario.blocked.message
             original_question = scenario.blocked.message
+            with pytest.raises(RuntimeError, match='owner_question_context_unavailable'):
+                client.request('experimental_owner_ingress', prompt='A stale reply',
+                               reply_to_message_id=question['message_id'], require_pending_question=True,
+                               pending_question_text='An earlier question using the same monitor ID')
 
             clock.advance(timedelta(minutes=5))
             wake_at = clock() + SNOOZE
             _, postponed = send_desktop(client, scenario.snooze_request, reply_to_message_id=question['message_id'])
             assert postponed['kind'] == 'answer'
             assert waiting_questions(client) == []
+            with pytest.raises(RuntimeError, match='owner_question_context_unavailable'):
+                client.request('experimental_owner_ingress', prompt='A stale reply',
+                               reply_to_message_id=question['message_id'], require_pending_question=True,
+                               pending_question_text=original_question)
             parked = monitor_row(queue, monitor_id)
             assert parked['acceptance_criterion'] == scenario.criterion
             assert datetime.fromisoformat(parked['snoozed_until']) == wake_at
@@ -435,16 +443,26 @@ def test_owner_monitor_survives_restart_and_keeps_conversation_responsive(f, mon
                                         because='the current decision at the agreed time')
                 assert len(model.classified) == reviews_before_wake + 1
                 assert returned['message_id'] == question['message_id']
+                assert returned['question'] == original_question
+                assert returned['question_revision'] != question['question_revision']
+                with pytest.raises(RuntimeError, match='owner_question_context_unavailable'):
+                    client.request('experimental_owner_ingress', prompt='A stale reply',
+                                   reply_to_message_id=returned['message_id'], require_pending_question=True,
+                                   pending_question_text=returned['question'],
+                                   pending_question_revision=question['question_revision'])
                 events = monitor_history(conversation, monitor_id)
                 assert sum(':reminder:' in event.source_message_id for event in events) == 1
                 assert not any(event.source_message_id.endswith(':resolved') for event in events)
-                _, answered = send_desktop(client, scenario.answer, reply_to_message_id=returned['message_id'])
+                _, answered = send_desktop(client, scenario.answer, reply_to_message_id=returned['message_id'],
+                                           require_pending_question=True, pending_question_text=returned['question'],
+                                           pending_question_revision=returned['question_revision'])
                 assert answered['kind'] == 'answer'
                 still_watching = monitor_row(queue, monitor_id)
                 assert still_watching['status'] == 'watching'
                 assert still_watching['question_state'] == 'answered'
                 assert still_watching['owner_answer'] == scenario.answer
                 owner_history = conversation.list(owner_user_id='owner')
+                assert all(event.content != 'A stale reply' for event in owner_history)
                 assert sum(event.role == 'user' and event.content == scenario.answer for event in owner_history) == 1
                 assert waiting_questions(client) == []
                 if scenario.cancel_request:

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { OwnerRecovery } from "./OwnerRecoveryPanel";
-import { abandonOwnerRequest, listOwnerRecovery, stopOwnerReadback } from "./ownerRecovery";
+import { abandonOwnerRequest, listOwnerRecovery, stopOwnerReadback, triageOwnerRecovery } from "./ownerRecovery";
 import type { OwnerRequest } from "./ownerConversation";
 
 const id = "a".repeat(32);
@@ -12,7 +12,29 @@ describe("owner request recovery", () => {
     const request = vi.fn(async () => ({ items }));
     expect(await listOwnerRecovery(request as OwnerRequest)).toEqual(items);
     expect(request).toHaveBeenCalledOnce();
-    expect(request).toHaveBeenCalledWith("experimental_owner_recovery_list", {});
+    expect(request).toHaveBeenCalledWith("experimental_owner_recovery_list", { include_triage: true });
+  });
+
+  it("keeps recovery available with older daemons that reject the triage option", async () => {
+    const items = [{ message_id: id, prompt: "Find my note", status: "started_unconfirmed", can_abandon: false }];
+    const request = vi.fn().mockRejectedValueOnce(new Error("ValueError: owner_recovery_payload_denied")).mockResolvedValueOnce({ items });
+    expect(await listOwnerRecovery(request as OwnerRequest)).toEqual(items);
+    expect(request).toHaveBeenNthCalledWith(2, "experimental_owner_recovery_list", {});
+  });
+
+  it("requires a receipt for the exact selected requests and desired state", async () => {
+    const other = "b".repeat(32);
+    const request = vi.fn().mockResolvedValueOnce({ message_ids: [other, id], dismissed: true })
+      .mockResolvedValueOnce({ message_ids: [id, id], dismissed: false });
+    const expectedStatuses = { [id]: "telegram_delivery_unconfirmed", [other]: "action_unconfirmed" };
+    await expect(triageOwnerRecovery(request as OwnerRequest, [id, other], { dismissed: true, expectedStatuses })).resolves.toBeUndefined();
+    expect(request).toHaveBeenCalledWith("experimental_owner_recovery_triage", {
+      message_ids: [id, other], dismissed: true, expected_statuses: expectedStatuses,
+    });
+    await expect(triageOwnerRecovery(request as OwnerRequest, [id, other], { dismissed: false })).rejects.toThrow("could not be updated");
+    expect(request).toHaveBeenLastCalledWith("experimental_owner_recovery_triage", { message_ids: [id, other], dismissed: false });
+    await expect(triageOwnerRecovery(request as OwnerRequest, [id], { dismissed: true, expectedStatuses })).rejects.toThrow("could not be updated");
+    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it("requires an explicit stop action and carries no claim or token from the client", async () => {
@@ -82,7 +104,7 @@ describe("owner request recovery", () => {
     ]} stopping="" onStop={() => {}} onShow={() => {}} />);
     expect(html).toContain("Telegram delivery is unconfirmed");
     expect(html).toContain("Telegram accepted the response; saving its history is unconfirmed");
-    expect(html).toContain("Telegram request ended without a reply");
+    expect(html).toContain("No Telegram reply was recorded");
     expect(html).toContain("will not be sent again automatically");
     expect(html).not.toContain("Show answer");
   });

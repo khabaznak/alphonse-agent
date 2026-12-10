@@ -492,6 +492,8 @@ class V2DaemonServer:
                     result = self._owner_abandon(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'experimental_owner_recovery_list':
                     result = self._owner_recovery_list(connection, request)
+                elif isinstance(request, dict) and request.get('method') == 'experimental_owner_recovery_triage':
+                    result = self._owner_recovery_triage(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {'experimental_owner_continuation_list', 'experimental_owner_continuation_choose'}:
                     result = self._owner_continuation(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {'get_owner_continuation_settings', 'set_owner_continuation_settings'}:
@@ -745,7 +747,8 @@ class V2DaemonServer:
             raise ValueError('daemon_protocol_version_unsupported')
         params = request.get('params')
         allowed_fields = {'prompt', 'reply_to_message_id', 'failed_request_message_id',
-                          'separate_conversation', 'max_tool_actions'}
+                          'separate_conversation', 'max_tool_actions',
+                          'require_pending_question', 'pending_question_text', 'pending_question_revision'}
         if self.experimental_authority_ingress:
             allowed_fields |= {'message_id', 'authority_request_id'}
         if (not isinstance(params, dict) or 'prompt' not in params
@@ -768,6 +771,14 @@ class V2DaemonServer:
                 (not isinstance(params['reply_to_message_id'], str)
                  or re.fullmatch(r'[0-9a-f]{32}', params['reply_to_message_id']) is None)):
             raise ValueError('owner_question_context_unavailable')
+        require_pending_question = params.get('require_pending_question', False)
+        if (type(require_pending_question) is not bool
+                or require_pending_question != ('pending_question_text' in params)
+                or (require_pending_question and 'reply_to_message_id' not in params)):
+            raise ValueError('owner_question_context_unavailable')
+        if ('pending_question_revision' in params
+                and (not require_pending_question or params['pending_question_revision'] is None)):
+            raise ValueError('owner_question_context_unavailable')
         if ('failed_request_message_id' in params and
                 (not isinstance(params['failed_request_message_id'], str)
                  or re.fullmatch(r'[0-9a-f]{32}', params['failed_request_message_id']) is None
@@ -783,6 +794,9 @@ class V2DaemonServer:
             raise PermissionError('owner_ingress_unavailable')
         return queue.enqueue_trusted_local_owner(prompt=params['prompt'], peer_uid=uid,
                     reply_to_message_id=params.get('reply_to_message_id'),
+                    require_pending_question=require_pending_question,
+                    pending_question_text=params.get('pending_question_text'),
+                    pending_question_revision=params.get('pending_question_revision'),
                     failed_request_message_id=params.get('failed_request_message_id'), return_receipt=True,
                     separate_conversation=params.get('separate_conversation', False),
                     max_tool_actions=params.get('max_tool_actions'), _authority_binding=binding)
@@ -910,10 +924,30 @@ class V2DaemonServer:
             raise PermissionError('owner_recovery_unavailable')
         if request.get('version') != PROTOCOL_VERSION:
             raise ValueError('daemon_protocol_version_unsupported')
-        if request.get('params') != {}:
+        params = request.get('params')
+        if not isinstance(params, dict) or (params and (set(params) != {'include_triage'} or params['include_triage'] is not True)):
             raise ValueError('owner_recovery_payload_denied')
         self._local_peer_uid(connection)
+        if params:
+            return {'items': self.daemon.owner_recovery_list(include_triage=True)}
         return {'items': self.daemon.owner_recovery_list()}
+
+    def _owner_recovery_triage(self, connection, request):
+        if not self.experimental_owner_ingress:
+            raise PermissionError('owner_recovery_triage_unavailable')
+        if request.get('version') != PROTOCOL_VERSION:
+            raise ValueError('daemon_protocol_version_unsupported')
+        params = request.get('params')
+        if not isinstance(params, dict):
+            raise ValueError('owner_recovery_triage_payload_denied')
+        fields = {'message_ids', 'dismissed'}
+        if params.get('dismissed') is True:
+            fields.add('expected_statuses')
+        if set(params) != fields:
+            raise ValueError('owner_recovery_triage_payload_denied')
+        self._local_peer_uid(connection)
+        return self.daemon.triage_owner_recovery(params['message_ids'], params['dismissed'],
+                                                expected_statuses=params.get('expected_statuses'))
 
     def _owner_work_log(self, connection, request):
         if not self.experimental_owner_ingress:
