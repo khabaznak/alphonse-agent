@@ -477,10 +477,26 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
                 for invalid in (None, True, 'xyz'):
                     with pytest.raises(RuntimeError, match='owner_question_context_unavailable'):
                         client.request('experimental_owner_ingress', prompt='fixture', reply_to_message_id=invalid)
+                for stale in (None, 'Which pears?', 'x' * 16385):
+                    with pytest.raises(RuntimeError, match='owner_question_context_unavailable'):
+                        client.request('experimental_owner_ingress', prompt='Must not be recorded',
+                                       reply_to_message_id=message_id, require_pending_question=True,
+                                       pending_question_text=stale)
+                with pytest.raises(RuntimeError, match='owner_separate_conversation_payload_denied'):
+                    client.request('experimental_owner_ingress', prompt='Must not be recorded',
+                                   reply_to_message_id=message_id, require_pending_question=True,
+                                   pending_question_text='Which apples?', separate_conversation=True)
                 reply_id = client.request('experimental_owner_ingress', prompt='The green ones.',
-                                          reply_to_message_id=message_id)['message_id']
+                                          reply_to_message_id=message_id, require_pending_question=True,
+                                          pending_question_text='Which apples?', max_tool_actions=8)['message_id']
                 assert client.request('experimental_owner_questions')['questions'] == [
                     {'message_id': message_id, 'question': 'Which apples?', 'waiting_for_reply': False}]
+                with pytest.raises(RuntimeError, match='owner_question_context_unavailable'):
+                    client.request('experimental_owner_ingress', prompt='Must not be recorded',
+                                   reply_to_message_id=message_id, require_pending_question=True,
+                                   pending_question_text='Which apples?')
+                assert all(event.content != 'Must not be recorded'
+                           for event in conversation.list(owner_user_id=owner.user_id))
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:
                     reply_status = client.request('experimental_owner_status', message_id=reply_id)['status']

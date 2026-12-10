@@ -28,17 +28,26 @@ def project_work_items(runtime: Any, *, actor: str, owner: str, view: str, limit
         }.get(status, status)
         if blocked and status in {"queued", "running", "waiting_user"}:
             next_action = "Review blocked acceptance criteria"
-        metadata = state.get("metadata") or {}
-        question = runtime.question_store.get_question(str(metadata.get("pending_question_id") or ""))
-        pending = question if question and question.task_id == row["task_id"] and question.status == "pending" else None
+        metadata = state.get("metadata")
+        question_id = metadata.get("pending_question_id") if isinstance(metadata, dict) else None
+        question = runtime.question_store.get_question(question_id) if isinstance(question_id, str) and question_id else None
+        project_id = str(row["project_id"] or "")
+        if question and (question.task_id != row["task_id"] or question.originator_user_id != row["owner_id"]
+                         or question.project_id != project_id):
+            question = None
+        pending = question if question and question.status == "pending" else None
+        expired_at = None
+        if question and question.status == "expired" and question.expires_at:
+            expired_at = question.expires_at
+            if status == "waiting_user":
+                next_action = "The input window has closed"
         respondent = runtime.user_store.get_user(pending.respondent_user_id) if pending else None
         if pending and status == "waiting_user":
             next_action = f"Waiting for {respondent.display_name if respondent else pending.respondent_user_id} to answer"
-        project_id = str(row["project_id"] or "")
         project = runtime.project_store.get_project(project_id, requester_user_id=actor,
                     requester_is_admin=runtime.user_store.is_admin(actor), include_archived=True) if project_id else None
         # Preserve source identity; missing/inaccessible projects never become a fabricated project.
-        items.append({
+        item = {
             "task_id": row["task_id"], "owner_user_id": row["owner_id"], "project_id": project_id,
             "project_name": project.name if project else "", "everyday": not project_id or bool(project and project.is_system_home),
             "goal": str(state.get("goal") or "Untitled task"), "status": status,
@@ -49,7 +58,10 @@ def project_work_items(runtime: Any, *, actor: str, owner: str, view: str, limit
             "created_at": row["created_at"], "updated_at": row["updated_at"],
             # Desktop conversation remains the current administrator's own conversation.
             "conversation_day": datetime.fromisoformat(row["created_at"]).astimezone(zone).date().isoformat() if owner == actor else None,
-        })
+        }
+        if expired_at is not None:
+            item["expired_question_at"] = expired_at
+        items.append(item)
     return {
         "items": items, "has_more": len(rows) > size, "offset": offset, "limit": size,
         "project_summaries": runtime.question_store.work_project_totals(owner_id=owner),

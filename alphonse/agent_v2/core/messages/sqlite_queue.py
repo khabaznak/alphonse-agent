@@ -103,6 +103,9 @@ class SQLiteMessageQueue:
 
     def enqueue_trusted_local_owner(self, *, prompt: str, peer_uid: int,
                                     reply_to_message_id: str | None = None,
+                                    require_pending_question: bool = False,
+                                    pending_question_text: str | None = None,
+                                    pending_question_revision: str | None = None,
                                     failed_request_message_id: str | None = None,
                                     return_receipt: bool = False,
                                     separate_conversation: bool = False,
@@ -128,6 +131,11 @@ class SQLiteMessageQueue:
         if max_tool_actions is not None:
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_budget import validate_owner_action_limit
             validate_owner_action_limit(max_tool_actions)
+        if (type(require_pending_question) is not bool
+                or require_pending_question != (pending_question_text is not None)
+                or (pending_question_revision is not None and not require_pending_question)
+                or (require_pending_question and reply_to_message_id is None)):
+            raise ValueError('owner_question_context_unavailable')
         if reply_to_message_id is not None and failed_request_message_id is not None:
             raise ValueError('owner_failure_reference_unavailable')
         if _authority_binding is not None:
@@ -160,7 +168,10 @@ class SQLiteMessageQueue:
                 metadata_fields['max_tool_actions'] = max_tool_actions
             if reply_to_message_id is not None:
                 from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import bind_owner_question
-                metadata_fields['owner_clarification'] = bind_owner_question(conn, actor, reply_to_message_id)
+                metadata_fields['owner_clarification'] = bind_owner_question(
+                    conn, actor, reply_to_message_id, pending_question_text=pending_question_text,
+                    pending_question_revision=pending_question_revision,
+                )
             if failed_request_message_id is not None:
                 from alphonse.agent_v2.core.intelligence.simple_loop.owner_failure_diagnostics import bind_failed_request
                 metadata_fields['owner_failed_request'] = bind_failed_request(conn, actor, failed_request_message_id)

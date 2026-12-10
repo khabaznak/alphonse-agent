@@ -212,7 +212,7 @@ it("sends the failed request ID to recovery and matches the recovery destination
   expect(document.activeElement?.id).toBe(`owner-recovery-${id}`);
   expect(focusConversationRequest(id)).toBe(true);
   expect(document.activeElement?.id).toBe(`owner-recovery-trigger-${id}`);
-  expect(container.textContent).toContain("Check the relevant device or service before trying again. No stop action is available here.");
+  expect(container.textContent).toContain("Check the relevant device or service before trying again.");
   await act(async () => root.unmount()); container.remove();
 });
 

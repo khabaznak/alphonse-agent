@@ -7,7 +7,7 @@ export function ConversationTimelineMessage({ message, questions, user, timezone
   projectName: string; memoize: boolean; renderMarkdown: boolean;
 }) {
   const question = questions.find((candidate) => message.id === `question:${candidate.question_id}`);
-  if (question) return <QuestionCard question={question} user={user} timezone={timezone} onDone={onDone} />;
+  if (question) return <QuestionCard question={question} user={user} timezone={timezone} projectName={projectName} onDone={onDone} />;
   const Bubble = memoize ? MemoizedConversationMessage : ConversationMessage;
   return <Bubble message={message} timezone={timezone} projectName={projectName} renderMarkdown={renderMarkdown} />;
 }

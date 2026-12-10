@@ -4,7 +4,7 @@ import { daemonRequest } from "./api";
 import { questionPreview } from "./ownerQuestions";
 import { WorkDashboardAgenda, type DashboardOccurrence } from "./WorkDashboardAgenda";
 import { WorkDashboardIcon, workDashboardKindIcons } from "./WorkDashboardIcon";
-import { buildDashboard, dashboardTimezone, formatDashboardDay, ownerInitials, workKindLabel, type DashboardKind, type DashboardProject, type DashboardReminder, type DashboardResponse, type DashboardSlot, type DashboardTask } from "./workDashboardData";
+import { buildDashboard, dashboardTimezone, formatDashboardDay, ownerInitials, workKindLabel, type DashboardEvidence, type DashboardKind, type DashboardReminder, type DashboardResponse, type DashboardSlot, type DashboardTask } from "./workDashboardData";
 import "./work-dashboard.css";
 
 export type DashboardQuestion = {
@@ -15,6 +15,8 @@ export type DashboardQuestion = {
   taskId?: string;
   projectId?: string;
   context?: string;
+  expiresAt?: string;
+  revision?: string;
   choices?: string[];
   canDismiss?: boolean;
 };
@@ -92,16 +94,24 @@ function Person({ name, initials, shared }: { name: string; initials?: string; s
   </span>;
 }
 
-function Row({ label, subtitle, kind, owner, initials, shared, onOpen }: {
-  label: string; subtitle?: string; kind: keyof typeof workDashboardKindIcons; owner?: string; initials?: string; shared?: boolean; onOpen: () => void;
+function Row({ label, subtitle, evidence, kind, owner, initials, shared, onOpen, onReply }: {
+  label: string; subtitle?: string; evidence?: DashboardEvidence[]; kind: keyof typeof workDashboardKindIcons;
+  owner?: string; initials?: string; shared?: boolean; onOpen: () => void; onReply?: () => void;
 }) {
-  return <div className="wd-list-line">
-    <button type="button" className="wd-item-button" onClick={onOpen}>
+  return <div className={`wd-list-line${onReply ? " wd-inline-reply" : ""}`}>
+    <button type="button" className="wd-item-button" onClick={onReply || onOpen}>
       <WorkIcon kind={kind} />
-      <span className="wd-item-main"><strong>{label}</strong>{subtitle && <small>{subtitle}</small>}</span>
+      <span className="wd-item-main"><strong>{label}</strong>{subtitle && <small>{subtitle}</small>}
+        {evidence?.map(item => <small className="wd-row-evidence" key={item.tone}>
+          <b data-tone={item.tone}>{item.label}</b>{item.detail && ` · ${item.detail}`}
+        </small>)}
+      </span>
       {owner && <Person name={owner} initials={initials} shared={shared} />}
-      <WorkDashboardIcon name="right" className="wd-chevron" />
+      {!onReply && <WorkDashboardIcon name="right" className="wd-chevron" />}
     </button>
+    {onReply && <button type="button" className="wd-row-details" aria-label={`View details for ${label}`} onClick={onOpen}>
+      <WorkDashboardIcon name="right" className="wd-chevron" />
+    </button>}
   </div>;
 }
 
@@ -222,7 +232,7 @@ function todayNote(count: number) {
   return count === 1 ? "1 item needs your input" : `${count} items need your input`;
 }
 
-export function WorkDashboard({ active, connected, actor, memberName, timezone, ownerRemindersEnabled, questions, questionsReady, attentionCount, recoveryNeeded, recoveryAvailable, destination, onAsk, onQuestion, onDismissQuestion, onConversation, renderRecovery, renderScheduleManager, renderProjectManager, widgetDetail, onRefreshQuestions }: {
+export function WorkDashboard({ active, connected, actor, memberName, timezone, ownerRemindersEnabled, questions, questionsReady, recoveryAvailable, destination, onAsk, onQuestion, onDismissQuestion, onConversation, renderRecovery, renderScheduleManager, renderProjectManager, widgetDetail, onRefreshQuestions }: {
   active: boolean;
   connected: boolean;
   actor: string;
@@ -231,8 +241,6 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
   ownerRemindersEnabled: boolean;
   questions: DashboardQuestion[];
   questionsReady: boolean;
-  attentionCount: number;
-  recoveryNeeded: boolean;
   recoveryAvailable: boolean;
   destination?: { view: DashboardDestination; revision: number };
   onAsk: () => void;
@@ -278,12 +286,12 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
   const scopeMember = work?.result?.members.find(member => member.user_id === scope);
   const scopeId = scope && (!work?.result || scopeMember) ? scope : "";
   const reminderList = reminders?.result?.reminders || [];
-  const model = buildDashboard(work?.result, agenda?.result, reminderList, actor, memberName, timezone, range.start, scopeId);
-  const todaySlots = showingCurrentWeek ? model.slots : buildDashboard(work?.result, todayAgenda?.result, reminderList, actor, memberName, timezone, todayRange.start, scopeId).slots;
-  const openTasks = model.tasks.filter(task => !task.closed && task.kind !== "appointment");
-  const routines = openTasks.filter(task => ["recurring", "success", "event", "ongoing"].includes(task.kind));
   const pending = connected ? questions : [];
   const scopedPending = !scopeId || scopeId === actor ? pending : [];
+  const model = buildDashboard(work?.result, agenda?.result, reminderList, actor, memberName, timezone, range.start, scopeId, scopedPending);
+  const todaySlots = showingCurrentWeek ? model.slots : buildDashboard(work?.result, todayAgenda?.result, reminderList, actor, memberName, timezone, todayRange.start, scopeId, scopedPending).slots;
+  const openTasks = model.tasks.filter(task => !task.closed && task.kind !== "appointment");
+  const routines = openTasks.filter(task => ["recurring", "success", "event", "ongoing"].includes(task.kind));
   const projectMap = new Map(model.projects.map(project => [project.project_id, project.name]));
 
   useEffect(() => {
@@ -344,13 +352,13 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
     const name = ownerName(id);
     return name ? `${name} · ${id === actor ? "Only you" : "Shared with you"}` : undefined;
   };
-  const questionFor = (task?: DashboardTask) => task?.questionTaskId ? pending.find(question => question.taskId === task.questionTaskId) : undefined;
+  const questionsFor = (task: DashboardTask) => task.questionTaskId ? scopedPending.filter(question => question.taskId === task.questionTaskId) : [];
   const taskFor = (question: DashboardQuestion) => model.tasks.find(task => task.questionTaskId && task.questionTaskId === question.taskId);
   const questionLabel = (question: DashboardQuestion) => taskFor(question)?.name?.trim() || question.title?.trim() || "";
   const questionTitle = (question: DashboardQuestion) => questionPreview(questionLabel(question) || question.message, 85);
   const questionDetailTitle = (question: DashboardQuestion, taskName = questionLabel(question)) =>
     taskName && taskName.trim() !== question.message.trim() ? questionPreview(taskName, 85) : genericQuestionTitle;
-  const questionActions = (question: DashboardQuestion) => <QuestionActions key={question.id} onReply={() => onQuestion(question)}
+  const questionActions = (question: DashboardQuestion) => <QuestionActions key={question.id} onReply={() => replyTo(question)}
     onDismiss={question.canDismiss === true ? async () => {
       const source = view;
       let request = dismissalRequests.current.get(question.id);
@@ -368,14 +376,35 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
         setView({ kind: "attention" });
       }
     } : undefined} />;
-  const showOutcome = (project: DashboardProject) => choose({ kind: "project", id: project.project_id });
-  const taskRow = (task: DashboardTask) => <Row key={task.id} label={task.name} subtitle={`${workKindLabel[task.kind]} · ${task.status}`} kind={task.kind}
-    owner={ownerName(task.ownerId)} initials={initialsFor(task.ownerId)} shared={task.ownerId !== actor} onOpen={() => choose({ kind: "task", id: task.id })} />;
+  const taskRow = (task: DashboardTask) => {
+    const linked = questionsFor(task);
+    const reply = linked.length === 1 ? () => replyTo(linked[0], task) : undefined;
+    const active = task.status === "In progress" || todaySlots.some(slot =>
+      slot.day === today && slot.task.id === task.id && slot.status === "In progress");
+    const evidence: DashboardEvidence[] = [];
+    if (linked.length) evidence.push({ tone: "blocked", label: linked.length === 1 ? "Needs your reply" : todayNote(linked.length) });
+    else if (task.expiredQuestionAt) evidence.push({ tone: "expired", label: "Question expired" });
+    else if (!task.closed && task.blockedCriterion) evidence.push({ tone: "blocked", label: "Blocked", detail: questionPreview(task.blockedCriterion, 100) });
+    else if (active) evidence.push({ tone: "active", label: "In progress" });
+    const timing = task.latest || (task.scheduleId && !task.message ? task.timing : undefined);
+    const subtitle = [workKindLabel[task.kind], linked.length || task.expiredQuestionAt || active ? undefined : task.status, timing].filter(Boolean).join(" · ");
+    return <Row key={task.id} label={task.name} subtitle={subtitle} evidence={evidence} kind={task.kind}
+      owner={ownerName(task.ownerId)} initials={initialsFor(task.ownerId)} shared={task.ownerId !== actor}
+      onOpen={() => choose({ kind: "task", id: task.id })} onReply={reply} />;
+  };
+
+  function replyTo(question: DashboardQuestion, task = taskFor(question)) {
+    const project = projectMap.get(question.projectId || task?.projectId || "");
+    onQuestion({ ...question, title: project || task?.name || question.title });
+  }
 
   function taskDetail(task: DashboardTask, occurrence?: DashboardSlot) {
-    const question = questionFor(task);
+    const linked = questionsFor(task);
+    const question = occurrence
+      ? linked.find(item => item.id === occurrence.questionId)
+      : linked.length === 1 ? linked[0] : undefined;
     const title = question ? questionDetailTitle(question, task.name) : task.name;
-    const status = occurrence?.status || task.status;
+    const status = occurrence?.status || (linked.length ? "Needs your reply" : task.expiredQuestionAt ? "Question expired" : task.status);
     const occurrenceLabel = occurrence?.relation.startsWith("To ") ? "Appointment" : occurrence?.relation;
     const occurrenceTime = occurrence ? `${formatDashboardDay(occurrence.day)} · ${occurrence.timing}` : undefined;
     const trigger = task.trigger && occurrence
@@ -391,6 +420,8 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
       ]} />
       {task.message && <div className="wd-conversation-card"><strong>Reminder message</strong><p>“{task.message}”</p></div>}
       {question && <QuestionContent question={question} showCaption={title !== genericQuestionTitle} />}
+      {!occurrence && linked.length > 1 && <div className="wd-dialog-list">{linked.map(item =>
+        <Row key={item.id} kind="attention" label={questionPreview(item.message, 135)} onOpen={() => choose({ kind: "question", id: item.id })} />)}</div>}
       {status === "Planned" && occurrence && <p>Expected timing. This occurrence hasn’t been recorded as run.</p>}
       {status === "No run recorded" && <p>No execution is recorded for this occurrence.</p>}
       {question ? questionActions(question)
@@ -411,9 +442,8 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
           onOpen={() => choose({ kind: "question", id: question.id })} />;
       })}</div></>
         : questionsReady && <p>No requests are waiting for your reply.</p>}
-      {recoveryNeeded && <button type="button" className="wd-button" onClick={() => choose({ kind: "recovery" })}>Review earlier work</button>}
     </WorkDialog>;
-    if (view.kind === "recovery") return <WorkDialog eyebrow="Input requests" title="Review earlier work" kind="attention" wide onClose={close}>{renderRecovery()}</WorkDialog>;
+    if (view.kind === "recovery") return <WorkDialog eyebrow="Work history" title="Review earlier work" kind="attention" wide onClose={close}>{renderRecovery()}</WorkDialog>;
     if (view.kind === "tasks") return <WorkDialog eyebrow="Alphonse’s work" title="Open tasks" kind="work" onClose={close}>
       {openTasks.length ? <div className="wd-dialog-list">{openTasks.map(taskRow)}</div>
         : <p>{work?.result ? "No open tasks in this view." : "Open tasks could not be checked yet."}</p>}
@@ -425,8 +455,9 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
       const question = pending.find(item => item.id === view.id);
       const linked = question && taskFor(question);
       const title = question ? questionDetailTitle(question) : "Request updated";
-      return question && linked ? taskDetail(linked) : <WorkDialog eyebrow="Input request" title={title} kind="attention" onClose={close}>
+      return <WorkDialog eyebrow="Input request" title={title} kind="attention" onClose={close}>
         {question ? <>
+          {linked?.projectId && <p>{projectMap.get(linked.projectId)}</p>}
           <QuestionContent question={question} showCaption={title !== genericQuestionTitle} />
           {questionActions(question)}
         </> : <p>This request is no longer in your list.</p>}
@@ -473,9 +504,10 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
     return `${completed} of ${total} visible tasks done`;
   }
 
+  const attentionCount = scopedPending.length;
   const notice = `${attentionCount} ${attentionCount === 1 ? "needs" : "need"} you`;
   const showAttention = attentionCount > 0;
-  const showRibbon = scopedPending.length > 0 || ((!scopeId || scopeId === actor) && recoveryNeeded);
+  const openAttention = (source: HTMLButtonElement) => attentionCount === 1 ? replyTo(scopedPending[0]) : choose({ kind: "attention" }, source);
   const memberAgendaAvailable = (result: AgendaResult | undefined) => !scopeId || scopeId === actor || Boolean(result?.owner_scope?.includes(scopeId));
   const unavailableForMember = Boolean(agenda?.result) && !memberAgendaAvailable(agenda?.result);
   const agendaNotice = agenda?.failed ? "Agenda could not be loaded." : !connected ? "Reconnect to check the agenda."
@@ -496,7 +528,12 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
             {work?.result?.members.map(member => <option key={member.user_id} value={member.user_id}>For {member.display_name}{member.user_id === actor ? "" : " · shared"}</option>)}
           </select>
         </label>
-        {showAttention && <button ref={attentionButton} type="button" className="wd-button wd-notice" aria-label={notice} onClick={event => choose({ kind: "attention" }, event.currentTarget)}>
+        {showAttention && <button ref={attentionButton} type="button" className="wd-button wd-notice" aria-label={notice} onClick={event => {
+          const onlyQuestion = scopedPending.length === 1 ? scopedPending[0] : undefined;
+          // A standalone owner question has no row with a details and dismissal action.
+          if (onlyQuestion?.kind === "owner") choose({ kind: "question", id: onlyQuestion.id }, event.currentTarget);
+          else openAttention(event.currentTarget);
+        }}>
           <span key={attentionCount} className="wd-attention-dot" aria-hidden="true" /><span>{notice}</span>
         </button>}
       </div>
@@ -512,13 +549,15 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
         <div className="wd-summary-cell"><strong>{workKnown ? model.projects.length : "—"}</strong><span>Active projects<small>Outcomes I’m working toward</small></span></div>
         <button type="button" className="wd-summary-cell wd-summary-link" onClick={() => choose({ kind: "tasks" })}><strong>{workKnown && (!ownerRemindersEnabled || reminders?.result) ? openTasks.length : "—"}</strong><span>Open tasks<small>See all work in this view</small></span><WorkDashboardIcon name="arrow" /></button>
       </section>
-      {showRibbon && <section className="wd-attention" aria-label="Needs your attention">
+      {showAttention && <section className="wd-attention" aria-label="Needs your attention">
         <span className="wd-prompt-mark"><WorkDashboardIcon name="help" /></span>
         <div className="wd-focus-content">
-          <strong>{scopedPending.length ? todayNote(scopedPending.length) : "Earlier work needs your input"}</strong>
-          {scopedPending.length > 0 && <span>{questionTitle(scopedPending[0])}{scopedPending.length > 1 && ` and ${scopedPending.length - 1} more`}</span>}
+          <strong>{todayNote(attentionCount)}</strong>
+          <span>{questionTitle(scopedPending[0])}{attentionCount > 1 && ` and ${attentionCount - 1} more`}</span>
         </div>
-        <button type="button" className="wd-button" onClick={event => choose({ kind: "attention" }, event.currentTarget)}><WorkDashboardIcon name="arrow" />Review requests</button>
+        <button type="button" className="wd-button" onClick={event => openAttention(event.currentTarget)}><WorkDashboardIcon name="arrow" />
+          {attentionCount === 1 ? "Reply in Conversation" : "Review requests"}
+        </button>
       </section>}
       {connected && !questionsReady && !showAttention && <p className="wd-source-note" role="status">
         Input requests could not be checked yet. <button type="button" className="wd-text-button" onClick={onRefreshQuestions}>Check again</button>
@@ -532,15 +571,29 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
           notice={agendaNotice} onRetry={agenda?.failed ? refresh : undefined}
           onSelect={(occurrence: DashboardOccurrence, row) => {
             const selected = model.slots.find(item => item.id === occurrence.id);
-            if (selected) choose({ kind: "occurrence", occurrence: selected }, row);
+            if (!selected) return;
+            const question = scopedPending.find(item => item.id === selected.questionId);
+            if (question) replyTo(question, selected.task);
+            else choose({ kind: "occurrence", occurrence: selected }, row);
           }} />
         <aside className="wd-stack" aria-label="Projects and continuing work">
           <Pane title="Projects" kind="outcome" id="wd-projects">
             {model.projects.length ? model.projects.map(project => {
               const items = model.tasks.filter(task => task.projectId === project.project_id);
-              const waiting = scopedPending.filter(question => question.projectId === project.project_id || (question.taskId && items.some(task => task.questionTaskId === question.taskId))).length;
-              return <Row key={project.project_id} label={project.name} subtitle={progress(project.project_id, items) + (waiting ? ` · ${waiting} waiting for you` : "")}
-                kind="outcome" owner={ownerName(project.owner_user_id)} initials={initialsFor(project.owner_user_id)} shared={project.owner_user_id !== actor} onOpen={() => showOutcome(project)} />;
+              const linked = scopedPending.filter(question => question.projectId === project.project_id || (question.taskId && items.some(task => task.questionTaskId === question.taskId)));
+              const activeTask = items.find(task => task.status === "In progress") ||
+                todaySlots.find(slot => slot.day === today && slot.task.projectId === project.project_id && slot.status === "In progress")?.task;
+              const blockedTask = items.find(task => !task.closed && task.blockedCriterion);
+              const expiredTask = items.find(task => task.expiredQuestionAt && todaySlots.some(slot =>
+                slot.task.id === task.id && slot.status === "Question expired"));
+              const evidence: DashboardEvidence[] = [];
+              if (linked.length) evidence.push({ tone: "blocked", label: linked.length === 1 ? "Needs your reply" : todayNote(linked.length), detail: questionTitle(linked[0]) });
+              else if (blockedTask) evidence.push({ tone: "blocked", label: "Blocked", detail: questionPreview(blockedTask.name, 85) });
+              else if (activeTask) evidence.push({ tone: "active", label: "In progress", detail: questionPreview(activeTask.name, 85) });
+              if (expiredTask) evidence.push({ tone: "expired", label: "Question expired", detail: questionPreview(expiredTask.name, 85) });
+              return <Row key={project.project_id} label={project.name} subtitle={progress(project.project_id, items)} evidence={evidence}
+                kind="outcome" owner={ownerName(project.owner_user_id)} initials={initialsFor(project.owner_user_id)} shared={project.owner_user_id !== actor}
+                onReply={linked.length === 1 ? () => replyTo(linked[0]) : undefined} onOpen={() => choose({ kind: "project", id: project.project_id })} />;
             }) : <p className="wd-empty">{workKnown ? "No projects in this view." : canRead && !work ? "Loading projects…" : "Projects unavailable."}</p>}
           </Pane>
           <Pane title="Routines & triggers" kind="recurring" id="wd-routines" detail="Work I keep doing in the background.">

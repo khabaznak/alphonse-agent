@@ -1,7 +1,7 @@
 import type { OwnerRequest } from "./ownerConversation";
 
 /** The daemon returns only confirmed questions visible to the current owner. */
-export type OwnerQuestion = { message_id: string; question: string; waiting_for_reply?: boolean };
+export type OwnerQuestion = { message_id: string; question: string; waiting_for_reply?: boolean; question_revision?: string };
 
 export function questionPreview(question: string, limit = 160): string {
   const text = question.trim().replace(/\s+/g, " ");
@@ -13,7 +13,8 @@ export async function listOwnerQuestions(request: OwnerRequest): Promise<OwnerQu
   const result = await request<{ questions: OwnerQuestion[] }>("experimental_owner_questions", {});
   if (!result || !Array.isArray(result.questions) || result.questions.some((item) =>
     !item || !/^[0-9a-f]{32}$/.test(item.message_id) || typeof item.question !== "string" || !item.question.trim()
-    || (item.waiting_for_reply !== undefined && typeof item.waiting_for_reply !== "boolean"))) {
+    || (item.waiting_for_reply !== undefined && typeof item.waiting_for_reply !== "boolean")
+    || (item.question_revision !== undefined && (typeof item.question_revision !== "string" || !/^[0-9a-f]{64}$/.test(item.question_revision))))) {
     throw new Error("Your confirmed questions could not be checked.");
   }
   return result.questions;

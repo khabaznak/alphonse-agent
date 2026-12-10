@@ -22,7 +22,7 @@ describe("explicit owner question selection", () => {
     const html = renderToStaticMarkup(<OwnerQuestionSelector questions={[{ message_id: id, question: "Which one?" }]} selectedId={id} disabled={false} onSelect={() => {}} />);
     expect(html).toContain("Replying to: Which one?");
     expect(html).toContain("Cancel reply");
-    expect(html).toContain('aria-pressed="true"');
+    expect(html).not.toContain("Reply to a previous question");
   });
 
   it("rejects malformed question results", async () => {

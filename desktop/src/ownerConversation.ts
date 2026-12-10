@@ -256,6 +256,16 @@ export class OwnerQuestionUnavailableError extends Error {
   }
 }
 
+export class PendingQuestionUnavailableError extends Error {
+  constructor() {
+    const spanish = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es";
+    super(spanish
+      ? "La pregunta cambió o ya no espera respuesta. Tu borrador se conservó."
+      : "That question changed or is no longer waiting for a reply. Your draft was kept.");
+    this.name = "PendingQuestionUnavailableError";
+  }
+}
+
 /** A confirmed failed request can be displayed beside its own message. */
 export class OwnerRequestFailed extends Error {
   constructor(readonly messageId: string, readonly failureCode?: string, readonly recovery?: FailureRecovery,
@@ -358,7 +368,7 @@ export class OwnerConversation {
 
   async send(
     prompt: string, replyToMessageId?: string, failedRequestMessageId?: string, separateFromMessageId?: string,
-    maxToolActions?: number,
+    maxToolActions?: number, pendingQuestion?: { message: string; revision?: string },
   ): Promise<OwnerIngressReply> {
     const blocked = this.blockingState();
     if (separateFromMessageId !== undefined) {
@@ -370,7 +380,8 @@ export class OwnerConversation {
     }
     if (blocked === "acknowledgement") throw new Error("The answer is shown, but saving it to conversation history is not confirmed. Check earlier work and recovery before sending another message.");
     if (blocked === "uncertain") throw new Error("The previous message or answer has an uncertain result. Check earlier work and recovery before sending another message.");
-    if (replyToMessageId !== undefined && !/^[0-9a-f]{32}$/.test(replyToMessageId)) {
+    if ((pendingQuestion && !replyToMessageId)
+        || (replyToMessageId !== undefined && !/^[0-9a-f]{32}$/.test(replyToMessageId))) {
       throw new Error("This question could not be selected for a reply.");
     }
     if (failedRequestMessageId !== undefined && (!/^[0-9a-f]{32}$/.test(failedRequestMessageId) || replyToMessageId !== undefined)) {
@@ -390,11 +401,19 @@ export class OwnerConversation {
           ...(failedRequestMessageId === undefined ? {} : { failed_request_message_id: failedRequestMessageId }),
           ...(separateFromMessageId === undefined ? {} : { separate_conversation: true }),
           ...(maxToolActions === undefined ? {} : { max_tool_actions: maxToolActions }),
+          ...(pendingQuestion ? { require_pending_question: true, pending_question_text: pendingQuestion.message,
+            ...(pendingQuestion.revision ? { pending_question_revision: pendingQuestion.revision } : {}) } : {}),
         });
       } catch (cause) {
         // This exact daemon rejection is issued before enqueue; transport failures remain uncertain.
         if (failedRequestMessageId && cause instanceof Error && cause.message === "ValueError: owner_failure_reference_unavailable") {
           throw new FailedReferenceUnavailableError();
+        }
+        if (pendingQuestion && cause instanceof Error) {
+          if (cause.message === "ValueError: owner_question_context_unavailable") throw new PendingQuestionUnavailableError();
+          if (cause.message === "ValueError: owner_ingress_payload_denied") {
+            throw new Error("This daemon cannot verify the current question. Your draft was kept.");
+          }
         }
         if (replyToMessageId && cause instanceof Error && cause.message === "ValueError: owner_question_context_unavailable") {
           throw new OwnerQuestionUnavailableError();

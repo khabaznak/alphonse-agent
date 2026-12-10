@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -55,6 +56,50 @@ def test_dashboard_exposes_only_authorized_other_owner_work(dashboard):
     after = work_dashboard(runtime, events, actor=admin)
     assert not after["projects"] and not after["project_summaries"]
     assert [row["task_id"] for row in after["work_items"]] == ["everyday"]
+
+
+def test_dashboard_preserves_the_cutoff_for_expired_input_in_recent_work(dashboard):
+    runtime, events, admin, member, _, shared = dashboard
+    store = runtime.question_store
+
+    def question(task_id, owner, project="", *, expires_in_seconds=None):
+        return store.create_question(
+            task=TaskState(task_id=task_id, user=owner, project_id=project, goal=task_id),
+            question="Private question wording", expires_in_seconds=expires_in_seconds,
+        )
+
+    own = question("Owner everyday expiry", admin, expires_in_seconds=60)
+    shared_question = question("Shared expiry", member, shared, expires_in_seconds=60)
+    member_everyday = question("Member everyday expiry", member, expires_in_seconds=60)
+    still_pending = question("Still waiting", admin)
+    cancelled = question("Manually cancelled", admin)
+    assert store.cancel_question(cancelled.question_id)
+    save_work(runtime, admin, "", "Ordinary everyday history", status="done")
+    store.save_task_checkpoint(TaskState(
+        task_id="Wrong task reference", user=admin, goal="Wrong task reference",
+        metadata={"pending_question_id": own.question_id},
+    ), status="cancelled")
+
+    sweep_at = (max(datetime.fromisoformat(item.expires_at) for item in (own, shared_question, member_everyday))
+                + timedelta(seconds=10)).isoformat()
+    store.expire_questions(now=sweep_at)
+    result = work_dashboard(runtime, events, actor=admin)
+    rows = {item["task_id"]: item for item in result["work_items"]}
+
+    assert set(rows) == {own.task_id, shared_question.task_id, still_pending.task_id}
+    for question_record in (own, shared_question):
+        row = rows[question_record.task_id]
+        assert row["status"] == "cancelled"
+        assert row["expired_question_at"] == question_record.expires_at
+        assert row["updated_at"] == sweep_at
+        assert row["waiting_for_user_id"] is None and not row["can_answer"]
+    assert rows[still_pending.task_id]["waiting_for_user_id"] == admin
+    assert rows[still_pending.task_id]["can_answer"]
+    assert "expired_question_at" not in rows[still_pending.task_id]
+    assert "Private question wording" not in str(result)
+
+    other_rows = {row["task_id"] for row in work_dashboard(runtime, events, actor=member)["work_items"]}
+    assert other_rows == {shared_question.task_id, member_everyday.task_id}
 
 
 def test_dashboard_uses_exact_reminder_message_and_excludes_raw_schedule_and_event_data(dashboard):
