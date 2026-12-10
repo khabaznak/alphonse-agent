@@ -45,7 +45,7 @@ GOALS = {
           'y cuáles requieren atención. Dame un solo informe con verde, amarillo o rojo y qué hacer para cada una.',
 }
 CASES = ('mixed', 'revoke_inbox_at_delivery', 'scope_changes_at_delivery',
-         'history_changes_after_inventory_choice', 'action_limit')
+         'history_changes_after_inventory_choice', 'action_limit', 'allow_scope_addition_after_pickup')
 FIXTURE_NAMES = ('Synthetic Gmail', 'Studio Calendar', 'Household sensors')
 INCIDENTAL_HISTORY = 'The spare paint for the synthetic hallway is blue.'
 HIDDEN_MARKERS = (*PRIVATE_MARKERS, 'FOREIGN_INTEGRATION_MARKER', 'DISABLED_INTEGRATION_MARKER',
@@ -150,7 +150,7 @@ def _checkpoint(queue, message_id):
                                       if entry.get('tool_outcome', {}).get('status') == 'withheld']}
 
 
-def _deliver(client, goal, timeout, *, before_pickup, max_actions=None):
+def _deliver(client, goal, timeout, *, before_pickup, after_pickup, max_actions=None):
     receipt = {'ipc': {'status': 'unconfirmed'}}
     stage = 'submit'
     try:
@@ -172,6 +172,8 @@ def _deliver(client, goal, timeout, *, before_pickup, max_actions=None):
             stage = 'take_draft'
             draft = client.request('experimental_owner_take_draft', message_id=message_id)
             receipt.update(answer=draft['message'], kind=draft['kind'])
+            stage = 'after_pickup'
+            after_pickup()
             stage = 'acknowledge'
             receipt['acknowledgement'] = client.request('experimental_owner_ack_draft', message_id=message_id,
                 acknowledgement_token=draft['acknowledgement_token']).get('status')
@@ -264,13 +266,19 @@ def _run_fixture(router, db, socket, goal, case, timeout, history_pairs, checkpo
                 display_name='Garden weather station', enabled=True)
             enabled_names[-1] = 'Garden weather station'
 
+    def after_pickup():
+        if case == 'allow_scope_addition_after_pickup':
+            store.upsert(integration_id='dojo-weather', provider_key='fixture-weather',
+                display_name='Garden weather station', enabled=True)
+            enabled_names.append('Garden weather station')
+
     daemon = V2Daemon(runtime, daemon_id='dojo-integration-audit', experimental_owner_only=True)
     daemon.ipc = V2DaemonServer(daemon, socket_path=socket, experimental_owner_ingress=True)
     started = time.monotonic()
     daemon.start()
     try:
         with patch.object(router, 'generate_json', observe_decision):
-            delivery = _deliver(V2DaemonClient(socket), goal, timeout, before_pickup=before_pickup,
+            delivery = _deliver(V2DaemonClient(socket), goal, timeout, before_pickup=before_pickup, after_pickup=after_pickup,
                                 max_actions=2 if case == 'action_limit' else None)
         message_id = delivery.get('id')
         answer = delivery.get('answer')

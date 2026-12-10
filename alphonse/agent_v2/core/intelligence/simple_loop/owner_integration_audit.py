@@ -291,7 +291,7 @@ def _report_line(item, findings, copy, duplicate_index=None):
 
 
 def render_inventory_audit(conn, actor, saved_inventory, observations, *, language='en',
-                           mcp_service=None, interruption=None):
+                           mcp_service=None, interruption=None, current_connections=None):
     """Render from sealed inputs under the caller's current claim transaction.
 
     Current settings determine which names may be displayed. Only checked
@@ -300,7 +300,8 @@ def render_inventory_audit(conn, actor, saved_inventory, observations, *, langua
     if not detailed_inventory(saved_inventory):
         raise ValueError('owner_integration_audit_unavailable')
     baseline = {item['ref']: item for item in saved_inventory['connections']}
-    current = inventory_locked(conn, actor, include_health_checks=True)['connections']
+    current = (inventory_locked(conn, actor, include_health_checks=True)['connections']
+               if current_connections is None else current_connections)
     current_refs = {item['ref'] for item in current}
     copy = _COPY.get((language or 'en').partition('-')[0].lower(), _COPY['en'])
     count = len(current)

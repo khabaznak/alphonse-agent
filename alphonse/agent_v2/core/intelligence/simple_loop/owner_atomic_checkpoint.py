@@ -476,7 +476,12 @@ class OwnerAtomicCheckpoint:
             result = self.store._write(conn, row, raw, state, budget)
         self.version = result.version
 
-    def _render_integration_audit(self, conn, raw, state, budget, context, *, interruption=None):
+    def _integration_audit_scope(self, conn, actor):
+        connections = inventory_locked(conn, actor, include_health_checks=True)['connections']
+        return {observation_digest(item): item for item in connections}
+
+    def _render_integration_audit(self, conn, raw, state, budget, context, *, interruption=None,
+                                  connections=None):
         from .owner_failure_recovery import _opening_reply_language
         from .owner_integration_audit import render_inventory_audit
 
@@ -502,7 +507,7 @@ class OwnerAtomicCheckpoint:
         return render_inventory_audit(conn, state.actor, inventory, receipts,
                                       language=_opening_reply_language(raw, budget) or 'en',
                                       mcp_service=getattr(context, 'owner_mcp_service', None),
-                                      interruption=interruption)
+                                      interruption=interruption, current_connections=connections)
 
     def finish_blocked_integration_audit(self, context):
         """Select a partial report for an interrupted, fully accounted read-only audit."""
@@ -771,8 +776,12 @@ class OwnerAtomicCheckpoint:
                 for ref in withheld:
                     self._withdraw_read_locked(conn, state.actor, observations[ref], context)
                 withheld.clear()
+                scope = self._integration_audit_scope(conn, state.actor)
                 state.response = self._render_integration_audit(conn, raw, state, budget, context,
-                                                               interruption=selected.get('audit_interruption'))
+                    interruption=selected.get('audit_interruption'), connections=list(scope.values()))
+                # The report covers the rows visible at pickup. Save their exact
+                # identities so an unrelated addition cannot change delivery.
+                selected['audit_scope'] = list(scope)
                 selected['answer_sha256'] = hashlib.sha256(state.response.encode('utf-8')).hexdigest()
                 selected['evidence_bindings_sha256'] = _decision_digest(observations)
             if withheld:
@@ -987,10 +996,18 @@ class OwnerAtomicCheckpoint:
             if withheld:
                 result = self._withhold_desktop_draft(conn, row, raw, state, budget, withheld, context, picked_up=True)
             else:
-                if (selected.get('integration_audit') is True
-                        and state.response != self._render_integration_audit(conn, raw, state, budget, context,
-                            interruption=selected.get('audit_interruption'))):
-                    raise CheckpointConflict('owner_integration_inventory_unavailable')
+                if selected.get('integration_audit') is True:
+                    scope = self._integration_audit_scope(conn, state.actor)
+                    disclosed = selected.get('audit_scope')
+                    if (not isinstance(disclosed, list)
+                            or any(not isinstance(digest, str) or digest not in scope for digest in disclosed)
+                            or len(disclosed) != len(set(disclosed))):
+                        raise CheckpointConflict('owner_integration_inventory_unavailable')
+                    report = self._render_integration_audit(conn, raw, state, budget, context,
+                        interruption=selected.get('audit_interruption'),
+                        connections=[scope[digest] for digest in disclosed])
+                    if state.response != report:
+                        raise CheckpointConflict('owner_integration_inventory_unavailable')
                 from .owner_private_read_followup import private_read_settings_plan
 
                 if private_read_settings_plan((item['tool_id'], item['arguments'])
