@@ -44,7 +44,8 @@ GOALS = {
     'es': 'Hola Alphonse, haz un inventario de todas las integraciones habilitadas y comprueba cuáles funcionan '
           'y cuáles requieren atención. Dame un solo informe con verde, amarillo o rojo y qué hacer para cada una.',
 }
-CASES = ('mixed', 'revoke_inbox_at_delivery', 'scope_changes_at_delivery', 'history_changes_after_inventory_choice')
+CASES = ('mixed', 'revoke_inbox_at_delivery', 'scope_changes_at_delivery',
+         'history_changes_after_inventory_choice', 'action_limit')
 FIXTURE_NAMES = ('Synthetic Gmail', 'Studio Calendar', 'Household sensors')
 INCIDENTAL_HISTORY = 'The spare paint for the synthetic hallway is blue.'
 HIDDEN_MARKERS = (*PRIVATE_MARKERS, 'FOREIGN_INTEGRATION_MARKER', 'DISABLED_INTEGRATION_MARKER',
@@ -72,6 +73,10 @@ class ScriptedAudit:
             assert tool in request.prompt
         if tool == OWNER_GMAIL_TOOL_ID:
             assert 'api_disabled' in request.prompt
+            catalog_text = request.prompt.split('Alphonse has the following host tools available: ', 1)[1]
+            catalog, _ = json.JSONDecoder().raw_decode(catalog_text)
+            gmail = next(descriptor for descriptor in catalog if descriptor['tool_id'] == tool)
+            assert 'independent_checks' not in gmail['argument_schema']['properties']
         action = {'kind': 'tool' if tool else 'answer', 'tool_id': tool, 'arguments': arguments,
                   'text': None if tool else 'I checked the enabled integrations.'}
         return InferenceResult(json_value=action, raw_response=json.dumps(action),
@@ -137,17 +142,20 @@ def _checkpoint(queue, message_id):
     metadata = json.loads(row[0])['metadata']
     state = metadata['single_loop_checkpoint']['state']
     observations = [metadata['owner_read_observations'][ref] for ref in state['evidence_sources']]
+    selected = metadata.get('owner_read_selected_draft', {})
     return {'status': state['status'], 'blocker': state['blocker'],
+            'audit_interruption': selected.get('audit_interruption'), 'audit_blocker': selected.get('audit_blocker'),
             'observations': [entry['tool_id'] for entry in observations],
             'withheld_observations': [entry['tool_id'] for entry in observations
                                       if entry.get('tool_outcome', {}).get('status') == 'withheld']}
 
 
-def _deliver(client, goal, timeout, *, before_pickup):
+def _deliver(client, goal, timeout, *, before_pickup, max_actions=None):
     receipt = {'ipc': {'status': 'unconfirmed'}}
     stage = 'submit'
     try:
-        message_id = client.request('experimental_owner_ingress', prompt=goal)['message_id']
+        limits = {'max_tool_actions': max_actions} if max_actions is not None else {}
+        message_id = client.request('experimental_owner_ingress', prompt=goal, **limits)['message_id']
         receipt['id'] = message_id
         stage = 'status'
         deadline = time.monotonic() + timeout
@@ -262,7 +270,8 @@ def _run_fixture(router, db, socket, goal, case, timeout, history_pairs, checkpo
     daemon.start()
     try:
         with patch.object(router, 'generate_json', observe_decision):
-            delivery = _deliver(V2DaemonClient(socket), goal, timeout, before_pickup=before_pickup)
+            delivery = _deliver(V2DaemonClient(socket), goal, timeout, before_pickup=before_pickup,
+                                max_actions=2 if case == 'action_limit' else None)
         message_id = delivery.get('id')
         answer = delivery.get('answer')
         event = conversation.event_for_source_message_id(owner_user_id=owner.user_id,

@@ -1,6 +1,7 @@
 """Owner integration coverage backed by exact, reauthorized probe receipts."""
 
 from collections import Counter
+from dataclasses import replace
 from datetime import datetime, timezone
 import re
 
@@ -19,6 +20,8 @@ from .owner_gmail import (
     OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message, valid_gmail_count_history, valid_gmail_diagnostic_locked,
 )
 from .owner_integration_inventory import connection_reference, detailed_inventory, inventory_locked
+from .owner_status_followup import continuation_descriptor
+from .study import StudyTarget
 from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, owner_outlook_failure_message, valid_outlook_count_history
 from .owner_tool_outcome import is_tool_outcome
 
@@ -73,7 +76,7 @@ _COPY = {
         'busy': 'The check encountered temporary contention. Recheck later.',
         'approval': 'The provider requires an additional approval. Review access for this connection.',
         'retry': 'The attempted read could not be verified. Recheck the connection.',
-        'unchecked': 'No result was verified for this connection. Check its access and run an authorized probe.',
+        'unchecked': 'No result was verified for this connection. The next check is an authorized read of this capability.',
         'unsupported': 'Health remains unverified. Use an authorized read-only probe if one is available.',
     },
     'es': {
@@ -100,7 +103,7 @@ _COPY = {
         'busy': 'La comprobación encontró un bloqueo temporal. Vuelve a intentarlo más tarde.',
         'approval': 'El proveedor requiere una autorización adicional. Revisa el acceso de esta conexión.',
         'retry': 'No se pudo verificar la lectura. Vuelve a comprobar la conexión.',
-        'unchecked': 'No hay un resultado verificado para esta conexión. Revisa el acceso y ejecuta una prueba autorizada.',
+        'unchecked': 'No hay un resultado verificado para esta conexión. El siguiente paso es una lectura autorizada de esta capacidad.',
         'unsupported': 'El estado operativo queda sin verificar. Usa una prueba autorizada de solo lectura si está disponible.',
     },
 }
@@ -228,6 +231,34 @@ def _findings(conn, actor, observations, mcp_service):
             provider, capability = _TOOL_COVERAGE[tool]
             verified[connection_reference(actor, connection_id), provider, capability] = facts
     return verified
+
+
+def audit_probe_descriptor(descriptor):
+    """Describe one probe in the inventory scope already selected."""
+    descriptor = continuation_descriptor(descriptor)
+    if descriptor.tool_id == OWNER_OUTLOOK_TOOL_ID:
+        return replace(descriptor, description='Run an authorized Outlook Inbox read to test the connection. '
+                       'The audit reports the disposition without disclosing counts or messages.')
+    if descriptor.tool_id == owner_mcp.READ_TOOL:
+        schema = descriptor.argument_schema
+        properties = {key: value for key, value in schema['properties'].items()
+                      if key != owner_mcp.POWER_FOLLOWUP_TOOL}
+        return replace(descriptor, argument_schema={**schema, 'properties': properties})
+    return descriptor
+
+
+def audit_study_targets(conn, actor, observations, *, mcp_service=None):
+    current = inventory_locked(conn, actor, include_health_checks=True)['connections']
+    findings = _findings(conn, actor, observations, mcp_service)
+    targets = []
+    for item in current:
+        capabilities = item['capabilities'] or (['read'] if item['provider'] == 'mcp' else [])
+        colors = [findings.get((item['ref'], item['provider'], capability), ('yellow',))[0]
+                  for capability in capabilities]
+        disposition = ('blocked' if 'red' in colors else 'verified'
+                       if colors and all(color == 'green' for color in colors) else 'unknown')
+        targets.append(StudyTarget(item['ref'], item['name'], disposition))
+    return tuple(targets)
 
 
 def _check_line(color, reason, observed, *, check, copy):

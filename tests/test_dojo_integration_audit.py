@@ -81,3 +81,20 @@ def test_dojo_inventory_survives_incidental_history_change_after_clock():
     for name, color in zip(FIXTURE_NAMES, ('Green', 'Red', 'Yellow')):
         row, = (line for line in lines if name in line)
         assert color in row
+
+
+
+def test_dojo_delivers_verified_rows_when_the_owner_action_limit_is_reached():
+    receipt = run(scripted_router(), case='action_limit', history_pairs=16, checkpoint_count=4, timeout=15)
+
+    assert receipt['client_acknowledgement'] == 'client_acknowledged', receipt
+    assert receipt['report_persisted'] and receipt['private_markers_absent']
+    assert receipt['checkpoint']['audit_interruption'] == 'budget'
+    assert receipt['checkpoint']['observations'] == [INVENTORY_TOOL_ID, OWNER_CALENDAR_TOOL_ID]
+    assert receipt['fake_gmail_calls'] == []
+    assert receipt['fake_calendar_calls'] == [{'tool': 'list_events', 'result': 'service_disabled'}]
+    lines = receipt['answer'].splitlines()
+    assert sum('3 enabled connections' in line for line in lines) == 1
+    for name, color in zip(FIXTURE_NAMES, ('Yellow', 'Red', 'Yellow')):
+        row, = (line for line in lines if name in line)
+        assert color in row
