@@ -1764,7 +1764,7 @@ class OwnerAtomicCheckpoint:
                          or inventory_locked(conn, state.actor, include_health_checks=bool(arguments)) != observation)):
                 raise CheckpointConflict('owner_integration_inventory_unavailable')
             from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, valid_owner_gmail_search_locked
-            if (tool_id == OWNER_GMAIL_SEARCH_TOOL_ID and read_context is not None
+            if (tool_id == OWNER_GMAIL_SEARCH_TOOL_ID and not bounded_outcome and read_context is not None
                     and (read_context.is_cancelled() or not valid_owner_gmail_search_locked(
                         conn, state.actor, arguments, observation, context=read_context))):
                 raise CheckpointConflict('gmail_acquisition_grant_changed')

@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import pytest
 
 from alphonse.agent_v2.core.inference.models import InferenceResult
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail import OWNER_GMAIL_TOOL_ID, OwnerGmailService
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_search import (
     GMAIL_INBOX_SEARCH_RECEIPT, OWNER_GMAIL_SEARCH_TOOL_ID, OwnerGmailSearchService,
 )
@@ -16,6 +17,7 @@ from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import 
 from alphonse.agent_v2.integrations.gmail import GmailTransport
 from alphonse.agent_v2.integrations.google_mcp import GoogleMcpError
 from test_gmail_adapter import McpWire, Wire, message
+from test_gmail_unread import grant
 from test_oauth_lifecycle import connect, expire
 from test_owner_calendar import calendar_worker, worker_status
 from test_owner_gmail import f
@@ -372,6 +374,99 @@ def test_failed_gmail_renewal_returns_reconnect_guidance_in_desktop(f, tmp_path)
         assert f.store.get('one').connection['status'] == 'reauth_required'
         assert service.planner_labels('owner')['labels'] == []
         assert google.refresh_count == 1 and not wire.calls
+
+
+def test_desktop_delivers_gmail_review_after_renewal_withdraws_earlier_diagnostic(f, tmp_path):
+    seed_mail(f)
+    grant(f, 'one', 'count')
+    email = inbox_fixture().responses[-1]
+    metadata = {key: value for key, value in email.items() if key != 'payload'}
+    preview = dict(metadata, subject=SUBJECT, snippet=BODY)
+    wire = McpWire({'threads': [{'messageCount': 1, 'messages': [preview]}]}, metadata,
+                   dict(metadata, subject=SUBJECT, plaintextBody=BODY))
+    count_wire = Wire({'id': 'INBOX', 'messagesUnread': 4})
+
+    class Planner(ScriptedSummary):
+        counting = True
+
+        def generate_json(self, request):
+            if not self.counting:
+                return super().generate_json(request)
+            first = not self.prompts
+            self.prompts.append(request.prompt)
+            decision = ({'kind': 'tool', 'tool_id': OWNER_GMAIL_TOOL_ID, 'arguments': {}, 'text': None}
+                        if first else {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'I checked the Inbox.'})
+            return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    model = Planner(arguments={'query': '', 'lookback_days': 1}, batch_sources=[1], summary=f'{SUMMARY} [1]')
+
+    def configure(runtime):
+        runtime.owner_gmail_service = OwnerGmailService(f.accounts, lambda _: f.service, transport=count_wire)
+        runtime.owner_gmail_search_service = OwnerGmailSearchService(f.accounts, lambda _: f.service,
+                                                                    transport=GmailTransport(wire))
+
+    with calendar_worker(f, tmp_path, wire, model, socket=True, configure_runtime=configure) as (_, queue, history, client):
+        def submit(goal):
+            return client.request('experimental_owner_ingress', prompt=goal)['message_id']
+
+        def status(message_id):
+            return client.request('experimental_owner_status', message_id=message_id)
+
+        def acknowledge(message_id):
+            assert worker_status(lambda: status(message_id)['status']) == 'ready', status(message_id)
+            draft = client.request('experimental_owner_take_draft', message_id=message_id)
+            client.request('experimental_owner_ack_draft', message_id=message_id,
+                           acknowledgement_token=draft['acknowledgement_token'])
+            return draft
+
+        prior = acknowledge(submit('How many emails are unread in my inbox?'))
+        assert 'unread messages: 4' in prior['message']
+        original = f.store.get('one')
+        # Expiry happens without changing the credential generation on disk.
+        stored = json.loads(f.backend.get(original.credential_ref))
+        stored['credentials']['expires_at'] = '1'
+        f.backend.put(original.credential_ref, json.dumps(stored).encode())
+        model.counting = False
+        model.prompts.clear()
+        message_id = submit("Check today's new email and tell me what needs my attention.")
+        answer = acknowledge(message_id)
+
+        assert 'recorded_integration_diagnostics' in model.prompts[0]
+        assert 'recorded_integration_diagnostics' not in model.prompts[-1]
+        assert answer['private_gmail'] and answer['private_a2ui']
+        assert SUBJECT in answer['message'] and SUMMARY in answer['message']
+        assert f.store.get('one').credential_generation == original.credential_generation + 1
+        assert f.service.clients['google'].refresh_count == 1
+        assert [tool for tool, _ in wire.calls] == ['search_threads', 'get_message', 'get_message']
+        activity = client.request('experimental_owner_work_log', message_id=message_id)['activity']
+        assert activity['recorded_action_count'] == 1 and not activity['pending_tool']
+        with queue._connect() as conn:
+            assert conn.execute('SELECT 1 FROM v2_owner_gmail_acquisitions WHERE message_id=?',
+                                (message_id,)).fetchone() is None
+        assert all(SUBJECT not in event.content and BODY not in event.content
+                   for event in history.list(owner_user_id='owner'))
+
+
+def test_desktop_records_gmail_execution_failure_without_a_mail_result(f, tmp_path):
+    seed_mail(f)
+    wire = McpWire(RuntimeError('private fixture error'))
+    limitation = 'I could not check which emails need your attention.'
+    model = ScriptedSummary(arguments={'query': '', 'lookback_days': 1}, summary=limitation)
+
+    def configure(runtime):
+        runtime.owner_gmail_search_service = OwnerGmailSearchService(f.accounts, lambda _: f.service,
+                                                                    transport=GmailTransport(wire))
+
+    with calendar_worker(f, tmp_path, wire, model, socket=True, configure_runtime=configure) as (_, _, _, client):
+        message_id = client.request('experimental_owner_ingress', prompt=GOAL)['message_id']
+        assert worker_status(lambda: client.request('experimental_owner_status', message_id=message_id)['status']) == 'ready'
+        draft = client.request('experimental_owner_take_draft', message_id=message_id)
+        assert draft['message'] == limitation and not draft.get('private_a2ui')
+        activity = client.request('experimental_owner_work_log', message_id=message_id)['activity']
+        assert activity['recorded_action_count'] == 1 and not activity['pending_tool']
+        assert activity['latest']['outcome'] == 'source_failed'
+        assert [tool for tool, _ in wire.calls] == ['search_threads']
 
 
 @pytest.mark.parametrize('case', ['authorized', 'count_only', 'revoked', 'tool_after_mail', 'question_after_mail', 'bare_citation'])
