@@ -558,6 +558,26 @@ def _authorized(actor, context):
             and context.messages.verify_trusted_local_owner_claim(context.claim_receipt, context.task))
 
 
+def owner_gmail_search_authority(actor, arguments, *, context):
+    """Capture the authorized scope before dispatch, without contacting Gmail."""
+    try:
+        if _authorized(actor, context):
+            _, _, label = gmail_search_arguments(arguments)
+            return context.owner_gmail_search_service.binding(actor, label)[0]
+    except (AttributeError, OSError, ValueError, sqlite3.Error):
+        pass
+    return None
+
+
+def gmail_search_credential_advanced(before, result):
+    if before is None or not isinstance(result, dict) or result.get('status') not in {'complete', 'partial'}:
+        return False
+    current = result.get('authority')
+    return (isinstance(current, dict) and type(current.get('credential_generation')) is int
+            and current['credential_generation'] > before['credential_generation']
+            and {**current, 'credential_generation': before['credential_generation']} == before)
+
+
 def owner_gmail_planner_labels(actor, *, context):
     try:
         if not _authorized(actor, context):

@@ -202,7 +202,8 @@ class OwnerGmailAcquisition:
         except (ClaimFenceUnavailable, KeyError, TypeError, ValueError, sqlite3.Error):
             return False
 
-    def record_access_change(self):
+    def record_access_change(self) -> bool:
+        """Seal a verified loss of the active acquisition's original scope."""
         try:
             result = None
             with self.checkpoint._transaction() as conn:
@@ -213,8 +214,10 @@ class OwnerGmailAcquisition:
                         conn, self.checkpoint.store, row, raw, state, budget, envelope, ACCESS_CHANGED)
             if result is not None:
                 self.checkpoint.version = result.version
+                return True
         except (ClaimFenceUnavailable, AttributeError, KeyError, TypeError, ValueError, sqlite3.Error):
-            return
+            pass
+        return False
 
 
 def _disposition_state(raw, message_id, actor):

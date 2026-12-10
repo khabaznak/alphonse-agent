@@ -1160,8 +1160,14 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         from .owner_calendar import OWNER_CALENDAR_TOOL_ID
         from .owner_integration_inventory import INVENTORY_TOOL_ID
         from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID
-        from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, is_gmail_reconnect_result
+        from .owner_gmail_search import (OWNER_GMAIL_SEARCH_TOOL_ID, gmail_search_credential_advanced,
+                                        is_gmail_reconnect_result, owner_gmail_search_authority)
         from .owner_outlook import OWNER_OUTLOOK_TOOL_ID
+        gmail_search = tool_id == OWNER_GMAIL_SEARCH_TOOL_ID
+        gmail_authority = (owner_gmail_search_authority(
+            state.actor, args, context=host.context.tool_execution_context(host.task))
+                           if gmail_search else None)
+        gmail_acquisition = getattr(host.context, 'owner_gmail_acquisition', None) if gmail_search else None
         if tool_id == OWNER_KNOWLEDGE_TOOL_ID:
             from .owner_private_knowledge_read import PrivateKnowledgeRead
             try:
@@ -1248,6 +1254,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     and host.pause_gmail_acquisition(args)):
                 return state
             return _terminal(host, state, 'cancelled', 'cancelled')
+        if gmail_acquisition is not None and gmail_acquisition.record_access_change():
+            return _terminal(host, state, 'blocked', 'candidate_read_revoked')
         # Safe reconnect diagnostics still go through exact receipt and owner
         # validation. A failed command never grants another tool call.
         reconnect_receipt = (mcp_write and result.get('status') == 'success'
@@ -1271,6 +1279,11 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                             and (automatic_maintenance_matches(count_result)
                                  or (count_diagnostic['phase'] == 'preflight'
                                      and count_diagnostic['disposition'] == 'reconnect_required')))
+        # Search can renew the same scope while acquiring mail. Older diagnostics
+        # then drop out of the projection. Settle only the revalidated read and
+        # let the next planner decision use current context.
+        gmail_search_renewed = (gmail_search and result.get('status') == 'success'
+                                and gmail_search_credential_advanced(gmail_authority, result.get('result')))
         if ordinary_read and accepts_pending_read(descriptor) and type(result.get('result')) is PendingOwnerRead:
             pending_correlation = result['result'].correlation
             result = {'status': 'success', 'result': {'status': 'pending', 'reason': 'pending'}}
@@ -1303,7 +1316,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args,
                 observation={'status': 'incomplete', 'reason': 'candidate_evidence_access_unverified'})
             continue
-        blocker = ('' if live_scope or gmail_reconnect or gmail_maintenance
+        blocker = ('' if live_scope or gmail_reconnect or gmail_maintenance or gmail_search_renewed
                    else _freshness_blocker(host, state, fingerprint, compact_limit))
         if blocker:
             if not ordinary_read or host.authorize_source(state.actor, state.goal_source) is not True:
@@ -1344,7 +1357,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args,
                 observation={'status': 'incomplete', 'reason': 'candidate_evidence_access_unverified'})
             continue
-        blocker = ('' if live_scope or gmail_reconnect or gmail_maintenance
+        blocker = ('' if live_scope or gmail_reconnect or gmail_maintenance or gmail_search_renewed
                    else _freshness_blocker(host, state, fingerprint, compact_limit))
         if blocker:
             if not ordinary_read or host.authorize_source(state.actor, state.goal_source) is not True:
@@ -1386,8 +1399,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 continue
             else:
                 if (tool_id == INVENTORY_TOOL_ID or mcp_readback is not None
-                        or (tool_id == OWNER_GMAIL_SEARCH_TOOL_ID
-                            and getattr(host.context, 'owner_gmail_acquisition', None) is not None)):
+                        or gmail_acquisition is not None or gmail_search_renewed):
                     extra['read_context'] = host.context
                 if mcp_readback is not None:
                     extra['mcp_readback'] = mcp_readback
