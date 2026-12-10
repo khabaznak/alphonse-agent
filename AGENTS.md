@@ -66,19 +66,22 @@ Dojo. Keep The Sensei independent of the implementation under review.
 
 ### The Dojo
 
-Use the [Dojo guide](docs/agent-loop/dojo.md) to assess changes to the loop,
-tools, skills, conversations, and integrations, or to diagnose a reported
-failure. Choose a focused scenario with disposable data and give Alphonse a goal
-it can pursue through different authorized approaches. Compare outcomes with
-independently observable evidence. Record failures, unknowns, resource costs,
-and the scope of the run, including which providers were simulated, which
-models ran, and which product paths were exercised. Follow the exercise's
-documented setup and permissions.
+Use the [Dojo guide](docs/agent-loop/dojo.md) to rehearse realistic situations
+in disposable environments, assess changes to Alphonse, or diagnose a reported
+failure. [Digital twins](docs/agent-loop/dojo.md#dojo-roles) play the people in
+the scenario. Instructors independently evaluate how Alphonse helps them.
+Exercise the relevant product paths and give Alphonse a goal it can pursue
+through different authorized approaches. Compare outcomes with independently
+observable evidence. Record failures, unknowns, resource costs, and the scope
+of the run, including which providers were simulated, which models ran, and
+which product paths were exercised. Follow the exercise's documented setup and
+permissions.
 
 Keep representative life scenarios, their data, and their expected outcomes in
-the Dojo. Use gaps found in the exercises to improve reusable tools, reasoning,
-and runtime checks. Production behavior should compose those capabilities from
-the user's goal and authorized evidence.
+the Dojo. Use instructor feedback to improve the UI, loop, harness, and
+integrations. Recheck affected scenarios on the revised candidate. Production
+behavior should compose reusable capabilities from the user's goal and
+authorized evidence.
 
 ## Dojo behavior gate
 
