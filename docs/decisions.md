@@ -208,3 +208,24 @@ Assessing whether the evidence covers the request is a different decision
 from choosing how to obtain the missing evidence. Carry the gap and the
 condition for resolving it into the next planning decision. That lets
 Planner adapt the route while keeping completion tied to the user's goal.
+
+## Decision 009 — Dojo rehearsals, instructors, and digital twins
+
+**Status** Accepted
+
+Use the [Dojo](agent-loop/dojo.md) as a safe rehearsal environment for the
+complete Alphonse product. Script realistic situations with disposable data
+and exercise the relevant interfaces, loop, harness, and integrations
+together when a journey spans them. Use focused runs to verify individual
+paths and record exactly what each run covers.
+
+The Dojo has two roles. **Digital twins** represent the people pursuing goals
+through Alphonse, from one person with one request to a family interacting
+over time. **Instructors** independently assess the experience and outcomes
+against their values and rubrics. They give evidence-backed feedback, design
+improvements, and review the revised candidate on the affected scenarios.
+
+The scenario scripts people's actions and changes in their circumstances.
+Alphonse chooses how to help within its authority. This lets instructors
+observe decisions, effects, and the experience people actually have, then
+use that evidence to guide changes to the product.

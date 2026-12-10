@@ -1,5 +1,12 @@
 # Alphonse Dojo
 
+The Dojo is Alphonse's rehearsal space. Like Neo entering the training
+simulation in *The Matrix*, Alphonse practices what we've built or changed in
+a safe, repeatable simulation of real life. The Dojo exercises Alphonse as a
+whole product through the entry points people use, including the relevant
+interfaces, agent loop, harness, tools, and integrations. A focused run can
+isolate one part of that journey. Its findings apply to the paths it exercised.
+
 > **Current status:** The owner loop can use Bash when trusted local
 > development mode is explicitly enabled in Desktop settings. This mode uses
 > the host user's permissions and is not a protected household boundary. The
@@ -9,11 +16,53 @@
 > See the individual scenario documents and their preserved receipts for the
 > paths and limitations exercised by each run.
 
-The Dojo presents Alphonse with goals in disposable environments and observes
-how well he helps. Challenges must allow different authorized routes; avoid
-embedding a required tool sequence, language-specific phrases or answer into
-the agent's instructions. An obstacle's expected outcome belongs to the
-evaluator, not the agent. A test result does not authorize an action.
+## Dojo roles
+
+- **Instructors** assess Alphonse, provide feedback, and design improvements
+  that help him demonstrate the values below. Each instructor has a distinct
+  personality, values they look for, and a rubric for scoring observed
+  behavior. [The Sensei](../../.codex/agents/sensei.toml) reviews judgment and
+  follow-through. [The Critic](../../.codex/agents/critic.toml) reviews what
+  people see, understand, and can do. [The Tester](../../.codex/agents/tester.toml)
+  verifies that the expected outcomes occurred through the product. Instructors
+  can propose desired behavior or design a fix. Reviewers remain independent
+  of the implementation they assess.
+- **Digital twins** are scripted representations of the people Alphonse
+  serves. An exercise can follow one person pursuing one goal or a whole
+  family going about their lives over time. The script describes what each
+  person knows, wants, and does, including their relationships, permissions,
+  routines, and how they respond to clarifications or changing circumstances.
+  Digital twins pursue their goals through ordinary product entry points.
+
+## How a rehearsal works
+
+1. **Set up the situation.** Create a disposable environment with fictional
+   people and data. Script what the people and the world do, including any
+   setbacks or changes in circumstances. Define the required outcomes and how
+   instructors can verify them independently. Keep the rubric and expected
+   answers with the instructors.
+2. **Let Alphonse act.** Digital twins make natural requests and interact as
+   the situation unfolds. Leave Alphonse free to choose any authorized route
+   to the goal. Use the normal identity, permission, and cancellation checks
+   throughout the exercise.
+3. **Review the evidence.** Instructors score the behavior they observed and
+   explain what Alphonse could have done with the information available at the
+   time. Compare the conversation and recorded decisions with independent
+   evidence of what happened. Record the revision, entry points, model and
+   provider modes, costs, and gaps in coverage. Scripted Alphonse decisions can
+   establish harness behavior. Assess model judgment when the model chooses
+   its own actions.
+4. **Improve and rehearse again.** Use the findings to decide whether the UI,
+   loop, harness, or an integration needs a targeted fix or a redesign. Rerun
+   the affected scenarios on the revised candidate and record the new verdict
+   alongside the earlier evidence.
+
+A family rehearsal might start with a parent asking Alphonse to arrange a
+pickup and set a reminder. Later, another parent changes the plan and a child
+asks who's coming. The Sensei checks whether Alphonse understood the change
+and followed through. The Critic checks whether each person could understand
+the update. The Tester checks who received it and whether the original
+reminder was retired.
 
 ## Five pillars
 
