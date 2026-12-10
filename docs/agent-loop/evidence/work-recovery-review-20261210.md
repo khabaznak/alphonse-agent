@@ -104,3 +104,47 @@ accountability, and proactiveness 2/2 each. Resourcefulness, creativity, and
 model judgment were unexercised. The checks used simulated UI IPC alongside
 disposable real IPC and backend fixtures. No model inference or paid provider
 ran.
+
+## Upstream replay gates — PASS
+
+The implementation replayed onto `a123ebce` and the reviewers checked
+`d91f3fe0f4f31301e2a87db52602fa82f243752e`. The integration preserved
+separate conversation, action limits, and named Stop for provider readback
+alongside strict Work reply binding and status-specific dismissal. A
+merge preview against `334205a6` added only the upstream Dojo documentation.
+
+The coordinating checks passed 495 Desktop tests, the TypeScript and
+production build, and 76 targeted Python tests. These checks used
+disposable data, not the household instance.
+
+- **The Critic — PASS.** Production React in Chromium with mocked Tauri IPC
+  passed 12 cancellation cases and four recovery and deadline cases at
+  1440 × 1000 and 760 × 900. The conversation command called cancellation
+  once, retained the selected reply, and sent no conversation input.
+  Deadline and expired rows rendered distinctly. The changed Telegram
+  warning resurfaced and could be dismissed or restored by status. Keyboard
+  dismissal moved focus to Undo. Named Stop reached confirmation and sent
+  one request for the readback ID. The parallel conversation and Telegram
+  warning remained visible. Comprehension, honesty, and recovery scored
+  9/10 each. Continuity and accessibility scored 8/10 each. The older
+  dismissal receipt can remain visible beside the changed warning. The
+  native shell, screen readers and live providers were outside the run.
+- **The Sensei — PASS.** All five monitor freshness variants, question-bound
+  ingress, cancellation, and Telegram recovery passed. The independent
+  rerun passed 69 Python and 44 Desktop tests. The same-text stale revision
+  was rejected, the current reply accepted its action limit, and separate
+  conversation rejected an attached question. During overlapping work,
+  conversation cancellation targeted the foreground and named Stop targeted
+  the held readback. A changed Telegram warning resurfaced after dismissal
+  and the simulated provider recorded one send. Ownership, insight,
+  resilience, accountability, and proactiveness scored 2/2 for the
+  exercised harness. Model judgment, resourcefulness, and creativity were
+  unexercised. The checks used scripted reasoning, synthetic providers,
+  disposable SQLite, real peer-verified Unix IPC and jsdom fixtures.
+- **The Tester — PASS.** All 31 targeted tests passed, and an independent
+  race probe changed Telegram provider status between dismissal validation
+  and the database write. The entire stale batch was rejected, both warnings
+  stayed visible, and the synthetic provider observed one send. The live
+  readback retained its targeted Stop and was ineligible for triage. The
+  scoped review scored 10/10. Live delivery, model judgment and the native
+  Desktop shell were outside the review.
