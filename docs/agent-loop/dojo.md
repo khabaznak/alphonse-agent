@@ -24,9 +24,10 @@ isolate one part of that journey. Its findings apply to the paths it exercised.
   behavior. [The Sensei](../../.codex/agents/sensei.toml) reviews judgment and
   follow-through. [The Critic](../../.codex/agents/critic.toml) reviews what
   people see, understand, and can do. [The Tester](../../.codex/agents/tester.toml)
-  verifies that the expected outcomes occurred through the product. Instructors
-  can propose desired behavior or design a fix. Reviewers remain independent
-  of the implementation they assess.
+  verifies that the expected outcomes occurred through the product.
+  [Flo the minimalist](../../.codex/agents/flo.toml) reviews how the harness
+  helps or constrains the model. Instructors can propose desired behavior or
+  design a fix. Reviewers remain independent of the implementation they assess.
 - **Digital twins** are scripted representations of the people Alphonse
   serves. An exercise can follow one person pursuing one goal or a whole
   family going about their lives over time. The script describes what each
@@ -96,6 +97,22 @@ The [Dojo behavior gate](../../AGENTS.md#dojo-behavior-gate) requires an
 explicit PASS on the required scenarios. If a scenario uses scripted
 decisions, state which conclusions are supported about the harness and what
 remains to be observed about the model's own judgment.
+
+## Harness review by Flo
+
+Bring Flo a specific harness decision and the behavior it affects. Give her
+the relevant code or prompt, the reason the mechanism exists, and any run
+evidence. She looks for simpler ways to expose capabilities, evidence, and
+resource limits so the model can adapt within the same household protections.
+Her review recommends what to keep, simplify, remove, or test and identifies
+the evidence that could change the recommendation.
+
+For example, if a fixed excerpt hides an action the user asked Alphonse to
+find, compare it with a first pass that reports coverage and allows a deeper
+read. Use the same disposable inbox and model in both runs. Check whether
+Alphonse finds the action, how much extra work it takes, and what Alphonse
+does when the deeper read is genuinely unavailable. Preserve results from
+both runs alongside the rest of the scenario evidence.
 
 ## Household reliability journeys
 
