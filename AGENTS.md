@@ -190,3 +190,15 @@ program into product source requires the user's explicit request.
 
 Keep everyday conversations usable without an active project. See the
 [Alphonse concepts glossary](docs/alphonse-concepts.md).
+
+## Tasks and input requests
+
+- A **task** is an outcome Alphonse has taken responsibility for. Use that
+  commitment to decide what belongs in the task list and what counts as open
+  work.
+- An **input request** is a specific answer or decision from the user that
+  still enables a concrete next step. Include it in **Needs your input** only
+  while that next step remains available and depends on the user's response.
+
+Keep past failures and obsolete questions available in conversation history
+or recovery as appropriate.
