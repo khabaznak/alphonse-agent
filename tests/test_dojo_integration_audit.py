@@ -1,10 +1,13 @@
 """Exercise the owner-verified integration audit on disposable Desktop IPC."""
 
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_mcp import READ_TOOL
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_calendar import OWNER_CALENDAR_TOOL_ID
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_clock import OWNER_CLOCK_TOOL_ID
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail import OWNER_GMAIL_TOOL_ID
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory import INVENTORY_TOOL_ID
-from alphonse.agent_v2.evaluation.dojo_integration_audit import FIXTURE_NAMES, run, scripted_router
+from alphonse.agent_v2.evaluation.dojo_integration_audit import (
+    FIXTURE_NAMES, MCP_FIXTURE_NAME, MCP_READ_ARGS, run, scripted_router,
+)
 
 
 def test_dojo_reports_every_enabled_connection_after_provider_rejection():
@@ -113,5 +116,24 @@ def test_dojo_acknowledges_report_as_delivered_when_unrelated_scope_expands():
     assert sum('3 enabled connections' in line for line in lines) == 1
     assert 'Garden weather station' not in receipt['answer']
     for name, color in zip(FIXTURE_NAMES, ('Green', 'Red', 'Yellow')):
+        row, = (line for line in lines if name in line)
+        assert color in row
+
+
+def test_dojo_delivers_other_findings_after_an_approved_mcp_read_times_out():
+    receipt = run(scripted_router(mcp_times_out=True), case='mcp_read_unavailable',
+                  history_pairs=16, checkpoint_count=4, timeout=15)
+
+    assert receipt['client_acknowledgement'] == 'client_acknowledged', receipt
+    assert receipt['delivery_error'] is None and receipt['report_persisted']
+    assert receipt['private_markers_absent'] and receipt['credentials_unchanged']
+    assert receipt['checkpoint']['observations'] == [
+        INVENTORY_TOOL_ID, OWNER_CALENDAR_TOOL_ID, READ_TOOL, OWNER_GMAIL_TOOL_ID,
+    ]
+    assert receipt['fake_mcp_calls'] == [{'operation': MCP_READ_ARGS['tool_name'], 'result': 'timeout'}]
+    assert len(receipt['fake_gmail_calls']) == len(receipt['fake_calendar_calls']) == 1
+    lines = receipt['answer'].splitlines()
+    assert sum('4 enabled connections' in line for line in lines) == 1
+    for name, color in zip((*FIXTURE_NAMES, MCP_FIXTURE_NAME), ('Green', 'Red', 'Yellow', 'Yellow')):
         row, = (line for line in lines if name in line)
         assert color in row

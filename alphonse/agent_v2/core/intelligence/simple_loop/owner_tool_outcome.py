@@ -129,7 +129,7 @@ def withdrawable_read_receipt(tool, arguments, payload):
         except (TypeError, ValueError):
             return False
         return (owner_mcp._valid_argument_keys(arguments)
-                and (payload.get('status') == 'complete' or (owner_mcp.is_lookup_result(payload)
+                and (payload.get('status') in {'complete', 'unavailable'} or (owner_mcp.is_lookup_result(payload)
                      and payload.get('coverage') != 'unavailable'))
                 and owner_mcp.valid_tool_result(tool, payload, arguments=arguments))
     return withdrawable_read_field(tool) is not None and payload.get('status') in {'complete', 'partial'}

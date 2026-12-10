@@ -1298,7 +1298,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         except Exception:
             permitted = False
         if not permitted:
-            if not live_scope or not ordinary_read or host.authorize_source(state.actor, state.goal_source) is not True:
+            if not ordinary_read or host.authorize_source(state.actor, state.goal_source) is not True:
                 return _terminal(host, state, 'blocked', 'candidate_read_revoked')
             _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args,
                 observation={'status': 'incomplete', 'reason': 'candidate_evidence_access_unverified'})
@@ -1339,7 +1339,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         except Exception:
             permitted = False
         if not permitted:
-            if not live_scope or not ordinary_read or host.authorize_source(state.actor, state.goal_source) is not True:
+            if not ordinary_read or host.authorize_source(state.actor, state.goal_source) is not True:
                 return _terminal(host, state, 'blocked', 'candidate_read_revoked')
             _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args,
                 observation={'status': 'incomplete', 'reason': 'candidate_evidence_access_unverified'})

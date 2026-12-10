@@ -754,7 +754,7 @@ class OwnerAtomicCheckpoint:
                                and (state.response != compound_write_reply(observations) if write_followup(observations)
                                 else not valid_write_reply(state.response, observation, selected, budget))
                             or tool_id == owner_mcp.READ_TOOL and observation['status'] == 'unavailable'
-                            and (state.status != 'completed' or state.response != owner_mcp.read_unavailable_response(observation))):
+                            and not audit and state.response != owner_mcp.read_unavailable_response(observation)):
                         raise CheckpointConflict('owner_mcp_evidence_unavailable')
                 if binding.get('tool_id') == OWNER_REMINDER_CREATE_TOOL_ID:
                     if (binding.get('arguments') == {} and binding.get('reminder_rejection') == REMINDER_REJECTION
