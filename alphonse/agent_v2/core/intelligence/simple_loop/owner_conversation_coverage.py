@@ -33,10 +33,9 @@ def current_conversation_searches(groups):
 
 
 def conversation_scope_review_evidence(projection, current_searches, read_sequences, observations):
-    """Pair each independent gap with later, model-visible evidence eligible for review."""
+    """Pair each independent gap with model-visible evidence eligible for review."""
     if projection is None:
         return None
-    order = {ref: index for index, ref in enumerate(observations)}
     complete_searches = {pages[-1][0] for pages in current_searches if pages[-1][2]['next_offset'] is None}
     complete_reads = {source for source, pages in read_sequences.items() if pages[-1][2]['next_offset'] is None}
     alternatives = {}
@@ -59,16 +58,15 @@ def conversation_scope_review_evidence(projection, current_searches, read_sequen
             alternatives[ref] = content
     open_scopes = []
     for pages in current_searches:
-        first_ref, arguments, _ = pages[0]
+        _, arguments, _ = pages[0]
         ref, _, last = pages[-1]
         if last['next_offset'] is None:
             continue
-        choices = [candidate for candidate in alternatives if order[candidate] > order[first_ref]]
-        if not choices:
+        if not alternatives:
             return None
         open_scopes.append({'ref': ref, 'filters': {key: value for key, value in arguments.items() if key != 'offset'},
                             'checked_matches': last['next_offset'], 'total_matches': last['total_matches'],
-                            'eligible_evidence_refs': choices})
+                            'eligible_evidence_refs': list(alternatives)})
     return {'open_searches': open_scopes, 'completed_alternatives': alternatives}
 
 

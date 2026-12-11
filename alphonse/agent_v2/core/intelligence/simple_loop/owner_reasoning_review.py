@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from alphonse.agent_v2.core.inference.models import InferencePurpose, InferenceRequest, ModelResponseParseError
 from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
+from .prerequisite import CONVERSATION_REVIEW_FEEDBACK
 
 
 class DecisionSuperseded(Exception):
@@ -49,14 +50,18 @@ MCP_OPERATION_SCOPE_INSTRUCTIONS = (
 )
 CONVERSATION_SCOPE_INSTRUCTIONS = (
     'Decide whether the proposed reply answers the owner’s request using the completed alternatives shown. '
-    'For every open search, identify later eligible evidence that resolves the same outstanding requirement. '
-    'A narrower search or an original message can resolve a broad search when it directly supports the '
-    'requested fact or correction. An unrelated result, a clipped locator, and no matches in a different '
+    'For every open search, identify eligible evidence that resolves the outstanding requirement. '
+    'Use the dates and speakers of the recorded messages. The order they were retrieved does not establish '
+    'their chronology. A narrower search or an original message can resolve a broad search when it directly '
+    'supports the requested fact or correction. An unrelated result, a locator, and no matches in a different '
     'filter do not establish what was in unexamined messages. Earlier assistant statements do not verify the '
-    'owner’s decision. Reject the reply if any requested fact or latest update remains unverified, the reply '
-    'claims broader coverage than the evidence, or any open search lacks a supported resolution. '
-    'Return supported=false with an empty resolutions list when uncertain. Otherwise return one resolution '
-    'per open search, naming its scope_ref and the evidence_refs that jointly resolve it.'
+    'owner’s decision. A dated historical claim can be answered when unread results cannot materially change '
+    'that claim. If the request asks for the latest decision, consider whether a newer owner correction could change it. '
+    'Use answer_conversation_latest_unverified when a requested latest update is not established, '
+    'answer_conversation_coverage_overstated when the reply overstates what was reviewed, and '
+    'answer_conversation_fact_unverified when a requested claim otherwise lacks visible support. '
+    'For any refusal return an empty resolutions list. For supported, return one resolution per open search '
+    'with its scope_ref and the evidence_refs that jointly resolve it.'
 )
 REMINDER_INSTRUCTIONS = (
     'Check whether the current authenticated owner message authorizes this proposed one-time '
@@ -95,22 +100,23 @@ _REMINDER_SCHEMA = {
 
 _CONVERSATION_SCOPE_SCHEMA = {
     **_SCHEMA,
-    'properties': {**_SCHEMA['properties'], 'resolutions': {'type': 'array', 'items': {
+    'properties': {'status': {'type': 'string', 'enum': ['supported', *CONVERSATION_REVIEW_FEEDBACK]},
+                   'resolutions': {'type': 'array', 'items': {
         'type': 'object', 'properties': {'scope_ref': {'type': 'string'},
                                          'evidence_refs': {'type': 'array', 'items': {'type': 'string'}}},
         'required': ['scope_ref', 'evidence_refs'], 'additionalProperties': False,
     }}},
-    'required': ['supported', 'resolutions'],
+    'required': ['status', 'resolutions'],
 }
 
 
 def _scope_review(value, evidence):
     """Validate the association with exact eligible references. The model judges relevance."""
-    if (not isinstance(value, dict) or set(value) != {'supported', 'resolutions'}
-            or type(value['supported']) is not bool or not isinstance(value['resolutions'], list)):
+    if (not isinstance(value, dict) or set(value) != {'status', 'resolutions'}
+            or not isinstance(value['status'], str) or not isinstance(value['resolutions'], list)):
         return None
-    if not value['supported']:
-        return False if not value['resolutions'] else None
+    if value['status'] != 'supported':
+        return value['status'] if value['status'] in CONVERSATION_REVIEW_FEEDBACK and not value['resolutions'] else None
     eligible = {scope['ref']: set(scope['eligible_evidence_refs']) for scope in evidence['open_searches']}
     for resolved in value['resolutions']:
         if (not isinstance(resolved, dict) or set(resolved) != {'scope_ref', 'evidence_refs'}
@@ -144,7 +150,7 @@ def review_owner_proposal(atomic, *, router, decision, fingerprint, purpose, ins
     schema = _SCHEMA
     if scope_review:
         schema = _CONVERSATION_SCOPE_SCHEMA
-        response_instruction = 'Return only supported and resolutions.'
+        response_instruction = 'Return only status and resolutions.'
     elif reminder:
         schema = _REMINDER_SCHEMA
         response_instruction = 'Return only supported and completes_request.'

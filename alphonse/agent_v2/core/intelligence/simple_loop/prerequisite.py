@@ -47,9 +47,25 @@ READ_RETRY_UNCHANGED = 'read_retry_unchanged'
 STUDY_READ_REFUSALS = frozenset({READ_ALREADY_PENDING, READ_SCOPE_CHECKED})
 DECISION_FORMAT_INVALID = 'decision_format_invalid'
 ANSWER_NOT_VERIFIED = 'answer_not_verified'
+ANSWER_SOURCE_INCOMPLETE = 'answer_conversation_source_incomplete'
+ANSWER_SOURCE_TEXT_MISSING = 'answer_conversation_source_text_missing'
+ANSWER_SEARCH_SCOPE_UNREVIEWED = 'answer_conversation_search_scope_unreviewed'
+CONVERSATION_REVIEW_FEEDBACK = {
+    'answer_conversation_fact_unverified': (
+        'The visible Conversation evidence did not establish the requested fact. '
+        'Read the relevant original message or answer with what the evidence supports.'),
+    'answer_conversation_latest_unverified': (
+        'The evidence did not establish the latest owner update. Check the relevant newer owner messages '
+        'or say which historical fact you can verify and which update is still uncertain.'),
+    'answer_conversation_coverage_overstated': (
+        'The proposed answer claimed more Conversation coverage than the evidence supports. '
+        'Qualify the answer to match what was checked or continue the relevant search.'),
+}
+ANSWER_REFUSALS = frozenset({ANSWER_NOT_VERIFIED, ANSWER_SOURCE_INCOMPLETE, ANSWER_SOURCE_TEXT_MISSING,
+                             ANSWER_SEARCH_SCOPE_UNREVIEWED, *CONVERSATION_REVIEW_FEEDBACK})
 PARSE_REPAIR_EFFECT_WITHHELD = 'parse_repair_effect_withheld'
 DUPLICATE_PROPOSAL_WITHHELD = 'duplicate_proposal_withheld'
-RECOVERY_REFUSALS = frozenset({DECISION_FORMAT_INVALID, ANSWER_NOT_VERIFIED,
+RECOVERY_REFUSALS = frozenset({DECISION_FORMAT_INVALID, *ANSWER_REFUSALS,
                               PARSE_REPAIR_EFFECT_WITHHELD, DUPLICATE_PROPOSAL_WITHHELD, *FEEDBACK})
 
 EVIDENCE_RECHECK_REFUSALS = frozenset({
@@ -69,6 +85,15 @@ REJECTION_FEEDBACK = {
         'Local storage could not supply the evidence before dispatch. Preserve independent verified results.'),
     DECISION_FORMAT_INVALID: 'The next decision could not be read or validated. Its contents were not used.',
     ANSWER_NOT_VERIFIED: 'The proposed answer did not pass grounding checks and was not delivered.',
+    ANSWER_SOURCE_INCOMPLETE: (
+        'A Conversation source read still has unread text. Use its next offset to finish reading it.'),
+    ANSWER_SOURCE_TEXT_MISSING: (
+        'Verification had no usable original text from the relevant Conversation results. '
+        'Use a locator to read the original message or open the omitted range that contains the needed fact.'),
+    ANSWER_SEARCH_SCOPE_UNREVIEWED: (
+        'A Conversation search is unfinished and this request path could not review an alternate source. '
+        'Continue the relevant search or explain what could not be checked.'),
+    **CONVERSATION_REVIEW_FEEDBACK,
     PARSE_REPAIR_EFFECT_WITHHELD: 'The proposed action was withheld because repair can only check evidence.',
     DUPLICATE_PROPOSAL_WITHHELD: 'The same already refused action was not executed. Correct it or pursue a different route.',
     READ_RETRY_UNCHANGED: 'The failed read still has the same arguments and conditions. The immediate '
@@ -156,6 +181,9 @@ class ActionRejected(Exception):
 
 
 def recovery_key(reason: str, subject: str, scope: str) -> str:
+    # A different reason for refusing an answer does not buy another retry on the same evidence.
+    if reason in ANSWER_REFUSALS:
+        reason = ANSWER_NOT_VERIFIED
     return hashlib.sha256(json.dumps([reason, subject, scope]).encode('utf-8')).hexdigest()
 
 
@@ -163,7 +191,7 @@ def recovery_subject(decision: dict, reason: str) -> str | None:
     kind = decision.get('kind')
     if reason == DECISION_FORMAT_INVALID and kind not in ('tool', 'answer', 'question'):
         return 'model decision'
-    if reason == ANSWER_NOT_VERIFIED and kind == 'answer':
+    if reason in ANSWER_REFUSALS and kind == 'answer':
         return 'proposed answer'
     if reason == PARSE_REPAIR_EFFECT_WITHHELD and kind == 'tool':
         return 'proposed tool'
