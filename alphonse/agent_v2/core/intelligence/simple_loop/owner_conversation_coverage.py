@@ -71,12 +71,16 @@ def conversation_scope_review_evidence(projection, current_searches, read_sequen
 
 
 def compact_conversation_search(content, limit):
-    """Keep continuation fields and the last locator ranks inside the envelope."""
+    """Keep cursors and the most useful locators within the envelope."""
     if len(content.encode('utf-8')) <= limit:
         return content
     document = json.loads(content)
-    locators = sorted(document.get('locators') or conversation_search_locators(document.get('results', [])),
-                      key=lambda locator: locator['rank'], reverse=True)
+    # An open search already contains locators for the latest page alone.
+    # Keep its highest-ranked hits. In a completed aggregate keep the end
+    # of the search so useful discoveries on a later page remain reachable.
+    locators = document.get('locators') or sorted(
+        conversation_search_locators(document.get('results', [])),
+        key=lambda locator: locator['rank'], reverse=True)
     summary = {key: document[key] for key in ('status', 'total_matches', 'checked_matches', 'next_offset')
                if key in document}
     summary['notice'] = ('Search previews were omitted to fit this context. Use a locator to read the '

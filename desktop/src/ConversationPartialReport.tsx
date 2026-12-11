@@ -13,7 +13,13 @@ const words = {
     interrupted: "I couldn’t finish this request.",
     model: "I couldn’t get a model response to finish this request.",
     conversationSourceChanged: "A Conversation source changed or became unavailable before I could verify the requested detail.",
-    conversationInputLimit: "There was too much information to check this message in one pass.",
+    conversationRecallStopped: "I couldn’t recover the detail you asked for",
+    conversationInputLimit: "I reached the context limit before I could finish checking the conversation.",
+    conversationSearchLocated: "I found matches in earlier messages.",
+    conversationMessageUnreviewed: "I retrieved an earlier message, but its text wasn’t available for review.",
+    conversationMessagePartial: "I retrieved earlier message text, and only part of it was available for review.",
+    conversationMessageClipped: "I could retrieve only part of an earlier message.",
+    conversationDetails: "Search details",
     conversationUnverified: "I can’t confirm the part of the answer that depends on the unchecked material.",
     conversationNext: "If you have the relevant passage or another source you can share, include it in a new message.",
     time: "This request reached its time limit before I could finish.",
@@ -30,9 +36,9 @@ const words = {
     pending: "The check was pending when work stopped.",
     incomplete: "The check returned limited results.",
     searchCoverage: (checked: string, total: string) =>
-      `I checked the first ${checked} of ${total} Conversation search matches. The remaining matches could contain an update or correction. I couldn’t confirm the latest information.`,
+      `The search returned the first ${checked} of ${total} matches. The remaining matches may contain relevant information.`,
     messageCoverage: (checked: string, total: string) =>
-      `I read the first ${checked} of ${total} characters of a past message. The unread part could change the answer.`,
+      `I retrieved the first ${checked} of ${total} characters of an earlier message. The remaining text could change the answer.`,
     noMessageChecked: (total: string) => "No part of the " + total + "-character message could be checked.",
     modelCoverage: (total: string, ranges: string) =>
       `I retrieved a past message of ${total} characters. The model input omitted characters ${ranges}. Those passages could change the answer.`,
@@ -69,7 +75,13 @@ const words = {
     interrupted: "No pude terminar esta solicitud.",
     model: "No pude obtener una respuesta del modelo para terminar la solicitud.",
     conversationSourceChanged: "Una fuente de Conversación cambió o dejó de estar disponible antes de que pudiera verificar el dato que pediste.",
-    conversationInputLimit: "Había demasiada información para revisar este mensaje de una sola vez.",
+    conversationRecallStopped: "No pude recuperar el dato que pediste",
+    conversationInputLimit: "Alcancé el límite de contexto antes de terminar de revisar la conversación.",
+    conversationSearchLocated: "Encontré coincidencias en mensajes anteriores.",
+    conversationMessageUnreviewed: "Recuperé un mensaje anterior, pero su texto quedó fuera de la revisión.",
+    conversationMessagePartial: "Recuperé texto de mensajes anteriores y solo una parte estuvo disponible para revisar.",
+    conversationMessageClipped: "Solo pude recuperar parte de un mensaje anterior.",
+    conversationDetails: "Detalles de la búsqueda",
     conversationUnverified: "No puedo confirmar la parte de la respuesta que depende del contenido sin revisar.",
     conversationNext: "Si tienes el fragmento pertinente u otra fuente que puedas compartir, añade esa información a un mensaje nuevo.",
     time: "La solicitud alcanzó su límite de tiempo antes de que pudiera terminarla.",
@@ -86,9 +98,9 @@ const words = {
     pending: "La comprobación seguía pendiente cuando se interrumpió el trabajo.",
     incomplete: "La comprobación devolvió resultados limitados.",
     searchCoverage: (checked: string, total: string) =>
-      `Revisé las primeras ${checked} de ${total} coincidencias en la conversación. En las demás podría haber una actualización o corrección. No pude confirmar la información más reciente.`,
+      `La búsqueda devolvió las primeras ${checked} de ${total} coincidencias. Las demás podrían contener información relevante.`,
     messageCoverage: (checked: string, total: string) =>
-      `Leí los primeros ${checked} de ${total} caracteres de un mensaje anterior. Lo que falta por leer podría cambiar la respuesta.`,
+      `Recuperé los primeros ${checked} de ${total} caracteres de un mensaje anterior. El resto podría cambiar la respuesta.`,
     noMessageChecked: (total: string) => "No pude revisar ninguna parte del mensaje de " + total + " caracteres.",
     modelCoverage: (total: string, ranges: string) =>
       `Recuperé un mensaje anterior de ${total} caracteres. Quedaron fuera del contexto del modelo los caracteres ${ranges}. Esos pasajes podrían cambiar la respuesta.`,
@@ -151,13 +163,35 @@ function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.
   return source ? <><strong>{source}</strong> · {detail}</> : detail;
 }
 
+function coverageRows(report: PartialReport) {
+  return report.rows.filter(row => row.source === "conversation" && row.status === "incomplete");
+}
+
+function reportLanguage(report: PartialReport, locale?: string) {
+  const desktopLocale = locale ?? report.language ?? (typeof navigator === "undefined" ? "en" : navigator.language);
+  return desktopLocale?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
+}
+
+/** Use the same history-validated coverage in the work log and the partial answer. */
+export function ConversationRecallCoverage({ report }: { report: PartialReport }) {
+  if (report.interruption !== "input_reservation_limit") return null;
+  const rows = coverageRows(report);
+  if (!rows.length) return null;
+  const language = reportLanguage(report);
+  const copy = words[language];
+  const number = new Intl.NumberFormat(language);
+  return <section lang={language} aria-label={copy.conversationDetails}>
+    <p>{copy.conversationDetails}</p>
+    <ul>{rows.map((row, index) => <li key={index}>{describeRow(row, copy, number)}</li>)}</ul>
+  </section>;
+}
+
 /** Present only the source-checked history attached to this Desktop request. */
 export function ConversationPartialReport({ report, locale, onOpenIntegrations, onOpenGmail, recoveryButtonId }: {
   report: PartialReport; locale?: string; onOpenIntegrations?: () => void; onOpenGmail?: () => void;
   recoveryButtonId?: string;
 }) {
-  const desktopLocale = locale ?? report.language ?? (typeof navigator === "undefined" ? "en" : navigator.language);
-  const language = desktopLocale?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
+  const language = reportLanguage(report, locale);
   const copy = words[language];
   const number = new Intl.NumberFormat(language);
   const list = new Intl.ListFormat(language);
@@ -166,14 +200,23 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
   const gmailAction = report.next_action === "open_gmail_settings" && onOpenGmail;
   const openSettings = gmailAction || (!gmailDisposition && report.next_action && onOpenIntegrations);
   const actionLimit = report.interruption === "action_limit" ? ownerActionLimitCopy(language) : undefined;
+  const conversationRows = coverageRows(report);
   const conversationGap = report.rows.some(row => row.source === "conversation");
+  const conversationInputStop = conversationRows.length > 0 && report.interruption === "input_reservation_limit";
+  const hasMatches = conversationRows.some(row => row.scope === "search_matches" && row.checked > 0);
+  const hasUnreadMessage = conversationRows.some(row => row.scope === "message_context" && row.checked === 0);
+  const hasPartialMessage = conversationRows.some(row => row.scope === "message_context" && row.checked > 0);
+  const hasClippedMessage = conversationRows.some(row => row.scope === "message" && row.checked > 0);
+  const shownRows = conversationInputStop
+    ? report.rows.filter(row => row.source !== "conversation" || row.status !== "incomplete") : report.rows;
   const reason = gmailDisposition?.message ?? (conversationGap && report.interruption === "source_changed" ? copy.conversationSourceChanged
-    : conversationGap && report.interruption === "input_reservation_limit" ? copy.conversationInputLimit
+    : conversationInputStop ? copy.conversationInputLimit
     : report.interruption === "model_unavailable" || report.interruption === "model_timeout" ? copy.model
     : report.interruption === "time_limit" ? copy.time
     : report.interruption === "source_changed" ? copy.sourceChanged
     : actionLimit?.reached ?? ownerEffortLimitCopy(report.interruption, language)?.message ?? copy.interrupted);
-  const heading = report.scope_unverified && !report.rows.length ? copy.stopped : copy.heading;
+  const heading = conversationInputStop ? copy.conversationRecallStopped
+    : report.scope_unverified && !report.rows.length ? copy.stopped : copy.heading;
   return <article className="message assistant conversation-message conversation-failure-recovery conversation-partial-report" aria-label={heading} lang={language}>
     <div className="conversation-failure-speaker" aria-hidden="true">Alphonse</div>
     <div className="message-markdown" dir="auto">
@@ -181,7 +224,13 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
       <p>{reason}</p>
       {gmailDisposition ? <p>{gmailDisposition.remaining}</p>
         : report.scope_unverified && !report.rows.length && <p>{copy.noFindings}</p>}
-      {report.rows.length > 0 && <ul>{report.rows.map((row, index) => <li key={index}>{describeRow(row, copy, number)}</li>)}</ul>}
+      {conversationInputStop && <>
+        {hasMatches && <p>{copy.conversationSearchLocated}</p>}
+        {hasUnreadMessage && <p>{copy.conversationMessageUnreviewed}</p>}
+        {hasPartialMessage && <p>{copy.conversationMessagePartial}</p>}
+        {hasClippedMessage && <p>{copy.conversationMessageClipped}</p>}
+      </>}
+      {shownRows.length > 0 && <ul>{shownRows.map((row, index) => <li key={index}>{describeRow(row, copy, number)}</li>)}</ul>}
       {report.open_criteria.length > 0 && <>
         <p><strong>{copy.openNamed}</strong></p>
         <ul>{report.open_criteria.map(item => "hostname" in item
@@ -189,7 +238,7 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
           : <li key={item.sources.join(",")}>{list.format(item.sources.map(source => copy.criterion[source]))}</li>)}</ul>
       </>}
       {otherChecks > 0 && <p>{report.open_criteria.length ? copy.openOther : copy.open} · {number.format(otherChecks)}</p>}
-      {conversationGap && <>
+      {conversationGap && !conversationInputStop && <>
         <p>{copy.conversationUnverified}</p>
         <p>{copy.conversationNext}</p>
       </>}

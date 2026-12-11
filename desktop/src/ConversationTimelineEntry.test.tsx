@@ -238,13 +238,13 @@ it("shows the scope and consequence of incomplete Conversation coverage", () => 
   ], open_checks: 0, open_criteria: [], unresolved_action: false, next_action: null });
   expect(report?.rows).toHaveLength(2);
   const english = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="en" />);
-  expect(english).toContain("first 90 of 91 Conversation search matches");
-  expect(english).toContain("I couldn’t confirm the latest information.");
-  expect(english).toContain("first 4,000 of 8,400 characters of a past message");
+  expect(english).toContain("first 90 of 91 matches");
+  expect(english).toContain("The remaining matches may contain relevant information.");
+  expect(english).toContain("retrieved the first 4,000 of 8,400 characters of an earlier message");
   expect(english).not.toContain("PRIVATE_SOURCE_ID");
   const spanish = renderToStaticMarkup(<ConversationPartialReport report={report!} locale="es-MX" />);
   expect(spanish).toContain("primeras 90 de 91 coincidencias");
-  expect(spanish).toContain("No pude confirmar la información más reciente.");
+  expect(spanish).toContain("Las demás podrían contener información relevante.");
 });
 
 
@@ -279,17 +279,45 @@ it("explains an unreadable Conversation source and a safe way to verify the answ
   expect(spanish).toContain("añade esa información a un mensaje nuevo");
 });
 
-it("makes clear that no characters were checked when model input was refused", () => {
-  const report = decodePartialReport({
-    kind: "partial", interruption: "input_reservation_limit",
-    rows: [{ source: "conversation", status: "incomplete", scope: "message_context",
-      checked: 0, total: 1200, omitted_ranges: [[0, 1200]] }],
-    open_checks: 0, open_criteria: [], unresolved_action: false, next_action: null,
-  })!;
-  const text = renderToStaticMarkup(<ConversationPartialReport report={report} locale="en" />);
-  expect(text).toContain("There was too much information to check this message in one pass.");
-  expect(text).toContain("No part of the 1,200-character message could be checked.");
-  expect(text).not.toContain("retrieved a past message");
+it("restores the input-reservation report in the reply language under the original request", () => {
+  vi.stubGlobal("navigator", { language: "en-US" });
+  try {
+    const failure_recovery = {
+      kind: "partial", interruption: "input_reservation_limit", language: "es",
+      rows: [
+        { source: "conversation", status: "incomplete", scope: "search_matches", checked: 30, total: 50 },
+        { source: "conversation", status: "incomplete", scope: "message_context",
+          checked: 0, total: 548, omitted_ranges: [[0, 548]], source_id: "PRIVATE_SOURCE" },
+      ],
+      open_checks: 0, open_criteria: [], unresolved_action: false, next_action: null,
+    };
+    expect(decodePartialReport(failure_recovery)?.language).toBe("es");
+    expect(decodePartialReport({ ...failure_recovery, language: "es-injected" })?.language).toBeUndefined();
+    const message: ChatMessage = {
+      id: "e".repeat(32), role: "user", source: "desktop", content: "¿Recuerdas la IP del boiler?",
+      failure_code: "input_reservation_limit", failure_recovery,
+    };
+    const later: ChatMessage = { id: "f".repeat(32), role: "user", source: "desktop", content: "Otra pregunta" };
+    const common = { questions: [], user: "owner", timezone: "UTC", onDone: async () => {},
+      projectName: "", memoize: false, renderMarkdown: false, failures: [],
+      onFailureDismissedChange: () => {}, showFailureRecovery: true, showPartialReport: true,
+      workLogRequest: vi.fn() };
+    const html = renderToStaticMarkup(<>{[message, later].map(item =>
+      <ConversationTimelineEntry key={item.id} {...common} message={item} />)}</>);
+    const heading = "No pude recuperar el dato que pediste";
+    expect(html.indexOf(message.content)).toBeLessThan(html.indexOf(heading));
+    expect(html.indexOf(heading)).toBeLessThan(html.indexOf(later.content));
+    expect(html).toContain('lang="es"');
+    expect(html).toContain("Alcancé el límite de contexto");
+    expect(html).toContain("Encontré coincidencias en mensajes anteriores.");
+    expect(html).toContain("Recuperé un mensaje anterior, pero su texto quedó fuera de la revisión.");
+    const answer = html.slice(html.indexOf(heading), html.indexOf("</article>", html.indexOf(heading)));
+    expect(answer).not.toMatch(/30 de 50|548 caracteres|Detalles de la búsqueda/);
+    expect(html).toMatch(/<details[^>]*><summary>Work log<\/summary>.*Detalles de la búsqueda.*30 de 50.*548 caracteres.*<\/details>/);
+    expect(html).not.toMatch(/<details[^>]* open|<button|PRIVATE_SOURCE|más reciente|mensaje nuevo/);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 it.each([

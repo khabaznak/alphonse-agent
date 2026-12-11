@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { type OwnerRequest } from "./ownerConversation";
 
 type WorkEvent = { label: string; outcome: string; gmail_label?: string };
@@ -144,7 +144,7 @@ export function focusRequestWorkLog(messageId: string): boolean {
 }
 
 /** Render only bounded descriptions and counts returned by the owner-scoped endpoint. */
-export function ConversationWorkLog({ request, messageId, historyRevision = 0, active, timezone = "UTC", revealFailure = false, summary = "Work log", showEvidenceLimits = false, labelContextId, disclosureId, actionRecovery }: { request: OwnerRequest; messageId: string; historyRevision?: number; active: boolean; timezone?: string; revealFailure?: boolean; summary?: string; showEvidenceLimits?: boolean; labelContextId?: string; disclosureId?: string; actionRecovery?: "check_device_state" }) {
+export function ConversationWorkLog({ request, messageId, historyRevision = 0, active, timezone = "UTC", revealFailure = false, summary = "Work log", showEvidenceLimits = false, labelContextId, disclosureId, actionRecovery, children }: { request: OwnerRequest; messageId: string; historyRevision?: number; active: boolean; timezone?: string; revealFailure?: boolean; summary?: string; showEvidenceLimits?: boolean; labelContextId?: string; disclosureId?: string; actionRecovery?: "check_device_state"; children?: ReactNode }) {
   const [open, setOpen] = useState(active || revealFailure);
   const wasVisible = useRef({ active, revealFailure });
   useEffect(() => {
@@ -241,6 +241,7 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
   </div>}
   <details id={disclosureId} className="conversation-work-log" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
     <summary id={labelContextId ? `work-log-summary-${messageId}` : undefined} aria-labelledby={labelContextId ? `work-log-summary-${messageId} ${labelContextId}` : undefined}>{summary}</summary>
+    {children}
     {showEvidenceLimits && <p>These are recorded observations, not source content or proof of an action’s effects.</p>}
     {unavailable ? <p>Work log is unavailable or not recorded for this request.</p> : !log ? <p>Checking recorded work…</p> : <>
       {count ? <p>{count} tool {count === 1 ? "observation" : "observations"} recorded.</p>

@@ -2,7 +2,7 @@ import { IntegrationDiagnosticCard } from "./IntegrationDiagnosticCard";
 import type { DiagnosticAction, IntegrationDiagnostic } from "./integrationDiagnostic";
 import { useState, type ReactNode } from "react";
 import { ConversationActivity } from "./ConversationActivity";
-import { ConversationPartialReport } from "./ConversationPartialReport";
+import { ConversationPartialReport, ConversationRecallCoverage } from "./ConversationPartialReport";
 import { ConversationFailure, ConversationFailureRecovery, ConversationReadbackStatus, ConversationScheduleFailure, ConversationUnconfirmedAction } from "./ConversationFailure";
 import { ConversationWorkLog, focusRequestWorkLog } from "./ConversationWorkLog";
 import { ConversationTimelineMessage } from "./ConversationTimelineMessage";
@@ -60,7 +60,9 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   const failureCode = message.failure_code ?? failure?.failureCode;
   const showWorkLog = workLogRequest && isDesktopRequest
     && (partial || !recovery || (failureCode && failureCode !== "source_unavailable"));
-  const workLog = showWorkLog && <ConversationWorkLog request={workLogRequest} messageId={message.id} historyRevision={workLogHistoryRevision} active={Boolean(active)} timezone={timezone} revealFailure={failure?.failureCode === "model_response_invalid" && !failure.dismissed} actionRecovery={showFailureRecovery ? message.action_recovery : undefined} disclosureId={`conversation-work-log-${message.id}`} />;
+  const workLog = showWorkLog && <ConversationWorkLog request={workLogRequest} messageId={message.id} historyRevision={workLogHistoryRevision} active={Boolean(active)} timezone={timezone} revealFailure={failure?.failureCode === "model_response_invalid" && !failure.dismissed} actionRecovery={showFailureRecovery ? message.action_recovery : undefined} disclosureId={`conversation-work-log-${message.id}`}>
+    {partial && <ConversationRecallCoverage report={partial} />}
+  </ConversationWorkLog>;
   const activity = (active || workLog) && <div className={`conversation-request-work${active ? " is-active" : ""}`}>
     {active && <ConversationActivity startedAt={activityStartedAt} />}
     {workLog}

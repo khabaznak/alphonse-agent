@@ -171,7 +171,7 @@ export function decodePartialReport(value: unknown): PartialReport | undefined {
     kind, interruption, rows: verifiedRows, open_checks, unresolved_action,
     open_criteria: decodeOpenCriteria(open_criteria, verifiedRows, open_checks), next_action: action,
     ...(tokenStop ? { scope_unverified: true } : {}),
-    ...(tokenStop && (language === "en" || language === "es") ? { language } : {}),
+    ...(language === "en" || language === "es" ? { language } : {}),
   };
 }
 

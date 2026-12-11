@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+import logging
 from typing import Callable
 
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
@@ -22,6 +23,9 @@ from .candidate_decision_policy import (
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_mcp import WRITE_TOOL
 from .owner_mcp_inventory import POST_WRITE_CHECK
+
+
+logger = logging.getLogger(__name__)
 
 
 class RouterCandidateChooser:
@@ -132,7 +136,16 @@ class RouterCandidateChooser:
             raise ValueError('candidate_router_cancelled')
         # This matches the existing Codex JSON transport, but cannot attest
         # framing of another provider or hidden provider tokens.
-        if len(_json_envelope(request).encode('utf-8')) > self.max_input_tokens:
+        envelope_bytes = len(_json_envelope(request).encode('utf-8'))
+        if envelope_bytes > self.max_input_tokens:
+            catalog_bytes = len(json.dumps(self._catalog, ensure_ascii=False).encode('utf-8')) if not study_only else 0
+            context_bytes = len(projection.encode('utf-8'))
+            instructions_bytes = len(request.prompt.encode('utf-8')) - context_bytes - catalog_bytes
+            logger.info('candidate_router_input_preflight phase=%s envelope_bytes=%d ceiling_bytes=%d '
+                        'context_bytes=%d instructions_bytes=%d catalog_bytes=%d schema_bytes=%d',
+                        'study' if study_only else 'choice', envelope_bytes, self.max_input_tokens,
+                        context_bytes, instructions_bytes, catalog_bytes,
+                        len(json.dumps(schema).encode('utf-8')))
             raise ValueError('candidate_router_input_exceeds_reservation')
         if reply_language_sink is None:
             return lambda: self._generate(request, max_output_tokens)
