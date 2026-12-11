@@ -287,6 +287,7 @@ class CandidateHost:
     pause_gmail_acquisition: Callable[[dict[str, Any]], bool] | None = None
     prepare_choice: Callable[[str, int], Callable[[], dict]] | None = None
     prepare_progress_choice: Callable[[str, int, bool, bool, StudyInputs], Callable[[], dict]] | None = None
+    prepare_recall_choice: Callable[[str, int], Callable[[], dict] | None] | None = None
     pending_observation: Callable[[str], bool] | None = None
     study_observation_identity: Callable[[str], str | None] | None = None
     study_evidence_delta: Callable[[Any, str | None], tuple[str, bool]] | None = None
@@ -524,10 +525,17 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                    'the catalog.')
             prepared = None
             limits = (0, 4096, 1536, 512) if host.compact_source else (0,)
-            for compact_limit in limits:
+            attempts = [(limit, False) for limit in limits]
+            if host.prepare_recall_choice is not None and state.evidence_sources:
+                attempts.extend((limit, True) for limit in limits)
+            for compact_limit, recall_only in attempts:
                 try:
                     projection = _project(host, state, compact_limit)
-                except ContextBudgetExceeded:
+                except ContextBudgetExceeded as exc:
+                    logger.info('candidate_input_preflight phase=%s stage=projection '
+                                'required_evidence_bytes=%s compact_bytes=%d ceiling_bytes=%d',
+                                'conversation_recovery' if recall_only else 'normal',
+                                exc.required_bytes, compact_limit, host.projection_budget)
                     if host.compact_source is None:
                         raise
                     continue
@@ -549,7 +557,15 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                        + (reason + ' ' if reason else 'The reason may be unknown. ')
                                        + 'Use the current authorized evidence. If a gap remains material, look for '
                                        'evidence that could resolve it or explain what you can verify and what remains open.')
-                if not repairing_parse and host.prepare_progress_choice is not None:
+                prior = None
+                if recall_only:
+                    study_inputs = inputs
+                    prior = inputs.prior_assessment(state)
+                    study_input = ('\nUse the authorized sources that could change the answer. Searches with '
+                                   'overlapping results and repeats of an unchanged check add no support.')
+                    if state.study_assessment.get('invalid_output'):
+                        study_input += '\nStudy could not record a supported assessment. Use the authorized observations here.'
+                elif not repairing_parse and host.prepare_progress_choice is not None:
                     study_inputs = inputs
                     offer_study = study_inputs.key != state.study_assessment.get('input_key')
                     latest = state.evidence_sources[-1] if state.evidence_sources else None
@@ -611,11 +627,22 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                         'Look for a distinct source or await a change in its condition.')
                     study_input += STUDY_ONLY_INSTRUCTIONS if force_study else PLANNER_INSTRUCTIONS
                 prompt = projection.text + decision_input + answer_feedback + study_input
-                if len(prompt.encode('utf-8')) > host.input_reservation:
+                evidence_bytes = len(projection.text.encode('utf-8'))
+                prompt_bytes = len(prompt.encode('utf-8'))
+                phase = 'conversation_recovery' if recall_only else 'study' if force_study else 'planner'
+                if prompt_bytes > host.input_reservation:
+                    logger.info('candidate_input_preflight phase=%s stage=projection_and_instructions '
+                                'evidence_bytes=%d loop_instructions_bytes=%d compact_bytes=%d ceiling_bytes=%d',
+                                phase, evidence_bytes, prompt_bytes - evidence_bytes, compact_limit,
+                                host.input_reservation)
                     continue
-                prepare = host.prepare_choice
+                prepare = host.prepare_recall_choice if recall_only else host.prepare_choice
                 try:
-                    if study_inputs is not None:
+                    if recall_only:
+                        prepared = prepare(prompt, host.output_reservation)
+                        if prepared is None:
+                            break
+                    elif study_inputs is not None:
                         prepared = host.prepare_progress_choice(
                             prompt, host.output_reservation, offer_study, force_study, study_inputs)
                     else:
@@ -624,6 +651,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 except ValueError as exc:
                     category = _chooser_failure_category(exc)
                     if category == 'input_exceeds_reservation':
+                        logger.info('candidate_input_preflight phase=%s stage=envelope '
+                                    'evidence_bytes=%d loop_instructions_bytes=%d compact_bytes=%d',
+                                    phase, evidence_bytes, prompt_bytes - evidence_bytes, compact_limit)
                         continue
                     if category == 'cancelled' and _cancelled(host):
                         return _terminal(host, state, 'cancelled', 'cancelled')
@@ -647,6 +677,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                         continue
                     return _terminal(host, state, 'blocked', blocker)
             failed_before_model = ''
+            if recall_only:
+                logger.info('candidate_input_recovered phase=conversation_recovery evidence_bytes=%d compact_bytes=%d',
+                            evidence_bytes, compact_limit)
             projection_coverage = (host.record_projection_coverage(projection)
                                    if host.record_projection_coverage is not None else None)
             call_id = 'model-' + uuid4().hex

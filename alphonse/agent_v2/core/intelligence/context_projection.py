@@ -20,6 +20,10 @@ class Record:
 class ContextBudgetExceeded(SystemOneUnavailableError):
     """Required context cannot safely fit: stop rather than lose constraints."""
 
+    def __init__(self, reason: str, *, required_bytes: int | None = None):
+        super().__init__(reason)
+        self.required_bytes = required_bytes
+
 
 def token_count(text: str) -> int:
     # Conservative fallback: one token per UTF-8 byte, including labels/separators.
@@ -47,8 +51,9 @@ def assemble(records: list[Record], *, budget: int) -> tuple[str, dict]:
     def render(rows):
         return "\n\n".join(r.render() for r in rows)
 
-    if token_count(render(selected)) > budget:
-        raise ContextBudgetExceeded("v3_required_context_exceeds_token_budget")
+    required_bytes = token_count(render(selected))
+    if required_bytes > budget:
+        raise ContextBudgetExceeded("v3_required_context_exceeds_token_budget", required_bytes=required_bytes)
     omitted = []
     groups: dict[str, list[Record]] = {}
     for record in optional:

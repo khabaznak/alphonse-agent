@@ -369,12 +369,15 @@ class OwnerReadConversationProcessor:
                         description=('Search the owner’s prior Conversation messages. The default page holds 30 '
                                      'matches. Continue with the same filters and next_offset, narrow the search, '
                                      'or use a locator to read an original message. An incomplete search does not '
-                                     'establish that a match is absent. Historical results may be outdated.')),
+                                     'establish that a match is absent. For historical recall, attribute the '
+                                     'answer to its original source. Check later owner corrections or qualify '
+                                     'the answer when asked for the current or latest value.')),
                 replace(descriptors[1], description=('Read the original text of an authorized Conversation message. '
                         'Follow next_offset for contiguous acquisition. Check the exact projected character ranges. '
                         'After the source is acquired, use a smaller max_chars at an omitted offset to inspect '
                         'a passage that was left out of the model input. Historical messages may be outdated.')),
             )
+            conversation_tools = descriptors
             # These existing native tools are advertised only when configured
             # and enabled in the live registry; Bash remains independently
             # available in the explicitly enabled trusted local mode.
@@ -534,6 +537,7 @@ class OwnerReadConversationProcessor:
                                                 include_mcp_inventory_check=inventory_after_write))
 
             base_chooser = coordinator_chooser(descriptors)
+            recall_chooser = coordinator_chooser(conversation_tools)
             mail_summary_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
                 max_input_tokens=65536, cancellation_checker=context.is_cancelled, private_mail_summary=True)
             web_summary_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
@@ -562,13 +566,27 @@ class OwnerReadConversationProcessor:
 
             continued_status = False
 
+            def work_guidance(work):
+                remaining = {key: max(value, 0) for key, value in work.remaining_work().items() if value is not None}
+                now = self.now_ms()
+                time_left = work.remaining_elapsed_ms(now)
+                if time_left is not None:
+                    remaining['elapsed_ms'] = max(time_left, 0)
+                usage = work.usage()
+                charged = usage['charged']
+                token_note = ' Token counts include reservations for unreported usage.' if usage['unknown_usage'] else ''
+                return (f"\nCounted tool actions so far: {charged['actions']}. "
+                               f"Elapsed work: {work.elapsed_ms(now) / 1000:.1f} seconds. "
+                               f"Model calls: {charged['model_calls']}. "
+                               f"Charged tokens: {charged['input_tokens']} input, {charged['output_tokens']} output."
+                               + token_note + ' Remaining allowance for work before the final reporting reserve. '
+                               'Use it to weigh the next step against what that step could establish.\n'
+                               + json.dumps(remaining, ensure_ascii=False))
+
             def prepare_choice(projection: str, max_output_tokens: int, *, include_study=False,
                                offer_study=False, force_study=False, study_inputs=None):
                 nonlocal continued_status
-                if user_action_limit is not None:
-                    projection += (f"\nThe owner set a maximum of {user_action_limit} tool actions for this request. "
-                                   'Stay within the actual allowance. If it prevents further useful checks, '
-                                   'report the verified findings and what remains open.')
+                projection += owner_action_guidance
                 if separate:
                     projection += ('\nThe owner submitted this as a separate conversation while other work runs. '
                                    'Use only conversation history and the clock. If a provider or action is needed, '
@@ -579,22 +597,7 @@ class OwnerReadConversationProcessor:
                     continued_status = use_task_status_report(checkpoint.state, status_observations())
                     assessment = checkpoint.state.study_assessment.get('assessment')
                 if include_study:
-                    work = checkpoint.budget
-                    remaining = {key: max(value, 0) for key, value in work.remaining_work().items() if value is not None}
-                    now = self.now_ms()
-                    time_left = work.remaining_elapsed_ms(now)
-                    if time_left is not None:
-                        remaining['elapsed_ms'] = max(time_left, 0)
-                    usage = work.usage()
-                    charged = usage['charged']
-                    token_note = ' Token counts include reservations for unreported usage.' if usage['unknown_usage'] else ''
-                    projection += (f"\nCounted tool actions so far: {charged['actions']}. "
-                                   f"Elapsed work: {work.elapsed_ms(now) / 1000:.1f} seconds. "
-                                   f"Model calls: {charged['model_calls']}. "
-                                   f"Charged tokens: {charged['input_tokens']} input, {charged['output_tokens']} output."
-                                   + token_note + ' Remaining allowance for work before the final reporting reserve. '
-                                   'Use it to weigh the next step against what that step could establish.\n'
-                                   + json.dumps(remaining, ensure_ascii=False))
+                    projection += work_guidance(checkpoint.budget)
                 compound = mcp_inventory_bindings()
                 if compound is not None:
                     pending = inventory_followup(compound) is None
@@ -884,12 +887,33 @@ class OwnerReadConversationProcessor:
                         additions += (DEFER_DESCRIPTOR,)
                     if additions:
                         selected = coordinator_chooser(descriptors + additions)
-                capture_language = token_limits or inventory_descriptor is not None
-                language_sink = (note_reply_language if capture_language and atomic is not None
+                language_sink = (note_reply_language if atomic is not None
                                  and known_reply_language is None and not observations
                                  and not scheduled_origin and not telegram_origin else None)
                 generate = selected.prepare(projection, max_output_tokens, reply_language_sink=language_sink)
                 return lambda: finish_decision(generate())
+
+            def prepare_recall_choice(projection: str, max_output_tokens: int):
+                if not observations or any(
+                    tool not in {SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID}
+                    for tool, _, _ in observations.values()
+                ):
+                    return None
+                projection += (
+                    '\nContinue the original request using the authorized Conversation evidence in this view. '
+                    'When a visible locator could answer the question, open the original message before paging '
+                    'unrelated matches. Follow a cursor or inspect a smaller omitted range when that could '
+                    'change the answer. A locator does not establish unseen text. Attribute historical facts '
+                    'to the occasion and speaker supported by the original evidence. For a current or latest '
+                    'value, check plausible newer owner corrections or say what you cannot confirm. '
+                    'If the visible locations give little sign of a correction, narrow the search with distinct '
+                    'details from the original or a relevant date range. '
+                    'Report any remaining requested work that this view cannot establish. '
+                    'Reply in the language of the owner’s request.'
+                )
+                checkpoint, _ = atomic.load(expected_version=atomic.version)
+                projection += owner_action_guidance + work_guidance(checkpoint.budget)
+                return recall_chooser.prepare(projection, max_output_tokens)
 
             def chooser(projection: str, max_output_tokens: int) -> dict:
                 return prepare_choice(projection, max_output_tokens)()
@@ -948,8 +972,14 @@ class OwnerReadConversationProcessor:
             token_limits = {key: budget.limits.total[key] for key in ('input_tokens', 'output_tokens')
                             if budget.limits.total[key] is not None}
             user_action_limit = explicit_owner_action_limit(task.metadata)
+            owner_action_guidance = ''
             if user_action_limit is not None:
                 budget = apply_owner_action_limit(budget, user_action_limit)
+                owner_action_guidance = (
+                    f"\nThe owner set a maximum of {user_action_limit} tool actions for this request. "
+                    'Stay within the actual allowance. If it prevents further useful checks, '
+                    'report the verified findings and what remains open.'
+                )
             atomic = None
             candidate_state = CandidateState(task.task_id, actor, 'goal')
             restored_observations = {}
@@ -2083,10 +2113,12 @@ class OwnerReadConversationProcessor:
             if any(tool == OWNER_SCHEDULES_TOOL_ID and payload.get('status') != 'complete'
                    for tool, _, payload in observed.values()):
                 return False
+            has_search_results = False
             for pages in searches:
                 if pages[-1][2]['next_offset'] is not None:
                     continue
                 results = [result for _, _, page in pages for result in page['results']]
+                has_search_results |= bool(results)
                 if (results and all(item['truncated'] for item in results)
                         and not any(item['source_id'] in sequences for item in results)):
                     return ANSWER_SOURCE_TEXT_MISSING
@@ -2100,6 +2132,14 @@ class OwnerReadConversationProcessor:
                                       {**evidence, 'owner_request': load(actor_id, 'goal'), 'proposed_reply': text})
                 if review is not True:
                     return review
+            elif (has_search_results and selected_projection is not None
+                  and selected_projection.manifest.get('compacted_source_digests')):
+                # Closed raw results may have been reduced to locators in
+                # this decision. Review can only ground claims in visible text.
+                evidence = conversation_scope_review_evidence(selected_projection, searches, sequences, observed)
+                if not any(item.get('content') or item.get('results')
+                           for item in evidence['completed_alternatives'].values()):
+                    return ANSWER_SOURCE_TEXT_MISSING
             if saved_reminders:
                 return review_reminder_reply(decision, fingerprint, 'answer', saved_reminders)
             if (skill_status == 'unavailable' or after_withheld_question or followup is not None or clarification is not None
@@ -2670,6 +2710,8 @@ class OwnerReadConversationProcessor:
                 projection, limit, include_study=True, offer_study=offer, force_study=force,
                 study_inputs=inputs))
                 if atomic is not None and not scheduled_origin and not telegram_origin else None,
+            prepare_recall_choice=prepare_recall_choice
+                if atomic is not None and not separate and not scheduled_origin and not telegram_origin else None,
             pending_observation=pending_observation, study_observation_identity=study_observation_identity,
             study_evidence_delta=lambda projection, latest: conversation_study_delta(projection, latest, returned_observations()),
             study_read_refusal=study_read_refusal,

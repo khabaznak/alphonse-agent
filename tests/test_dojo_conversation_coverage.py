@@ -214,6 +214,8 @@ def test_utf8_middle_omitted_after_successful_raw_read(f, socket_root, monkeypat
             elif not self.searched:
                 self.searched = True
                 action = tool_action(SEARCH_MEMORY_TOOL_ID, filters)
+                if mode == 'input-rejected':
+                    action['reply_language'] = 'es-MX'
             elif len(calls) < 3:
                 action = tool_action(READ_MEMORY_SOURCE_TOOL_ID, {'source_id': source_id, 'neighbors': 0,
                                                                  'offset': len(calls) * 10000, 'max_chars': 10000})
@@ -235,8 +237,9 @@ def test_utf8_middle_omitted_after_successful_raw_read(f, socket_root, monkeypat
         for index in range(17):
             conversation.record(owner_user_id='owner', role='user', content=f'Disposable recipe {index}.',
                                 source='desktop', source_message_id=f'utf8-recent-{index}')
-        message_id = client.request('experimental_owner_ingress',
-                                    prompt='What time did we finally pick in my canopy plan?')['message_id']
+        goal = ('¿Qué hora elegí para recoger la carpa?' if mode == 'input-rejected'
+                else 'What time did we finally pick in my canopy plan?')
+        message_id = client.request('experimental_owner_ingress', prompt=goal)['message_id']
         assert worker_status(lambda: daemon.owner_message_status(message_id), timeout=25) == ('failed' if outage else 'ready')
         assert len(body) == 26058 and len(body.encode('utf-8')) == 104028
         assert raw_ranges[:3] == [(0, 10000, False), (10000, 20000, True), (20000, len(body), False)]
@@ -253,6 +256,8 @@ def test_utf8_middle_omitted_after_successful_raw_read(f, socket_root, monkeypat
             assert gap['scope'] == 'message_context' and gap['total'] == len(body)
             if mode == 'input-rejected':
                 assert gap['omitted_ranges'] == [[0, len(body)]] and gap['checked'] == 0
+                assert status['failure_recovery']['language'] == 'es'
+                assert status['failure_recovery'].get('next_action') is None
             assert gap['checked'] + sum(end - start for start, end in gap['omitted_ranges']) == len(body)
             assert any(start <= body.index(canary) and body.index(canary) + len(canary) <= end
                        for start, end in gap['omitted_ranges'])

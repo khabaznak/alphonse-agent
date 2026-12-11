@@ -413,16 +413,17 @@ def checkpoint_partial_report(conn, raw):
             next_action = 'open_gmail_settings'
         else:
             next_action = 'open_integrations' if connection_issues else None
-        token_details = {}
+        report_details = {}
         if token_stop is not None:
+            report_details['scope_unverified'] = True
+        if token_stop is not None or state.blocker == 'candidate_input_reservation_too_small':
             from .owner_failure_recovery import _opening_reply_language
             from .task_budget import TaskBudget
 
-            token_details['scope_unverified'] = True
             tag = _opening_reply_language(raw, TaskBudget.from_dict(metadata[STATE_KEY]['budget']))
             language = tag.partition('-')[0] if tag else None
             if language in {'en', 'es'}:
-                token_details['language'] = language
+                report_details['language'] = language
         from .owner_failure_diagnostics import public_failure_code
         return {
             'kind': 'partial',
@@ -435,7 +436,7 @@ def checkpoint_partial_report(conn, raw):
             'open_criteria': open_criteria,
             'unresolved_action': 'owner_read_pending_action' in metadata,
             'next_action': next_action,
-            **token_details,
+            **report_details,
         }
     except (AttributeError, KeyError, TypeError, ValueError, sqlite3.Error):
         return None
