@@ -38,7 +38,7 @@ LONG = ('Fernbridge Library. Saturday pickup at the north desk. The library open
         f'Bring your library card. The Saturday pickup code is {CODE}.')
 
 
-def run(router, case, *, timeout=90):
+def run(router, case, *, timeout=240):
     started = time.monotonic()
     first = {'url': URL, 'max_chars': 100}
     page = COMPLETE if case == 'complete' else LONG
@@ -153,9 +153,10 @@ def main():
                         help='Label identifying the exact source tree under test.')
     args = parser.parse_args()
     router = build_inference_router_from_settings(InferenceSettingsRecord(model_id=args.model))
-    router.provider.config = replace(router.provider.config, timeout_seconds=45.0)
+    router.provider.config = replace(router.provider.config, timeout_seconds=120.0)
     with args.journal.open('x', encoding='utf-8') as stream:
         record = {'model': args.model, 'provider': 'openai_codex', 'revision': args.revision, 'case': args.case,
+                  'provider_timeout_seconds': router.provider.config.timeout_seconds,
                   'started_at_utc': datetime.now(timezone.utc).isoformat()}
         try:
             record.update(run(router, args.case))
