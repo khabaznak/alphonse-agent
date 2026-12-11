@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import shutil
 import subprocess
@@ -318,15 +319,36 @@ def _reported_codex_usage(jsonl: str) -> dict[str, int]:
         return {}
     if not events or any(not isinstance(event, dict) for event in events):
         return {}
-    completed = [event for event in events if event.get("type") == "turn.completed"]
-    if (len(completed) != 1 or events[-1].get("type") != "turn.completed"
-            or any(event.get("type") in ("turn.failed", "error") for event in events)):
+    if (events[-1].get("type") != "turn.completed"
+            or any(event.get("type") in ("turn.completed", "turn.failed") for event in events[:-1])):
         return {}
-    usage = completed[0].get("usage")
+    errors = [event for event in events[:-1] if event.get("type") == "error"]
+    if any(not _is_codex_reconnect_notice(event) for event in errors):
+        return {}
+    usage = events[-1].get("usage")
     if not isinstance(usage, dict):
         return {}
-    return {key: usage[key] for key in ("input_tokens", "output_tokens")
-            if type(usage.get(key)) is int and usage[key] >= 0}
+    counters = {key: usage[key] for key in ("input_tokens", "output_tokens")
+                if type(usage.get(key)) is int and usage[key] >= 0}
+    # A completed exec turn can contain default zeros if no usage arrived.
+    if errors and (len(counters) != 2 or not any(counters.values())):
+        return {}
+    return counters
+
+
+def _is_codex_reconnect_notice(event: dict[str, Any]) -> bool:
+    # Exec JSONL omits the app-server willRetry flag. Match the CLI's transport
+    # notice and rely on the successful process and terminal record for recovery.
+    message = event.get("message")
+    if event.keys() != {"type", "message"} or not isinstance(message, str):
+        return False
+    retry = re.fullmatch(
+        r"Reconnecting\.\.\. ([1-9][0-9]{0,19})/([1-9][0-9]{0,19})"
+        r"(?: \((?:stream disconnected before completion: [^\r\n]+"
+        r"|exceeded retry limit, last status: 429 Too Many Requests)\))?",
+        message,
+    )
+    return retry is not None and int(retry[1]) <= int(retry[2])
 
 
 def _markdown_envelope(request: InferenceRequest) -> str:

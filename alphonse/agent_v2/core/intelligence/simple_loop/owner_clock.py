@@ -54,13 +54,14 @@ def build_owner_clock_tool_definition():
 
 
 def display_response(response, bindings, *, private_desktop=False, timezone_name=None, preserve_mixed_report=False,
-                     status_question=False, continued_status=False):
+                     status_question=False, continued_status=False, reply_language=None):
     from .integration_diagnostics import model_projection
     from .owner_calendar import OWNER_CALENDAR_TOOL_ID, format_calendar_observation
     from .owner_schedules import OWNER_SCHEDULES_TOOL_ID
     from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message, render_gmail_count
     from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, format_outlook_observation
-    from .owner_mcp import READ_RECEIPT, READ_TOOL, WRITE_TOOL, format_write_output, is_lookup_result
+    from .owner_mcp import (CONNECTION_TOOL, READ_RECEIPT, READ_TOOL, WRITE_TOOL, connection_summary,
+                            format_write_output, is_lookup_result)
     from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, final_gmail_search_result, format_gmail_search_observation
     from .owner_mcp_inventory import settings_reply
     from .owner_status_followup import status_report, ENABLED_INTEGRATIONS, UNAVAILABLE
@@ -70,6 +71,15 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
     report = status_report(bindings)
     observed_tools = {binding.get('tool_id') for binding in bindings.values()}
     bindings = {ref: binding for ref, binding in bindings.items() if 'tool_outcome' not in binding}
+    connection_notes = []
+    if any(binding.get('tool_id') == WRITE_TOOL and not is_lookup_result(binding['mcp_observation'])
+                               for binding in bindings.values()):
+        # A terminal write has fixed effect copy. Preserve the independently verified checks in the same reply.
+        connections = {binding['arguments']['server_id']: binding['mcp_observation']
+                       for binding in bindings.values() if binding.get('tool_id') == CONNECTION_TOOL}
+        connection_notes = [connection_summary(observation, language=reply_language) for observation in connections.values()]
+        if connection_notes:
+            response = '\n\n'.join([*connection_notes, response])
     if any(binding.get('tool_id') == OWNER_SCHEDULES_TOOL_ID for binding in bindings.values()):
         response += '\n\nEarlier scheduled work is paused. New Desktop reminders appear only while Desktop is open.'
     gmail = [binding['gmail_observation'] for binding in bindings.values()
@@ -111,7 +121,9 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         if binding.get('tool_id') == WRITE_TOOL and is_lookup_result(binding['mcp_observation']):
             return response if private_desktop else READ_RECEIPT
         if binding.get('tool_id') == WRITE_TOOL and 'output' in binding['mcp_observation']:
-            return format_write_output(binding['mcp_observation']) if private_desktop else READ_RECEIPT
+            if not private_desktop:
+                return '\n\n'.join([*connection_notes, READ_RECEIPT])
+            return '\n\n'.join([*connection_notes, format_write_output(binding['mcp_observation'])])
         if binding.get('tool_id') == OWNER_CALENDAR_TOOL_ID:
             has_private_result |= binding['calendar_observation']['status'] != 'unavailable'
             provider_reads.append(format_calendar_observation(binding['calendar_observation'], private_delivery=private_desktop))

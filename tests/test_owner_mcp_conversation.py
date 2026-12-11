@@ -86,6 +86,23 @@ class ScriptedProvider:
                                usage={'input_tokens': 100, 'output_tokens': 20})
 
 
+class FixtureMcpScopeReviewer:
+    def __init__(self, provider, review):
+        self.provider = provider
+        self.review = review
+
+    @property
+    def supports_image_input(self):
+        return self.provider.supports_image_input
+
+    def generate_json(self, request):
+        if request.metadata.get('owner_reasoning_review') != 'mcp_operation_scope':
+            return self.provider.generate_json(request)
+        result = {'supported': self.review(request)}
+        return InferenceResult(json_value=result, raw_response=json.dumps(result),
+                               usage={'input_tokens': 100, 'output_tokens': 20})
+
+
 @pytest.fixture
 def owner_worker(tmp_path, monkeypatch, secure_vault):
     monkeypatch.setattr(Path, 'home', classmethod(lambda cls: tmp_path))
@@ -96,7 +113,10 @@ def owner_worker(tmp_path, monkeypatch, secure_vault):
     queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
     daemons = []
 
-    def start(provider, service, *, telegram_client=None, socket_path=None, daemon_id='mcp-fixture'):
+    def start(provider, service, *, telegram_client=None, socket_path=None, daemon_id='mcp-fixture', scope_review=True):
+        if scope_review is not None:
+            review = scope_review if callable(scope_review) else lambda _: scope_review
+            provider = FixtureMcpScopeReviewer(provider, review)
         integration_store = SQLiteIntegrationStore(path, credential_vault=secure_vault)
         if telegram_client is not None:
             from alphonse.agent_v2.core.intelligence.simple_loop import owner_telegram_listener as module

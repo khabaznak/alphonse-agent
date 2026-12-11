@@ -35,7 +35,10 @@ QUESTION_AUTHORITY_CHANGED = 'question_authority_changed'
 QUESTION_REFUSALS = frozenset({QUESTION_REJECTED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP})
 READ_NOT_DISPATCHED = 'read_not_dispatched'
 MCP_QUERY_REQUIRES_LIVE_CONTEXT = 'mcp_query_requires_live_context'
-READ_DISPATCH_REFUSALS = frozenset({READ_NOT_DISPATCHED, MCP_QUERY_REQUIRES_LIVE_CONTEXT})
+MCP_OPERATION_NOT_AUTHORIZED = 'mcp_operation_not_authorized'
+MCP_OPERATION_REVIEW_UNAVAILABLE = 'mcp_operation_review_unavailable'
+MCP_OPERATION_REFUSALS = frozenset({MCP_OPERATION_NOT_AUTHORIZED, MCP_OPERATION_REVIEW_UNAVAILABLE})
+READ_DISPATCH_REFUSALS = frozenset({READ_NOT_DISPATCHED, MCP_QUERY_REQUIRES_LIVE_CONTEXT, *MCP_OPERATION_REFUSALS})
 EFFECT_RECONCILIATION_REQUIRED = 'effect_reconciliation_required'
 PENDING_RESULT_OUTSTANDING = 'pending_result_outstanding'
 READ_ALREADY_PENDING = 'read_already_pending'
@@ -78,6 +81,11 @@ REJECTION_FEEDBACK = {
     READ_NOT_DISPATCHED: 'The proposed read was not run. Its arguments or current access did not satisfy the '
                          'host checks. Use the authorized evidence already available, correct the request if '
                          'possible, or report what could not be checked.',
+    MCP_OPERATION_NOT_AUTHORIZED: 'The proposed MCP operation was not run because it is outside the '
+                                  'current owner request. Report the result of any authorized connection '
+                                  'check. Use an approved read for any requested information when available.',
+    MCP_OPERATION_REVIEW_UNAVAILABLE: 'The proposed MCP operation was not run because current request '
+                                      'authority could not be verified. Report any independent findings.',
     MCP_QUERY_REQUIRES_LIVE_CONTEXT: 'The proposed MCP read was not run because it included a top-level query. '
                                      'That field is only for GetLiveContext. For another approved tool, omit '
                                      'top-level query and use the tool’s input_schema inside arguments. '
