@@ -65,7 +65,7 @@ def _answer(text):
 
 
 def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', control=None,
-             independent=False, configure_daemon=None, prompt=None):
+             independent=False, configure_daemon=None, prompt=None, max_tool_actions=None):
     path = tmp_path / 'fixture.sqlite'
     owners = V2UserStore(path)
     owner = owners.onboard(display_name='Fictional owner', users_root=tmp_path / 'users')
@@ -125,17 +125,17 @@ def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', c
                        argument_schema=WEB_SEARCH_ARGUMENT_SCHEMA, read_only=True),
         search, WEB_SEARCH_ARGUMENT_SCHEMA))
 
-    def saved_state(task_id):
+    def saved_metadata(task_id):
         with queue._connect() as conn:
             row = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?',
                                (task_id,)).fetchone()
-        return json.loads(row[0])['metadata']['single_loop_checkpoint'] if row else {}
+        return json.loads(row[0])['metadata'] if row else {}
 
     original = router.generate_json
     control_results = []
 
     def generate(request):
-        before = saved_state(request.task_id)
+        before = saved_metadata(request.task_id).get('single_loop_checkpoint', {})
         if control is not None:
             before_control = control(client, request, before, owner.user_id, release, fixture_ready)
             if before_control is not None:
@@ -169,18 +169,20 @@ def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', c
         try:
             client = V2DaemonClient(socket)
             goal = prompt if prompt is not None else (PROGRESS_GOAL if scenario == 'progress' else GOAL)
-            receipt = client.request('experimental_owner_ingress', prompt=goal)
+            allowance = {} if max_tool_actions is None else {'max_tool_actions': max_tool_actions}
+            receipt = client.request('experimental_owner_ingress', prompt=goal, **allowance)
             message = receipt['message_id']
             status = client.request('experimental_owner_status', message_id=message)
             while status['status'] in {'pending', 'processing'} and time.monotonic() - started < timeout:
                 time.sleep(.05)
                 status = client.request('experimental_owner_status', message_id=message)
-            checkpoint = saved_state(message)
+            metadata = saved_metadata(message)
+            checkpoint = metadata.get('single_loop_checkpoint', {})
             draft = ack = None
             if status['status'] == 'ready':
                 draft = client.request('experimental_owner_take_draft', message_id=message)
                 ack = client.request('experimental_owner_ack_draft', message_id=message,
-                                     acknowledgement_token=draft['acknowledgement_token'])
+                                     acknowledgement_token=draft.pop('acknowledgement_token'))
             history = [event.content for event in conversation.list(owner_user_id=owner.user_id)
                        if event.role == 'assistant']
             separate_reply = None
@@ -197,6 +199,9 @@ def _capture(router, tmp_path, monkeypatch, *, timeout=12, scenario='waiting', c
                 separate_reply = second['message']
             return {'status': status, 'calls': calls, 'decisions': decisions,
                     'answer': draft['message'] if draft else None, 'ack': ack, 'history': history,
+                    'prompt': goal, 'ingress': receipt, 'draft': draft,
+                    'work_log': client.request('experimental_owner_work_log', message_id=message),
+                    'observations': metadata.get('owner_read_observations', {}),
                     'separate_reply': separate_reply,
                     'state': checkpoint.get('state'), 'elapsed': round(time.monotonic() - started, 3),
                     'async_jobs_started': len(jobs), 'async_job_ready': fixture_ready.is_set(),
@@ -246,6 +251,8 @@ def test_study_progress_through_owner_ipc(tmp_path, monkeypatch, invalid):
                 study_only = 'This decision is Study' in prompt
                 assert study_only == (self.call in (4, 6, 8))
                 if study_only:
+                    assert 'You are choosing one action for Alphonse' not in prompt
+                    assert 'If available evidence suffices, return an answer.' not in prompt
                     properties = request.output_schema['properties']
                     assert properties['tool_id']['enum'] == [REVISE_CHECKS_TOOL_ID]
                     assert properties['arguments']['required'] == ['assessment']
@@ -253,6 +260,8 @@ def test_study_progress_through_owner_ipc(tmp_path, monkeypatch, invalid):
                     assert fields['evidence_refs']['items']['enum'] == refs
                     assert fields['reason'] == {'type': 'string'}
                     assert fields['criteria']['items']['properties']['evidence_refs']['items']['enum'] == refs
+                else:
+                    assert 'You are choosing one action for Alphonse' in prompt
                 if self.call == 2:
                     assert len(refs) == 1 and LABEL in prompt
                 if self.call == 4:

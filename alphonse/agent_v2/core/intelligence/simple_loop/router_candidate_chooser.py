@@ -105,7 +105,8 @@ class RouterCandidateChooser:
         return self.prepare(projection, max_output_tokens)()
 
     def prepare(self, projection: str, max_output_tokens: int, *,
-                reply_language_sink: Callable[[str], None] | None = None) -> Callable[[], dict]:
+                reply_language_sink: Callable[[str], None] | None = None,
+                study_only: bool = False) -> Callable[[], dict]:
         """Check the exact request before the host reserves a provider call."""
         if not isinstance(projection, str) or type(max_output_tokens) is not int or max_output_tokens <= 0:
             raise ValueError('candidate_router_request_invalid')
@@ -122,7 +123,7 @@ class RouterCandidateChooser:
             request = make_request(projection=projection, catalog=self._catalog, output_schema=schema,
                 cancellation_checker=self.cancellation_checker,
                 task_id=self._identity[0], user=self._identity[1], project_id=self._identity[2],
-                source_progress=progress, private_mail_summary=self.private_mail_summary)
+                source_progress=progress, private_mail_summary=self.private_mail_summary, study_only=study_only)
         except Exception:
             raise ValueError('candidate_router_source_progress_unavailable') from None
         if (self._task.task_id, self._task.user, self._task.project_id) != self._identity:
