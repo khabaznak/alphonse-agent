@@ -195,6 +195,13 @@ These fixtures exercise authenticated local Desktop IPC, fake Calendar, Outlook,
 boundary. They do not establish model judgment, behavior for other source
 types, or the result of a live-provider test.
 
+## Reused web snapshots
+
+The [web snapshot expansion exercise](dojo-web-snapshot-expansion.md) compares
+Planner decisions after an identical public-web read reuses a truncated
+snapshot. Complete and capped controls check when the first read is enough
+and when the remaining gap belongs in the reply.
+
 ## Messages while work is active
 
 The [enqueue and steer exercises](dojo-enqueue-and-steer.md) use disposable data

@@ -484,6 +484,7 @@ def test_parked_mcp_outcome_remains_fenced_after_restart(f, bound_condition, rep
 
     def answer(prompt):
         assert 'effect_unconfirmed' in prompt and 'A requested page is already recorded' in prompt
+        assert 'max_chars set to' not in prompt
         assert unavailable in prompt
         assert (HEALTHY_RESULT in prompt) is bound_condition
         status = 'is available' if bound_condition else 'was unavailable when checked'
