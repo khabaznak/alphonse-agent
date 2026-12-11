@@ -224,7 +224,7 @@ describe("explicit owner conversation transport", () => {
     const client = new OwnerConversation(request as OwnerRequest);
     await expect(client.send("hello")).rejects.toThrow("could not be confirmed");
     expect(client.blockingState()).toBe("uncertain");
-    await expect(client.send("hello")).rejects.toThrow("uncertain result");
+    await expect(client.send("hello")).rejects.toThrow("Check the request in Conversation");
     expect(request.mock.calls.filter(([method]) => method === "experimental_owner_ingress")).toHaveLength(1);
   });
 

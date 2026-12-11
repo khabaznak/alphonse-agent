@@ -10,14 +10,12 @@ import type { DashboardResponse } from "./workDashboardData";
 
 type WidgetReply = { daemon_id: string; widget_context: WidgetContext | null };
 const service = vi.hoisted(() => ({
-  request: vi.fn(), recoveryFails: false, pollFails: false, actionable: false, recoveryWait: null as Promise<void> | null,
+  request: vi.fn(), recoveryFails: false, pollFails: false,
   quiet: false, pendingQuestion: false,
   questionExtras: [] as Array<Record<string, unknown>>,
   ownerQuestions: [] as Array<{ message_id: string; question: string; waiting_for_reply: boolean }>,
   killSwitchStatus: "cancel_requested",
   dismissQuestionFails: false,
-  triageFails: false,
-  triageWait: null as Promise<void> | null,
   recoveryItems: undefined as OwnerRecoveryItem[] | undefined,
   legacy: undefined as { owner_scoped: number; ambiguous: number; unassigned: number } | undefined,
   reminders: [] as Array<{ id: string; message: string; due_at: string; state: "pending" | "offered" }>,
@@ -44,29 +42,9 @@ vi.mock("./api", () => ({
     if (method === "desktop_widget_context" && service.widgetRead) return service.widgetRead();
     if (method === "experimental_owner_status") return { processing_ready: true, owner_only: true, paused_legacy_requests: service.quiet ? null : 4 };
     if (method === "experimental_owner_recovery_list") {
-      if (service.recoveryWait) await service.recoveryWait;
       if (service.recoveryFails) throw new Error("unavailable");
-      return { items: service.recoveryItems ?? (service.quiet ? [] : [{ message_id: "a".repeat(32), prompt: "Check the fixture device", status: service.actionable ? "unavailable" : "action_unconfirmed", can_abandon: service.actionable }]) };
+      return { items: service.recoveryItems ?? (service.quiet ? [] : [{ message_id: "a".repeat(32), prompt: "Check the fixture device", status: "action_unconfirmed", can_abandon: false }]) };
     }
-    if (method === "experimental_owner_stop_readback") {
-      service.recoveryItems = service.recoveryItems?.map((item) => item.message_id === params.message_id
-        ? { ...item, status: "action_unconfirmed", can_cancel_active: false } : item);
-      return { status: "cancel_requested" };
-    }
-    if (method === "experimental_owner_recovery_triage") {
-      if (service.triageFails) throw new Error("fixture triage unavailable");
-      const ids = params.message_ids as string[];
-      if (params.dismissed) {
-        const expectedStatuses = params.expected_statuses as Record<string, string> | undefined;
-        if (!expectedStatuses || ids.some(id => service.recoveryItems?.find(item => item.message_id === id)?.status !== expectedStatuses[id])) {
-          throw new Error("fixture recovery status changed");
-        }
-      }
-      service.recoveryItems = service.recoveryItems?.map(item => ids.includes(item.message_id) ? { ...item, dismissed: params.dismissed === true } : item);
-      if (service.triageWait) await service.triageWait;
-      return { message_ids: ids, dismissed: params.dismissed };
-    }
-    if (method === "legacy_notification_list") return { items: [] };
     if (method === "desktop_conversation_history") return { messages: [] };
     if (method === "experimental_owner_questions") return { questions: service.ownerQuestions };
     if (method === "trigger_killswitch") return { status: service.killSwitchStatus };
@@ -119,30 +97,16 @@ async function mountApp() {
   return { el, root };
 }
 
-async function mountWorkRecovery() {
-  const { el, root } = await mountApp();
-  const nav = el.querySelector<HTMLButtonElement>('button[title="Alphonse’s work"]')!;
-  await act(async () => { nav.click(); await flush(); });
-  const workspace = el.querySelector('[aria-label="Alphonse’s work workspace"]:not([hidden])')!;
-  const review = workspace.querySelector<HTMLButtonElement>(".wd-summary-link")!;
-  await act(async () => { review.click(); await flush(); });
-  const earlierWork = [...workspace.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(button => button.textContent === "Review earlier work")!;
-  await act(async () => { earlierWork.click(); await flush(); });
-  const page = workspace.querySelector<HTMLElement>('dialog[open] [aria-label="Earlier work and recovery"]')!;
-  expect(page).toBeTruthy();
-  return { el, root, page };
-}
-
-describe("work dashboard attention and recovery integration", () => {
+describe("work dashboard attention integration", () => {
   beforeEach(() => {
     const data = new Map<string, string>();
     Object.defineProperty(window, "localStorage", { configurable: true, value: { getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => data.set(key, String(value)), removeItem: (key: string) => data.delete(key) } });
     window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
-    HTMLElement.prototype.scrollTo = vi.fn(); service.request.mockReset(); service.recoveryFails = false; service.pollFails = false; service.actionable = false; service.recoveryWait = null;
+    HTMLElement.prototype.scrollTo = vi.fn(); service.request.mockReset(); service.recoveryFails = false; service.pollFails = false;
     service.daemonId = "fixture"; service.bootstrapFailures = 0; service.widgetRead = null; service.embeddedWidgets = undefined;
     service.quiet = false; service.pendingQuestion = false;
     service.questionExtras = []; service.ownerQuestions = []; service.dismissQuestionFails = false; service.killSwitchStatus = "cancel_requested";
-    service.triageFails = false; service.triageWait = null; service.recoveryItems = undefined; service.legacy = undefined; service.reminders = []; service.reminderLookup = null; service.agendaItems = [];
+    service.recoveryItems = undefined; service.legacy = undefined; service.reminders = []; service.reminderLookup = null; service.agendaItems = [];
     service.dashboard = undefined;
   });
   it("engages the kill switch from a selected owner reply and keeps other slash text as a reply", async () => {
@@ -398,23 +362,87 @@ describe("work dashboard attention and recovery integration", () => {
       await act(async () => root.unmount()); el.remove();
     }
   });
-  it("keeps recommendations to check opaque earlier work accessible without counting those records", async () => {
-    service.recoveryItems = [{ message_id: "b".repeat(32), prompt: "Earlier fixture", status: "unavailable", can_abandon: false }];
-    service.legacy = { owner_scoped: 0, ambiguous: 3, unassigned: 2 };
+  it("keeps historical notices and paused requests out of Work attention and Open tasks", async () => {
+    service.recoveryItems = [
+      { message_id: "b".repeat(32), prompt: "Previously attempted fixture", status: "action_unconfirmed",
+        can_abandon: false, can_dismiss: true },
+      { message_id: "c".repeat(32), prompt: "Paused fixture", status: "pending", can_abandon: true },
+    ];
+    service.legacy = { owner_scoped: 1, ambiguous: 3, unassigned: 2 };
     const { el, root } = await mountApp();
     try {
       const nav = el.querySelector<HTMLButtonElement>(".work-navigation-link")!;
-      expect(nav.querySelector(".work-navigation-count")).toBeNull();
       await act(async () => { nav.click(); await flush(); });
-      expect(el.querySelector(".wd-notice")).toBeNull();
-      await act(async () => { el.querySelector<HTMLButtonElement>(".wd-summary-link")!.click(); await flush(); });
-      const recovery = [...el.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(button => button.textContent === "Review earlier work")!;
-      await act(async () => { recovery.click(); await flush(); });
-      expect(el.querySelector('[aria-label="Earlier work and recovery"]')?.textContent).toContain("4 earlier requests are paused");
+      const workspace = el.querySelector('[aria-label="Alphonse’s work workspace"]:not([hidden])')!;
+      expect(nav.querySelector(".work-navigation-count")).toBeNull();
+      expect(workspace.querySelector(".wd-attention")).toBeNull();
+
+      const openTasks = [...workspace.querySelectorAll<HTMLButtonElement>(".wd-summary-link")]
+        .find(button => button.textContent?.includes("Open tasks"))!;
+      await act(async () => { openTasks.click(); await flush(); });
+      const dialog = workspace.querySelector("dialog[open]")!;
+      expect(dialog.querySelector("h2")?.textContent).toBe("Open tasks");
+      expect(dialog.textContent).toContain("No open tasks in this view.");
+      expect(dialog.textContent).not.toMatch(/review earlier work|previously attempted fixture|paused fixture|notifications to review/i);
+      expect(workspace.querySelector('[aria-label="Earlier work and recovery"]')).toBeNull();
+      expect(service.request.mock.calls.some(([method]) => [
+        "legacy_state_inventory", "legacy_state_items", "legacy_notification_list",
+        "experimental_owner_recovery_triage", "experimental_owner_abandon",
+      ].includes(method))).toBe(false);
     } finally {
       await act(async () => root.unmount()); el.remove();
     }
   });
+  it("counts delegated tasks separately from schedules and links to the counted projects", async () => {
+    const createdAt = new Date().toISOString();
+    const project = { project_id: "guest-visit", name: "Guest visit", owner_user_id: "fixture",
+      description: "", visibility: "private" as const, status: "active" as const };
+    const task = { owner_user_id: "fixture", project_id: project.project_id, project_name: project.name, everyday: false,
+      blocked: false, next_action: "", completed_criteria: 0, criteria: [], created_at: createdAt,
+      updated_at: createdAt, conversation_day: null };
+    service.dashboard = {
+      members: [],
+      projects: [project, { ...project, project_id: "completed", name: "Finished trip", status: "completed" },
+        { ...project, project_id: "home", name: "Home", is_system_home: true }],
+      work_items: [
+        { ...task, task_id: "arrival", goal: "Send arrival instructions", status: "waiting_user" },
+        { ...task, task_id: "done", goal: "Confirm the address", status: "done" },
+        { ...task, task_id: "old", project_id: "completed", goal: "Book another flight", status: "running" },
+      ],
+      schedules: [{ scheduled_task_id: "repeating", owner_user_id: "fixture", project_id: "", name: "Weekly reminder",
+        schedule: { kind: "rrule" }, status: "active" }],
+      events: [{ automation_id: "watch", owner_user_id: "fixture", project_id: "", name: "Leak watcher",
+        status: "active", event_type: "sensor.water" }],
+      project_summaries: {}, truncated: true, open_work_truncated: false, unavailable: [],
+    };
+    service.reminders = [{ id: "desktop", message: "Unconfirmed reminder", due_at: createdAt, state: "offered" }];
+    const { el, root } = await mountApp();
+    const click = async (button: HTMLElement) => { await act(async () => { button.click(); await flush(); }); };
+    try {
+      await click(el.querySelector<HTMLButtonElement>(".work-navigation-link")!);
+      const summary = el.querySelector('[aria-label="Work overview"]')!;
+      const tile = (label: string) => [...summary.querySelectorAll("button")].find(button => button.textContent?.includes(label))!;
+      expect(tile("Active projects").querySelector("strong")?.textContent).toBe("1");
+      expect(tile("Open tasks").querySelector("strong")?.textContent).toBe("1");
+      await click(tile("Active projects"));
+      const heading = el.querySelector("#wd-projects")!;
+      expect(document.activeElement).toBe(heading);
+      expect(heading.closest("section")?.textContent).toMatch(/Guest visit/);
+      expect(heading.closest("section")?.textContent).not.toMatch(/Finished trip|Home/);
+
+      await click(tile("Open tasks"));
+      const dialog = el.querySelector("dialog[open]")!;
+      expect([...dialog.querySelectorAll(".wd-item-main strong")].map(item => item.textContent)).toEqual(["Send arrival instructions"]);
+      expect(dialog.textContent).not.toMatch(/Weekly reminder|Leak watcher|Unconfirmed reminder|outside the returned results/);
+      const routines = el.querySelector("#wd-routines")?.closest("section");
+      expect(routines?.textContent).toContain("Weekly reminder");
+      expect(routines?.textContent).toContain("Leak watcher");
+    } finally {
+      await act(async () => root.unmount());
+      el.remove();
+    }
+  });
+
   it.each(["shared", "independent"])("checks saved reminder identity without marking the reminder as a question (%s)", async (recordId) => {
     service.quiet = true;
     const details = { message: "Review the fixture", due_at: "2020-01-01T00:00:00Z" };
@@ -430,158 +458,6 @@ describe("work dashboard attention and recovery integration", () => {
     } finally {
       await act(async () => root.unmount()); el.remove();
     }
-  });
-  it("separates questions, notification review, paused work, and uncertain requests without running recovery actions", async () => {
-    const { el, root, page } = await mountWorkRecovery();
-    const attention = el.querySelector('[aria-label="Needs your attention"]');
-    expect(attention).toBeNull();
-    expect(page.textContent).toContain("Notifications to review");
-    expect(page.textContent).toContain("3 earlier notifications need review");
-    expect(page.textContent).toContain("4 earlier requests are paused");
-    expect(page.textContent).toContain("An action may have happened; its result is unknown");
-    expect([...page.querySelectorAll('details')].find(detail => detail.querySelector('summary')?.textContent === 'Earlier work records and technical details')?.hasAttribute('open')).toBe(false);
-    expect(service.request.mock.calls.some(([method]) => ["legacy_state_inventory", "legacy_state_items", "legacy_notification_list", "experimental_owner_abandon"].includes(method))).toBe(false);
-    await act(async () => root.unmount()); el.remove();
-  });
-  it("dismisses the exact selected requests, persists after remount and keeps their records restorable", async () => {
-    service.quiet = true;
-    const [device, ...telegram] = ["a", "b", "c", "d"].map(value => value.repeat(32));
-    service.recoveryItems = [
-      { message_id: device, prompt: "Check the fixture device", status: "action_unconfirmed", can_abandon: false, can_dismiss: true, channel: "desktop" },
-      ...telegram.map((message_id, index) => ({
-        message_id, prompt: `Telegram request ${index + 1}`, status: "telegram_reply_unavailable", can_abandon: false,
-        can_dismiss: true, channel: "telegram" as const, requested_at: `2026-12-03T13:0${index}:00Z`,
-      })),
-    ];
-    let fixture = await mountWorkRecovery();
-    const click = async (element: HTMLElement) => { await act(async () => { element.click(); await flush(); }); };
-    const button = (label: string) => [...fixture.page.querySelectorAll("button")].find(element => element.textContent?.trim() === label)!;
-    const row = (id: string) => fixture.page.querySelector(`#owner-recovery-${id}`);
-    const count = () => fixture.el.querySelector(".work-navigation-count")?.textContent;
-    const close = async () => { await act(async () => fixture.root.unmount()); fixture.el.remove(); };
-    try {
-      expect(count()).toBeUndefined();
-      for (const id of telegram) await click(row(id)!.querySelector("input")!);
-      service.triageFails = true;
-      await click(button("Dismiss selected (3)"));
-      expect(fixture.page.querySelector('[role="alert"]')?.textContent).toContain("Could not confirm dismissal");
-      expect(count()).toBeUndefined();
-      service.triageFails = false;
-      await click(button("Dismiss selected (3)"));
-      expect(count()).toBeUndefined();
-      expect(telegram.every(id => !row(id))).toBe(true);
-      expect(row(device)).toBeTruthy();
-      expect(service.request).toHaveBeenCalledWith("experimental_owner_recovery_triage", {
-        message_ids: telegram, dismissed: true,
-        expected_statuses: Object.fromEntries(telegram.map(id => [id, "telegram_reply_unavailable"])),
-      });
-      await click(button("Undo"));
-      expect(count()).toBeUndefined();
-      expect(telegram.every(id => row(id))).toBe(true);
-
-      for (const id of telegram) await click(row(id)!.querySelector("input")!);
-      await click(button("Dismiss selected (3)"));
-      await close();
-      fixture = await mountWorkRecovery();
-      expect(count()).toBeUndefined();
-      expect(row(device)).toBeTruthy();
-      await click(button("Dismissed (3)"));
-      expect(row(device)).toBeNull();
-      expect(row(telegram[0])?.textContent).toContain("No Telegram reply was recorded");
-      await click(fixture.page.querySelector('.owner-recovery-selection input')!);
-      await click(button("Restore selected (3)"));
-      expect(count()).toBeUndefined();
-      expect(fixture.page.textContent).toContain("No dismissed requests.");
-      expect(service.request).not.toHaveBeenCalledWith("experimental_owner_abandon", expect.anything());
-    } finally {
-      await close();
-    }
-  });
-  it("keeps a newer Telegram warning visible when an earlier dismissal receipt arrives", async () => {
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    service.quiet = true;
-    const messageId = "a".repeat(32);
-    const item: OwnerRecoveryItem = { message_id: messageId, prompt: "Review the fixture delivery", status: "telegram_delivery_unconfirmed",
-      can_abandon: false, can_dismiss: true, channel: "telegram" };
-    service.recoveryItems = [item];
-    let confirmDismissal!: () => void;
-    let confirmRefresh: (() => void) | undefined;
-    const { el, root, page } = await mountWorkRecovery();
-    try {
-      service.triageWait = new Promise<void>(resolve => { confirmDismissal = resolve; });
-      const dismiss = [...page.querySelectorAll("button")].find(button => button.textContent === "Dismiss")!;
-      await act(async () => dismiss.click());
-      expect(service.request).toHaveBeenCalledWith("experimental_owner_recovery_triage", {
-        message_ids: [messageId], dismissed: true, expected_statuses: { [messageId]: "telegram_delivery_unconfirmed" },
-      });
-      service.recoveryItems = [{ ...item, status: "telegram_reconciliation_required", dismissed: false }];
-      await act(async () => { await vi.advanceTimersByTimeAsync(10000); });
-      const card = () => page.querySelector(`#owner-recovery-${messageId}`);
-      expect(card()?.textContent).toContain("Telegram accepted the response");
-
-      service.recoveryWait = new Promise<void>(resolve => { confirmRefresh = resolve; });
-      await act(async () => confirmDismissal());
-      expect(card()?.textContent).toContain("Telegram accepted the response");
-      expect(page.textContent).not.toContain("Dismissed (1)");
-    } finally {
-      await act(async () => { confirmRefresh?.(); root.unmount(); });
-      el.remove();
-      vi.useRealTimers();
-    }
-  });
-  it("does not present a failed recovery check as an empty request list", async () => {
-    service.recoveryFails = true;
-    const { el, root, page } = await mountWorkRecovery();
-    expect(page.textContent).toContain("Earlier requests could not be checked");
-    expect(page.textContent).not.toContain("No unfinished requests were found");
-    const refresh = [...page.querySelectorAll("button")].find(button => button.textContent === "Check requests again")!;
-    service.recoveryFails = false;
-    await act(async () => { refresh.click(); await flush(); });
-    expect(page.textContent).toContain("An action may have happened; its result is unknown");
-    expect(service.request.mock.calls.some(([method]) => method === "experimental_owner_abandon")).toBe(false);
-    await act(async () => root.unmount()); el.remove();
-  });
-  it("targets only the held readback when stopping from earlier work", async () => {
-    const id = "b".repeat(32);
-    service.recoveryItems = [{ message_id: id, prompt: "Check the interrupted fixture action",
-      status: "pending", can_abandon: false, can_cancel_active: true }];
-    const { el, root, page } = await mountWorkRecovery();
-    const click = async (button: HTMLButtonElement) => { await act(async () => { button.click(); await flush(); }); };
-    try {
-      expect(page.textContent).toContain("Checking the earlier action");
-      await click(page.querySelector<HTMLButtonElement>(".owner-request-card-actions button")!);
-      expect(service.request).not.toHaveBeenCalledWith("experimental_owner_stop_readback", { message_id: id });
-      await click(page.querySelector<HTMLButtonElement>(".owner-request-confirmation-actions button")!);
-      expect(service.request).toHaveBeenCalledWith("experimental_owner_stop_readback", { message_id: id });
-      expect(service.request).not.toHaveBeenCalledWith("experimental_owner_abandon", { message_id: id });
-      expect(page.textContent).toContain("its result is unknown");
-      expect(page.querySelector(".owner-request-card-actions button")).toBeNull();
-    } finally {
-      await act(async () => root.unmount());
-      el.remove();
-    }
-  });
-
-  it("withholds stale actions after reconnect until a fresh recovery check succeeds", async () => {
-    service.actionable = true;
-    const { el, root, page } = await mountWorkRecovery();
-    const stop = () => page.querySelector<HTMLButtonElement>('.owner-request-card-actions button');
-    expect(stop()?.textContent).toBe("Stop request");
-    service.pollFails = true;
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 950)); });
-    expect(page.textContent).toContain("Disconnected. Reconnect to check earlier requests.");
-    expect(stop()).toBeNull();
-    let confirmRecovery!: () => void;
-    service.recoveryWait = new Promise<void>(resolve => { confirmRecovery = resolve; });
-    service.pollFails = false;
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 950)); });
-    expect(page.textContent).toContain("Checking earlier requests; any list shown is an older snapshot.");
-    expect(stop()).toBeNull();
-    service.recoveryWait = null;
-    await act(async () => { confirmRecovery(); await flush(); });
-    expect(stop()?.textContent).toBe("Stop request");
-    expect(service.request.mock.calls.some(([method]) => method === "experimental_owner_abandon")).toBe(false);
-    await act(async () => root.unmount()); el.remove();
   });
 
   it("checks the workspace while one widget read is pending and rejects snapshots from earlier daemons", async () => {

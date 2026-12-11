@@ -24,7 +24,8 @@ def work_dashboard(runtime: Any, event_store: Any, *, actor: str) -> dict[str, A
     members = [member, *(user for user in roster if user.user_id != actor)][:_MEMBER_LIMIT]
     project_rows = runtime.project_store.list_visible_projects(actor, requester_is_admin=False)
     projects = {project.project_id: project for project in project_rows[:_PROJECT_LIMIT]}
-    truncated = len(roster) > _MEMBER_LIMIT or len(project_rows) > _PROJECT_LIMIT
+    open_work_truncated = len(project_rows) > _PROJECT_LIMIT
+    truncated = len(roster) > _MEMBER_LIMIT or open_work_truncated
     unavailable: set[str] = set()
 
     # Project membership does not grant another member's checkpoints. Only
@@ -33,10 +34,12 @@ def work_dashboard(runtime: Any, event_store: Any, *, actor: str) -> dict[str, A
     owner_projects = {actor: set(projects)}
     if runtime.user_store.is_admin(actor):
         eligible = {user.user_id for user in members if user.user_id != actor}
+        omitted_members = {user.user_id for user in roster if user.user_id != actor} - eligible
         for project_id, project in projects.items():
             if project.visibility != "shared" or project.is_system_home:
                 continue
             participants = set(runtime.project_store.list_members(project_id)) | {project.owner_user_id}
+            open_work_truncated = open_work_truncated or bool(participants & omitted_members)
             for owner in participants & eligible:
                 owner_projects.setdefault(owner, set()).add(project_id)
 
@@ -50,6 +53,8 @@ def work_dashboard(runtime: Any, event_store: Any, *, actor: str) -> dict[str, A
         try:
             page = project_work_items(runtime, actor=actor, owner=owner, view="active", limit=_WORK_LIMIT, offset=0)
             visible_work = [row for row in page["items"] if allowed(owner, row["project_id"])]
+            remaining = _RESULT_LIMIT - len(work)
+            open_work_truncated = open_work_truncated or page["has_more"] or len(visible_work) > remaining
             if owner == actor or owner_projects[owner]:
                 history = project_work_items(runtime, actor=actor, owner=owner, view="history", limit=_WORK_LIMIT, offset=0)
                 visible_work.extend(
@@ -58,9 +63,8 @@ def work_dashboard(runtime: Any, event_store: Any, *, actor: str) -> dict[str, A
                     and (not row["everyday"] or (owner == actor and "expired_question_at" in row))
                 )
                 truncated = truncated or history["has_more"]
-            remaining = _RESULT_LIMIT - len(work)
             work.extend(visible_work[:remaining])
-            truncated = truncated or page["has_more"] or len(visible_work) > remaining
+            truncated = truncated or len(visible_work) > remaining
             for project_id, summary in page["project_summaries"].items():
                 if project_id in owner_projects[owner]:
                     summaries[project_id]["total"] += summary["total"]
@@ -107,7 +111,8 @@ def work_dashboard(runtime: Any, event_store: Any, *, actor: str) -> dict[str, A
         "project_summaries": summaries,
         "schedules": schedules,
         "events": events,
-        "truncated": truncated,
+        "open_work_truncated": open_work_truncated,
+        "truncated": truncated or open_work_truncated,
         "unavailable": sorted(unavailable),
     }
 

@@ -126,10 +126,8 @@ describe("confirmed conversation sends", () => {
       expect(Boolean(element.querySelector("#owner-recovery-" + other))).toBe(Boolean(unrelated.length));
       expect(document.activeElement?.getAttribute("role")).toBe("status");
       expect(document.activeElement?.textContent).toContain("Request stopped.");
-      const back = [...element.querySelectorAll("button")].find((button) => button.textContent === "Back to conversation");
-      expect(back).toBeDefined();
-      await act(async () => { back?.click(); await flush(); });
-      expect(document.activeElement).toBe(element.querySelector("#conversation-timeline"));
+      expect(element.querySelector('[aria-label="Conversation workspace"]:not([hidden])')).not.toBeNull();
+      expect(element.querySelector('dialog[open]')).toBeNull();
       expect(service.ingress).not.toHaveBeenCalled();
     } finally {
       await act(async () => root.unmount());
@@ -167,6 +165,11 @@ describe("confirmed conversation sends", () => {
       expect(card()?.querySelector("time")?.dateTime).toBe(first.resume_at);
       expect(card()?.querySelector("time")?.textContent).toContain(`(${timezone})`);
       expect(review()?.textContent).toBe(reviewOnly);
+      await act(async () => { review()?.click(); await flush(); });
+      const pendingRecovery = element.querySelector(`#owner-recovery-${id}`);
+      expect(document.activeElement).toBe(pendingRecovery);
+      expect(pendingRecovery?.querySelector("time")?.dateTime).toBe(first.resume_at);
+      expect(pendingRecovery?.querySelector(".owner-request-card-actions button")).toBeNull();
       await act(async () => { release(checked(first)); await flush(); });
       expect(review()?.textContent).toBe(reviewOrStop);
 
@@ -190,10 +193,9 @@ describe("confirmed conversation sends", () => {
       const work = element.querySelector("#owner-recovery-" + id);
       expect(document.activeElement).toBe(work);
       expect(work?.querySelector("time")?.textContent).toBe(`${localized} (${timezone})`);
-      const back = [...element.querySelectorAll("button")].find((button) => button.textContent === "Back to conversation");
-      await act(async () => { back?.click(); await flush(); });
-      await act(async () => { await vi.advanceTimersByTimeAsync(50); await flush(); });
-      expect(document.activeElement).toBe(review());
+      expect(work?.closest("details")?.open).toBe(true);
+      expect(element.querySelector('[aria-label="Conversation workspace"]:not([hidden])')?.contains(work)).toBe(true);
+      expect(element.querySelector('dialog[open]')).toBeNull();
       expect(service.ingress).toHaveBeenCalledExactlyOnceWith({ prompt });
       expect(service.stopParked).not.toHaveBeenCalled();
     } finally {
@@ -835,6 +837,7 @@ describe("confirmed conversation sends", () => {
     await act(async () => { textarea.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
     expect(textarea.value).toBe("  keep this draft  ");
     expect(element.textContent).toContain("Message submission could not be confirmed");
+    expect(element.textContent).not.toMatch(/earlier work and recovery|review earlier work/i);
     await act(async () => root.unmount()); element.remove();
   });
   it.each(["queue", "steer"] as const)("clears a whitespace-padded %s after acceptance", async (mode) => {
@@ -950,28 +953,37 @@ describe("confirmed conversation sends", () => {
     await act(async () => root.unmount()); element.remove();
   });
 
-  it("refreshes a recovery item before showing it and focuses the updated request", async () => {
-    const id = "2".repeat(32); window.localStorage.setItem("alphonse.desktop.conversationFailures.fixture", JSON.stringify([{ messageId: id, failureCode: "time_limit", dismissed: false }]));
-    service.history.mockResolvedValue({ messages: [{ id, role: "user", source: "desktop", content: "Previous request", created_at: new Date().toISOString() }] });
-    const pending = { message_id: id, prompt: "Previous request", status: "pending", can_abandon: false };
-    let resolve!: (value: unknown) => void;
-    service.recoveryList.mockImplementation(() => new Promise((done) => { resolve = done; }));
-    // Keep the first discovery immediate, then defer the review refresh.
-    service.recoveryList.mockResolvedValueOnce({ items: [pending] });
-    const element = document.createElement("div"); document.body.appendChild(element); const root = createRoot(element);
-    await act(async () => { root.render(<App />); await flush(); }); await act(async () => { await flush(); });
-    const button = [...element.querySelectorAll("button")].find((item) => item.textContent === "Review request status")!;
-    expect(button).toBeTruthy();
-    await act(async () => { button.click(); await flush(); });
-    const panel = element.querySelector('[aria-label="Alphonse’s work workspace"]:not([hidden]) dialog[open] [aria-label="Earlier work and recovery"]')!;
-    expect(panel).toBeTruthy();
-    expect(panel.textContent).toContain("Checking request status");
-    expect(panel.textContent).not.toContain("Waiting to be processed");
-    await act(async () => { resolve({ items: [{ ...pending, status: "failed" }] }); await flush(); });
-    await act(async () => { await new Promise((done) => setTimeout(done, 30)); });
-    expect(panel.textContent).toContain("Request needs attention");
-    expect(document.activeElement?.id).toBe(`owner-recovery-${id}`);
-    await act(async () => root.unmount()); element.remove();
+  it("lets the owner open a saved answer from the original conversation request", async () => {
+    const id = "2".repeat(32);
+    const token = "fixture-token";
+    const ready = { message_id: id, prompt: "Previous request", status: "ready", can_abandon: false };
+    service.history.mockResolvedValue({ messages: [{ id, role: "user", source: "desktop", content: ready.prompt, created_at: new Date().toISOString() }] });
+    service.recoveryList.mockResolvedValue({ items: [ready, { ...ready, message_id: "3".repeat(32), prompt: "Another day’s request" }] });
+    service.ownerStatus.mockResolvedValue({ status: "ready" });
+    service.takeDraft.mockResolvedValue({ message_id: id, message: "Here is the saved answer.", kind: "answer",
+      acknowledgement_token: token, delivery_status: "started_unconfirmed" });
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      const conversation = element.querySelector('[aria-label="Conversation workspace"]:not([hidden])')!;
+      const labels = [...conversation.querySelectorAll("summary")].filter(item => item.textContent?.trim() === "Request status");
+      expect(labels).toHaveLength(1);
+      expect(conversation.textContent).not.toContain("Another day’s request");
+      expect(service.takeDraft).not.toHaveBeenCalled();
+
+      await act(async () => { labels[0].click(); await flush(); });
+      const showAnswer = [...labels[0].parentElement!.querySelectorAll("button")].find(item => item.textContent?.trim() === "Show answer")!;
+      await act(async () => { showAnswer.click(); await flush(); });
+      expect(service.takeDraft.mock.calls).toEqual([[id]]);
+      expect(service.ackDraft.mock.calls).toEqual([[{ message_id: id, acknowledgement_token: token }]]);
+      expect(conversation.textContent).toContain("Here is the saved answer.");
+      expect(element.querySelector('dialog[open]')).toBeNull();
+      expect(conversation.hasAttribute("hidden")).toBe(false);
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+    }
   });
 
   it("sends a separate chat only after the current request yields and keeps its follow-up action", async () => {
@@ -1090,15 +1102,14 @@ describe("confirmed conversation sends", () => {
       await open();
       expect(notice()?.previousElementSibling?.textContent).toContain(prompt);
       await click(review());
-      const panel = () => element.querySelector('[aria-label="Alphonse’s work workspace"]:not([hidden]) dialog[open] [aria-label="Earlier work and recovery"]')!;
-      expect(panel()).toBeTruthy();
-      const card = panel().querySelector<HTMLElement>(`#owner-recovery-${id}`)!;
+      const conversation = element.querySelector('[aria-label="Conversation workspace"]:not([hidden])')!;
+      const card = conversation.querySelector<HTMLElement>(`#owner-recovery-${id}`)!;
       expect(document.activeElement).toBe(card);
+      expect(card.closest("details")?.open).toBe(true);
       expect(card.textContent).toContain("Comprobando la acción anterior");
-      await click([...panel().querySelectorAll("button")].find(button => button.textContent === "Back to conversation")!);
-      expect(document.activeElement).toBe(review());
-      await click(review());
-      const stop = panel().querySelector<HTMLButtonElement>(`#owner-recovery-${id} .owner-request-card-actions button`)!;
+      expect(conversation.querySelector(`#owner-recovery-${otherId}`)).toBeNull();
+      expect(element.querySelector('dialog[open]')).toBeNull();
+      const stop = card.querySelector<HTMLButtonElement>(".owner-request-card-actions button")!;
       expect(stop.textContent).toBe("Detener comprobación");
       await click(stop);
       expect(document.activeElement?.textContent).toBe("¿Detener esta comprobación?");
@@ -1108,7 +1119,7 @@ describe("confirmed conversation sends", () => {
         service.recoveryList.mockResolvedValue({ items: [{ message_id: id, prompt, status: "action_unconfirmed", can_abandon: false }] });
         return { status: "cancel_requested" };
       });
-      await click(panel().querySelector<HTMLButtonElement>(`#owner-recovery-${id} .owner-request-confirmation-actions button`)!);
+      await click(card.querySelector<HTMLButtonElement>(".owner-request-confirmation-actions button")!);
       expect(service.stopReadback.mock.calls).toEqual([[{ message_id: id }]]);
       expect(notice()).toBeNull();
 

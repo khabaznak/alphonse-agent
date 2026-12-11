@@ -123,6 +123,40 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
   </li>;
 }
 
+export function OwnerRequestRecovery({ item, actionsEnabled, stopping, notice, timezone, onStop, onShow }: {
+  item?: OwnerRecoveryItem;
+  actionsEnabled: boolean;
+  stopping: string;
+  notice?: string;
+  timezone: string;
+  onStop: (messageId: string) => void;
+  onShow: (messageId: string) => void;
+}) {
+  const disclosure = useRef<HTMLDetailsElement>(null);
+  const receipt = useRef<HTMLParagraphElement>(null);
+  const stopInitiator = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    if (!notice || stopping) return;
+    const initiator = stopInitiator.current;
+    stopInitiator.current = null;
+    const focused = document.activeElement;
+    if (initiator && (focused === initiator || (!initiator.isConnected && focused === document.body))) {
+      if (disclosure.current) disclosure.current.open = true;
+      receipt.current?.focus();
+    }
+  }, [notice, stopping]);
+  return <details ref={disclosure} className="conversation-failure-details">
+    <summary>Request status</summary>
+    {notice && <p ref={receipt} role="status" tabIndex={-1}>{notice}</p>}
+    {item && <ul className="owner-request-list"><RequestCard item={item} ordinal={1} actionsEnabled={actionsEnabled}
+      stopping={stopping} timezone={timezone} onStop={id => {
+        const focused = document.activeElement;
+        stopInitiator.current = disclosure.current?.contains(focused) ? focused : null;
+        onStop(id);
+      }} onShow={onShow} /></ul>}
+  </details>;
+}
+
 export function focusOwnerRecovery(messageId: string): boolean {
   const target = document.getElementById(`owner-recovery-${messageId}`);
   if (!target) return false;

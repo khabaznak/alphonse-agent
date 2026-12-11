@@ -10,6 +10,6 @@ export function OwnerConversationRecoveryNotice({ state, retrying, onRetry }: Pr
   if (state === "acknowledgement") return <p className="composer-hint" role="status">
     The answer is shown. Saving it to conversation history is still unconfirmed. <button type="button" disabled={retrying} onClick={onRetry}>Retry saving answer</button>
   </p>;
-  if (state === "uncertain") return <p className="composer-hint" role="status">The previous message or answer has an uncertain result. Check earlier work and recovery before sending another message.</p>;
+  if (state === "uncertain") return <p className="composer-hint" role="status">The previous message or answer could not be confirmed. Check the request in Conversation before trying again. If sending stays paused, reopen Desktop.</p>;
   return null;
 }

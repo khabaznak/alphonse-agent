@@ -22,7 +22,7 @@ export type DashboardQuestion = {
 };
 
 export type DashboardDestination =
-  | { kind: "attention" | "tasks" | "recovery" }
+  | { kind: "attention" | "tasks" }
   | { kind: "project" | "task" | "schedule" | "manage-schedules" | "manage-project"; id: string };
 
 type DialogView =
@@ -117,7 +117,7 @@ function Row({ label, subtitle, evidence, kind, owner, initials, shared, onOpen,
 
 function Pane({ title, kind, children, detail, id }: { title: string; kind: keyof typeof workDashboardKindIcons; children: ReactNode; detail?: string; id: string }) {
   return <section className="wd-pane" aria-labelledby={id}>
-    <header className="wd-pane-head"><h2 id={id}><WorkDashboardIcon name={workDashboardKindIcons[kind]} />{title}</h2>{detail && <p>{detail}</p>}</header>
+    <header className="wd-pane-head"><h2 id={id} tabIndex={-1}><WorkDashboardIcon name={workDashboardKindIcons[kind]} />{title}</h2>{detail && <p>{detail}</p>}</header>
     <div className="wd-list">{children}</div>
   </section>;
 }
@@ -232,7 +232,7 @@ function todayNote(count: number) {
   return count === 1 ? "1 item needs your input" : `${count} items need your input`;
 }
 
-export function WorkDashboard({ active, connected, actor, memberName, timezone, ownerRemindersEnabled, questions, questionsReady, recoveryAvailable, destination, onAsk, onQuestion, onDismissQuestion, onConversation, renderRecovery, renderScheduleManager, renderProjectManager, widgetDetail, onRefreshQuestions }: {
+export function WorkDashboard({ active, connected, actor, memberName, timezone, ownerRemindersEnabled, questions, questionsReady, destination, onAsk, onQuestion, onDismissQuestion, onConversation, renderScheduleManager, renderProjectManager, widgetDetail, onRefreshQuestions }: {
   active: boolean;
   connected: boolean;
   actor: string;
@@ -241,13 +241,11 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
   ownerRemindersEnabled: boolean;
   questions: DashboardQuestion[];
   questionsReady: boolean;
-  recoveryAvailable: boolean;
   destination?: { view: DashboardDestination; revision: number };
   onAsk: () => void;
   onQuestion: (question: DashboardQuestion) => void;
   onDismissQuestion: (question: DashboardQuestion) => Promise<void>;
   onConversation: (day?: string) => void;
-  renderRecovery: () => ReactNode;
   renderScheduleManager: (id: string, close: () => void, changed: () => void) => ReactNode;
   renderProjectManager: (id: string, close: () => void, changed: () => void) => ReactNode;
   widgetDetail?: ReactNode;
@@ -290,8 +288,10 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
   const scopedPending = !scopeId || scopeId === actor ? pending : [];
   const model = buildDashboard(work?.result, agenda?.result, reminderList, actor, memberName, timezone, range.start, scopeId, scopedPending);
   const todaySlots = showingCurrentWeek ? model.slots : buildDashboard(work?.result, todayAgenda?.result, reminderList, actor, memberName, timezone, todayRange.start, scopeId, scopedPending).slots;
-  const openTasks = model.tasks.filter(task => !task.closed && task.kind !== "appointment");
-  const routines = openTasks.filter(task => ["recurring", "success", "event", "ongoing"].includes(task.kind));
+  const openTasks = model.openTasks;
+  const routines = model.tasks.filter(task => !task.closed && ["recurring", "success", "event", "ongoing"].includes(task.kind));
+  const openTasksKnown = Boolean(work?.result && !work.result.unavailable.includes("work"));
+  const openTasksTruncated = work?.result?.open_work_truncated ?? work?.result?.truncated;
   const projectMap = new Map(model.projects.map(project => [project.project_id, project.name]));
 
   useEffect(() => {
@@ -443,12 +443,10 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
       })}</div></>
         : questionsReady && <p>No requests are waiting for your reply.</p>}
     </WorkDialog>;
-    if (view.kind === "recovery") return <WorkDialog eyebrow="Work history" title="Review earlier work" kind="attention" wide onClose={close}>{renderRecovery()}</WorkDialog>;
     if (view.kind === "tasks") return <WorkDialog eyebrow="Alphonse’s work" title="Open tasks" kind="work" onClose={close}>
       {openTasks.length ? <div className="wd-dialog-list">{openTasks.map(taskRow)}</div>
-        : <p>{work?.result ? "No open tasks in this view." : "Open tasks could not be checked yet."}</p>}
-      {work?.result?.truncated && <p>Some work is outside the returned results.</p>}
-      {recoveryAvailable && <button type="button" className="wd-text-button" onClick={() => choose({ kind: "recovery" })}>Review earlier work</button>}
+        : <p>{openTasksKnown && !openTasksTruncated ? "No open tasks in this view." : "Open tasks could not be checked yet."}</p>}
+      {openTasksTruncated && <p>Some open tasks may be outside the returned results.</p>}
       <button type="button" className="wd-text-button" onClick={() => choose({ kind: "manage-project", id: "" })}>Work history and project management</button>
     </WorkDialog>;
     if (view.kind === "question") {
@@ -546,8 +544,8 @@ export function WorkDashboard({ active, connected, actor, memberName, timezone, 
       </header>
       <section className="wd-summary" aria-label="Work overview">
         <div className="wd-summary-cell"><strong>{agendaKnown ? todaySlots.filter(slot => slot.day === today).length : "—"}</strong><span>On today’s agenda<small>Tasks and appointments</small></span></div>
-        <div className="wd-summary-cell"><strong>{workKnown ? model.projects.length : "—"}</strong><span>Active projects<small>Outcomes I’m working toward</small></span></div>
-        <button type="button" className="wd-summary-cell wd-summary-link" onClick={() => choose({ kind: "tasks" })}><strong>{workKnown && (!ownerRemindersEnabled || reminders?.result) ? openTasks.length : "—"}</strong><span>Open tasks<small>See all work in this view</small></span><WorkDashboardIcon name="arrow" /></button>
+        <button type="button" className="wd-summary-cell wd-summary-link" onClick={() => dashboardRoot.current?.querySelector<HTMLElement>("#wd-projects")?.focus()}><strong>{workKnown ? model.projects.length : "—"}</strong><span>Active projects<small>View the project list</small></span><WorkDashboardIcon name="arrow" /></button>
+        <button type="button" className="wd-summary-cell wd-summary-link" onClick={() => choose({ kind: "tasks" })}><strong>{openTasksKnown && (!openTasksTruncated || openTasks.length) ? `${openTasks.length}${openTasksTruncated ? "+" : ""}` : "—"}</strong><span>Open tasks<small>View delegated work</small></span><WorkDashboardIcon name="arrow" /></button>
       </section>
       {showAttention && <section className="wd-attention" aria-label="Needs your attention">
         <span className="wd-prompt-mark"><WorkDashboardIcon name="help" /></span>

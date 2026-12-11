@@ -57,6 +57,7 @@ export type DashboardResponse = {
   schedules: DashboardSchedule[];
   events: DashboardEvent[];
   truncated: boolean;
+  open_work_truncated?: boolean;
   unavailable: string[];
 };
 
@@ -200,6 +201,8 @@ export function buildDashboard(
   members.set(actor, memberName || members.get(actor) || actor);
   const inScope = (owner: string) => !scope || owner === scope;
   const projects = (response?.projects || []).filter(project => !project.is_system_home && project.status === "active");
+  const closedProjects = new Set((response?.projects || []).filter(project => project.status === "completed" || project.status === "archived")
+    .map(project => project.project_id));
   const projectNames = new Map(projects.map(project => [project.project_id, project.name]));
   const schedules = new Map((response?.schedules || []).map(schedule => [schedule.scheduled_task_id, schedule]));
   const scheduledTasks = new Map([...schedules].map(([id, schedule]) => [id, scheduleTask(schedule, timezone, members)]));
@@ -219,9 +222,13 @@ export function buildDashboard(
     description: event.description, kind: "event", status: event.status === "active" ? "Armed" : statusName(event.status),
     trigger: event.event_type, closed: ["cancelled", "failed", "completed"].includes(event.status), updatedAt: event.updated_at,
   }));
+  const newestFirst = (a: DashboardTask, b: DashboardTask) => (b.updatedAt || "").localeCompare(a.updatedAt || "");
+  const openTasks = work
+    .filter(task => inScope(task.ownerId) && !task.closed && (!task.projectId || !closedProjects.has(task.projectId)))
+    .sort(newestFirst);
   const tasks = [...work, ...scheduledTasks.values(), ...events, ...privateReminders.map(([, item]) => item)]
     .filter(task => inScope(task.ownerId))
-    .sort((a, b) => (b.updatedAt || "").localeCompare(a.updatedAt || ""));
+    .sort(newestFirst);
   const days = agendaRange(start, "Week").days;
   const slots: DashboardSlot[] = [];
   const addSlot = (id: string, day: string, task: DashboardTask, at: string, relation: string, status: string, allDay = false, end?: string, questionId?: string) => {
@@ -288,7 +295,7 @@ export function buildDashboard(
     if (days.includes(day)) addSlot(`expired:${task.id}`, day, task, at, "Reply window", "Question expired");
   }
   return {
-    members, tasks, slots,
+    members, tasks, openTasks, slots,
     projects: projects.filter(project => !scope || project.owner_user_id === scope || tasks.some(task => task.projectId === project.project_id)),
   };
 }

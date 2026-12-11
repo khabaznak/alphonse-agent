@@ -2,10 +2,38 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-import { OwnerRecovery } from "./OwnerRecoveryPanel";
+import { OwnerRecovery, OwnerRequestRecovery } from "./OwnerRecoveryPanel";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const id = "a".repeat(32);
+it.each([false, true])("keeps focus after a contextual stop receipt (focus moved: %s)", async (focusMoved) => {
+  const element = document.body.appendChild(document.createElement("div"));
+  const other = document.body.appendChild(document.createElement("button"));
+  const root = createRoot(element);
+  const stop = vi.fn();
+  const item = { message_id: id, prompt: "Check the reference", status: "pending", can_abandon: true };
+  const render = (stopping = "", notice?: string) => <OwnerRequestRecovery item={notice ? undefined : item}
+    actionsEnabled stopping={stopping} notice={notice} timezone="UTC" onShow={() => {}} onStop={stop} />;
+  try {
+    await act(async () => root.render(render()));
+    element.querySelector("details")!.open = true;
+    await act(async () => element.querySelector<HTMLButtonElement>('button[aria-label^="Stop request"]')!.click());
+    const confirm = element.querySelector<HTMLButtonElement>('button[aria-label^="Confirm stop request"]')!;
+    confirm.focus();
+    await act(async () => { confirm.click(); root.render(render(id)); });
+    expect(stop).toHaveBeenCalledExactlyOnceWith(id);
+    if (focusMoved) other.focus();
+    await act(async () => root.render(render("", "Request stopped.")));
+    const receipt = element.querySelector('[role="status"]');
+    expect(receipt?.textContent).toBe("Request stopped.");
+    expect(document.activeElement).toBe(focusMoved ? other : receipt);
+  } finally {
+    await act(async () => root.unmount());
+    element.remove();
+    other.remove();
+  }
+});
+
 async function openEarlierRequests(element: HTMLElement) {
   const details = [...element.querySelectorAll("details")].find(item => item.querySelector("summary")?.textContent?.startsWith("Other earlier requests"));
   expect(details?.open).toBe(false);
