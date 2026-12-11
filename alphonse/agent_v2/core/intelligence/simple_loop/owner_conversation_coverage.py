@@ -127,6 +127,63 @@ def compact_conversation_read(content, limit):
     return json.dumps(document, ensure_ascii=False)
 
 
+def conversation_study_delta(projection, latest, observations):
+    """Compare visible Conversation results. These counts never decide sufficiency."""
+    bound = observations.get(latest)
+    if bound is None or bound[0] not in _WINDOW_TOOLS:
+        return '', False
+    tool = bound[0]
+    documents = {}
+    for record in projection.manifest['records']:
+        ref = record['source_id']
+        if record['status'] != 'included' or ref not in observations or observations[ref][0] != tool:
+            continue
+        bounds = record['input_range']
+        text = projection.text[bounds['start_char']:bounds['end_char']].partition('\n')[2]
+        documents[ref] = json.loads(text)
+    current = documents.pop(latest, {})
+    if tool == SEARCH_MEMORY_TOOL_ID and ('locators' in current or 'results' in current):
+        current_ids, current_previews = _search_visibility((current,))
+        earlier_ids, earlier_previews = _search_visibility(documents.values())
+        locators = len(current_ids - earlier_ids)
+        previews = len(current_previews - earlier_previews)
+        return (f'Latest Conversation search shows {len(current_ids)} visible locators ({locators} new) '
+                f'and {previews} new complete previews compared with earlier results in this view.',
+                bool(current_ids and locators == previews == 0))
+    if current.get('content') and 'range' in current:
+        start, end = current['range']
+        earlier_ranges = sorted(doc['range'] for doc in documents.values()
+                                if doc.get('source_id') == current['source_id'] and doc.get('content') and 'range' in doc)
+        covered = 0
+        position = start
+        for lower, upper in earlier_ranges:
+            lower, upper = max(lower, position), min(upper, end)
+            if lower < upper:
+                covered += upper - lower
+                position = upper
+        added = end - start - covered
+        return (f'Latest Conversation read adds {added} visible original characters to this view.', added == 0)
+    if 'acquired_range' in current:
+        start, end = current['acquired_range']
+        return f'Latest Conversation read acquired characters {start}–{end}. Its original text is not yet shown.', False
+    return '', False
+
+
+def _search_visibility(documents):
+    ids, previews = set(), set()
+    for document in documents:
+        ids.update(item['source_id'] for item in document.get('locators', ()))
+        for item in document.get('results', ()):
+            if item.get('origin') == 'recent_context':
+                continue
+            source_id = item['source_id']
+            ids.add(source_id)
+            preview = item.get('preview') or item.get('excerpt')
+            if preview and not item.get('truncated') and not item.get('preview_incomplete'):
+                previews.add((source_id, preview))
+    return ids, previews
+
+
 def conversation_projection_gaps(projection, observations, sequences):
     """Compare fully acquired messages with exact ranges in the selected projection."""
     displayed = {}

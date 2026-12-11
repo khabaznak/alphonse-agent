@@ -61,6 +61,24 @@ private Gmail result to its authorized answer path. A refused proposal records
 its fixed reason in the work log without exposing its text. These fixtures
 exercise the existing work budget and disclosure checks.
 
+
+## Reconsider an overlap after an invalid assessment
+
+A disposable owner asks what they recorded about a ceramics studio pickup.
+Two searches surface overlapping Conversation evidence without establishing
+the time. The opening proposes an unsupported Study assessment. Planner can
+use the overlap, elapsed work and charged usage to choose a lookup that
+could establish the time, or report the supported findings and remaining
+gap. The harness leaves this choice to Planner.
+
+The linked controls recover clipped original text, find a newer owner
+correction, continue productive work, and report an observed pending result.
+[December 11 evidence and independent verdicts](evidence/2026-12-11-study-planner-handoff.md)
+
+```sh
+.venv/bin/python -m pytest -q tests/test_dojo_conversation_coverage.py tests/test_dojo_study_progress.py tests/test_dojo_owner_elapsed_deadline.py tests/test_single_loop_candidate.py
+```
+
 ## Continue while the evidence advances
 
 New owner requests meter model calls without a default call-count ceiling.

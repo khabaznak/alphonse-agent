@@ -38,11 +38,11 @@ PLANNER_INSTRUCTIONS = (
 )
 
 STUDY_HANDOFF = (
-    '\nChoose the next action for the specific open criteria. A useful new lookup must have a distinct '
-    'source, target, scope, or observed change capable of establishing the missing fact. Rephrasing a '
+    '\nBefore another lookup, identify the material gap it could resolve. Choose a distinct source, '
+    'a useful unread range, or a recheck justified by an observed change. Rephrasing a '
     'query that reached the same sources does not open a new route. Keep an already pending target out '
-    'of new dispatch until its condition changes. If you have no concrete independent source, give the '
-    'verified findings and what remains open on this turn, or use an available owner-authorized wait. '
+    'of new dispatch until its condition changes. If no available lookup could resolve a material gap, give '
+    'the verified findings and what remains open on this turn, or use an available owner-authorized wait. '
     'An honest partial report completes this step. You do not need to try every tool or fill the allowance.'
 )
 
