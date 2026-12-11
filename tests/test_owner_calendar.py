@@ -25,6 +25,7 @@ from alphonse.agent_v2.daemon import V2Daemon
 from alphonse.agent_v2.integrations.google_mcp import GoogleMcpError
 from alphonse.agent_v2.ipc import V2DaemonClient, V2DaemonServer
 from alphonse.agent_v2.runtime import build_runtime_host
+from alphonse.agent_v2.web_tools_settings import SQLiteWebToolsSettingsStore
 from test_calendar_acquisition import Wire
 from test_oauth_lifecycle import expire
 from test_owner_gmail import f
@@ -78,25 +79,30 @@ class ScriptedProvider:
 
 @contextmanager
 def calendar_worker(f, root, wire, provider, *, model='fixture', socket=False, configure_runtime=None,
-                    daemon_id='calendar-dojo'):
+                    daemon_id='calendar-dojo', default_registry=False, owner_telegram_enabled=False):
     path = Path(f.accounts.users.db_path)
     with (TemporaryDirectory(prefix='calendar-ipc-', dir='/private/tmp') as socket_dir,
-          patch.dict(os.environ, {'ALPHONSE_V2_DB_PATH': str(path)}),
+          patch.dict(os.environ, {'ALPHONSE_V2_DB_PATH': str(path), 'ALPHONSE_CODEX_SANDBOX_IMAGE_ID': ''}),
           patch.object(Path, 'home', classmethod(lambda cls: root)),
           patch('alphonse.agent_v2.daemon.default_socket_path', lambda: Path(socket_dir) / 'owner.sock')):
         queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
         conversation = SQLiteConversationStore(path)
-        registry = InMemoryToolRegistry()
-        registry.register(build_search_memory_tool_definition())
-        registry.register(build_read_memory_source_tool_definition())
+        registry = None
+        if not default_registry:
+            registry = InMemoryToolRegistry()
+            registry.register(build_search_memory_tool_definition())
+            registry.register(build_read_memory_source_tool_definition())
         runtime = build_runtime_host(user_store=f.accounts.users, integration_store=f.store, messages=queue,
             question_store=SQLiteQuestionStore(path), conversation_store=conversation, outbox=SQLiteOutboundStore(path),
             inference=InferenceRouter(provider=provider, default_profile=ModelProfile('openai', model, 'calendar-dojo')),
-            tools=registry, coding_skill_service=object(), experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
+            tools=registry, coding_skill_service=None if default_registry else object(),
+            web_tools_settings_store=SQLiteWebToolsSettingsStore(path) if default_registry else None,
+            experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
         runtime.owner_calendar_service = OwnerCalendarService(f.accounts, lambda _: f.service, transport=wire)
         if configure_runtime is not None:
             configure_runtime(runtime)
-        daemon = V2Daemon(runtime, daemon_id=daemon_id, experimental_owner_only=True)
+        daemon = V2Daemon(runtime, daemon_id=daemon_id, experimental_owner_only=True,
+                          owner_telegram_enabled=owner_telegram_enabled)
         if socket:
             daemon.ipc = V2DaemonServer(daemon, socket_path=Path(socket_dir) / 'owner.sock', experimental_owner_ingress=True)
         else:
