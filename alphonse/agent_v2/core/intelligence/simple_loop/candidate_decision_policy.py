@@ -1,6 +1,7 @@
 """Shared next-action policy for candidate hosts, not an authority boundary."""
 from __future__ import annotations
 
+from dataclasses import replace
 import json
 import re
 from typing import Any
@@ -63,12 +64,19 @@ def make_request(*, projection: str, catalog: list[dict[str, Any]], cancellation
                  output_schema: dict[str, Any], task_id: str = '', user: str = '', project_id: str = '',
                  model_profile: Any = None, metadata: dict[str, Any] | None = None,
                  source_progress: dict[str, list[str]] | None = None,
-                 private_mail_summary: bool = False) -> InferenceRequest:
-    """Use identical source-selection and uncertainty guidance for every host.
+                 private_mail_summary: bool = False, study_only: bool = False) -> InferenceRequest:
+    """Build a Study request or add shared next-action guidance for Planner.
 
     Optional source progress is host-provided observation metadata, never an
     oracle or an authorization decision. Hosts decide whether it is available.
     """
+    request = InferenceRequest(prompt=projection, purpose=InferencePurpose.SIMPLE_LOOP_ACTION,
+        output_schema=output_schema, cancel_checker=cancellation_checker, task_id=task_id, user=user,
+        project_id=project_id, model_profile=model_profile, metadata=metadata or {})
+    if study_only:
+        # The projection already contains the Study instructions and observations.
+        return request
+
     action_fields = 'Always include kind, tool_id, arguments, and text; use null for fields not needed. '
     if 'reply_language' in output_schema.get('properties', {}):
         action_fields += (
@@ -220,9 +228,7 @@ def make_request(*, projection: str, catalog: list[dict[str, Any]], cancellation
             'or the verified limitations if no excerpts were available, following the observed result’s answer '
             'format. Respond to the current request in the user’s language. Omit unrelated details and URLs and '
             'avoid action or delivery claims.\n\n')
-    return InferenceRequest(prompt=instructions + projection, purpose=InferencePurpose.SIMPLE_LOOP_ACTION,
-        output_schema=output_schema, cancel_checker=cancellation_checker, task_id=task_id, user=user,
-        project_id=project_id, model_profile=model_profile, metadata=metadata or {})
+    return replace(request, prompt=instructions + projection)
 
 
 def normalize_action(value: dict[str, Any], allowed_tool_ids: frozenset[str], *,

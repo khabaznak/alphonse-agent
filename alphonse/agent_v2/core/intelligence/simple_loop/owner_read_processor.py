@@ -698,7 +698,7 @@ class OwnerReadConversationProcessor:
                     study_chooser = RouterCandidateChooser(router=context.inference, task=task,
                         tools=(REVISE_CHECKS_DESCRIPTOR,), max_input_tokens=65536,
                         cancellation_checker=context.is_cancelled, output_schema=schema)
-                    return study_chooser.prepare(projection, max_output_tokens)
+                    return study_chooser.prepare(projection, max_output_tokens, study_only=True)
                 pending_status = pending_status_checks()
                 if pending_status is not None and not continued_status:
                     available = tuple(continuation_descriptor(item) for item in descriptors

@@ -47,8 +47,9 @@ STUDY_HANDOFF = (
 )
 
 STUDY_ONLY_INSTRUCTIONS = (
-    '\nThis decision is Study. Return only the owner_revise_progress_checks tool with a structured '
-    'assessment. For a pending operation, use status waiting and basis condition, cite the exact '
+    f'\nThis decision is Study. Return kind="tool", tool_id="{REVISE_CHECKS_TOOL_ID}", '
+    'arguments containing the assessment, and text=null. For a pending operation, use status '
+    'waiting and basis condition, cite the exact '
     'pending observation ID and name what result would resolve the gap. For unchanged outcomes, '
     'use stagnant and unchanged when you can establish there was no advance. For advancing, use '
     'evidence, condition or criterion and explain the observed basis. Use the exact field names '
