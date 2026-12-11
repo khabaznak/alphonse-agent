@@ -204,6 +204,8 @@ def test_utf8_middle_omitted_after_successful_raw_read(f, socket_root, monkeypat
             prompt = request.prompt
             if canary in prompt:
                 assert not outage and calls[-1] == (12500, 1024)
+                visible = re.search(r'Latest Conversation read adds (\d+) visible original characters', prompt)
+                assert visible and int(visible[1]) > 0
                 action = {'kind': 'answer', 'text': canary, 'tool_id': None, 'arguments': None}
             elif 'This decision is Study.' in prompt:
                 refs = re.findall(r'^\[(owner-read:[a-f0-9]+)\] Observation:', prompt, re.MULTILINE)
@@ -482,3 +484,73 @@ def test_conversation_refusal_guides_planner_to_missing_evidence(f, socket_root,
         record_property('model_calls', provider.calls)
         record_property('review_dispositions', ','.join(reviews))
         record_property('planner_received_specific_feedback', planner_saw_feedback)
+
+
+def test_overlapping_recall_returns_to_planner_after_invalid_study(f, socket_root, record_property):
+    """Overlapping results should suggest a targeted original even after invalid Study."""
+    from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import TaskBudget
+
+    goal = 'What pickup time did I write in the pool log for the ceramics studio?'
+    answer = 'In your pool log, you wrote 16:40.'
+    searches = ('ceramics', 'studio', 'pool log')
+    handoff = 'Before another lookup, identify the material gap it could resolve.'
+    progress = 'visible locators (0 new) and 0 new complete previews'
+    invalid = 'Study could not record a supported assessment for this evidence.'
+    calls = []
+    planner_prompts = []
+
+    class Model:
+        supports_image_input = False
+
+        def generate_json(self, request):
+            prompt = request.prompt
+            calls.append(prompt)
+            step = len(calls)
+            if step in (1, 2, 4):
+                if step == 4:
+                    assert progress in prompt and invalid in prompt and handoff in prompt
+                    assert 'Elapsed work:' in prompt and 'Model calls: 3.' in prompt
+                    assert 'Charged tokens: 330 input, 90 output.' in prompt
+                    assert 'Planner owns scope and the next action.' in prompt
+                    planner_prompts.append(prompt)
+                query = searches[{1: 0, 2: 1, 4: 2}[step]]
+                action = tool_action(SEARCH_MEMORY_TOOL_ID, {'query': query, 'source_types': ['conversation']})
+            elif step == 3:
+                assert progress in prompt
+                action = tool_action(REVISE_CHECKS_TOOL_ID, {'assessment': {
+                    'status': 'advancing', 'basis': 'evidence',
+                    'reason': 'The search settled the time.', 'evidence_refs': [], 'criteria': [],
+                }})
+            else:
+                assert step == 5 and '16:40' in prompt and invalid not in prompt
+                assert 'visible locators (1 new) and 1 new complete previews' in prompt
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': answer}
+            return InferenceResult(json_value=action, raw_response=json.dumps(action),
+                                   usage={'input_tokens': 110, 'output_tokens': 30})
+
+    with calendar_worker(f, socket_root, None, Model(), socket=True) as (daemon, _, conversation, client):
+        history = (
+            'The ceramics studio pickup time is recorded in a separate pool log.',
+            'The ceramics studio pickup uses the side entrance.',
+            'Pool log entry: I wrote 16:40 for pickup.',
+            *(f'Unrelated garden fixture {index}.' for index in range(17)),
+        )
+        for index, content in enumerate(history):
+            conversation.record(owner_user_id='owner', role='user', content=content,
+                                source='desktop', source_message_id=f'study-handoff-{index}')
+        message = client.request('experimental_owner_ingress', prompt=goal)['message_id']
+        assert worker_status(lambda: daemon.owner_message_status(message), timeout=25) == 'ready'
+        assert len(planner_prompts) == 1
+        draft = client.request('experimental_owner_take_draft', message_id=message)
+        assert draft['message'] == answer
+        assert client.request('experimental_owner_ack_draft', message_id=message,
+                              acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+        timeline = client.request('desktop_conversation_history', user='owner')['messages']
+        [reply] = [item for item in timeline if item['id'] == 'owner:' + message]
+        assert reply['content'] == answer
+        checkpoint = daemon.runtime.question_store.load_task_checkpoint(message)
+        budget = TaskBudget.from_dict(checkpoint.metadata['single_loop_checkpoint']['budget'])
+        assert budget.usage()['charged'] == {'actions': 3, 'model_calls': 5, 'input_tokens': 550, 'output_tokens': 150}
+        assert budget.limits.elapsed_ms is None
+        record_property('model_calls', 5)
+        record_property('invalid_study_handoff', True)

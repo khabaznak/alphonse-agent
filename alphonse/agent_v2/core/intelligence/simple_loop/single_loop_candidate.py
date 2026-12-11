@@ -289,6 +289,7 @@ class CandidateHost:
     prepare_progress_choice: Callable[[str, int, bool, bool, StudyInputs], Callable[[], dict]] | None = None
     pending_observation: Callable[[str], bool] | None = None
     study_observation_identity: Callable[[str], str | None] | None = None
+    study_evidence_delta: Callable[[Any, str | None], tuple[str, bool]] | None = None
     study_targets: Callable[[tuple[str, ...]], tuple[StudyTarget, ...]] | None = None
     study_read_refusal: Callable[[str, str, dict, StudyInputs, dict], str | None] | None = None
     may_run_study_phase: Callable[[], bool] | None = None
@@ -562,6 +563,15 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     force_study = (offer_study and host.may_run_study_phase is not None and host.may_run_study_phase()
                                    and (new_evidence_for_open_criterion or new_pending
                                         or (not scope_changed and (study_inputs.repeated_result or latest_pending))))
+                    delta, overlap = (host.study_evidence_delta(projection, latest)
+                                      if host.study_evidence_delta is not None else ('', False))
+                    if delta:
+                        study_input += '\n' + delta
+                    invalid_study = not offer_study and state.study_assessment.get('invalid_output')
+                    inconclusive = (prior is not None and not scope_changed
+                                    and prior['status'] in {'waiting', 'stagnant', 'unknown'})
+                    if not force_study and (invalid_study or inconclusive or overlap or study_inputs.repeated_result):
+                        study_input += STUDY_HANDOFF
                     study_scope = state.study_assessment.get('scope_key', state.study_assessment.get('condition_key'))
                     scoped_refusals = {(item['tool'], item['reason']) for item in state.action_rejections.values()
                                        if item.get('scope_key') == study_scope and item['reason'] in STUDY_READ_REFUSALS}
@@ -580,16 +590,12 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                         study_input += ('\nPrevious Study assessment. Use its evidence and open criteria '
                                         'to decide what could change the outcome.\n'
                                         + json.dumps(prior, ensure_ascii=False))
-                        if not force_study and not scope_changed and prior['status'] in {'waiting', 'stagnant'}:
-                            study_input += STUDY_HANDOFF
                     elif state.working_checks:
                         study_input += ('\nWorking progress checks proposed for this task. Use the original goal '
                                         'and verified observations to assess them.\n'
                                         + json.dumps(state.working_checks, ensure_ascii=False))
-                    if (not offer_study and state.study_assessment.get('invalid_output')):
-                        study_input += ('\nStudy could not record a supported assessment for this evidence. '
-                                        'Use the verified observations to decide whether there is useful '
-                                        'authorized work or whether to report what remains open.')
+                    if invalid_study:
+                        study_input += '\nStudy could not record a supported assessment for this evidence.'
                     if offer_study and (state.evidence_sources or state.action_rejections):
                         study_input += STUDY_INSTRUCTIONS
                     elif state.evidence_sources:

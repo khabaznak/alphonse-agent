@@ -232,6 +232,8 @@ def test_study_progress_through_owner_ipc(tmp_path, monkeypatch, invalid):
             elif self.call == 5:
                 assert ('Study could not record a supported assessment' in prompt) == (invalid != 'none')
                 assert 'Planner owns scope and the next action' in prompt and LABEL in prompt
+                assert 'Before another lookup, identify the material gap it could resolve.' in prompt
+                assert 'Model calls: 4.' in prompt and 'Charged tokens: 400 input, 80 output.' in prompt
                 action = _tool(WEB_SEARCH_TOOL_ID, {'query': 'fictional pantry current collection rules'})
             elif self.call == 7:
                 assert 'Publish the desk release record' in prompt

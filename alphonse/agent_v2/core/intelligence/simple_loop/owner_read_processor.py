@@ -74,7 +74,7 @@ from .owner_private_knowledge_read import read_private_knowledge
 from .owner_tool_outcome import is_tool_outcome, supports_execution_outcome, withdrawable_read_receipt
 from .owner_conversation_coverage import (
     compact_conversation_read, compact_conversation_search, conversation_projection_gaps, conversation_search_locators,
-    conversation_scope_review_evidence, current_conversation_searches,
+    conversation_scope_review_evidence, conversation_study_delta, current_conversation_searches,
 )
 from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
 from .study import REVISE_CHECKS_DESCRIPTOR, study_action_schema
@@ -581,11 +581,18 @@ class OwnerReadConversationProcessor:
                 if include_study:
                     work = checkpoint.budget
                     remaining = {key: max(value, 0) for key, value in work.remaining_work().items() if value is not None}
-                    time_left = work.remaining_elapsed_ms(self.now_ms())
+                    now = self.now_ms()
+                    time_left = work.remaining_elapsed_ms(now)
                     if time_left is not None:
                         remaining['elapsed_ms'] = max(time_left, 0)
-                    projection += (f"\nCounted tool actions so far: {work.usage()['charged']['actions']}. "
-                                   'Remaining allowance for work before the final reporting reserve. '
+                    usage = work.usage()
+                    charged = usage['charged']
+                    token_note = ' Token counts include reservations for unreported usage.' if usage['unknown_usage'] else ''
+                    projection += (f"\nCounted tool actions so far: {charged['actions']}. "
+                                   f"Elapsed work: {work.elapsed_ms(now) / 1000:.1f} seconds. "
+                                   f"Model calls: {charged['model_calls']}. "
+                                   f"Charged tokens: {charged['input_tokens']} input, {charged['output_tokens']} output."
+                                   + token_note + ' Remaining allowance for work before the final reporting reserve. '
                                    'Use it to weigh the next step against what that step could establish.\n'
                                    + json.dumps(remaining, ensure_ascii=False))
                 compound = mcp_inventory_bindings()
@@ -2664,6 +2671,7 @@ class OwnerReadConversationProcessor:
                 study_inputs=inputs))
                 if atomic is not None and not scheduled_origin and not telegram_origin else None,
             pending_observation=pending_observation, study_observation_identity=study_observation_identity,
+            study_evidence_delta=lambda projection, latest: conversation_study_delta(projection, latest, returned_observations()),
             study_read_refusal=study_read_refusal,
             may_run_study_phase=lambda: (audit_inventory() is not None or not private_provider_observed() or continued_status),
             reads_live_scope=(lambda tool, args: (
