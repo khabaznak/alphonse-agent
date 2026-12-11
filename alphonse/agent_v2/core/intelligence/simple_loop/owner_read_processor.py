@@ -2324,6 +2324,24 @@ class OwnerReadConversationProcessor:
                     return ref
             return None
 
+        def web_fetch_expansion_limit(actor_id, ref, refs):
+            tool_id = 'native.web_fetch'
+            bound = observations.get(ref)
+            descriptor = context.tools.get(tool_id)
+            if (not bound or bound[0] != tool_id or bound[2].get('truncated') is not True
+                    or descriptor is None or not access(actor_id, ref)):
+                return None
+            max_chars = descriptor.metadata.get('fetch_max_chars')
+            if type(max_chars) is not int or max_chars <= 0:
+                return None
+            expanded = {**bound[1], 'max_chars': max_chars}
+            if (matches_deferred_web_url(periodic_web_url, expanded)
+                    or web_fetch_covers(expanded, bound[1], bound[2], max_chars=max_chars)
+                    or not allowed(actor_id, tool_id, expanded)
+                    or covered_web_fetch(actor_id, tool_id, expanded, refs) is not None):
+                return None
+            return max_chars
+
         def web_research_needs_summary():
             if not any(tool in WEB_TOOL_IDS for tool, _, _ in observations.values()):
                 return False
@@ -2554,6 +2572,7 @@ class OwnerReadConversationProcessor:
             execute_host_bash=execute_host_bash if host_bash_enabled else None,
             defer_identical_failed_read=defer_identical_failed_read,
             covered_web_fetch=covered_web_fetch,
+            web_fetch_expansion_limit=web_fetch_expansion_limit,
             checkpoint_pause=None if separate else checkpoint_pause, prepare_choice=prepare_choice,
             prepare_progress_choice=(lambda projection, limit, offer, force, inputs: prepare_choice(
                 projection, limit, include_study=True, offer_study=offer, force_study=force,

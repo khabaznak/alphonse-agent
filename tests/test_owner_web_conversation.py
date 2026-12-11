@@ -77,6 +77,40 @@ def test_web_fetch_coverage_preserves_expansion_and_distinct_queries():
     assert not web_fetch_covers({'url': final_url}, original, {'status': 'failed'})
 
 
+@pytest.mark.parametrize('case, expected_limits', [
+    ('expandable', [100, 500]), ('complete', [100]), ('capped', [100]),
+])
+def test_owner_planner_feedback_for_reused_web_snapshot(case, expected_limits):
+    from alphonse.agent_v2.evaluation.dojo_web_snapshot_expansion import CODE, URL, run
+
+    class Provider:
+        supports_image_input = False
+
+        def generate_json(self, request):
+            if case == 'expandable' and CODE not in request.prompt:
+                assert 'max_chars set to 500' in request.prompt
+                decision = {'kind': 'tool', 'tool_id': 'native.web_fetch',
+                            'arguments': {'url': URL, 'max_chars': 500}, 'text': None}
+            else:
+                assert 'choose a different source' in request.prompt
+                assert 'max_chars set to' not in request.prompt
+                text = f'The pickup code is {CODE}.' if case != 'capped' else (
+                    'Saturday pickup is at the north desk. The portion I could read did not show the code.')
+                decision = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': text}
+            return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    router = InferenceRouter(provider=Provider(), default_profile=ModelProfile('test', 'fixture', 'offline'))
+    report = run(router, case, timeout=8)
+    assert report['status']['status'] == 'ready'
+    assert report['acknowledgement']['status'] == 'client_acknowledged'
+    assert report['decisions'][2]['cache_feedback']
+    assert [request['effective_max_chars'] for request in report['requests']] == expected_limits
+    assert [request['after_decision'] for request in report['requests']] == (
+        [1, 3] if case == 'expandable' else [1])
+    assert (CODE in report['draft']['message']) == (case != 'capped')
+
+
 @pytest.mark.parametrize('repeat_failed_read', [False, True])
 @pytest.mark.parametrize('http_status,error_code', [(503, 'searxng_http_error'),
                                                    (200, 'searxng_upstream_unavailable')])

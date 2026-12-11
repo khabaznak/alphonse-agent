@@ -278,6 +278,7 @@ class CandidateHost:
     execute_host_bash: Callable[[str, dict[str, Any], str], dict[str, Any]] | None = None
     defer_identical_failed_read: Callable[[str, str, dict[str, Any], tuple[str, ...]], bool] | None = None
     covered_web_fetch: Callable[[str, str, dict[str, Any], tuple[str, ...]], str | None] | None = None
+    web_fetch_expansion_limit: Callable[[str, str, tuple[str, ...]], int | None] | None = None
     # The host may durably pause at a quiescent boundary. It must persist and
     # fence the pause before returning True; this callback grants no authority.
     checkpoint_pause: Callable[[CandidateState], bool] | None = None
@@ -493,9 +494,16 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 decision_input += ('\nThe previous identical read failed, so its immediate repeat was not dispatched. '
                                    'Consider another available route or explain what remains unavailable.')
             if state.reused_web_fetch_ref:
-                decision_input += (f'\nA requested page is already recorded at {state.reused_web_fetch_ref}. '
-                                   'Use the recorded text. If it leaves a material gap, choose a different source '
-                                   'or explain what remains uncertain. Repeating the same fetch now cannot add evidence.')
+                decision_input += f'\nA requested page is already recorded at {state.reused_web_fetch_ref}. '
+                expansion = (host.web_fetch_expansion_limit(state.actor, state.reused_web_fetch_ref,
+                             tuple(state.evidence_sources)) if host.web_fetch_expansion_limit else None)
+                if expansion is not None:
+                    decision_input += ('That snapshot is truncated. If more of the page could resolve an open '
+                                       'question, call native.web_fetch with the same URL and '
+                                       f'max_chars set to {expansion}. An identical retry reuses the snapshot.')
+                else:
+                    decision_input += ('Use the recorded text. If it leaves a material gap, choose a different source '
+                                       'or explain what remains uncertain. Repeating the same fetch now cannot add evidence.')
                 if host.resumed_work:
                     decision_input += (' This is a snapshot from its original check. A later wake can '
                                        'make one fresh check of its exact saved URL if the owner authorized that check.')
