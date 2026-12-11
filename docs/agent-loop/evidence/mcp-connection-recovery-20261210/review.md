@@ -158,6 +158,34 @@ reported counts and elapsed rehearsal durations. Billing was unmeasured.
 The installed Desktop app was left as it was. The live smoke exercised the
 candidate daemon with the saved local Home Assistant connection.
 
+## Rebase verification
+
+The MCP change rebased cleanly onto `9fc838d8` as `36746512`. The incoming
+merges shorten forced Study and let the planner expand a reused cached web
+snapshot when it can supply new evidence. The focused Python run passed
+276 tests with two skips. The Desktop suite passed 504 tests and the Vite
+production build succeeded. The signed app bundle's daemon also passed
+disposable startup, owner IPC and persistence checks.
+
+Both Terra and Sol delivered the simulated timeout and fresh successful
+discovery on follow-up. All four natural turns delivered with zero provider
+tool invocations and both original effect records preserved. Both models
+accepted the authorized compound fixture action and rejected the Spanish
+connection-only write proposal. The Sensei passed the focused rebase checks
+with 2/2 in all six exercised areas. Flo passed the focused rebase review at
+8/8 and passed ten independent Study, web reuse and fenced-restart checks.
+The real Home Assistant discovery-only
+smoke passed independently. It reached the saved catalog in the disposable
+daemon with zero provider tool calls.
+
+The Desktop bundle built from `36746512` replaced the previous local app
+after a validated SQLite backup. The restarted LaunchAgent loaded the staged
+sidecar and the Desktop reopened. The first installed discovery reported
+unreachable while macOS prompted for the helper's Local Network permission.
+The installed follow-up returned the Home Assistant MCP catalog and recorded
+a successful connection check. Both persisted tool histories contained only
+the native connection check among MCP operations.
+
 ## Reproduction
 
 Run the Python regression suites with a short `--basetemp` on macOS to fit
@@ -169,7 +197,7 @@ The runner records replies, model calls, usage, provider RPCs and fence checks.
 ```bash
 PYTHONPATH=.:tests ALPHONSE_REHEARSAL_MODEL=gpt-6.1-terra \
   ALPHONSE_REHEARSAL_OUTPUT=/tmp/mcp-rehearsal \
-  python -m pytest -q docs/agent-loop/evidence/mcp-connection-recovery-20261210/run_configured.py
+  python -m pytest -p conftest -q docs/agent-loop/evidence/mcp-connection-recovery-20261210/run_configured.py
 ```
 
 The [scope controls](run_scope_controls.py) use a scripted proposal and the
