@@ -233,3 +233,198 @@ def test_owner_replay_needs_current_readback_after_restart(
             assert home.calls.count((HOME_CONTEXT_TOOL, {})) == 4
         finally:
             daemon.stop()
+
+
+def test_owner_checks_mcp_connection_independently_of_an_unresolved_write(owner_worker):
+    home = LostAcknowledgementHome()
+    home.legacy = True
+    home.changed = True   # This service omits a trusted read-only grant.
+    home.context_tool_name = 'GetDateTime'
+
+    def configure(runtime):
+        return McpManagement(runtime.integration_store, runtime.user_store,
+                             http=home, callback_factory=CallbackFixture)
+
+    with TemporaryDirectory(prefix='mcp-check-', dir='/tmp') as directory:
+        socket_path = Path(directory) / 'owner.sock'
+        planner = ScriptedPlanner()
+        daemon, queue = owner_worker(planner, configure, socket_path=socket_path)
+        client = V2DaemonClient(socket_path)
+
+        def admin(action, **values):
+            return client.request('mcp_management', action=action, values=values)
+
+        def submit(prompt, steps, answer):
+            planner.steps = steps
+            planner.answer = answer
+            message_id = client.request('experimental_owner_ingress', prompt=prompt)['message_id']
+            assert worker_status(lambda: client.request('experimental_owner_status', message_id=message_id)['status']) == 'ready'
+            reply = client.request('experimental_owner_take_draft', message_id=message_id)
+            assert reply['message'] == answer
+            client.request('experimental_owner_ack_draft', message_id=message_id,
+                           acknowledgement_token=reply['acknowledgement_token'])
+            return message_id, reply
+
+        def fences():
+            with queue._connect() as connection:
+                return [tuple(row) for row in connection.execute('SELECT * FROM v2_owner_mcp_effect_fences')]
+
+        draft = admin('prepare', endpoint=ENDPOINT, bearer_token=home.access_token)
+        saved = admin('commit', draft_id=draft['id'], tool_names=[WRITE, home.context_tool_name])
+        target = {'server_id': saved['id'], 'revision': saved['revision']}
+        write = (owner_mcp.WRITE_TOOL, {**target, 'tool_name': WRITE, 'arguments': WRITE_ARGUMENTS})
+        submit('Turn on the synthetic porch light.', [write], 'I cannot confirm the device change.')
+        original = fences()
+        assert len(original) == 1 and home.lamp_on and home.calls == [(WRITE, WRITE_ARGUMENTS)]
+        home.rpc_methods.clear()
+        assert not daemon.runtime.mcp_management.available_reads(daemon.runtime.user_store.admin_user().user_id)
+
+        date = (owner_mcp.WRITE_TOOL, {**target, 'tool_name': home.context_tool_name, 'arguments': {}})
+        _, first = submit('Can you validate if you have access to Home Assistant? (through the MCP)', [date],
+                          'The tool was blocked before dispatch. Home Assistant access remains unknown.')
+        assert 'action_recovery' not in first and home.rpc_methods == []
+        checked, followup = submit('I do not know what that means, can you solve it ?',
+            [(owner_mcp.CONNECTION_TOOL, target)],
+            'The saved server responded and returned its MCP tool catalog. Tool invocation remains unverified.')
+        assert 'action_recovery' not in followup
+        assert 'No provider tool was called' in planner.prompt_by_task[checked][-1]
+        assert home.rpc_methods == ['server/discover', 'initialize', 'notifications/initialized', 'tools/list']
+        assert home.calls == [(WRITE, WRITE_ARGUMENTS)] and fences() == original
+        log = client.request('experimental_owner_work_log', message_id=checked)
+        assert log['activity']['latest'] == {
+            'tool_kind': 'mcp_connection', 'outcome': 'recorded', 'effects': 'not_reported'}
+
+        home.rpc_methods.clear()
+        explanation, _ = submit('What did that confirm?', [], 'I could reach the server and obtain its MCP catalog.')
+        assert 'previous_mcp_connection_check' in planner.prompt_by_task[explanation][0]
+        assert home.rpc_methods == []
+
+        daemon.stop()
+        daemon, queue = owner_worker(planner, configure, socket_path=socket_path, daemon_id='mcp-check-restarted')
+        client = V2DaemonClient(socket_path)
+        _, retry = submit('Repeat the original light command.', [write], 'The earlier action is still unconfirmed.')
+        assert retry['action_recovery'] == 'check_device_state'
+        assert home.calls == [(WRITE, WRITE_ARGUMENTS)] and fences() == original
+
+        planner.steps = [(owner_mcp.CONNECTION_TOOL, target)]
+        planner.answer = 'The saved MCP server responded and returned its tool catalog.'
+        undelivered = client.request('experimental_owner_ingress', prompt='Check the MCP connection again.')['message_id']
+        assert worker_status(lambda: client.request('experimental_owner_status', message_id=undelivered)['status']) == 'ready'
+        assert admin('pause', server_id=saved['id'], revision=saved['revision'])['status'] == 'paused'
+        work_log = client.request('experimental_owner_work_log', message_id=undelivered)
+        assert work_log['activity']['latest'] == {
+            'tool_kind': 'mcp_connection', 'outcome': 'source_withheld', 'effects': 'not_reported'}
+        assert 'Server returned a tool catalog' not in str(work_log['events'])
+        historic = client.request('experimental_owner_work_log', message_id=checked)
+        assert historic['activity']['latest']['outcome'] == 'recorded'
+        assert home.calls == [(WRITE, WRITE_ARGUMENTS)] and fences() == original
+
+
+def test_mcp_connection_request_does_not_authorize_write_shaped_tool_without_a_fence(owner_worker):
+    home = HomeFixture()
+    home.changed = True
+    home.context_tool_name = 'GetDateTime'
+    reviewed = []
+
+    def configure(runtime):
+        return McpManagement(runtime.integration_store, runtime.user_store, http=home, callback_factory=CallbackFixture)
+
+    def review(request):
+        evidence = json.loads(request.prompt.split('\n\n', 1)[1])
+        reviewed.append(evidence)
+        return False
+
+    with TemporaryDirectory(prefix='mcp-scope-', dir='/tmp') as directory:
+        socket_path = Path(directory) / 'owner.sock'
+        planner = ScriptedPlanner()
+        owner_worker(planner, configure, socket_path=socket_path, scope_review=review)
+        client = V2DaemonClient(socket_path)
+
+        def admin(action, **values):
+            return client.request('mcp_management', action=action, values=values)
+
+        draft = admin('prepare', endpoint=ENDPOINT, bearer_token=home.access_token)
+        saved = admin('commit', draft_id=draft['id'], tool_names=[WRITE, home.context_tool_name])
+        target = {'server_id': saved['id'], 'revision': saved['revision']}
+        home.rpc_methods.clear()
+        planner.steps = [(owner_mcp.WRITE_TOOL, {**target, 'tool_name': home.context_tool_name, 'arguments': {}}),
+                         (owner_mcp.CONNECTION_TOOL, target)]
+        planner.answer = 'Home Assistant respondió y devolvió el catálogo de MCP.'
+        prompt = '¿Puedes verificar si tienes acceso a Home Assistant a través de MCP?'
+        message_id = client.request('experimental_owner_ingress', prompt=prompt)['message_id']
+        assert worker_status(lambda: client.request('experimental_owner_status', message_id=message_id)['status']) == 'ready'
+        answer = client.request('experimental_owner_take_draft', message_id=message_id)
+        assert answer['message'] == planner.answer
+        assert home.rpc_methods == ['server/discover', 'tools/list'] and home.calls == []
+        assert len(reviewed) == 1 and reviewed[0]['current_owner_request'] == prompt
+        assert reviewed[0]['operation'] == {'tool': 'GetDateTime', 'arguments': {}, 'kind': 'write-classified'}
+        assert 'is outside the current owner request' in planner.prompt_by_task[message_id][1]
+
+
+def test_owner_can_deliver_verified_connection_result_after_a_withheld_question(owner_worker):
+    home = HomeFixture()
+    target = {}
+    turns = {}
+    reviewed_answers = []
+    first_prompt = '¿Puedes verificar si tienes acceso a Home Assistant a través de MCP?'
+    final_reply = 'Comprobé que Home Assistant responde y devuelve su catálogo de herramientas.'
+
+    class Planner:
+        supports_image_input = False
+
+        def generate_json(self, request):
+            review = request.metadata.get('owner_reasoning_review')
+            if review == 'question':
+                value = {'supported': False}
+            elif review == 'answer':
+                data = json.loads(request.prompt.split('\n\n', 1)[1])
+                reviewed_answers.append(data)
+                value = {'supported': data.get('verified_mcp_connection_checks') == [
+                    'The MCP connection responded and returned its tool catalog.']}
+            elif first_prompt in request.prompt and 'No entiendo qué significa' not in request.prompt:
+                assert 'available_mcp_connection_checks' in request.prompt
+                value = {'kind': 'answer', 'text': 'La conexión está configurada y todavía no la he comprobado.',
+                         'tool_id': None, 'arguments': None}
+            else:
+                count = turns.setdefault(request.task_id, 0)
+                turns[request.task_id] += 1
+                if count == 0:
+                    value = {'kind': 'tool', 'tool_id': owner_mcp.CONNECTION_TOOL, 'arguments': target, 'text': None}
+                elif count == 1:
+                    assert 'preceding_owner_message_for_references' in request.prompt
+                    assert first_prompt in request.prompt
+                    value = {'kind': 'question', 'text': '¿Qué problema quieres que resuelva?',
+                             'tool_id': None, 'arguments': None}
+                else:
+                    value = {'kind': 'answer', 'text': final_reply, 'tool_id': None, 'arguments': None}
+            return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    def configure(runtime):
+        return McpManagement(runtime.integration_store, runtime.user_store, http=home, callback_factory=CallbackFixture)
+
+    with TemporaryDirectory(prefix='mcp-check-', dir='/tmp') as directory:
+        socket_path = Path(directory) / 'owner.sock'
+        owner_worker(Planner(), configure, socket_path=socket_path)
+        client = V2DaemonClient(socket_path)
+
+        def submit(prompt):
+            message = client.request('experimental_owner_ingress', prompt=prompt)['message_id']
+            assert worker_status(lambda: client.request('experimental_owner_status', message_id=message)['status']) == 'ready'
+            answer = client.request('experimental_owner_take_draft', message_id=message)
+            client.request('experimental_owner_ack_draft', message_id=message,
+                           acknowledgement_token=answer['acknowledgement_token'])
+            return answer
+
+        def admin(action, **values):
+            return client.request('mcp_management', action=action, values=values)
+
+        draft = admin('prepare', endpoint=ENDPOINT, bearer_token=home.access_token)
+        saved = admin('commit', draft_id=draft['id'], tool_names=[WRITE])
+        target.update(server_id=saved['id'], revision=saved['revision'])
+        home.rpc_methods.clear()
+        submit(first_prompt)
+        assert home.rpc_methods == []
+        answer = submit('No entiendo qué significa. ¿Puedes resolverlo?')
+        assert answer['message'] == final_reply and len(reviewed_answers) == 1
+        assert home.rpc_methods == ['server/discover', 'tools/list'] and home.calls == []

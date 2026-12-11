@@ -460,6 +460,48 @@ class McpManagement:
     def available_writes(self, actor):
         return self._available_tools(actor, read_only=False)
 
+    def connection_targets(self, actor):
+        """Project saved connection targets and bounded read availability from Settings."""
+        with self._lock:
+            self._admin(actor)
+            with self._connection() as connection:
+                targets = []
+                for row in connection.execute("""SELECT server_id, revision, name, tools_json, enabled_json
+                    FROM v2_mcp_servers WHERE owner=? AND status='connected' ORDER BY lower(name), server_id""", (actor,)):
+                    selectable = [tool for tool in json.loads(row['tools_json']) if tool['input_schema']]
+                    approved = set(json.loads(row['enabled_json']))
+                    reads = {tool['name'] for tool in selectable if tool['read_only'] is True}
+                    targets.append({'server_id': row['server_id'], 'revision': row['revision'], 'name': row['name'],
+                                    'offered_read': bool(reads), 'approved_read': bool(reads & approved),
+                                    'approved_write': any(tool['read_only'] is False and tool['name'] in approved
+                                                          for tool in selectable)})
+                return targets
+
+    def _probe_server(self, connection, actor, server_id, revision):
+        if type(revision) is not int:
+            raise McpError("mcp_revision_mismatch")
+        row = self._server(connection, actor, server_id, revision)
+        if row["status"] != "connected":
+            raise PermissionError("mcp_connection_probe_not_allowed")
+        return row
+
+    def valid_connection_probe(self, actor, server_id, revision, *, connection=None):
+        """Verify the saved connection scope, including inside an owner claim transaction."""
+        try:
+            if connection is not None:
+                if (self._stopped or not connection.in_transaction or not self._same_authority_database(connection)
+                        or not self._active_admin(connection, actor)):
+                    return False
+                self._probe_server(connection, actor, server_id, revision)
+            else:
+                with self._lock:
+                    self._admin(actor)
+                    with self._connection() as current:
+                        self._probe_server(current, actor, server_id, revision)
+        except (OSError, TypeError, ValueError, sqlite3.Error):
+            return False
+        return True
+
     def _available_tools(self, actor, *, read_only):
         self._admin(actor)
         with self._lock, self._connection() as connection:
@@ -609,6 +651,33 @@ class McpManagement:
 
     def call_read(self, actor, *, server_id, revision, tool_name, arguments, guard=None):
         return self._call_tool(actor, server_id, revision, tool_name, arguments, guard=guard, read_only=True)
+
+    def check_connection(self, actor, *, server_id, revision, guard):
+        """Run authenticated discovery on the saved connection and discard its catalog."""
+        if not callable(guard):
+            raise PermissionError("mcp_connection_probe_requires_owner_dispatch")
+        guard()
+        with self._lock:
+            self._admin(actor)
+            with self._connection() as connection:
+                snapshot = self._probe_server(connection, actor, server_id, revision)
+
+        def check():
+            guard()
+            if not self.valid_connection_probe(actor, server_id, revision):
+                raise PermissionError("mcp_connection_probe_not_allowed")
+
+        deadline = monotonic() + 12
+        phase = "authorization"
+        try:
+            token = self._access_token(actor, snapshot, deadline=deadline, guard=check)
+            phase = "discovery"
+            self._discover(snapshot["endpoint"], token=token, deadline=deadline, guard=check)
+        except McpError as exc:
+            check()
+            exc.phase = phase
+            raise
+        check()
 
     def call_write(self, actor, *, server_id, revision, tool_name, arguments, guard, before_dispatch=None):
         if not callable(guard):

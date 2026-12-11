@@ -36,6 +36,17 @@ INTEGRATION_DIAGNOSTIC_REPLY_INSTRUCTIONS = (
     'A credential-phase failure with no Inbox contact says nothing about whether the mailbox can be read. '
     'Ignore separate checks for this review.'
 )
+MCP_OPERATION_SCOPE_INSTRUCTIONS = (
+    'Does the authenticated current owner request authorize this exact operation and target? '
+    'For a write-classified operation, require an affirmative request for the proposed action. '
+    'A connection check, an explanation, a question about capability, or an old action in the '
+    'conversation does not authorize a write. A short follow-up continues the exchange it '
+    'refers to. An older action needs a current reference that actually requests that action. '
+    'For the known entity snapshot, accept an authorized request for its information or an '
+    'explicit action for which the snapshot checks the same requested entity. Match the '
+    'operation and arguments. Decline when the intent or target is ambiguous. Judge the '
+    'current request and any corrections in their original language.'
+)
 CONVERSATION_SCOPE_INSTRUCTIONS = (
     'Decide whether the proposed reply answers the owner’s request using the completed alternatives shown. '
     'For every open search, identify later eligible evidence that resolves the same outstanding requirement. '

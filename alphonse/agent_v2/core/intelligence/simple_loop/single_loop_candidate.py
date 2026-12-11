@@ -24,7 +24,8 @@ from .task_budget import BudgetExhausted, SQLiteTaskBudgetStore, SyntheticEvalua
 from .prerequisite import (
     ANSWER_NOT_VERIFIED, DECISION_FORMAT_INVALID, DUPLICATE_PROPOSAL_WITHHELD, EVIDENCE_RECHECK_REFUSALS,
     PARSE_REPAIR_EFFECT_WITHHELD,
-    MCP_QUERY_REQUIRES_LIVE_CONTEXT, READ_DISPATCH_REFUSALS, RECOVERY_REFUSALS,
+    MCP_OPERATION_NOT_AUTHORIZED, MCP_OPERATION_REVIEW_UNAVAILABLE, MCP_QUERY_REQUIRES_LIVE_CONTEXT,
+    READ_DISPATCH_REFUSALS, RECOVERY_REFUSALS,
     ActionRejected, FEEDBACK, MissingPrerequisite, PENDING_RESULT_OUTSTANDING, QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL,
     QUESTION_REFUSALS, QUESTION_REJECTED, READ_ALREADY_PENDING, READ_NOT_DISPATCHED, READ_RETRY_UNCHANGED,
     REJECTION_FEEDBACK, STUDY_READ_REFUSALS, proposal_key, recovery_key,
@@ -256,6 +257,7 @@ class CandidateHost:
     commit_owner_schedule: Callable[[Any, dict, str], Any] | None = None
     commit_owner_monitor: Callable[[Any, dict, str], Any] | None = None
     commit_disposable_handoff: Callable[[Any, dict, str], Any] | None = None
+    review_mcp_operation: Callable[[dict, str], bool] | None = None
     execute_mcp_write: Callable[[str, dict[str, Any], str], dict[str, Any]] | None = None
     execute_mcp_read: Callable[[dict[str, Any], str], tuple[dict[str, Any], Any]] | None = None
     allow_question: Callable[[dict, str], bool | str] | None = None
@@ -1034,7 +1036,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         host_bash = (tool_id == 'native.bash' and not disposable and descriptor is not None
                      and descriptor.read_only is False and host.atomic_checkpoint is not None
                      and callable(host.authorize_host_bash) and callable(host.execute_host_bash))
-        from .owner_mcp import MCP_TOOLS, READ_TOOL, WRITE_TOOL, is_reconnect_receipt, unsupported_wrapper_query
+        from .owner_mcp import CONNECTION_TOOL, MCP_TOOLS, READ_TOOL, WRITE_TOOL, is_reconnect_receipt, unsupported_wrapper_query
         from .owner_mcp_effect_fence import UnreconciledMcpEffect
         mcp_write = (tool_id == WRITE_TOOL and descriptor is not None and descriptor.read_only is False
                      and descriptor.metadata.get('sensitive_content') is True
@@ -1093,6 +1095,27 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             continue
         if _cancelled(host):
             return _terminal(host, state, 'cancelled', 'cancelled')
+        if mcp_write and host.review_mcp_operation is not None:
+            key = proposal_key(decision, scope_key=recovery_scope)
+            if key in state.action_rejections:
+                return _terminal(host, state, 'blocked', 'candidate_repeated_rejected_action')
+            try:
+                reviewed = host.review_mcp_operation(decision, fingerprint) is True
+                reason = MCP_OPERATION_NOT_AUTHORIZED
+            except DecisionSuperseded:
+                continue
+            except ReasoningReviewUnavailable:
+                reviewed, reason = False, MCP_OPERATION_REVIEW_UNAVAILABLE
+            except BudgetExhausted as exc:
+                return _terminal(host, state, 'blocked', 'BudgetExhausted:' + str(exc))
+            if _cancelled(host):
+                return _terminal(host, state, 'cancelled', 'cancelled')
+            if blocker := _freshness_blocker(host, state, fingerprint, compact_limit):
+                return _terminal(host, state, 'blocked', blocker)
+            if not reviewed:
+                state.action_rejections[key] = {'tool': tool_id, 'reason': reason, 'scope_key': recovery_scope}
+                _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
+                continue
         if (ordinary_read and study_inputs is not None and host.study_read_refusal is not None
                 and study_inputs.same_scope(state) and prior is not None
                 and (prior['status'] in {'waiting', 'stagnant'}
@@ -1406,7 +1429,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     return state
                 continue
             else:
-                if (tool_id == INVENTORY_TOOL_ID or mcp_readback is not None
+                if (tool_id in {INVENTORY_TOOL_ID, CONNECTION_TOOL} or mcp_readback is not None
                         or gmail_acquisition is not None or gmail_search_renewed):
                     extra['read_context'] = host.context
                 if mcp_readback is not None:

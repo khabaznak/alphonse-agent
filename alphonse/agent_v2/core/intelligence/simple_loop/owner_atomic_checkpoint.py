@@ -176,6 +176,11 @@ def verify_finalized_owner_ack(queue: SQLiteMessageQueue, message_id: str, token
         return False
 
 
+def _recorded_reply_language(metadata):
+    marker = metadata.get(OWNER_REPLY_LANGUAGE_KEY)
+    return reply_language_tag(marker.get('tag')) if isinstance(marker, dict) else None
+
+
 def _finalized_owner_reply(conn, message_id: str, *, supplied=None, owner=None):
     """Read the bound finalized reply. Caller authenticates the local owner."""
     if supplied is None and not owner:
@@ -223,6 +228,7 @@ def _finalized_owner_reply(conn, message_id: str, *, supplied=None, owner=None):
     display = display_response(state.response, report_sources(observations, selected),
                                preserve_mixed_report=selected.get('preserve_mixed_report') is True,
                                status_question=selected.get('status_question') is True,
+                               reply_language=_recorded_reply_language(metadata),
                                continued_status=selected.get('continued_status') is True)
     if entries != {f'inbound:{message_id}': ('user', raw['goal'], row['owner_id']),
                        f'outbound:owner:{message_id}': ('assistant', display, row['owner_id'])}:
@@ -747,7 +753,8 @@ class OwnerAtomicCheckpoint:
                     tool_id = binding['tool_id']
                     observation = binding.get('mcp_observation')
                     if (self.scheduled_origin or state.status != 'completed'
-                            or tool_id != owner_mcp.READ_TOOL and not owner_mcp.valid_binding_locked(
+                            or tool_id not in {owner_mcp.READ_TOOL, owner_mcp.CONNECTION_TOOL}
+                            and not owner_mcp.valid_binding_locked(
                                 conn, tool_id, binding.get('arguments'), observation, self.task, context)
                             or tool_id == owner_mcp.SETUP_TOOL and state.response != owner_mcp.SETUP_MESSAGE
                             or tool_id == owner_mcp.WRITE_TOOL and not owner_mcp.is_lookup_result(observation)
@@ -806,6 +813,7 @@ class OwnerAtomicCheckpoint:
                 response = {'message_id': self.task.message_id,
                             'message': display_response(state.response, report_sources, private_desktop=True,
                                                         timezone_name=timezone_name,
+                                                        reply_language=_recorded_reply_language(raw['metadata']),
                                                         preserve_mixed_report=selected.get('preserve_mixed_report') is True,
                                                         status_question=status_question,
                                                         continued_status=selected.get('continued_status') is True),
@@ -886,7 +894,7 @@ class OwnerAtomicCheckpoint:
         if tool == OWNER_GMAIL_SEARCH_TOOL_ID:
             return valid_owner_gmail_search_locked(conn, actor, arguments, payload, context=context,
                                                    historical=historical, presented_at=presented_at)
-        if tool == owner_mcp.READ_TOOL:
+        if tool in {owner_mcp.READ_TOOL, owner_mcp.CONNECTION_TOOL}:
             return owner_mcp.valid_binding_locked(conn, tool, arguments, payload, self.task, context)
         validate = {OWNER_CALENDAR_TOOL_ID: valid_owner_calendar_locked,
                     OWNER_OUTLOOK_TOOL_ID: valid_owner_outlook_locked}[tool]
@@ -1041,6 +1049,7 @@ class OwnerAtomicCheckpoint:
                     content=display_response(state.response, report_sources(raw['metadata']['owner_read_observations'], selected),
                                              preserve_mixed_report=selected.get('preserve_mixed_report') is True,
                                              status_question=selected.get('status_question') is True,
+                                             reply_language=_recorded_reply_language(raw['metadata']),
                                              continued_status=selected.get('continued_status') is True),
                     source='desktop', source_message_id=f'outbound:owner:{self.task.message_id}',
                     connection=conn)
@@ -1198,7 +1207,7 @@ class OwnerAtomicCheckpoint:
                     raise CheckpointConflict('owner_atomic_study_update_unbound')
             if state.action_rejections != previous.action_rejections:
                 from .prerequisite import (DUPLICATE_PROPOSAL_WITHHELD, EVIDENCE_RECHECK_REFUSALS,
-                                           PARSE_REPAIR_EFFECT_WITHHELD,
+                                           MCP_OPERATION_REFUSALS, PARSE_REPAIR_EFFECT_WITHHELD,
                                            QUESTION_PROPOSAL, QUESTION_REFUSALS, READ_DISPATCH_REFUSALS, READ_NOT_DISPATCHED, READ_RETRY_UNCHANGED,
                                            RECOVERY_REFUSALS, STUDY_READ_REFUSALS, proposal_key,
                                            recovery_key, recovery_subject)
@@ -1213,7 +1222,13 @@ class OwnerAtomicCheckpoint:
                 rejected = state.action_rejections[key]
                 scope_key = rejected.get('scope_key', '')
                 reason = rejected['reason']
-                if reason in RECOVERY_REFUSALS or (reason in READ_DISPATCH_REFUSALS and scope_key):
+                if reason in MCP_OPERATION_REFUSALS:
+                    from .owner_mcp import WRITE_TOOL
+
+                    valid = (selected_decision.get('kind') == 'tool' and selected_decision.get('tool_id') == WRITE_TOOL
+                             and rejected['tool'] == WRITE_TOOL and scope_key == marker.get('recovery_scope')
+                             and key == proposal_key(selected_decision, scope_key=scope_key))
+                elif reason in RECOVERY_REFUSALS or (reason in READ_DISPATCH_REFUSALS and scope_key):
                     subject = recovery_subject(selected_decision, reason)
                     valid = (subject == rejected['tool'] and scope_key == marker.get('recovery_scope')
                              and key == recovery_key(reason, subject, scope_key))
@@ -1771,6 +1786,12 @@ class OwnerAtomicCheckpoint:
             if observation.get('status') in ('failed', 'pending', 'withheld') and not (failed_web_read or bounded_outcome):
                 raise CheckpointConflict('owner_atomic_failed_observation_invalid')
             from . import owner_mcp
+            if (tool_id == owner_mcp.CONNECTION_TOOL and not bounded_outcome
+                    and (self.scheduled_origin or self.telegram_origin
+                         or not self._active_read_outcome_context(read_context, tool_id)
+                         or not owner_mcp.valid_binding_locked(conn, tool_id, arguments, observation,
+                                                              self.task, read_context))):
+                raise CheckpointConflict('owner_mcp_evidence_unavailable')
             if mcp_readback is not None:
                 if (tool_id != owner_mcp.READ_TOOL or bounded_outcome or read_context is None
                         or read_context.is_cancelled() is not False
@@ -1806,8 +1827,10 @@ class OwnerAtomicCheckpoint:
                     raw['metadata'].pop(MODEL_VIEW_KEY, None)
                     state.status = 'completed'
                     state.response = owner_mcp.write_response(observation)
-            failed = bounded_outcome or failed_web_read or mcp_write and (observation['status'] == 'unconfirmed'
-                                                                        or observation.get('coverage') == 'unavailable')
+            failed = (bounded_outcome or failed_web_read
+                      or tool_id == owner_mcp.CONNECTION_TOOL and observation['status'] == 'unavailable'
+                      or mcp_write and (observation['status'] == 'unconfirmed'
+                                        or observation.get('coverage') == 'unavailable'))
             if undispatched:
                 budget.release_undispatched(reservation_id)
             else:

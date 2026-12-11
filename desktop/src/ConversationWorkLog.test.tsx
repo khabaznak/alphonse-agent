@@ -33,10 +33,63 @@ it("supports older work logs without inventing effects or pending work", async (
   const container = document.createElement("div"); const root = createRoot(container);
   const request = vi.fn(async () => ({ status: "completed", failure_code: null, notice: "May be incomplete.", events: [] })) as unknown as OwnerRequest;
   await act(async () => { root.render(<ConversationWorkLog request={request} messageId={"a".repeat(32)} active />); });
-  expect(container.textContent).toContain("No tool observations recorded yet.");
+  expect(container.textContent).toContain("No tool observations were recorded for this request.");
   expect(container.textContent).not.toContain("whether it ran");
   expect(container.textContent).not.toContain("Effects of local commands");
   await act(async () => { root.unmount(); });
+});
+
+it.each([
+  ["en-US", "No tool observations recorded yet.", "No tool observations were recorded for this request."],
+  ["es-MX", "Aún no se han registrado observaciones de herramientas.", "No se registraron observaciones de herramientas para esta solicitud."],
+])("distinguishes a running empty Work log from a finished one in %s", async (locale, running, settled) => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const language = vi.spyOn(navigator, "language", "get").mockReturnValue(locale);
+  let status = "running";
+  const request = vi.fn(async () => ({ status, failure_code: null, notice: "May be incomplete.", events: [],
+    activity: { recorded_action_count: 0, unconfirmed_effect_count: 0, pending_tool: false, latest: null } })) as unknown as OwnerRequest;
+  const render = (historyRevision: number) => root.render(<ConversationWorkLog request={request} messageId={"a".repeat(32)} historyRevision={historyRevision} active />);
+  try {
+    await act(async () => render(0));
+    expect(container.textContent).toContain(running);
+    status = "completed";
+    await act(async () => render(1));
+    expect(container.textContent).toContain(settled);
+    expect(container.textContent).not.toContain(running);
+  } finally {
+    await act(async () => root.unmount());
+    language.mockRestore();
+  }
+});
+
+it.each([
+  ["en-US", "mcp_connection", "recorded", "The MCP server responded and returned its tool list."],
+  ["en-US", "mcp_connection", "source_failed", "The MCP connection check could not be completed."],
+  ["en-US", "mcp_connection", "not_dispatched", "The MCP connection check did not run."],
+  ["es-MX", "mcp_connection", "recorded", "El servidor MCP respondió y devolvió su lista de herramientas."],
+  ["es-MX", "mcp_connection", "source_failed", "No se pudo comprobar la conexión MCP."],
+  ["es-MX", "mcp_connection", "not_dispatched", "La comprobación de la conexión MCP no se ejecutó."],
+  ["en-US", "mcp_connection", "source_withheld", "The MCP connection result is no longer available."],
+  ["es-MX", "mcp_connection", "source_withheld", "El resultado de la comprobación de la conexión MCP ya no está disponible."],
+  ["en-US", "mcp_tool", "not_dispatched", "The MCP tool did not run."],
+  ["es-MX", "mcp_tool", "not_dispatched", "La herramienta MCP no se ejecutó."],
+])("reports MCP activity in %s for %s with outcome %s", async (locale, toolKind, outcome, expected) => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const language = vi.spyOn(navigator, "language", "get").mockReturnValue(locale);
+  const request = vi.fn(async () => ({ status: "completed", failure_code: null, notice: "May be incomplete.", events: [],
+    activity: { recorded_action_count: 1, unconfirmed_effect_count: 0, pending_tool: false,
+      latest: { tool_kind: toolKind, outcome, effects: "not_reported" } } })) as unknown as OwnerRequest;
+  try {
+    await act(async () => root.render(<ConversationWorkLog request={request} messageId={"c".repeat(32)} active={false} revealFailure />));
+    const summary = [...container.querySelectorAll("p")].find((paragraph) => paragraph.textContent === expected);
+    expect(summary?.lang).toBe(locale.split("-")[0]);
+    expect(container.querySelector('[role="note"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    language.mockRestore();
+  }
 });
 
 it("shows the selected Gmail date range and live counts outside a closed work log", async () => {
@@ -288,7 +341,7 @@ it("shows loading then empty activity, and omits the control without an authoriz
   await act(async () => { disclosure.open = true; disclosure.dispatchEvent(new Event("toggle")); });
   expect(disclosure.textContent).toContain("Checking recorded work");
   await act(async () => resolve({ status: "blocked", failure_code: null, notice: "May be incomplete.", events: [], activity: { recorded_action_count: 0, unconfirmed_effect_count: 0, pending_tool: false, latest: null } }));
-  expect(disclosure.textContent).toContain("No tool observations recorded yet.");
+  expect(disclosure.textContent).toContain("No tool observations were recorded for this request.");
   await act(async () => root.unmount());
 });
 
@@ -372,7 +425,7 @@ it("does not replace newer activity with an older poll that finishes late", asyn
     expect(pending).toHaveLength(2);
     await act(async () => pending[1]({ status: "blocked", failure_code: "time_limit", notice: "May be incomplete.", events: [],
       activity: { recorded_action_count: 0, unconfirmed_effect_count: 0, pending_tool: false, pending_intent: null, latest: null } }));
-    expect(container.textContent).toContain("No tool observations recorded yet.");
+    expect(container.textContent).toContain("No tool observations were recorded for this request.");
     await act(async () => pending[0]({ status: "running", failure_code: null, notice: "May be incomplete.", events: [],
       activity: { recorded_action_count: 0, unconfirmed_effect_count: 0, pending_tool: true, pending_intent: "check_state", latest: null } }));
     expect(container.textContent).not.toContain("plans to check a state");

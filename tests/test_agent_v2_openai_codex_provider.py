@@ -164,7 +164,8 @@ def test_codex_provider_json_parses_fenced_json(monkeypatch: pytest.MonkeyPatch)
     assert result.json_value == {"ok": True}
 
 
-def test_simple_loop_provider_returns_cli_reported_usage_without_raw_trace(monkeypatch):
+@pytest.mark.parametrize('reconnect', [False, True])
+def test_simple_loop_provider_returns_cli_reported_usage_without_raw_trace(monkeypatch, reconnect):
     private_marker = 'synthetic-sensitive-source'
     seen = []
     def fake_run(command, **kwargs):
@@ -181,6 +182,8 @@ def test_simple_loop_provider_returns_cli_reported_usage_without_raw_trace(monke
             assert ('--disable', feature) in list(zip(command, command[1:]))
         Path(command[command.index('--output-last-message') + 1]).write_text('{"kind":"answer"}')
         trace = '\n'.join(json.dumps(event) for event in [
+            *([{'type': 'error', 'message': f'Reconnecting... 1/1 '
+                f'(stream disconnected before completion: {private_marker})'}] if reconnect else []),
             {'type': 'item.completed', 'item': {'type': 'agent_message', 'text': private_marker}},
             {'type': 'turn.completed', 'usage': {'input_tokens': 100, 'cached_input_tokens': 25,
                                                   'output_tokens': 15}},
@@ -264,6 +267,53 @@ def test_simple_loop_interruptible_dispatch_uses_same_scrubbed_environment(monke
 def test_cli_usage_remains_unknown_for_ambiguous_or_invalid_events(events):
     from alphonse.agent_v2.core.inference.openai_codex import _reported_codex_usage
     assert _reported_codex_usage('\n'.join(json.dumps(e) for e in events)) == {}
+
+
+_RECONNECT = {
+    'type': 'error',
+    'message': 'Reconnecting... 1/1 (stream disconnected before completion: stream closed before response.completed)',
+}
+_COMPLETED_WITH_USAGE = {
+    'type': 'turn.completed',
+    'usage': {'input_tokens': 101, 'output_tokens': 7, 'cached_input_tokens': 4},
+}
+
+
+_RATE_LIMIT_RETRY = 'Reconnecting... 1/5 (exceeded retry limit, last status: 429 Too Many Requests)'
+
+
+@pytest.mark.parametrize('message', [_RECONNECT['message'], 'Reconnecting... 1/5', _RATE_LIMIT_RETRY])
+def test_cli_usage_retains_actual_counters_after_a_recovered_transport_retry(message):
+    from alphonse.agent_v2.core.inference.openai_codex import _reported_codex_usage
+
+    events = [{'type': 'thread.started'}, {'type': 'turn.started'}, {'type': 'error', 'message': message},
+              {'type': 'item.completed'}, _COMPLETED_WITH_USAGE]
+    assert _reported_codex_usage('\n'.join(json.dumps(event) for event in events)) == {
+        'input_tokens': 101, 'output_tokens': 7,
+    }
+
+
+@pytest.mark.parametrize('events', [
+    [_RECONNECT, {'type': 'turn.failed'}],
+    [{'type': 'error', 'message': _RATE_LIMIT_RETRY}, {'type': 'turn.failed'}],
+    [{'type': 'error', 'message': 'exceeded retry limit, last status: 429 Too Many Requests'}, _COMPLETED_WITH_USAGE],
+    [_RECONNECT, {'type': 'error', 'message': 'fatal error'}, _COMPLETED_WITH_USAGE],
+    [_RECONNECT, _COMPLETED_WITH_USAGE, _COMPLETED_WITH_USAGE],
+    [_RECONNECT, {'type': 'turn.completed', 'usage': {'input_tokens': 0, 'output_tokens': 0}}],
+    [_RECONNECT, {'type': 'turn.completed', 'usage': {'input_tokens': 101, 'output_tokens': True}}],
+    [_RECONNECT, {'type': 'turn.completed', 'usage': {'input_tokens': 101}}],
+    [{**_RECONNECT, 'willRetry': False}, _COMPLETED_WITH_USAGE],
+    [{'type': 'error', 'message': 'Reconnecting... 2/1'}, _COMPLETED_WITH_USAGE],
+    [{'type': 'error', 'message': 'Reconnecting... ١/٥'}, _COMPLETED_WITH_USAGE],
+    [{'type': 'error', 'message': 'Reconnecting... 1/5 (terminal outage)'}, _COMPLETED_WITH_USAGE],
+    [{'type': 'error', 'message': _RATE_LIMIT_RETRY.replace('429 Too Many Requests', '503 Service Unavailable')},
+     _COMPLETED_WITH_USAGE],
+    [{'type': 'error', 'message': _RATE_LIMIT_RETRY[:-1] + ', request id: fixture)'}, _COMPLETED_WITH_USAGE],
+])
+def test_cli_usage_does_not_settle_from_an_ambiguous_reconnect_trace(events):
+    from alphonse.agent_v2.core.inference.openai_codex import _reported_codex_usage
+
+    assert _reported_codex_usage('\n'.join(json.dumps(event) for event in events)) == {}
 
 
 def test_cli_usage_does_not_fill_missing_counters_or_accept_malformed_trace():

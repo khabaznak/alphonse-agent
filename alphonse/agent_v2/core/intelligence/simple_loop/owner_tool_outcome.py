@@ -98,7 +98,7 @@ def withdrawable_read_field(tool_id: str) -> str | None:
     from .owner_outlook import OWNER_OUTLOOK_TOOL_ID
     from .owner_gmail import OWNER_GMAIL_TOOL_ID
     from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
-    from .owner_mcp import READ_TOOL
+    from .owner_mcp import CONNECTION_TOOL, READ_TOOL
 
     return {
         OWNER_CALENDAR_TOOL_ID: 'calendar_observation',
@@ -106,6 +106,7 @@ def withdrawable_read_field(tool_id: str) -> str | None:
         OWNER_GMAIL_TOOL_ID: 'gmail_observation',
         OWNER_GMAIL_SEARCH_TOOL_ID: 'gmail_search_observation',
         READ_TOOL: 'mcp_observation',
+        CONNECTION_TOOL: 'mcp_observation',
     }.get(tool_id)
 
 
@@ -121,6 +122,8 @@ def withdrawable_read_receipt(tool, arguments, payload):
                 or saved_gmail_failure_receipt(arguments, payload))
     if tool == OWNER_GMAIL_SEARCH_TOOL_ID:
         return saved_gmail_search_receipt(arguments, payload)
+    if tool == owner_mcp.CONNECTION_TOOL:
+        return owner_mcp.valid_tool_result(tool, payload, arguments=arguments)
     if tool == owner_mcp.READ_TOOL:
         from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
 
@@ -256,6 +259,8 @@ def device_state_guidance(conn, actor, bindings, mcp_service):
                 or not _valid_argument_keys(arguments)):
             continue
         if outcome['reason'] == 'effect_reconciliation_required':
+            if not expected_power_state(arguments['tool_name']) or power_target(arguments['arguments']) is None:
+                continue
             blocker = current_blocker(conn, mcp_service, actor, arguments)
             if blocker is not None and blocker['power_selector'] is not None:
                 return 'check_device_state'

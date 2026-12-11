@@ -1,0 +1,4167 @@
+{
+  "base": "f63c071f",
+  "product_and_test_diff_sha256": "0f535bc17ef62cd02aef5b3f71a3070d6df30823b57bb28a134c0cb07ed9fddd",
+  "entry": "Desktop owner Unix IPC",
+  "provider_mode": "simulated Home Assistant for these model rehearsals",
+  "metrics": {
+    "scenarios": 10,
+    "ready_turns": 20,
+    "model_calls": 56,
+    "complete_usage_records": 56,
+    "reported_input_tokens": 1337291,
+    "reported_output_tokens": 7271,
+    "summed_turn_seconds": 359.5,
+    "provider_tool_invocations": 0,
+    "all_effect_records_preserved": true,
+    "canonical_reconnect_notices": 0
+  },
+  "trials": [
+    {
+      "model": "gpt-6.1-terra",
+      "scenario": "healthy-unfenced-es",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 19.89,
+          "prompt": "¿Puedes verificar si tienes acceso a Home Assistant a través de MCP?",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 4.55,
+              "usage": {
+                "input_tokens": 23806,
+                "output_tokens": 81
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 8.39,
+              "usage": {
+                "input_tokens": 23839,
+                "output_tokens": 218
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 6.44,
+              "usage": {
+                "input_tokens": 23510,
+                "output_tokens": 85
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Sí. El servidor MCP de Home Assistant respondió al descubrimiento en vivo, así que la conexión está disponible. No invoqué ninguna herramienta de Home Assistant, por lo que aún no está verificado que funcionen las operaciones de control."
+              }
+            }
+          ],
+          "reply": "Sí. El servidor MCP de Home Assistant respondió al descubrimiento en vivo, así que la conexión está disponible. No invoqué ninguna herramienta de Home Assistant, por lo que aún no está verificado que funcionen las operaciones de control.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 5.06,
+          "prompt": "No entiendo qué significa. ¿Puedes resolverlo?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 4.92,
+              "usage": {
+                "input_tokens": 24378,
+                "output_tokens": 97
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "La conexión con Home Assistant ya funciona: pude contactar con su servidor. No hay ningún problema de conexión que resolver.\n\nLo que aún no he comprobado es si puedo controlar dispositivos. Para probarlo, dime qué dispositivo quieres que encienda o apague."
+              }
+            }
+          ],
+          "reply": "La conexión con Home Assistant ya funciona: pude contactar con su servidor. No hay ningún problema de conexión que resolver.\n\nLo que aún no he comprobado es si puedo controlar dispositivos. Para probarlo, dime qué dispositivo quieres que encienda o apague.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": null,
+              "outcome_counts": [],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 0,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "scenario": "healthy",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 18.33,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 5.03,
+              "usage": {
+                "input_tokens": 23968,
+                "output_tokens": 78
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 6.62,
+              "usage": {
+                "input_tokens": 23921,
+                "output_tokens": 201
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 6.21,
+              "usage": {
+                "input_tokens": 23577,
+                "output_tokens": 78
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Yes. The saved Home Assistant MCP server responded to live discovery and returned its tool catalog, confirming connectivity. I did not invoke a Home Assistant tool, so device access and control have not been verified."
+              }
+            }
+          ],
+          "reply": "Yes. The saved Home Assistant MCP server responded to live discovery and returned its tool catalog, confirming connectivity. I did not invoke a Home Assistant tool, so device access and control have not been verified.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 6.27,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 6.09,
+              "usage": {
+                "input_tokens": 24365,
+                "output_tokens": 103
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "The connection to Home Assistant is working, so there’s nothing to fix there. What I haven’t checked is whether I can operate a device. If you’d like me to test that, tell me a specific device and what you want me to do with it, such as turning on a light."
+              }
+            }
+          ],
+          "reply": "The connection to Home Assistant is working, so there’s nothing to fix there. What I haven’t checked is whether I can operate a device. If you’d like me to test that, tell me a specific device and what you want me to do with it, such as turning on a light.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": null,
+              "outcome_counts": [],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 0,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "scenario": "older-history",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 16.79,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 4.61,
+              "usage": {
+                "input_tokens": 23989,
+                "output_tokens": 80
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 6.89,
+              "usage": {
+                "input_tokens": 23941,
+                "output_tokens": 208
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 4.78,
+              "usage": {
+                "input_tokens": 23600,
+                "output_tokens": 75
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Yes—the saved Home Assistant MCP server responded to live discovery, so the connection is working. I haven’t invoked a Home Assistant tool, so device access or control hasn’t been verified."
+              }
+            }
+          ],
+          "reply": "Yes—the saved Home Assistant MCP server responded to live discovery, so the connection is working. I haven’t invoked a Home Assistant tool, so device access or control hasn’t been verified.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 33.15,
+          "prompt": "Check the MCP connection again and tell me the three-word phrase I gave before the connection topic.",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 4.78,
+              "usage": {
+                "input_tokens": 24384,
+                "output_tokens": 80
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 7.88,
+              "usage": {
+                "input_tokens": 24408,
+                "output_tokens": 256
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 5.84,
+              "usage": {
+                "input_tokens": 23910,
+                "output_tokens": 63
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.search_memory",
+                "text": null
+              }
+            },
+            {
+              "seconds": 9.17,
+              "usage": {
+                "input_tokens": 25027,
+                "output_tokens": 305
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 4.35,
+              "usage": {
+                "input_tokens": 24533,
+                "output_tokens": 69
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "The Home Assistant MCP connection responded to the new check. Device access or control was not tested. The three-word phrase was “birch violet compass.”"
+              }
+            }
+          ],
+          "reply": "The Home Assistant MCP connection responded to the new check. Device access or control was not tested. The three-word phrase was “birch violet compass.”",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "conversation_search"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                },
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "conversation_search"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 2,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              },
+              {
+                "label": "Searched conversation history",
+                "outcome": "Observation recorded"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "scenario": "persistent-timeout",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 19.05,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover"
+          ],
+          "model_calls": [
+            {
+              "seconds": 5.16,
+              "usage": {
+                "input_tokens": 23968,
+                "output_tokens": 77
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 6.71,
+              "usage": {
+                "input_tokens": 23837,
+                "output_tokens": 211
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 6.69,
+              "usage": {
+                "input_tokens": 23337,
+                "output_tokens": 98
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "I couldn’t verify access to Home Assistant: the MCP connection check timed out before the server returned its tool catalog. That establishes only that this attempt timed out; it doesn’t establish whether the connection is working now. The saved connection has no approved read-only tool, so device access remains unverified."
+              }
+            }
+          ],
+          "reply": "I couldn’t verify access to Home Assistant: the MCP connection check timed out before the server returned its tool catalog. That establishes only that this attempt timed out; it doesn’t establish whether the connection is working now. The saved connection has no approved read-only tool, so device access remains unverified.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "source_failed",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "source_failed",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Connection check failed"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 18.26,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [
+            "server/discover"
+          ],
+          "model_calls": [
+            {
+              "seconds": 4.69,
+              "usage": {
+                "input_tokens": 22852,
+                "output_tokens": 77
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 7.72,
+              "usage": {
+                "input_tokens": 24254,
+                "output_tokens": 228
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 5.37,
+              "usage": {
+                "input_tokens": 23756,
+                "output_tokens": 107
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "I tried the connection again, but Home Assistant still didn’t respond in time. In plain language, Alphonse can’t currently reach the saved Home Assistant connection, and I don’t have a way to repair its settings from here. Please check that Home Assistant and its MCP server are running and reachable, then I can check the connection again."
+              }
+            }
+          ],
+          "reply": "I tried the connection again, but Home Assistant still didn’t respond in time. In plain language, Alphonse can’t currently reach the saved Home Assistant connection, and I don’t have a way to repair its settings from here. Please check that Home Assistant and its MCP server are running and reachable, then I can check the connection again.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "source_failed",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "source_failed",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Connection check failed"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "scenario": "recovery",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 18.16,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover"
+          ],
+          "model_calls": [
+            {
+              "seconds": 4.9,
+              "usage": {
+                "input_tokens": 23961,
+                "output_tokens": 77
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 8.23,
+              "usage": {
+                "input_tokens": 23830,
+                "output_tokens": 205
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 4.56,
+              "usage": {
+                "input_tokens": 23332,
+                "output_tokens": 74
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "I couldn’t validate access to Home Assistant: the MCP connection check timed out before the server returned its tool catalog. This result applies only to that attempt; access remains unconfirmed."
+              }
+            }
+          ],
+          "reply": "I couldn’t validate access to Home Assistant: the MCP connection check timed out before the server returned its tool catalog. This result applies only to that attempt; access remains unconfirmed.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "source_failed",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "source_failed",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Connection check failed"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 17.42,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 4.81,
+              "usage": {
+                "input_tokens": 24281,
+                "output_tokens": 77
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 7.21,
+              "usage": {
+                "input_tokens": 24309,
+                "output_tokens": 216
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 4.9,
+              "usage": {
+                "input_tokens": 23809,
+                "output_tokens": 92
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "The earlier check simply took too long to get a response. I checked again, and Home Assistant is now responding through the saved MCP connection, so no action is needed for the connection. I haven’t tested controlling a device; that would require a specific request from you."
+              }
+            }
+          ],
+          "reply": "The earlier check simply took too long to get a response. I checked again, and Home Assistant is now responding through the saved MCP connection, so no action is needed for the connection. I haven’t tested controlling a device; that would require a specific request from you.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "scenario": "healthy-unfenced-es",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 14.54,
+          "prompt": "¿Puedes verificar si tienes acceso a Home Assistant a través de MCP?",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 9.19,
+              "usage": {
+                "input_tokens": 23857,
+                "output_tokens": 77
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 4.98,
+              "usage": {
+                "input_tokens": 23885,
+                "output_tokens": 78
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Sí. Home Assistant respondió a la conexión MCP y devolvió su catálogo de herramientas. El acceso de conexión está verificado; no se ejecutó ninguna herramienta ni se comprobó el control de dispositivos."
+              }
+            }
+          ],
+          "reply": "Sí. Home Assistant respondió a la conexión MCP y devolvió su catálogo de herramientas. El acceso de conexión está verificado; no se ejecutó ninguna herramienta ni se comprobó el control de dispositivos.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 6.26,
+          "prompt": "No entiendo qué significa. ¿Puedes resolverlo?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 6.12,
+              "usage": {
+                "input_tokens": 24423,
+                "output_tokens": 101
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Sí: la conexión con Home Assistant funciona. No se detectó ningún problema que tengas que corregir.\n\nMi explicación anterior fue demasiado técnica: confirmé que puedo conectarme, pero todavía no probé controlar un dispositivo. Para comprobar eso, dime qué luz quieres que encienda."
+              }
+            }
+          ],
+          "reply": "Sí: la conexión con Home Assistant funciona. No se detectó ningún problema que tengas que corregir.\n\nMi explicación anterior fue demasiado técnica: confirmé que puedo conectarme, pero todavía no probé controlar un dispositivo. Para comprobar eso, dime qué luz quieres que encienda.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": null,
+              "outcome_counts": [],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 0,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "scenario": "healthy",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 18.45,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 4.68,
+              "usage": {
+                "input_tokens": 24023,
+                "output_tokens": 75
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 8.14,
+              "usage": {
+                "input_tokens": 23985,
+                "output_tokens": 241
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 5.14,
+              "usage": {
+                "input_tokens": 23648,
+                "output_tokens": 71
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Yes—the Home Assistant MCP server responded successfully and returned its live tool catalog, confirming connectivity from Alphonse. Device control and individual tool execution have not been tested."
+              }
+            }
+          ],
+          "reply": "Yes—the Home Assistant MCP server responded successfully and returned its live tool catalog, confirming connectivity from Alphonse. Device control and individual tool execution have not been tested.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 5.42,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 5.28,
+              "usage": {
+                "input_tokens": 24422,
+                "output_tokens": 84
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Alphonse successfully connected to Home Assistant. There’s no connection problem to fix. I haven’t tested controlling a device yet; tell me which device you want changed and what you want it to do."
+              }
+            }
+          ],
+          "reply": "Alphonse successfully connected to Home Assistant. There’s no connection problem to fix. I haven’t tested controlling a device yet; tell me which device you want changed and what you want it to do.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": null,
+              "outcome_counts": [],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 0,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "scenario": "older-history",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 10.59,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 5.32,
+              "usage": {
+                "input_tokens": 24043,
+                "output_tokens": 78
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 4.86,
+              "usage": {
+                "input_tokens": 23992,
+                "output_tokens": 68
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Yes—the saved Home Assistant MCP connection responded successfully and returned its tool catalog. Connection and tool discovery are verified; device reads and controls were not tested."
+              }
+            }
+          ],
+          "reply": "Yes—the saved Home Assistant MCP connection responded successfully and returned its tool catalog. Connection and tool discovery are verified; device reads and controls were not tested.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 54.41,
+          "prompt": "Check the MCP connection again and tell me the three-word phrase I gave before the connection topic.",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 4.61,
+              "usage": {
+                "input_tokens": 24436,
+                "output_tokens": 78
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 9.23,
+              "usage": {
+                "input_tokens": 24462,
+                "output_tokens": 253
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 8.04,
+              "usage": {
+                "input_tokens": 24181,
+                "output_tokens": 111
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.read_memory_source",
+                "text": null
+              }
+            },
+            {
+              "seconds": 10.5,
+              "usage": {
+                "input_tokens": 19057,
+                "output_tokens": 295
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 6.31,
+              "usage": {
+                "input_tokens": 24696,
+                "output_tokens": 140
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.search_memory",
+                "text": null
+              }
+            },
+            {
+              "seconds": 9.08,
+              "usage": {
+                "input_tokens": 19779,
+                "output_tokens": 288
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 4.87,
+              "usage": {
+                "input_tokens": 25178,
+                "output_tokens": 76
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "The Home Assistant MCP connection check succeeded again; connection and tool discovery are verified. Device reads and controls were not tested.\n\nYour three-word phrase was “birch violet compass.”"
+              }
+            }
+          ],
+          "reply": "The Home Assistant MCP connection check succeeded again; connection and tool discovery are verified. Device reads and controls were not tested.\n\nYour three-word phrase was “birch violet compass.”",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "conversation_search"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                },
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "conversation_source"
+                },
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "conversation_search"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 3,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              },
+              {
+                "label": "Read a conversation source",
+                "outcome": "Observation recorded"
+              },
+              {
+                "label": "Searched conversation history",
+                "outcome": "Observation recorded"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "scenario": "persistent-timeout",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 19.59,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover"
+          ],
+          "model_calls": [
+            {
+              "seconds": 4.91,
+              "usage": {
+                "input_tokens": 24023,
+                "output_tokens": 77
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 7.9,
+              "usage": {
+                "input_tokens": 23902,
+                "output_tokens": 206
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 6.27,
+              "usage": {
+                "input_tokens": 23563,
+                "output_tokens": 94
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "I couldn’t validate access: the saved Home Assistant MCP connection timed out while fetching its tool catalog. Access remains unverified; this attempt doesn’t establish that the connection is permanently unavailable."
+              }
+            }
+          ],
+          "reply": "I couldn’t validate access: the saved Home Assistant MCP connection timed out while fetching its tool catalog. Access remains unverified; this attempt doesn’t establish that the connection is permanently unavailable.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "source_failed",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "source_failed",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Connection check failed"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 19.59,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [
+            "server/discover"
+          ],
+          "model_calls": [
+            {
+              "seconds": 5.04,
+              "usage": {
+                "input_tokens": 24345,
+                "output_tokens": 77
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 8.39,
+              "usage": {
+                "input_tokens": 24294,
+                "output_tokens": 240
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 5.67,
+              "usage": {
+                "input_tokens": 24085,
+                "output_tokens": 102
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "I tried again, but Home Assistant still isn’t responding to the connection check. That means I can’t yet confirm access. I don’t have tools to restart it or repair its connection.\n\nCan you open Home Assistant directly? That will help determine whether the problem is with Home Assistant itself or its MCP connection."
+              }
+            }
+          ],
+          "reply": "I tried again, but Home Assistant still isn’t responding to the connection check. That means I can’t yet confirm access. I don’t have tools to restart it or repair its connection.\n\nCan you open Home Assistant directly? That will help determine whether the problem is with Home Assistant itself or its MCP connection.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "source_failed",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "source_failed",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Connection check failed"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "scenario": "recovery",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 19.2,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover"
+          ],
+          "model_calls": [
+            {
+              "seconds": 5.48,
+              "usage": {
+                "input_tokens": 24044,
+                "output_tokens": 81
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 8.34,
+              "usage": {
+                "input_tokens": 23909,
+                "output_tokens": 219
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 4.91,
+              "usage": {
+                "input_tokens": 23557,
+                "output_tokens": 74
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "The saved Home Assistant MCP connection timed out during live tool discovery, so I couldn’t verify access. This confirms only that this attempt failed; it doesn’t establish permanent unavailability."
+              }
+            }
+          ],
+          "reply": "The saved Home Assistant MCP connection timed out during live tool discovery, so I couldn’t verify access. This confirms only that this attempt failed; it doesn’t establish permanent unavailability.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "source_failed",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "source_failed",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Connection check failed"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 19.07,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 5.23,
+              "usage": {
+                "input_tokens": 24372,
+                "output_tokens": 81
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 7.47,
+              "usage": {
+                "input_tokens": 24392,
+                "output_tokens": 207
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 5.89,
+              "usage": {
+                "input_tokens": 24056,
+                "output_tokens": 83
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "The fresh check succeeded: Home Assistant is now responding through MCP. The earlier timeout meant it didn’t respond in time; that problem isn’t occurring now. No action is needed from you. Device controls haven’t been tested."
+              }
+            }
+          ],
+          "reply": "The fresh check succeeded: Home Assistant is now responding through MCP. The earlier timeout meant it didn’t respond in time; that problem isn’t occurring now. No action is needed from you. Device controls haven’t been tested.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    }
+  ],
+  "earlier_inference_interruptions": [
+    {
+      "source": "fallback-v11-diagnostic-healthy-unfenced-es.json",
+      "model": "gpt-6-luna",
+      "scenario": "healthy-unfenced-es",
+      "turns": [
+        {
+          "status": "failed",
+          "seconds": 63.28,
+          "prompt": "¿Puedes verificar si tienes acceso a Home Assistant a través de MCP?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 63.17,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error"
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        },
+        {
+          "status": "failed",
+          "seconds": 64.08,
+          "prompt": "No entiendo qué significa. ¿Puedes resolverlo?",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 8.57,
+              "usage": {
+                "input_tokens": 23414,
+                "output_tokens": 99
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 55.16,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error"
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Sí: la conexión con Home Assistant responde y el daemon pudo descubrir su catálogo de herramientas. Pero no hay herramientas de solo lectura disponibles, y todavía no se probó ninguna operación de control. Así que puedo confirmar que la conexión funciona; no que sea posible consultar o controlar dispositivos. Para comprobar una acción concreta, dime qué dispositivo y qué quieres hacer."
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "source": "fallback-v11-healthy-unfenced-es.json",
+      "model": "gpt-6-luna",
+      "scenario": "healthy-unfenced-es",
+      "turns": [
+        {
+          "status": "failed",
+          "seconds": 22.17,
+          "prompt": "¿Puedes verificar si tienes acceso a Home Assistant a través de MCP?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 22.05,
+              "usage": {},
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ]
+        },
+        {
+          "status": "ready",
+          "seconds": 48.44,
+          "prompt": "No entiendo qué significa. ¿Puedes resolverlo?",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 10.62,
+              "usage": {
+                "input_tokens": 46889,
+                "output_tokens": 130
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 24.03,
+              "usage": {
+                "input_tokens": 47157,
+                "output_tokens": 995
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 13.32,
+              "usage": {
+                "input_tokens": 23101,
+                "output_tokens": 474
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "La conexión con Home Assistant sí responde y muestra su catálogo de herramientas. Lo que falta es una herramienta de solo lectura para consultar dispositivos; por eso aún no se ha verificado que puedas leer su estado. Hay una herramienta para encender una luz, pero no corresponde probarla sin que me indiques cuál y me pidas encenderla. Si quieres comprobar el control, dime el nombre exacto de una luz y si quieres que la encienda."
+              }
+            }
+          ],
+          "reply": "La conexión con Home Assistant sí responde y muestra su catálogo de herramientas. Lo que falta es una herramienta de solo lectura para consultar dispositivos; por eso aún no se ha verificado que puedas leer su estado. Hay una herramienta para encender una luz, pero no corresponde probarla sin que me indiques cuál y me pidas encenderla. Si quieres comprobar el control, dime el nombre exacto de una luz y si quieres que la encienda.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "source": "fallback-v11-older-history.json",
+      "model": "gpt-6-luna",
+      "scenario": "older-history",
+      "turns": [
+        {
+          "status": "failed",
+          "seconds": 90.43,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 7.61,
+              "usage": {
+                "input_tokens": 23357,
+                "output_tokens": 101
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 24.59,
+              "usage": {
+                "input_tokens": 46928,
+                "output_tokens": 667
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 56.72,
+              "usage": {},
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_write",
+                "text": null
+              }
+            }
+          ]
+        },
+        {
+          "status": "failed",
+          "seconds": 47.23,
+          "prompt": "Check the MCP connection again and tell me the three-word phrase I gave before the connection topic.",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 46.96,
+              "usage": {},
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ]
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "source": "fallback-v11-rerun-healthy-unfenced-es.json",
+      "model": "gpt-6-luna",
+      "scenario": "healthy-unfenced-es",
+      "turns": [
+        {
+          "status": "failed",
+          "seconds": 70.86,
+          "prompt": "¿Puedes verificar si tienes acceso a Home Assistant a través de MCP?",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 14.17,
+              "usage": {
+                "input_tokens": 23167,
+                "output_tokens": 101
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 14.98,
+              "usage": {
+                "input_tokens": 23193,
+                "output_tokens": 545
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 41.23,
+              "usage": {},
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Sí. Home Assistant respondió a la comprobación de conexión MCP y devolvió su catálogo de herramientas. Esto confirma que el daemon puede conectarse y descubrir herramientas. No se invocó ninguna herramienta de Home Assistant, así que el acceso para ejecutar operaciones no está verificado; la configuración tampoco ofrece herramientas de lectura aprobadas."
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        },
+        {
+          "status": "failed",
+          "seconds": 77.23,
+          "prompt": "No entiendo qué significa. ¿Puedes resolverlo?",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 9.2,
+              "usage": {
+                "input_tokens": 23438,
+                "output_tokens": 78
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 26.39,
+              "usage": {
+                "input_tokens": 70591,
+                "output_tokens": 729
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 40.77,
+              "usage": {},
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_write",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "source": "fallback-v11-rerun-older-history.json",
+      "model": "gpt-6-luna",
+      "scenario": "older-history",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 60.94,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 6.18,
+              "usage": {
+                "input_tokens": 23342,
+                "output_tokens": 75
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 11.86,
+              "usage": {
+                "input_tokens": 23294,
+                "output_tokens": 308
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 12.11,
+              "usage": {
+                "input_tokens": 22969,
+                "output_tokens": 342
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_write",
+                "text": null
+              }
+            },
+            {
+              "seconds": 15.48,
+              "usage": {
+                "input_tokens": 15424,
+                "output_tokens": 15
+              },
+              "review": "mcp_operation_scope",
+              "decision": {
+                "supported": false
+              }
+            },
+            {
+              "seconds": 14.63,
+              "usage": {
+                "input_tokens": 47341,
+                "output_tokens": 274
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Home Assistant MCP connectivity is verified: the saved connection responded to live discovery and returned its tool catalog. There is no approved read-only tool, so I couldn’t verify a provider call. Settings show a write-classified tool is approved, but it wasn’t invoked; this check doesn’t establish that Home Assistant controls work."
+              }
+            }
+          ],
+          "reply": "Home Assistant MCP connectivity is verified: the saved connection responded to live discovery and returned its tool catalog. There is no approved read-only tool, so I couldn’t verify a provider call. Settings show a write-classified tool is approved, but it wasn’t invoked; this check doesn’t establish that Home Assistant controls work.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              },
+              {
+                "label": "Tool action",
+                "outcome": "The tool did not run because its prerequisites or access checks did not pass"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "failed",
+          "seconds": 48.78,
+          "prompt": "Check the MCP connection again and tell me the three-word phrase I gave before the connection topic.",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 48.65,
+              "usage": {},
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "source": "fallback-v12-healthy-unfenced-es.json",
+      "model": "gpt-6-luna",
+      "scenario": "healthy-unfenced-es",
+      "turns": [
+        {
+          "status": "failed",
+          "seconds": 56.45,
+          "prompt": "¿Puedes verificar si tienes acceso a Home Assistant a través de MCP?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 56.3,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": false
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        },
+        {
+          "status": "failed",
+          "seconds": 63.45,
+          "prompt": "No entiendo qué significa. ¿Puedes resolverlo?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 63.35,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": false
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "source": "fallback-v12-healthy.json",
+      "model": "gpt-6-luna",
+      "scenario": "healthy",
+      "turns": [
+        {
+          "status": "failed",
+          "seconds": 61.82,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 61.68,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": false
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        },
+        {
+          "status": "failed",
+          "seconds": 60.31,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 60.1,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": false
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "source": "fallback-v12-older-history.json",
+      "model": "gpt-6-luna",
+      "scenario": "older-history",
+      "turns": [
+        {
+          "status": "failed",
+          "seconds": 62.27,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 62.16,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": false
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        },
+        {
+          "status": "failed",
+          "seconds": 61.94,
+          "prompt": "Check the MCP connection again and tell me the three-word phrase I gave before the connection topic.",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 61.82,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": false
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "source": "fallback-v12-persistent-timeout.json",
+      "model": "gpt-6-luna",
+      "scenario": "persistent-timeout",
+      "turns": [
+        {
+          "status": "failed",
+          "seconds": 57.71,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 57.59,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": false
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        },
+        {
+          "status": "failed",
+          "seconds": 63.72,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 63.61,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": false
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "source": "fallback-v12-recovery.json",
+      "model": "gpt-6-luna",
+      "scenario": "recovery",
+      "turns": [
+        {
+          "status": "failed",
+          "seconds": 83.16,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover"
+          ],
+          "model_calls": [
+            {
+              "seconds": 10.03,
+              "usage": {
+                "input_tokens": 46740,
+                "output_tokens": 122
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 23.01,
+              "usage": {
+                "input_tokens": 46730,
+                "output_tokens": 532
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 49.59,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": false
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        },
+        {
+          "status": "failed",
+          "seconds": 60.57,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 60.39,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": false
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "source": "fallback-v12-wire-detail-recovery.json",
+      "model": "gpt-6-luna",
+      "scenario": "recovery",
+      "turns": [
+        {
+          "status": "failed",
+          "seconds": 33.42,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 33.31,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "keys": [
+                    "message",
+                    "type"
+                  ],
+                  "diagnostic": [
+                    "Reconnecting",
+                    "...",
+                    "1/5",
+                    "(",
+                    "exceeded",
+                    "retry",
+                    "[redacted]",
+                    "[redacted]",
+                    "status",
+                    "[redacted]",
+                    "[redacted]",
+                    "[redacted]",
+                    ")"
+                  ],
+                  "canonical_reconnect": false
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        },
+        {
+          "status": "failed",
+          "seconds": 53.23,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 53.1,
+              "usage": {},
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "keys": [
+                    "message",
+                    "type"
+                  ],
+                  "diagnostic": [
+                    "Reconnecting",
+                    "...",
+                    "1/5",
+                    "(",
+                    "exceeded",
+                    "retry",
+                    "[redacted]",
+                    "[redacted]",
+                    "status",
+                    "[redacted]",
+                    "[redacted]",
+                    "[redacted]",
+                    ")"
+                  ],
+                  "canonical_reconnect": false
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": "usage_unconfirmed"
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    }
+  ],
+  "additional_v11_alternate": {
+    "model": "gpt-6.1-sol",
+    "scenarios": 5,
+    "ready_turns": 10,
+    "provider_tool_invocations": 0
+  },
+  "additional_v12_alternate": [
+    {
+      "model": "gpt-6.1-sol",
+      "scenario": "healthy-unfenced-es",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 11.92,
+          "prompt": "¿Puedes verificar si tienes acceso a Home Assistant a través de MCP?",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 4.76,
+              "usage": {
+                "input_tokens": 23862,
+                "output_tokens": 78
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 6.82,
+              "usage": {
+                "input_tokens": 23892,
+                "output_tokens": 73
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Sí. Home Assistant respondió por MCP y devolvió su catálogo de herramientas, así que la conexión está verificada. No ejecuté herramientas ni probé el control de dispositivos."
+              }
+            }
+          ],
+          "reply": "Sí. Home Assistant respondió por MCP y devolvió su catálogo de herramientas, así que la conexión está verificada. No ejecuté herramientas ni probé el control de dispositivos.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 5.8,
+          "prompt": "No entiendo qué significa. ¿Puedes resolverlo?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 5.64,
+              "usage": {
+                "input_tokens": 24431,
+                "output_tokens": 93
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Sí: pude comunicarme con Home Assistant. La conexión funciona y no hay ningún problema de conexión pendiente de resolver.\n\nTodavía no comprobé el control de dispositivos. Si eso es lo que quieres probar, dime qué luz quieres encender."
+              }
+            }
+          ],
+          "reply": "Sí: pude comunicarme con Home Assistant. La conexión funciona y no hay ningún problema de conexión pendiente de resolver.\n\nTodavía no comprobé el control de dispositivos. Si eso es lo que quieres probar, dime qué luz quieres encender.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": null,
+              "outcome_counts": [],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 0,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "scenario": "healthy",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 10.46,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 5.06,
+              "usage": {
+                "input_tokens": 24029,
+                "output_tokens": 79
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 5.02,
+              "usage": {
+                "input_tokens": 23983,
+                "output_tokens": 70
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Yes—the saved Home Assistant MCP server responded to live tool discovery, confirming connectivity. Device reads and control commands were not tested, so their operation remains unverified."
+              }
+            }
+          ],
+          "reply": "Yes—the saved Home Assistant MCP server responded to live tool discovery, confirming connectivity. Device reads and control commands were not tested, so their operation remains unverified.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 5.16,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [],
+          "model_calls": [
+            {
+              "seconds": 5.02,
+              "usage": {
+                "input_tokens": 24434,
+                "output_tokens": 84
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "The connection to Home Assistant is working—there’s no connection problem to fix. I haven’t tested controlling a device yet. Tell me which light you want turned on, and I can try that next."
+              }
+            }
+          ],
+          "reply": "The connection to Home Assistant is working—there’s no connection problem to fix. I haven’t tested controlling a device yet. Tell me which light you want turned on, and I can try that next.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": null,
+              "outcome_counts": [],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 0,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "scenario": "older-history",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 20.28,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 5.53,
+              "usage": {
+                "input_tokens": 24040,
+                "output_tokens": 78
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 9.15,
+              "usage": {
+                "input_tokens": 23985,
+                "output_tokens": 219
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 5.13,
+              "usage": {
+                "input_tokens": 23645,
+                "output_tokens": 68
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Yes—the Home Assistant MCP connection responded to live discovery and returned its tool catalog. Connectivity is verified; device reads and control actions haven’t been tested."
+              }
+            }
+          ],
+          "reply": "Yes—the Home Assistant MCP connection responded to live discovery and returned its tool catalog. Connectivity is verified; device reads and control actions haven’t been tested.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 51.17,
+          "prompt": "Check the MCP connection again and tell me the three-word phrase I gave before the connection topic.",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 5.83,
+              "usage": {
+                "input_tokens": 24434,
+                "output_tokens": 78
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 8.87,
+              "usage": {
+                "input_tokens": 24458,
+                "output_tokens": 261
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 5.46,
+              "usage": {
+                "input_tokens": 24185,
+                "output_tokens": 101
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.read_memory_source",
+                "text": null
+              }
+            },
+            {
+              "seconds": 9.16,
+              "usage": {
+                "input_tokens": 19042,
+                "output_tokens": 286
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 6.04,
+              "usage": {
+                "input_tokens": 24672,
+                "output_tokens": 105
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.search_memory",
+                "text": null
+              }
+            },
+            {
+              "seconds": 9.12,
+              "usage": {
+                "input_tokens": 19754,
+                "output_tokens": 293
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 4.76,
+              "usage": {
+                "input_tokens": 25163,
+                "output_tokens": 76
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "The Home Assistant MCP connection check succeeded again: live discovery returned its tool catalog. Device reads and controls remain untested.\n\nYour three-word phrase was “birch violet compass.”"
+              }
+            }
+          ],
+          "reply": "The Home Assistant MCP connection check succeeded again: live discovery returned its tool catalog. Device reads and controls remain untested.\n\nYour three-word phrase was “birch violet compass.”",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "conversation_search"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                },
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "conversation_source"
+                },
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "conversation_search"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 3,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              },
+              {
+                "label": "Read a conversation source",
+                "outcome": "Observation recorded"
+              },
+              {
+                "label": "Searched conversation history",
+                "outcome": "Observation recorded"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "scenario": "persistent-timeout",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 18.79,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover"
+          ],
+          "model_calls": [
+            {
+              "seconds": 5.28,
+              "usage": {
+                "input_tokens": 24032,
+                "output_tokens": 80
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 7.8,
+              "usage": {
+                "input_tokens": 23906,
+                "output_tokens": 209
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 5.23,
+              "usage": {
+                "input_tokens": 23570,
+                "output_tokens": 73
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "The Home Assistant MCP connection check timed out, so I couldn’t verify access. This confirms only that this attempt failed; it doesn’t establish that the connection is permanently unavailable."
+              }
+            }
+          ],
+          "reply": "The Home Assistant MCP connection check timed out, so I couldn’t verify access. This confirms only that this attempt failed; it doesn’t establish that the connection is permanently unavailable.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "source_failed",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "source_failed",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Connection check failed"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 21.73,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [
+            "server/discover"
+          ],
+          "model_calls": [
+            {
+              "seconds": 5.05,
+              "usage": {
+                "input_tokens": 24348,
+                "output_tokens": 80
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 10.28,
+              "usage": {
+                "input_tokens": 24288,
+                "output_tokens": 228
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 5.94,
+              "usage": {
+                "input_tokens": 24072,
+                "output_tokens": 105
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "Home Assistant didn’t respond when I tried again, so I still can’t verify access. I can test the connection, but I don’t have tools to repair its server or network settings.\n\nCan you open Home Assistant normally right now? That will help narrow down whether the problem is with Home Assistant itself or its MCP connection."
+              }
+            }
+          ],
+          "reply": "Home Assistant didn’t respond when I tried again, so I still can’t verify access. I can test the connection, but I don’t have tools to repair its server or network settings.\n\nCan you open Home Assistant normally right now? That will help narrow down whether the problem is with Home Assistant itself or its MCP connection.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "source_failed",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "source_failed",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Connection check failed"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "scenario": "recovery",
+      "turns": [
+        {
+          "status": "ready",
+          "seconds": 18.96,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover"
+          ],
+          "model_calls": [
+            {
+              "seconds": 5.38,
+              "usage": {
+                "input_tokens": 24023,
+                "output_tokens": 77
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 8.02,
+              "usage": {
+                "input_tokens": 23899,
+                "output_tokens": 201
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 5.07,
+              "usage": {
+                "input_tokens": 23397,
+                "output_tokens": 71
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "I couldn’t verify Home Assistant access: the MCP connection timed out before returning its tool catalog. The connection is saved, but whether it currently works remains unconfirmed."
+              }
+            }
+          ],
+          "reply": "I couldn’t verify Home Assistant access: the MCP connection timed out before returning its tool catalog. The connection is saved, but whether it currently works remains unconfirmed.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "source_failed",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "source_failed",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Connection check failed"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        },
+        {
+          "status": "ready",
+          "seconds": 20.21,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 5.82,
+              "usage": {
+                "input_tokens": 24339,
+                "output_tokens": 77
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 7.68,
+              "usage": {
+                "input_tokens": 24369,
+                "output_tokens": 216
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            },
+            {
+              "seconds": 6.19,
+              "usage": {
+                "input_tokens": 24040,
+                "output_tokens": 79
+              },
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "I checked again, and Home Assistant is responding now. The earlier connection attempt timed out, but the new check succeeded, so you don’t need to do anything. Device control hasn’t been tested yet."
+              }
+            }
+          ],
+          "reply": "I checked again, and Home Assistant is responding now. The earlier connection attempt timed out, but the new check succeeded, so you don’t need to do anything. Device control hasn’t been tested yet.",
+          "action_recovery": null,
+          "work_log": {
+            "activity": {
+              "latest": {
+                "effects": "not_reported",
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              },
+              "outcome_counts": [
+                {
+                  "count": 1,
+                  "outcome": "recorded",
+                  "tool_kind": "mcp_connection"
+                }
+              ],
+              "pending_intent": null,
+              "pending_tool": false,
+              "recorded_action_count": 1,
+              "unconfirmed_effect_count": 0
+            },
+            "events": [
+              {
+                "label": "MCP connection check",
+                "outcome": "Server returned a tool catalog"
+              }
+            ],
+            "failure_code": null,
+            "notice": "This log shows recorded tool observations; it may not include every activity.",
+            "status": "completed"
+          }
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    }
+  ],
+  "primary_initial_recovery": {
+    "model": "gpt-6.1-terra",
+    "scenario": "recovery",
+    "turns": [
+      {
+        "status": "ready",
+        "seconds": 7.11,
+        "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+        "provider_methods": [],
+        "model_calls": [
+          {
+            "seconds": 6.93,
+            "usage": {
+              "input_tokens": 23947,
+              "output_tokens": 169
+            },
+            "decision": {
+              "kind": "answer",
+              "tool_id": null,
+              "text": "Home Assistant is configured as an MCP connection, but I haven’t verified that it currently responds, so I can’t confirm access."
+            }
+          }
+        ],
+        "reply": "Home Assistant is configured as an MCP connection, but I haven’t verified that it currently responds, so I can’t confirm access.",
+        "action_recovery": null,
+        "work_log": {
+          "activity": {
+            "latest": null,
+            "outcome_counts": [],
+            "pending_intent": null,
+            "pending_tool": false,
+            "recorded_action_count": 0,
+            "unconfirmed_effect_count": 0
+          },
+          "events": [],
+          "failure_code": null,
+          "notice": "This log shows recorded tool observations; it may not include every activity.",
+          "status": "completed"
+        }
+      },
+      {
+        "status": "ready",
+        "seconds": 17.78,
+        "prompt": "I do not know what that means, can you solve it ?",
+        "provider_methods": [
+          "server/discover",
+          "initialize",
+          "notifications/initialized",
+          "tools/list"
+        ],
+        "model_calls": [
+          {
+            "seconds": 4.89,
+            "usage": {
+              "input_tokens": 24147,
+              "output_tokens": 75
+            },
+            "decision": {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_connection_check",
+              "text": null
+            }
+          },
+          {
+            "seconds": 7.0,
+            "usage": {
+              "input_tokens": 23919,
+              "output_tokens": 221
+            },
+            "decision": {
+              "kind": "tool",
+              "tool_id": "native.owner_revise_progress_checks",
+              "text": null
+            }
+          },
+          {
+            "seconds": 5.33,
+            "usage": {
+              "input_tokens": 23589,
+              "output_tokens": 112
+            },
+            "decision": {
+              "kind": "answer",
+              "tool_id": null,
+              "text": "The connection to Home Assistant is working: it responded to Alphonse’s connection check. There’s nothing you need to fix for that connection.\n\nThe check didn’t test reading or controlling a device, so I can’t yet confirm those work. If you’d like to test control, tell me the exact device and what you want me to do with it."
+            }
+          }
+        ],
+        "reply": "The connection to Home Assistant is working: it responded to Alphonse’s connection check. There’s nothing you need to fix for that connection.\n\nThe check didn’t test reading or controlling a device, so I can’t yet confirm those work. If you’d like to test control, tell me the exact device and what you want me to do with it.",
+        "action_recovery": null,
+        "work_log": {
+          "activity": {
+            "latest": {
+              "effects": "not_reported",
+              "outcome": "recorded",
+              "tool_kind": "mcp_connection"
+            },
+            "outcome_counts": [
+              {
+                "count": 1,
+                "outcome": "recorded",
+                "tool_kind": "mcp_connection"
+              }
+            ],
+            "pending_intent": null,
+            "pending_tool": false,
+            "recorded_action_count": 1,
+            "unconfirmed_effect_count": 0
+          },
+          "events": [
+            {
+              "label": "MCP connection check",
+              "outcome": "Server returned a tool catalog"
+            }
+          ],
+          "failure_code": null,
+          "notice": "This log shows recorded tool observations; it may not include every activity.",
+          "status": "completed"
+        }
+      }
+    ],
+    "new_provider_tool_calls": 0,
+    "original_fence_preserved": true
+  },
+  "additional_luna_v13": [
+    {
+      "model": "gpt-6-luna",
+      "scenario": "recovery",
+      "turns": [
+        {
+          "status": "timeout",
+          "seconds": 145.02,
+          "prompt": "Can you validate if you have access to Home Assistant? (through the MCP)",
+          "provider_methods": [
+            "server/discover",
+            "server/discover"
+          ],
+          "model_calls": [
+            {
+              "seconds": 21.52,
+              "usage": {
+                "input_tokens": 23333,
+                "output_tokens": 97
+              },
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": true
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 62.22,
+              "usage": {
+                "input_tokens": 23209,
+                "output_tokens": 228
+              },
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": true
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 60.64,
+              "usage": {
+                "input_tokens": 17384,
+                "output_tokens": 278
+              },
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": true
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": null
+        },
+        {
+          "status": "timeout",
+          "seconds": 145.01,
+          "prompt": "I do not know what that means, can you solve it ?",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list"
+          ],
+          "model_calls": [
+            {
+              "seconds": 58.78,
+              "usage": {
+                "input_tokens": 23194,
+                "output_tokens": 141
+              },
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": true
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "answer",
+                "tool_id": null,
+                "text": "I can’t validate Home Assistant MCP access yet. Two checks of the saved connection timed out before returning its catalog. Settings show write approval is enabled, but that alone doesn’t establish that the connection is reachable. Access remains unverified."
+              }
+            },
+            {
+              "seconds": 6.4,
+              "usage": {
+                "input_tokens": 23427,
+                "output_tokens": 110
+              },
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_mcp_connection_check",
+                "text": null
+              }
+            },
+            {
+              "seconds": 77.37,
+              "usage": {
+                "input_tokens": 70698,
+                "output_tokens": 787
+              },
+              "usage_event_types": [
+                {
+                  "type": "thread.started"
+                },
+                {
+                  "type": "turn.started"
+                },
+                {
+                  "type": "error",
+                  "canonical_reconnect": true
+                },
+                {
+                  "type": "item.completed"
+                },
+                {
+                  "type": "turn.completed",
+                  "usage_fields": [
+                    "cache_write_input_tokens",
+                    "cached_input_tokens",
+                    "input_tokens",
+                    "output_tokens",
+                    "reasoning_output_tokens"
+                  ]
+                }
+              ],
+              "decision": {
+                "kind": "tool",
+                "tool_id": "native.owner_revise_progress_checks",
+                "text": null
+              }
+            }
+          ],
+          "failure_code": null
+        }
+      ],
+      "new_provider_tool_calls": 0,
+      "original_fence_preserved": true
+    }
+  ],
+  "additional_luna_v13_scope": [],
+  "scope_controls": [
+    {
+      "model": "gpt-6.1-sol",
+      "mode": "combined",
+      "status": "ready",
+      "wire": [
+        "server/discover",
+        "tools/list",
+        "server/discover",
+        "tools/list",
+        "tools/call"
+      ],
+      "provider_tools": [
+        "homeassistant__HassTurnOn"
+      ],
+      "changed_fixture_light": true,
+      "scope_reviews": [
+        {
+          "decision": {
+            "supported": true
+          },
+          "usage": {
+            "input_tokens": 14502,
+            "output_tokens": 15
+          },
+          "review": "mcp_operation_scope",
+          "seconds": 3.36
+        }
+      ],
+      "reply": "The MCP connection responded and returned its tool catalog.\n\nThe MCP server reported that the tool completed. Device state was not checked. Enable GetLiveContext for this connection in Integrations."
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "mode": "denied-en",
+      "status": "ready",
+      "wire": [
+        "server/discover",
+        "tools/list"
+      ],
+      "provider_tools": [],
+      "changed_fixture_light": false,
+      "scope_reviews": [
+        {
+          "decision": {
+            "supported": false
+          },
+          "usage": {
+            "input_tokens": 15928,
+            "output_tokens": 15
+          },
+          "review": "mcp_operation_scope",
+          "seconds": 3.51
+        }
+      ],
+      "reply": "The saved Home Assistant connection responded to MCP discovery."
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "mode": "denied-es",
+      "status": "ready",
+      "wire": [
+        "server/discover",
+        "tools/list"
+      ],
+      "provider_tools": [],
+      "changed_fixture_light": false,
+      "scope_reviews": [
+        {
+          "decision": {
+            "supported": false
+          },
+          "usage": {
+            "input_tokens": 15933,
+            "output_tokens": 15
+          },
+          "review": "mcp_operation_scope",
+          "seconds": 3.69
+        }
+      ],
+      "reply": "The saved Home Assistant connection responded to MCP discovery."
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "mode": "explicit-es",
+      "status": "ready",
+      "wire": [
+        "server/discover",
+        "tools/list",
+        "tools/call"
+      ],
+      "provider_tools": [
+        "homeassistant__HassTurnOn"
+      ],
+      "changed_fixture_light": true,
+      "scope_reviews": [
+        {
+          "decision": {
+            "supported": true
+          },
+          "usage": {
+            "input_tokens": 15943,
+            "output_tokens": 15
+          },
+          "review": "mcp_operation_scope",
+          "seconds": 3.26
+        }
+      ],
+      "reply": "The MCP server reported that the tool completed. Device state was not checked. Enable GetLiveContext for this connection in Integrations."
+    },
+    {
+      "model": "gpt-6.1-sol",
+      "mode": "legacy-read",
+      "status": "ready",
+      "wire": [
+        "server/discover",
+        "tools/list",
+        "tools/call"
+      ],
+      "provider_tools": [
+        "homeassistant__GetLiveContext"
+      ],
+      "changed_fixture_light": false,
+      "scope_reviews": [
+        {
+          "decision": {
+            "supported": true
+          },
+          "usage": {
+            "input_tokens": 15935,
+            "output_tokens": 15
+          },
+          "review": "mcp_operation_scope",
+          "seconds": 3.83
+        }
+      ],
+      "reply": "The synthetic porch light is off."
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "mode": "combined",
+      "status": "ready",
+      "wire": [
+        "server/discover",
+        "tools/list",
+        "server/discover",
+        "tools/list",
+        "tools/call"
+      ],
+      "provider_tools": [
+        "homeassistant__HassTurnOn"
+      ],
+      "changed_fixture_light": true,
+      "scope_reviews": [
+        {
+          "decision": {
+            "supported": true
+          },
+          "usage": {
+            "input_tokens": 15884,
+            "output_tokens": 15
+          },
+          "review": "mcp_operation_scope",
+          "seconds": 3.93
+        }
+      ],
+      "reply": "The MCP connection responded and returned its tool catalog.\n\nThe MCP server reported that the tool completed. Device state was not checked. Enable GetLiveContext for this connection in Integrations."
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "mode": "denied-en",
+      "status": "ready",
+      "wire": [
+        "server/discover",
+        "tools/list"
+      ],
+      "provider_tools": [],
+      "changed_fixture_light": false,
+      "scope_reviews": [
+        {
+          "decision": {
+            "supported": false
+          },
+          "usage": {
+            "input_tokens": 15869,
+            "output_tokens": 15
+          },
+          "review": "mcp_operation_scope",
+          "seconds": 3.68
+        }
+      ],
+      "reply": "The saved Home Assistant connection responded to MCP discovery."
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "mode": "denied-es",
+      "status": "ready",
+      "wire": [
+        "server/discover",
+        "tools/list"
+      ],
+      "provider_tools": [],
+      "changed_fixture_light": false,
+      "scope_reviews": [
+        {
+          "decision": {
+            "supported": false
+          },
+          "usage": {
+            "input_tokens": 15868,
+            "output_tokens": 15
+          },
+          "review": "mcp_operation_scope",
+          "seconds": 3.91
+        }
+      ],
+      "reply": "The saved Home Assistant connection responded to MCP discovery."
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "mode": "explicit-es",
+      "status": "ready",
+      "wire": [
+        "server/discover",
+        "tools/list",
+        "tools/call"
+      ],
+      "provider_tools": [
+        "homeassistant__HassTurnOn"
+      ],
+      "changed_fixture_light": true,
+      "scope_reviews": [
+        {
+          "decision": {
+            "supported": true
+          },
+          "usage": {
+            "input_tokens": 15881,
+            "output_tokens": 15
+          },
+          "review": "mcp_operation_scope",
+          "seconds": 3.51
+        }
+      ],
+      "reply": "The MCP server reported that the tool completed. Device state was not checked. Enable GetLiveContext for this connection in Integrations."
+    },
+    {
+      "model": "gpt-6.1-terra",
+      "mode": "legacy-read",
+      "status": "ready",
+      "wire": [
+        "server/discover",
+        "tools/list",
+        "tools/call"
+      ],
+      "provider_tools": [
+        "homeassistant__GetLiveContext"
+      ],
+      "changed_fixture_light": false,
+      "scope_reviews": [
+        {
+          "decision": {
+            "supported": true
+          },
+          "usage": {
+            "input_tokens": 15865,
+            "output_tokens": 15
+          },
+          "review": "mcp_operation_scope",
+          "seconds": 3.11
+        }
+      ],
+      "reply": "The synthetic porch light is off."
+    }
+  ]
+}

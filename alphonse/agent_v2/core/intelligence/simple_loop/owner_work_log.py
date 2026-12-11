@@ -24,6 +24,7 @@ from .owner_tool_outcome import (denied_read_sources, device_state_guidance, is_
                                  valid_calendar_outcome_scope, valid_pending_correlation)
 from .study import valid_study_checkpoint
 from .candidate_decision_policy import ACTIVITY_INTENTS
+from .owner_mcp import CONNECTION_TOOL, WRITE_TOOL, connection_grant, valid_tool_result
 from .prerequisite import RECOVERY_REFUSALS, QUESTION_AUTHORITY_CHANGED, QUESTION_PROPOSAL, QUESTION_REFUSALS
 
 _LABELS = {
@@ -42,6 +43,7 @@ _LABELS = {
     'native.owner_named_skill': 'Checked a named skill',
     OWNER_REMINDER_CREATE_TOOL_ID: 'Checked the reminder request',
     OWNER_DISPOSABLE_HANDOFF_TOOL_ID: 'Requested a Codex handoff',
+    CONNECTION_TOOL: 'MCP connection check',
 }
 
 # These describe the recorded tool, not the assistant's purpose or its effect.
@@ -61,6 +63,7 @@ _TOOL_KINDS = {
     'native.owner_named_skill': 'named_skill',
     OWNER_REMINDER_CREATE_TOOL_ID: 'reminder',
     OWNER_DISPOSABLE_HANDOFF_TOOL_ID: 'worker_handoff',
+    CONNECTION_TOOL: 'mcp_connection',
 }
 
 _HANDOFF_OUTCOMES = {
@@ -228,9 +231,20 @@ def _gmail_scope(item: dict) -> dict[str, str]:
     return {}
 
 
+def _connection_status(conn, actor, item, service, *, acknowledged):
+    observation = item.get('mcp_observation')
+    arguments = item.get('arguments')
+    if (not valid_tool_result(CONNECTION_TOOL, observation, arguments=arguments)
+            or item.get('observation_sha256') != observation_digest(observation)):
+        return None
+    if not acknowledged and not connection_grant(service, actor, arguments, connection=conn):
+        return 'withheld'
+    return observation['status']
+
+
 def _activity(conn, actor: str, refs: list, observations: dict, pending: object, *,
               task_id: str = '', state: dict | None = None, intent_marker: object = None,
-              live: bool = False) -> dict:
+              live: bool = False, connection_statuses: dict | None = None) -> dict:
     """Summarize retained observations without interpreting arguments or output.
 
     A reservation can survive interruption and is not evidence of execution.
@@ -251,15 +265,20 @@ def _activity(conn, actor: str, refs: list, observations: dict, pending: object,
             source = scoped_read_source(conn, actor, item)
             if source == 'withheld':
                 scoped = 'withheld'
-            if scoped == 'withheld':
+            if scoped == 'withheld' and tool != CONNECTION_TOOL:
                 kind = {'calendar': 'calendar', 'gmail': 'gmail', 'outlook': 'outlook',
                         'mcp': 'approved_integration', 'conversation': 'conversation_source'}.get(source, 'other')
             elif tool == 'native.owner_calendar_agenda' and source != 'calendar':
                 kind = 'other'
+            elif tool == WRITE_TOOL and scoped == 'denied':
+                kind = 'mcp_tool'
             outcome = _SCOPED_OUTCOMES[scoped][0]
             if scoped == 'unconfirmed':
                 unconfirmed_effect_count += 1
                 effects = 'unconfirmed'
+        elif tool == CONNECTION_TOOL:
+            outcome = {'complete': 'recorded', 'unavailable': 'source_failed',
+                       'withheld': 'source_withheld'}.get((connection_statuses or {}).get(ref), 'unknown')
         elif tool == 'native.bash':
             unconfirmed_effect_count += 1
             effects, outcome = 'unconfirmed', 'unknown'
@@ -315,8 +334,9 @@ def _activity(conn, actor: str, refs: list, observations: dict, pending: object,
             'latest': latest}
 
 
-def _events(conn, actor: str, refs: list, observations: dict, pending: object) -> list[dict]:
-    from .owner_mcp import WRITE_TOOL, write_work_log
+def _events(conn, actor: str, refs: list, observations: dict, pending: object, *,
+            connection_statuses: dict | None = None) -> list[dict]:
+    from .owner_mcp import write_work_log
 
     events = []
     for ref in refs:
@@ -329,9 +349,11 @@ def _events(conn, actor: str, refs: list, observations: dict, pending: object) -
             source = scoped_read_source(conn, actor, item)
             if source == 'withheld':
                 scoped = 'withheld'
-            if scoped == 'withheld':
+            if scoped == 'withheld' and tool != CONNECTION_TOOL:
                 label = {'calendar': 'Google Calendar check', 'gmail': 'Gmail check', 'outlook': 'Outlook / Hotmail check',
                          'mcp': 'Approved integration check', 'conversation': 'Conversation source'}.get(source, 'Tool action')
+            elif tool in {CONNECTION_TOOL, WRITE_TOOL}:
+                label = _LABELS.get(tool, 'MCP tool')
             elif tool == 'native.owner_calendar_agenda' or scoped == 'denied':
                 label = 'Google Calendar check' if source == 'calendar' else 'Tool action'
             elif tool == 'native.web_fetch':
@@ -353,6 +375,10 @@ def _events(conn, actor: str, refs: list, observations: dict, pending: object) -
             events.append({'label': 'Used an available tool', 'outcome': 'Observation recorded'})
             continue
         outcome = 'Observation recorded'
+        if tool == CONNECTION_TOOL:
+            outcome = {'complete': 'Server returned a tool catalog', 'unavailable': 'Connection check failed',
+                       'withheld': _SCOPED_OUTCOMES['withheld'][1]}.get(
+                (connection_statuses or {}).get(ref), 'Outcome is unknown')
         if tool == 'native.bash':
             shell = item.get('host_bash_observation')
             if isinstance(shell, dict) and shell.get('timed_out') is True:
@@ -432,11 +458,20 @@ def owner_work_log(queue, message_id: str, *, mcp_service=None) -> dict:
                     or len(refs) > 100 or len(set(refs)) != len(refs)
                     or set(refs) != set(observations)):
                 raise ValueError('owner_work_log_unavailable')
-            events = _events(conn, actor, refs, observations, metadata.get('owner_read_pending_action'))
+            # A settled probe can appear in the work log before the Desktop acknowledges the draft.
+            # Apply the same current grant during that window, using this projection's transaction.
+            acknowledged = (metadata.get('owner_read_desktop_pickup_started') or {}).get('status') == 'client_acknowledged'
+            connection_statuses = {ref: _connection_status(conn, actor, item, mcp_service, acknowledged=acknowledged)
+                                   for ref, item in observations.items()
+                                   if isinstance(item, dict) and item.get('tool_id') == CONNECTION_TOOL
+                                   and 'mcp_observation' in item}
+            events = _events(conn, actor, refs, observations, metadata.get('owner_read_pending_action'),
+                             connection_statuses=connection_statuses)
             claim = _active_claim(conn, message_id, actor)
             marker = metadata.get('owner_activity_intent')
             activity = _activity(conn, actor, refs, observations, metadata.get('owner_read_pending_action'),
                                  task_id=message_id, state=state, live=claim is not None,
+                                 connection_statuses=connection_statuses,
                                  intent_marker=marker if _claim_matches_marker(claim, marker) else None)
             status = state.get('status')
             if status not in {'running', 'blocked', 'completed', 'waiting_user', 'cancelled'}:

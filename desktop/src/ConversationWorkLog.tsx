@@ -25,6 +25,24 @@ const OUTCOME_LABELS: Record<string, string> = {
   partial: "returned partial results because some search engines failed",
   timed_out: "timed out", interrupted: "was interrupted", exit_zero: "ended; what it achieved is unknown", exit_nonzero: "ended with a nonzero status; what that means for this request is unknown", unknown: "outcome is unknown",
 };
+const MCP_CONNECTION_LABELS: Record<"en" | "es", Record<string, string>> = {
+  en: {
+    recorded: "The MCP server responded and returned its tool list.",
+    source_failed: "The MCP connection check could not be completed.",
+    not_dispatched: "The MCP connection check did not run.",
+    source_withheld: "The MCP connection result is no longer available.",
+  },
+  es: {
+    recorded: "El servidor MCP respondió y devolvió su lista de herramientas.",
+    source_failed: "No se pudo comprobar la conexión MCP.",
+    not_dispatched: "La comprobación de la conexión MCP no se ejecutó.",
+    source_withheld: "El resultado de la comprobación de la conexión MCP ya no está disponible.",
+  },
+};
+const EMPTY_LOG_LABELS = {
+  en: { running: "No tool observations recorded yet.", settled: "No tool observations were recorded for this request." },
+  es: { running: "Aún no se han registrado observaciones de herramientas.", settled: "No se registraron observaciones de herramientas para esta solicitud." },
+} as const;
 const PROGRESS_LABELS = {
   en: { check_device_state: "Check the device’s current state before deciding whether to repeat the action.", source_pending: "A source reported a pending result.", unchanged: "The latest check added no new evidence.", unconfirmed_effects: "The log cannot confirm the effects of some recorded actions." },
   es: { check_device_state: "Revisa el estado actual del dispositivo antes de decidir si repites la acción.", source_pending: "Una fuente informó que el resultado sigue pendiente.", unchanged: "La última comprobación no aportó evidencia nueva.", unconfirmed_effects: "El registro no confirma el efecto de algunas acciones." },
@@ -206,6 +224,10 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
   const review = active && log?.status === "running" ? gmailReview(log.gmail_review) : undefined;
   const progress = active && log?.status === "running" ? log.activity?.progress : undefined;
   const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
+  const mcpLabels = MCP_CONNECTION_LABELS[language];
+  const latestMcpOutcome = latest?.tool_kind === "mcp_connection" && Object.hasOwn(mcpLabels, latest.outcome)
+    ? mcpLabels[latest.outcome] : latest?.tool_kind === "mcp_tool" && latest.outcome === "not_dispatched"
+      ? (language === "es" ? "La herramienta MCP no se ejecutó." : "The MCP tool did not run.") : undefined;
   const refusals = Array.isArray(log?.recovery_refusals)
     ? [...new Set(log.recovery_refusals.filter(validRecoveryRefusal))] : [];
   const recoveryCopy = RECOVERY_LABELS[language];
@@ -225,13 +247,14 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
     {unavailable ? <p>Work log is unavailable or not recorded for this request.</p> : !log ? <p>Checking recorded work…</p> : <>
       {count ? <p>{count} tool {count === 1 ? "observation" : "observations"} recorded.</p>
         : count === undefined && log.events.length > 0 ? <p>Recorded work is available in technical details.</p>
-        : !review && <p>No tool observations recorded yet.</p>}
+        : !review && <p lang={language}>{EMPTY_LOG_LABELS[language][active && log.status === "running" ? "running" : "settled"]}</p>}
       {refusals.length > 0 && <section lang={language} aria-label={recoveryCopy.heading}>
         <p>{recoveryCopy.heading}</p>
         <ul>{refusals.map(reason => <li key={reason}>{recoveryCopy[reason]}</li>)}</ul>
       </section>}
       {commandSummary && <p>Local commands: {commandSummary}. Some commands use these codes for other reasons. They do not establish what happened with your request.</p>}
       {gmailSearchOrder && <p>Gmail search · {gmailSearchOrder}</p>}
+      {latestMcpOutcome && <p lang={language}>{latestMcpOutcome}</p>}
       {latestLabel && latestOutcome && !latestIncludedInSearchOrder && progress !== "source_pending" && !(latest?.tool_kind === "local_command" && commandSummary) && <p>{latestLabel}{latestGmailLabel && ` · ${latestGmailLabel}`}: {latestOutcome}.{latestDetail && ` ${latestDetail}.`}</p>}
       {!review && Boolean(log.activity?.pending_tool) && <p>{intentLabel && `Alphonse says it plans to ${intentLabel}. `}A tool request was recorded; whether it ran is unconfirmed.</p>}
       {Boolean(log.activity?.unconfirmed_effect_count) && <p>{PROGRESS_LABELS[language].unconfirmed_effects}</p>}

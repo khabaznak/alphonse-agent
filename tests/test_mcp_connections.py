@@ -38,6 +38,7 @@ class HomeFixture:
         self.origin = ORIGIN
         self.authorization = None
         self.calls = []
+        self.rpc_methods = []
         self.intents = []
         self.auth_required = True
         self.metadata_resource = ORIGIN
@@ -46,6 +47,7 @@ class HomeFixture:
         self.access_token = "disposable-access-token"
         self.omit_discovery = False
         self.legacy = False
+        self.empty_catalog = False
         self.sensor = "Porch light sensor: clear"
         self.context_tool_name = READ
         self.lamp_on = False
@@ -94,10 +96,11 @@ class HomeFixture:
         if path == "/api/mcp/assist":
             return HttpResult(404, {}, None)
         assert url == self.origin + "/api/mcp"
+        request = json.loads(body)
+        self.rpc_methods.append(request["method"])
         if self.auth_required and ((headers or {}).get("Authorization") != f"Bearer {self.access_token}"
                                    or self.token_revoked):
             return HttpResult(401, {"www-authenticate": "Bearer"}, None)
-        request = json.loads(body)
         if self.legacy and request["method"] != "server/discover":
             assert "Mcp-Method" not in headers
             if request["method"] == "initialize":
@@ -136,7 +139,7 @@ class HomeFixture:
                  "properties": {"name": {"type": "string", "minLength": 2 if self.write_schema_changed else 1}},
                  "required": ["name"], "additionalProperties": False}},
                 {"name": UNSUPPORTED, "inputSchema": {"type": "object", "$ref": "https://fixture.test/schema"}},
-            ]}
+            ] if not self.empty_catalog else []}
         elif request["method"] == "tools/call":
             self.calls.append((request["params"]["name"], request["params"]["arguments"]))
             if request["params"]["name"] == WRITE:
@@ -191,6 +194,131 @@ def _connect(mcp):
         assert service._callback.complete(state, "disposable-auth-code") is True
         assert service._callback.complete(state, "disposable-auth-code") is False
     return service.commit("owner", draft_id=draft["id"], tool_names=[READ])
+
+
+@pytest.mark.parametrize("legacy", (False, True))
+@pytest.mark.parametrize("empty_catalog", (False, True))
+@pytest.mark.parametrize("offered_read", (False, True))
+def test_connection_probe_uses_discovery_without_a_read_grant(mcp, legacy, empty_catalog, offered_read):
+    service, home = mcp.service, mcp.home
+    home.legacy = legacy
+    home.changed = not offered_read
+    draft = service.prepare("owner", endpoint=ENDPOINT, display_name="Home Assistant", bearer_token=home.access_token)
+    server = service.commit("owner", draft_id=draft["id"], tool_names=[WRITE])
+    target = dict(server_id=server["id"], revision=server["revision"])
+    assert not service.available_reads("owner")
+    assert service.connection_targets("owner") == [
+        {**target, "name": "Home Assistant", "offered_read": offered_read,
+         "approved_read": False, "approved_write": True}]
+    home.empty_catalog = empty_catalog
+    home.rpc_methods.clear()
+
+    assert service.check_connection("owner", **target, guard=lambda: None) is None
+
+    assert home.rpc_methods == (["server/discover", "initialize", "notifications/initialized", "tools/list"]
+                                if legacy else ["server/discover", "tools/list"])
+    assert home.calls == []
+    assert service.list("owner") == {"servers": [server]}
+
+
+def test_connection_probe_scope_requires_current_shared_transaction(mcp, tmp_path):
+    service = mcp.service
+    server = _connect(mcp)
+    target = dict(server_id=server["id"], revision=server["revision"])
+    connection, unrelated = connect_database(mcp.path), connect_database(tmp_path / "unrelated.sqlite")
+    try:
+        assert not service.valid_connection_probe("owner", **target, connection=connection)
+        connection.execute("BEGIN IMMEDIATE")
+        unrelated.execute("BEGIN IMMEDIATE")
+        assert service.valid_connection_probe("owner", **target, connection=connection)
+        assert not service.valid_connection_probe("member", **target, connection=connection)
+        assert not service.valid_connection_probe("owner", **target, connection=unrelated)
+    finally:
+        connection.close()
+        unrelated.close()
+
+
+@pytest.mark.parametrize("failure", ("member", "stale", "paused", "cancelled", "foreign"))
+def test_connection_probe_denials_do_not_read_credentials_or_contact_provider(mcp, failure, monkeypatch):
+    service, home = mcp.service, mcp.home
+    server = _connect(mcp)
+    target = dict(server_id=server["id"], revision=server["revision"])
+
+    def guard():
+        if failure == "cancelled":
+            raise PermissionError("cancelled")
+
+    if failure == "paused":
+        paused = service.change("owner", "pause", **target)
+        target["revision"] = paused["revision"]
+        assert not service.connection_targets("owner")
+    elif failure == "stale":
+        target["revision"] += 1
+    elif failure == "foreign":
+        connection = connect_database(mcp.path)
+        try:
+            with connection:
+                connection.execute("UPDATE v2_mcp_servers SET owner='member' WHERE server_id=?", (server["id"],))
+        finally:
+            connection.close()
+    actor = "member" if failure == "member" else "owner"
+    home.rpc_methods.clear()
+    monkeypatch.setattr(mcp.store.credential_vault, "get", lambda *_: pytest.fail("Consulted credentials"))
+
+    if failure != "cancelled":
+        assert not service.valid_connection_probe(actor, **target)
+    with pytest.raises((McpError, PermissionError)):
+        service.check_connection(actor, **target, guard=guard)
+
+    assert home.rpc_methods == []
+
+
+@pytest.mark.parametrize("failure", ("mcp_signin_required", "mcp_endpoint_timeout"))
+def test_connection_probe_reports_discovery_failure_without_changing_settings(mcp, failure, monkeypatch):
+    service, home = mcp.service, mcp.home
+    server = _connect(mcp)
+    home.rpc_methods.clear()
+    if failure == "mcp_signin_required":
+        home.token_revoked = True
+    else:
+        original = home.request
+
+        def timed_out(*args, **kwargs):
+            original(*args, **kwargs)
+            raise McpError("mcp_endpoint_timeout")
+
+        monkeypatch.setattr(home, "request", timed_out)
+
+    with pytest.raises(McpError, match=f"^{failure}$") as error:
+        service.check_connection("owner", server_id=server["id"], revision=server["revision"], guard=lambda: None)
+
+    assert error.value.phase == "discovery"
+    assert not error.value.reconnect_required
+    assert home.rpc_methods == ["server/discover"]
+    assert home.calls == []
+    assert service.list("owner") == {"servers": [server]}
+
+
+def test_connection_probe_rechecks_permission_after_discovery(mcp, monkeypatch):
+    service, home = mcp.service, mcp.home
+    server = _connect(mcp)
+    target = dict(server_id=server["id"], revision=server["revision"])
+    original = home.request
+    home.rpc_methods.clear()
+
+    def pause_after_catalog(method, url, **kwargs):
+        response = original(method, url, **kwargs)
+        if home.rpc_methods[-1] == "tools/list":
+            service.change("owner", "pause", **target)
+        return response
+
+    monkeypatch.setattr(home, "request", pause_after_catalog)
+    with pytest.raises(PermissionError, match="mcp_connection_probe_not_allowed"):
+        service.check_connection("owner", **target, guard=lambda: None)
+
+    assert home.rpc_methods == ["server/discover", "tools/list"]
+    assert home.calls == []
+    assert not service.connection_targets("owner")
 
 
 def test_home_assistant_oauth_scope_setup_read_and_revoke(mcp):

@@ -63,6 +63,9 @@ class ScriptedStudy:
         self.calls = 0
 
     def generate_json(self, request):
+        if request.metadata.get('owner_reasoning_review') == 'mcp_operation_scope':
+            return InferenceResult(json_value={'supported': True}, raw_response='{"supported":true}',
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
         self.calls += 1
         action = next(self.steps)(request.prompt)
         return InferenceResult(
