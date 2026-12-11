@@ -12,12 +12,11 @@ function viewMessage(id: string, role: ChatMessage["role"] = "user"): ChatMessag
 function Timeline({ messages, progressIds, working }: {
   messages: ChatMessage[]; progressIds: string[]; working: boolean;
 }) {
-  const { timelineRef, rememberPosition, followActivity } = useConversationScroll({
+  const { timelineRef, rememberPosition } = useConversationScroll({
     scope: "owner/day", visible: true, messages, progressIds, working,
   });
   return <div ref={timelineRef} onScroll={rememberPosition}>
     {messages.map((message) => <article data-conversation-message-id={message.id} key={message.id}>{message.content}</article>)}
-    <button onClick={followActivity}>Work log update</button>
   </div>;
 }
 
@@ -82,15 +81,13 @@ describe("conversation scroll", () => {
     expect(pane.scrollTop).toBe(450);
   });
 
-  it("reveals the start of a tall reply once and keeps it there through a receipt refresh and work-log callback", async () => {
+  it("reveals the start of a tall reply once and keeps it there through a receipt refresh", async () => {
     const reply = viewMessage("reply", "assistant");
     mounts.set(reply.id, { top: 650, height: 700 });
     contentHeight = 1350;
     await render([...messages, reply]);
     expect(pane.scrollTop).toBe(638);
     await render([...messages, { ...reply, sequence: 4 }]);
-    host.querySelector("button")?.click();
-    await act(async () => { await new Promise<void>((resolve) => requestAnimationFrame(() => resolve())); });
     expect(pane.scrollTop).toBe(638);
   });
 

@@ -34,7 +34,6 @@ export function useConversationScroll({ scope, visible, messages, working, progr
   const timelineRef = useRef<HTMLDivElement>(null);
   const position = useRef<ScrollPosition>({ following: true });
   const previous = useRef({ scope, messages, working, progressIds });
-  const activityFrame = useRef<number>(undefined);
 
   const rememberPosition = useCallback(() => {
     const timeline = timelineRef.current;
@@ -71,8 +70,7 @@ export function useConversationScroll({ scope, visible, messages, working, progr
     const bounds = reply?.getBoundingClientRect();
     if (bounds && bounds.height > timeline.clientHeight - BOTTOM_GAP) {
       timeline.scrollTop += bounds.top - timeline.getBoundingClientRect().top - REPLY_INSET;
-      // The reader can now continue down the reply. A pending work-log frame
-      // or a receipt refresh must not move them to the bottom of the card.
+      // A receipt refresh should preserve the start of the reply.
       position.current = { following: false, anchor: readingAnchor(timeline) };
       return;
     }
@@ -80,21 +78,5 @@ export function useConversationScroll({ scope, visible, messages, working, progr
     position.current = { following: true };
   }, [messages, progressIds, scope, visible, working]);
 
-  const followActivity = useCallback(() => {
-    if (!position.current.following || activityFrame.current !== undefined) return;
-    activityFrame.current = window.requestAnimationFrame(() => {
-      activityFrame.current = undefined;
-      const timeline = timelineRef.current;
-      if (timeline?.clientHeight && position.current.following) timeline.scrollTop = timeline.scrollHeight;
-    });
-  }, []);
-
-  useLayoutEffect(() => () => {
-    if (activityFrame.current !== undefined) {
-      window.cancelAnimationFrame(activityFrame.current);
-      activityFrame.current = undefined;
-    }
-  }, [scope, visible]);
-
-  return { timelineRef, rememberPosition, followActivity };
+  return { timelineRef, rememberPosition };
 }

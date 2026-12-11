@@ -510,6 +510,10 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const [workspaceRequired, setWorkspaceRequired] = useState(false);
   const [error, setError] = useState("");
   const ownerConversationWorking = ownerConversationBusy && connected && !error && Boolean(ownerConversation?.isWorking());
+  const [activityStartedAt, setActivityStartedAt] = useState<number>();
+  useEffect(() => {
+    setActivityStartedAt(ownerConversationWorking ? Date.now() : undefined);
+  }, [ownerConversationWorking]);
   const [surfaces, setSurfaces] = useState<Record<string, import("./a2ui").A2uiSurface>>({});
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [navigationQuery, setNavigationQuery] = useState("");
@@ -523,7 +527,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const archivedProgressRef = useRef<Record<string, A2uiSurface>>({});
   const [archivedProgress, setArchivedProgress] = useState<Record<string, A2uiSurface>>({});
   const [progressTaskIds, setProgressTaskIds] = useState<string[]>([]);
-  const { timelineRef, rememberPosition, followActivity: followActiveLog } = useConversationScroll({
+  const { timelineRef, rememberPosition } = useConversationScroll({
     scope: JSON.stringify([user, conversationDay, timezone]),
     visible: workspace === "conversation",
     messages,
@@ -1365,6 +1369,9 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       .catch(() => { if (current) setMcpConnectionSnapshot({ owner: user, servers: [] }); });
     return () => { current = false; };
   }, [connected, hasMcpDraft, isAdmin, user, workspace]);
+  const activeTimelineMessageId = ownerConversationWorking && messages.some((message) =>
+    message.id === activeConversationMessageId && message.role === "user" && !message.private_reply_owner)
+    ? activeConversationMessageId : undefined;
   const timelineNodes: ReactNode[] = useMemo(() => buildConversationTimeline(
       messages.filter((message) => !message.private_reply_owner || (isAdmin
         && message.private_reply_owner === user && messageLocalDay(message.created_at, timezone) === conversationDay)),
@@ -1405,7 +1412,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         const requestStatus = (recovery || recoveryNotice) && <OwnerRequestRecovery key="request-status" item={recovery}
           actionsEnabled={ownerRecoveryReady} stopping={ownerRecoveryStopping} notice={recoveryNotice} timezone={timezone}
           onStop={stopOwnerRequest} onShow={showOwnerAnswer} />;
-        return <ConversationTimelineEntry requestStatus={requestStatus} parkedWork={parkedWork} checkingAction={checkingAction} waitingForSource={item.message.id === waitingConversationMessageId} key={item.key} message={item.message} questions={questions} user={user} timezone={timezone} onDone={poll} projectName={projectName} memoize={diagnosticBehavior.memoizesMessages} renderMarkdown={!diagnosticBehavior.plainTextMessages} failures={ownerFailures} showFailureRecovery={isAdmin} showPartialReport={isAdmin && connected} availableOwnerQuestions={isAdmin && ownerQuestionScope === user && !ownerConversationBusy ? ownerQuestions : undefined} onReplyToScheduleQuestion={(id) => { liveWorkReply.current = undefined; setOwnerReplyTarget(id); setFailedReference(null); setOwnerClarificationNotice(""); textareaRef.current?.focus(); }} onReviewSchedules={isAdmin ? () => openWork({ kind: "manage-schedules", id: "" }) : undefined} workLogRequest={isAdmin && connected ? daemonRequest : undefined} workLogHistoryRevision={workLogHistoryRevision} onActiveLogUpdate={followActiveLog} active={ownerConversationWorking && item.message.id === activeConversationMessageId} onDraftQuestion={isAdmin ? (id, content, createdAt) => { liveWorkReply.current = undefined; setOwnerReplyTarget(""); setOwnerClarificationNotice(""); setFailedReferenceError(""); setFailedReference({ owner: user, id, quote: quotedRequestText(content), createdAt }); setPrompt((current) => draftQuestionAboutRequest(current, content)); window.requestAnimationFrame(() => textareaRef.current?.focus()); } : undefined} onReviewRecovery={recovery ? (id) => { focusOwnerRecovery(id); } : undefined} onOpenModelSettings={isAdmin ? () => { setSettingsTab("model"); navigate("settings"); } : undefined} onOpenOutlookSettings={isAdmin ? () => { setOutlookSettingsRequested(true); setSettingsTab("integrations"); navigate("settings", "outlook-settings"); } : undefined} diagnosticPending={diagnosticActivation(item.message.integration_diagnostic?.action)?.pending}
+        return <ConversationTimelineEntry requestStatus={requestStatus} parkedWork={parkedWork} checkingAction={checkingAction} waitingForSource={item.message.id === waitingConversationMessageId} key={item.key} message={item.message} questions={questions} user={user} timezone={timezone} onDone={poll} projectName={projectName} memoize={diagnosticBehavior.memoizesMessages} renderMarkdown={!diagnosticBehavior.plainTextMessages} failures={ownerFailures} showFailureRecovery={isAdmin} showPartialReport={isAdmin && connected} availableOwnerQuestions={isAdmin && ownerQuestionScope === user && !ownerConversationBusy ? ownerQuestions : undefined} onReplyToScheduleQuestion={(id) => { liveWorkReply.current = undefined; setOwnerReplyTarget(id); setFailedReference(null); setOwnerClarificationNotice(""); textareaRef.current?.focus(); }} onReviewSchedules={isAdmin ? () => openWork({ kind: "manage-schedules", id: "" }) : undefined} workLogRequest={isAdmin && connected ? daemonRequest : undefined} workLogHistoryRevision={workLogHistoryRevision} active={item.message.id === activeTimelineMessageId} activityStartedAt={activityStartedAt} onDraftQuestion={isAdmin ? (id, content, createdAt) => { liveWorkReply.current = undefined; setOwnerReplyTarget(""); setOwnerClarificationNotice(""); setFailedReferenceError(""); setFailedReference({ owner: user, id, quote: quotedRequestText(content), createdAt }); setPrompt((current) => draftQuestionAboutRequest(current, content)); window.requestAnimationFrame(() => textareaRef.current?.focus()); } : undefined} onReviewRecovery={recovery ? (id) => { focusOwnerRecovery(id); } : undefined} onOpenModelSettings={isAdmin ? () => { setSettingsTab("model"); navigate("settings"); } : undefined} onOpenOutlookSettings={isAdmin ? () => { setOutlookSettingsRequested(true); setSettingsTab("integrations"); navigate("settings", "outlook-settings"); } : undefined} diagnosticPending={diagnosticActivation(item.message.integration_diagnostic?.action)?.pending}
           diagnosticUnavailable={diagnosticActivation(item.message.integration_diagnostic?.action)?.unavailable}
           onDiagnosticAction={isAdmin && connected ? (receipt, action) => { void activateDiagnostic(item.message.id, receipt, action); } : undefined}
           onCancelDiagnostic={isAdmin && connected ? action => { void cancelDiagnostic(action).catch(refreshDiagnosticHistory); } : undefined}
@@ -1417,7 +1424,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       const archivedSurface = archivedProgress[item.taskId];
       const surface = archivedSurface || surfaces[`task-progress:${item.taskId}`];
       return surface ? <TaskProgressBubble key={item.key} surface={surface} archived={Boolean(archivedSurface)} connected={connected} timezone={timezone} /> : null;
-    }), [activateDiagnostic, cancelDiagnostic, diagnosticActivation, refreshDiagnosticHistory, archivedProgress, calendarApprovalFocused, calendarHistory.receipts, calendarHistory.latest, clientId, connected, contextProjects, conversationDay, diagnosticBehavior.memoizesMessages, diagnosticBehavior.plainTextMessages, mcpConnectionSnapshot, messages, ownerConversation, ownerConversationBusy, ownerQuestions, ownerQuestionScope, ownerFailures, ownerLiveDeferrals, ownerRecoveryCheck, ownerRecoveryItems, ownerRecoveryNotice, ownerRecoveryReady, ownerRecoveryStopping, stopOwnerRequest, showOwnerAnswer, ownerConversationWorking, activeConversationMessageId, waitingConversationMessageId, activeOwnerReadbackMessageId, isAdmin, poll, followActiveLog, progressTaskIds, questionTaskIds, questions, selectedQuestionContext, surfaces, timelineRenderVersion, timezone, user, workLogHistoryRevision]);
+    }), [activateDiagnostic, cancelDiagnostic, diagnosticActivation, refreshDiagnosticHistory, archivedProgress, calendarApprovalFocused, calendarHistory.receipts, calendarHistory.latest, clientId, connected, contextProjects, conversationDay, diagnosticBehavior.memoizesMessages, diagnosticBehavior.plainTextMessages, mcpConnectionSnapshot, messages, ownerConversation, ownerConversationBusy, ownerQuestions, ownerQuestionScope, ownerFailures, ownerLiveDeferrals, ownerRecoveryCheck, ownerRecoveryItems, ownerRecoveryNotice, ownerRecoveryReady, ownerRecoveryStopping, stopOwnerRequest, showOwnerAnswer, activeTimelineMessageId, activityStartedAt, waitingConversationMessageId, activeOwnerReadbackMessageId, isAdmin, poll, progressTaskIds, questionTaskIds, questions, selectedQuestionContext, surfaces, timelineRenderVersion, timezone, user, workLogHistoryRevision]);
 
   useEffect(() => {
     if (workspace !== "conversation" || !questionFocusRef.current) return;
@@ -1485,7 +1492,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         <div id="conversation-timeline" className="timeline" ref={timelineRef} tabIndex={-1} aria-live="polite" onScroll={rememberPosition}>
           {timelineNodes}
           {calendarHistory.truncated && <p>Showing the latest 100 Calendar approvals for this day.</p>}
-          {ownerConversationWorking && conversationDay === localDay(timezone) && <ConversationActivity />}
+          {ownerConversationWorking && !activeTimelineMessageId && conversationDay === localDay(timezone) && <ConversationActivity startedAt={activityStartedAt} />}
           <OwnerContinuation key={user} request={daemonRequest} active={isAdmin && connected && ownerContinuationAvailable && conversationDay === localDay(timezone)} />
         </div>
         <CalendarEditReviews key={`calendar-edit:${user}`} timezone={timezone} active={ownerOnly && isAdmin && connected && workspace === "conversation" && conversationDay === localDay(timezone)}
