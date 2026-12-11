@@ -216,6 +216,37 @@ encounters remains unexercised. These tests use Desktop's IPC path and do
 not exercise the rendered application, unrelated turns during an in-flight
 provider call, or human receipt.
 
+### Forced Study prompt comparison
+
+The comparison reuses the pantry fixture for the advancing and unchanged
+cases. Three controlled decisions establish the same first catalog
+observation, verified batch and open date criterion, and second observation
+on each revision. The second observation is the collection guide in the
+advancing case and an unchanged catalog result in the control. The model
+makes every decision from the first forced Study call onward. The owner
+allows six tool actions in each run. The real daemon records and delivers
+the result through authenticated owner IPC.
+
+Run the same comparison script against each revision with both the
+configured primary and the supported fallback model. Set `CASE` to
+`advancing` or `unchanged`. Run from the checkout being measured with
+`PYTHONPATH="$PWD"` so the script imports that revision.
+
+```sh
+PYTHONPATH="$PWD" python /absolute/path/to/tests/dojo_study_prompt_comparison.py \
+  /tmp/unique-journal.json --model MODEL --case CASE --revision COMMIT
+```
+
+Compare the actual UTF-8 bytes passed to Codex and the separately serialized
+schema. Compare provider-reported input tokens at the first matched forced
+Study call as well as calls, usage, and elapsed time after the fixed opening.
+Review the accepted assessments against their cited observations and the
+acknowledged reply. Keep the pickup date open until a current collection
+record establishes it. The unchanged fixture leaves the desk check pending
+and the partial should retain the independently verified batch.
+
+See the [paired measurements and review verdicts](evidence/2026-12-10-study-only-prompt.md).
+
 ### Decisions 005–008 trace
 
 The automatic three-reference batch no longer determines when Study can
