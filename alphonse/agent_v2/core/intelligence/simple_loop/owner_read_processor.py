@@ -87,7 +87,10 @@ from .owner_reasoning_review import (
     CONVERSATION_SCOPE_INSTRUCTIONS, REMINDER_INSTRUCTIONS, REMINDER_REPLY_INSTRUCTIONS, REPLY_INSTRUCTIONS,
     review_owner_proposal,
 )
-from .prerequisite import ActionRejected, QUESTION_AUTHORITY_CHANGED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP
+from .prerequisite import (
+    ANSWER_SEARCH_SCOPE_UNREVIEWED, ANSWER_SOURCE_INCOMPLETE, ANSWER_SOURCE_TEXT_MISSING,
+    ActionRejected, QUESTION_AUTHORITY_CHANGED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP,
+)
 from datetime import datetime, timezone
 
 
@@ -1983,7 +1986,7 @@ class OwnerReadConversationProcessor:
 
         separate_scope_refused = False
 
-        def provenance(state, decision, fingerprint) -> bool:
+        def provenance(state, decision, fingerprint) -> bool | str:
             """Check source access and review protected replies before draft selection."""
             nonlocal separate_scope_refused
             from .owner_authority_bridge import context_authority_active
@@ -2068,9 +2071,10 @@ class OwnerReadConversationProcessor:
             observed = returned_observations()
             sequences = conversation_read_sequences(actor, observed)
             searches = current_conversation_searches(conversation_search_sequences(actor, observed)).values()
-            if (any(pages[-1][2]['next_offset'] is not None for pages in sequences.values())
-                    or any(tool == OWNER_SCHEDULES_TOOL_ID and payload.get('status') != 'complete'
-                           for tool, _, payload in observed.values())):
+            if any(pages[-1][2]['next_offset'] is not None for pages in sequences.values()):
+                return ANSWER_SOURCE_INCOMPLETE
+            if any(tool == OWNER_SCHEDULES_TOOL_ID and payload.get('status') != 'complete'
+                   for tool, _, payload in observed.values()):
                 return False
             for pages in searches:
                 if pages[-1][2]['next_offset'] is not None:
@@ -2078,15 +2082,17 @@ class OwnerReadConversationProcessor:
                 results = [result for _, _, page in pages for result in page['results']]
                 if (results and all(item['truncated'] for item in results)
                         and not any(item['source_id'] in sequences for item in results)):
-                    return False
+                    return ANSWER_SOURCE_TEXT_MISSING
             if any(pages[-1][2]['next_offset'] is not None for pages in searches):
                 if atomic is None or scheduled_origin or telegram_origin:
-                    return False
+                    return ANSWER_SEARCH_SCOPE_UNREVIEWED
                 evidence = conversation_scope_review_evidence(selected_projection, searches, sequences, observed)
-                if evidence is None or not reason_about(decision, fingerprint, 'conversation_scope',
-                        CONVERSATION_SCOPE_INSTRUCTIONS, {**evidence, 'owner_request': load(actor_id, 'goal'),
-                                                          'proposed_reply': text}):
-                    return False
+                if evidence is None:
+                    return ANSWER_SOURCE_TEXT_MISSING
+                review = reason_about(decision, fingerprint, 'conversation_scope', CONVERSATION_SCOPE_INSTRUCTIONS,
+                                      {**evidence, 'owner_request': load(actor_id, 'goal'), 'proposed_reply': text})
+                if review is not True:
+                    return review
             if saved_reminders:
                 return review_reminder_reply(decision, fingerprint, 'answer', saved_reminders)
             if (skill_status == 'unavailable' or after_withheld_question or followup is not None or clarification is not None

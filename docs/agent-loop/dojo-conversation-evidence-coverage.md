@@ -95,13 +95,19 @@ coverage report avoids showing original queries and source identifiers.
 
 An authenticated Desktop turn can still finish after a broad search without
 reading every match. The bounded reply review receives the current owner request,
-exact open search scopes, eligible later results exposed to the model, and the
+exact open search scopes, eligible evidence visible to the model, and the
 proposed reply. It must cite eligible evidence for each outstanding scope. A
 completed narrower lookup or a verified original message can support the specific
-fact. A different filter with no relevant evidence leaves the original gap open.
-The review does not authorize actions and cannot use an earlier assistant message
-as proof of a decision. Missing or invalid review and a scope without eligible
-later evidence are handled through the original-turn partial report.
+fact even if the original was read before the unfinished search began. The time
+recorded on the source establishes its chronology. A different filter with no
+relevant evidence leaves the original gap open. The review cannot authorize
+actions or use an earlier assistant message as proof of an owner's decision.
+When a draft is refused, Planner receives the specific reason for the current
+evidence. New evidence can resolve a gap and retire that instruction. If
+verification remains unavailable, the original turn retains the coverage gap.
+
+The [December 11 exercise](evidence/2026-12-11-conversation-answer-verification.md)
+records the three controls, model usage, and independent verdicts.
 
 The scripted socket controls distinguish a direct correction found with a narrower
 query, an unrelated result paired with an unsupported time, a reviewer citing the

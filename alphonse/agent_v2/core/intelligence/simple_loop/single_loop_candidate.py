@@ -22,7 +22,7 @@ from alphonse.agent_v2.core.intelligence.context_projection import ContextBudget
 from .evidence_projection import EvidenceAccessError, EvidenceSource, project_evidence
 from .task_budget import BudgetExhausted, SQLiteTaskBudgetStore, SyntheticEvaluationBudgetStore
 from .prerequisite import (
-    ANSWER_NOT_VERIFIED, DECISION_FORMAT_INVALID, DUPLICATE_PROPOSAL_WITHHELD, EVIDENCE_RECHECK_REFUSALS,
+    ANSWER_NOT_VERIFIED, ANSWER_REFUSALS, DECISION_FORMAT_INVALID, DUPLICATE_PROPOSAL_WITHHELD, EVIDENCE_RECHECK_REFUSALS,
     PARSE_REPAIR_EFFECT_WITHHELD,
     MCP_OPERATION_NOT_AUTHORIZED, MCP_OPERATION_REVIEW_UNAVAILABLE, MCP_QUERY_REQUIRES_LIVE_CONTEXT,
     READ_DISPATCH_REFUSALS, RECOVERY_REFUSALS,
@@ -261,7 +261,7 @@ class CandidateHost:
     execute_mcp_write: Callable[[str, dict[str, Any], str], dict[str, Any]] | None = None
     execute_mcp_read: Callable[[dict[str, Any], str], tuple[dict[str, Any], Any]] | None = None
     allow_question: Callable[[dict, str], bool | str] | None = None
-    verify_selected_answer: Callable[[CandidateState, dict, str], bool] | None = None
+    verify_selected_answer: Callable[[CandidateState, dict, str], bool | str] | None = None
     # Trusted owner host only. Neither callback is supplied by the model.
     read_private_knowledge: Callable[[], Any] | None = None
     record_private_knowledge: Callable[[str, str, dict, dict, str], str] | None = None
@@ -485,11 +485,6 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                    'needed to resume. Change a refused action before proposing it again. '
                                    'If a question was held for a missing prerequisite, check the prerequisite '
                                    'before proposing the question again.')
-            if state.recovery_pending:
-                decision_input += ('\nA previous answer was not verified; the reason may be unknown. '
-                                   'Consider relevant authorized sources or another approach. If you cannot '
-                                   'make progress, explain the specific limitation or ask for information '
-                                   'only the user can supply. Do not claim an unverified effect.')
             if state.prerequisite_feedback:
                 decision_input += '\n' + FEEDBACK[state.prerequisite_feedback]
             if state.retry_feedback_pending:
@@ -543,6 +538,16 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     observation_identity=host.study_observation_identity or (lambda ref: None),
                     project_targets=host.study_targets)
                 recovery_scope = inputs.recovery_scope
+                answer_feedback = ''
+                if state.recovery_pending:
+                    answer_refusal = state.action_rejections.get(
+                        recovery_key(ANSWER_NOT_VERIFIED, 'proposed answer', recovery_scope), {})
+                    code = answer_refusal.get('reason')
+                    reason = REJECTION_FEEDBACK.get(code) if code != ANSWER_NOT_VERIFIED else None
+                    answer_feedback = ('\nA previous answer was not verified. '
+                                       + (reason + ' ' if reason else 'The reason may be unknown. ')
+                                       + 'Use the current authorized evidence. If a gap remains material, look for '
+                                       'evidence that could resolve it or explain what you can verify and what remains open.')
                 if not repairing_parse and host.prepare_progress_choice is not None:
                     study_inputs = inputs
                     offer_study = study_inputs.key != state.study_assessment.get('input_key')
@@ -599,7 +604,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                         'Repeating a pending operation does not establish the outcome. '
                                         'Look for a distinct source or await a change in its condition.')
                     study_input += STUDY_ONLY_INSTRUCTIONS if force_study else PLANNER_INSTRUCTIONS
-                prompt = projection.text + decision_input + study_input
+                prompt = projection.text + decision_input + answer_feedback + study_input
                 if len(prompt.encode('utf-8')) > host.input_reservation:
                     continue
                 prepare = host.prepare_choice
@@ -837,9 +842,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             try:
                 # Re-read under the current actor before accepting any response.
                 if host.verify_selected_answer is not None:
-                    grounded = host.verify_selected_answer(state, decision, fingerprint) is True
+                    verification = host.verify_selected_answer(state, decision, fingerprint)
                 else:
-                    grounded = host.verify_response(state.actor, text, tuple(state.evidence_sources)) is True
+                    verification = host.verify_response(state.actor, text, tuple(state.evidence_sources))
             except DecisionSuperseded:
                 continue
             except ReasoningReviewUnavailable:
@@ -858,14 +863,16 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 return _terminal(host, state, 'cancelled', 'cancelled')
             if _deadline_elapsed(host):
                 return _terminal(host, state, 'blocked', 'candidate_deadline_exceeded')
-            if not grounded:
+            if verification is not True:
+                reason = (verification if isinstance(verification, str) and verification in ANSWER_REFUSALS
+                          else ANSWER_NOT_VERIFIED)
                 missing = host.retry_unverified_answer
                 if host.remaining_advertised_evidence is not None:
                     try:
                         missing = host.remaining_advertised_evidence(state.actor, tuple(state.evidence_sources)) is True
                     except Exception:
                         missing = False
-                if missing and state.note_recovery_refusal(ANSWER_NOT_VERIFIED, 'proposed answer', recovery_scope):
+                if missing and state.note_recovery_refusal(reason, 'proposed answer', recovery_scope):
                     state.unsupported_retries = min(state.unsupported_retries + 1, 2)
                     state.recovery_pending = True
                     _save(host, state, consume_decision=True, selected_decision=decision,

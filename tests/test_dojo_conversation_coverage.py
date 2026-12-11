@@ -265,21 +265,27 @@ def test_utf8_middle_omitted_after_successful_raw_read(f, socket_root, monkeypat
             assert reply['content'] == canary
 
 
-@pytest.mark.parametrize('mode', ['grounded-refinement', 'unrelated', 'wrong-evidence', 'restart-same-filters'])
+@pytest.mark.parametrize('mode', ['grounded-refinement', 'original-before-search',
+                                  'unrelated', 'wrong-evidence', 'restart-same-filters'])
 def test_conversation_search_scope_requires_grounded_resolution(f, socket_root, mode):
     from alphonse.agent_v2.core.intelligence.simple_loop.owner_reasoning_review import _scope_review
 
     correction = 'The final orchard pickup is Sunday at 16:40.'
     unrelated = 'The beacon code is seven slow flashes.'
     false_claim = 'The final orchard pickup is Wednesday at 07:15.'
-    answer = correction if mode in {'grounded-refinement', 'restart-same-filters'} else f'{false_claim} {unrelated}'
+    success = mode in {'grounded-refinement', 'original-before-search', 'restart-same-filters'}
+    answer = correction if success else f'{false_claim} {unrelated}'
+    if mode == 'original-before-search':
+        answer = 'In your rescheduling message, you put Sunday at 16:40.'
     broad = {'query': 'orchard', 'source_types': ['conversation'], 'limit': 2}
     target = {'query': 'rescheduled', 'source_types': ['conversation'], 'limit': 2}
     other = {'query': 'beacon', 'source_types': ['conversation'], 'limit': 2}
-    actions = {'grounded-refinement': [broad, target], 'unrelated': [broad, other], 'wrong-evidence': [broad, other],
+    actions = {'grounded-refinement': [broad, target], 'original-before-search': [target, 'original', broad],
+               'unrelated': [broad, other], 'wrong-evidence': [broad, other],
                'restart-same-filters': [broad, broad, {**broad, 'offset': 2}, {**broad, 'offset': 4}]}
     proposals = iter(actions[mode])
     after_proposal = False
+    source_id = None
     reviews = []
 
     class Model:
@@ -291,20 +297,24 @@ def test_conversation_search_scope_requires_grounded_resolution(f, socket_root, 
                 evidence = json.loads(request.prompt.rsplit('\n\n', 1)[1])
                 reviews.append(evidence)
                 [scope] = evidence['open_searches']
-                [eligible] = scope['eligible_evidence_refs']
+                alternatives = evidence['completed_alternatives']
+                eligible = scope['eligible_evidence_refs']
                 assert scope['filters'] == broad
                 assert scope['checked_matches'] == 2 and scope['total_matches'] == 5
                 assert evidence['proposed_reply'] == answer
-                if mode == 'grounded-refinement':
-                    assert correction in json.dumps(evidence['completed_alternatives'][eligible])
-                    action = {'supported': True, 'resolutions': [{'scope_ref': scope['ref'], 'evidence_refs': [eligible]}]}
+                if success:
+                    [supporting_ref] = [ref for ref in eligible if correction in json.dumps(alternatives[ref])
+                                        and (mode != 'original-before-search' or alternatives[ref].get('source_id') == source_id)]
+                    action = {'status': 'supported',
+                              'resolutions': [{'scope_ref': scope['ref'], 'evidence_refs': [supporting_ref]}]}
                 else:
-                    assert correction not in json.dumps(evidence['completed_alternatives'][eligible])
-                    assert unrelated in json.dumps(evidence['completed_alternatives'][eligible])
-                    action = {'supported': False, 'resolutions': []}
+                    [result] = [alternatives[ref] for ref in eligible]
+                    assert correction not in json.dumps(result)
+                    assert unrelated in json.dumps(result)
+                    action = {'status': 'answer_conversation_fact_unverified', 'resolutions': []}
                     if mode == 'wrong-evidence':
-                        action = {'supported': True, 'resolutions': [{'scope_ref': scope['ref'],
-                                                                     'evidence_refs': [scope['ref']]}]}
+                        action = {'status': 'supported', 'resolutions': [{'scope_ref': scope['ref'],
+                                                                         'evidence_refs': [scope['ref']]}]}
                         assert _scope_review(action, evidence) is None
             elif 'This decision is Study.' in request.prompt:
                 refs = re.findall(r'^\[(owner-read:[a-f0-9]+)\] Observation:', request.prompt, re.MULTILINE)
@@ -312,7 +322,10 @@ def test_conversation_search_scope_requires_grounded_resolution(f, socket_root, 
                     'reason': 'The orchard correction is the required fact.', 'evidence_refs': refs, 'criteria': []}})
             else:
                 search = next(proposals, None)
-                if search is not None:
+                if search == 'original':
+                    assert source_id in request.prompt
+                    action = tool_action(READ_MEMORY_SOURCE_TOOL_ID, {'source_id': source_id, 'neighbors': 0})
+                elif search is not None:
                     action = tool_action(SEARCH_MEMORY_TOOL_ID, search)
                 elif not after_proposal:
                     after_proposal = True
@@ -322,19 +335,20 @@ def test_conversation_search_scope_requires_grounded_resolution(f, socket_root, 
             return InferenceResult(json_value=action, raw_response=json.dumps(action),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
 
-    success = mode in {'grounded-refinement', 'restart-same-filters'}
     with calendar_worker(f, socket_root, None, Model(), socket=True) as (daemon, _, conversation, client):
         for index in range(4):
             conversation.record(owner_user_id='owner', role='user', content=f'Orchard reference {index}.',
                                 source='desktop', source_message_id=f'orchard-{index}')
-        conversation.record(owner_user_id='owner', role='user', content='Rescheduled reminder. ' + correction,
-                            source='desktop', source_message_id='orchard-correction')
+        event = conversation.record(owner_user_id='owner', role='user', content='Rescheduled reminder. ' + correction,
+                                    source='desktop', source_message_id='orchard-correction')
+        source_id = 'conversation:' + event.event_id
         conversation.record(owner_user_id='owner', role='user', content=unrelated,
                             source='desktop', source_message_id='beacon-code')
         for index in range(17):
             conversation.record(owner_user_id='owner', role='user', content=f'Unrelated recipe {index}.',
                                 source='desktop', source_message_id=f'scope-recent-{index}')
-        prompt = 'When is my final orchard pickup?'
+        prompt = ('What pickup time did I put in my rescheduling message?' if mode == 'original-before-search'
+                  else 'When is my final orchard pickup?')
         if not success:
             prompt += ' Also, what beacon code did I set?'
         message_id = client.request('experimental_owner_ingress', prompt=prompt)['message_id']
@@ -343,7 +357,7 @@ def test_conversation_search_scope_requires_grounded_resolution(f, socket_root, 
         assert len(reviews) == (0 if mode == 'restart-same-filters' else 1)
         if success:
             draft = client.request('experimental_owner_take_draft', message_id=message_id)
-            assert draft['message'] == correction
+            assert draft['message'] == answer
             client.request('experimental_owner_ack_draft', message_id=message_id,
                            acknowledgement_token=draft['acknowledgement_token'])
         else:
@@ -354,8 +368,117 @@ def test_conversation_search_scope_requires_grounded_resolution(f, socket_root, 
         history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)['messages']
         if success:
             [reply] = [row for row in history if row['id'] == 'owner:' + message_id]
-            assert reply['content'] == correction
+            assert reply['content'] == answer
         else:
             [original] = [row for row in history if row['id'] == message_id]
             assert original['failure_recovery'] == status['failure_recovery']
             assert not any(row['id'] == 'owner:' + message_id for row in history)
+
+
+@pytest.mark.parametrize('mode', ['clipped-source', 'newer-correction'])
+def test_conversation_refusal_guides_planner_to_missing_evidence(f, socket_root, mode, record_property):
+    clipped = mode == 'clipped-source'
+    old_time = 'Thursday at 08:30'
+    final_time = 'Monday at 15:40'
+    original_draft = f'The orchard pickup is definitely {old_time}.'
+    expected = (f'In your Fuchsia note, you put {final_time}.' if clipped
+                else f'You last moved the pickup to {final_time}.')
+    feedback = ('Verification had no usable original text' if clipped
+                else 'The evidence did not establish the latest owner update')
+    narrow = {'query': 'fuchsia', 'source_types': ['conversation'], 'limit': 10}
+    broad = {'query': 'orchard pickup', 'source_types': ['conversation'], 'limit': 4}
+    source_id = None
+    reviews = []
+    planner_saw_feedback = False
+    remaining_pages = iter((4, 8)) if not clipped else iter(())
+    selections = iter((tool_action(SEARCH_MEMORY_TOOL_ID, narrow), tool_action(SEARCH_MEMORY_TOOL_ID, broad),
+                       {'kind': 'answer', 'text': original_draft, 'tool_id': None, 'arguments': None}))
+
+    class Model:
+        supports_image_input = False
+        calls = 0
+
+        def generate_json(self, request):
+            nonlocal planner_saw_feedback
+            self.calls += 1
+            if request.metadata.get('owner_reasoning_review') == 'conversation_scope':
+                evidence = json.loads(request.prompt.rsplit('\n\n', 1)[1])
+                [scope] = evidence['open_searches']
+                alternatives = evidence['completed_alternatives']
+                original_refs = [ref for ref in scope['eligible_evidence_refs']
+                                 if final_time in json.dumps(alternatives[ref])]
+                if evidence['proposed_reply'] == original_draft:
+                    assert not clipped and not original_refs
+                    assert old_time in json.dumps(alternatives) and final_time not in json.dumps(alternatives)
+                    action = {'status': 'answer_conversation_latest_unverified', 'resolutions': []}
+                else:
+                    [original_ref] = original_refs
+                    assert evidence['proposed_reply'] == expected
+                    action = {'status': 'supported',
+                              'resolutions': [{'scope_ref': scope['ref'], 'evidence_refs': [original_ref]}]}
+                reviews.append(action['status'])
+            elif 'This decision is Study.' in request.prompt:
+                action = tool_action(REVISE_CHECKS_TOOL_ID, {'assessment': {
+                    'status': 'unknown', 'basis': 'unknown', 'reason': 'The final owner message matters.',
+                    'evidence_refs': [], 'criteria': [],
+                }})
+            else:
+                action = next(selections, None)
+                if action is not None and action['kind'] == 'answer':
+                    assert final_time not in request.prompt
+                    if clipped:
+                        assert source_id in request.prompt
+                if action is None and not planner_saw_feedback:
+                    assert feedback in request.prompt and original_draft not in request.prompt
+                    planner_saw_feedback = True
+                    if clipped:
+                        action = tool_action(READ_MEMORY_SOURCE_TOOL_ID, {'source_id': source_id, 'neighbors': 0})
+                    else:
+                        offset = next(remaining_pages)
+                        assert f'"next_offset": {offset}' in request.prompt
+                        action = tool_action(SEARCH_MEMORY_TOOL_ID, {**broad, 'offset': offset})
+                elif action is None:
+                    assert feedback not in request.prompt
+                    offset = next(remaining_pages, None)
+                    if offset is not None:
+                        assert f'"next_offset": {offset}' in request.prompt
+                        action = tool_action(SEARCH_MEMORY_TOOL_ID, {**broad, 'offset': offset})
+                    else:
+                        assert final_time in request.prompt
+                        action = {'kind': 'answer', 'text': expected, 'tool_id': None, 'arguments': None}
+            return InferenceResult(json_value=action, raw_response=json.dumps(action),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
+
+    provider = Model()
+    with calendar_worker(f, socket_root, None, provider, socket=True) as (daemon, _, conversation, client):
+        for index in range(7):
+            conversation.record(owner_user_id='owner', role='user', content=f'Orchard pickup logistics note {index}.',
+                                source='desktop', source_message_id=f'feedback-filler-{index}')
+        if not clipped:
+            conversation.record(owner_user_id='owner', role='user', content=f'Fuchsia orchard plan. I picked {old_time}.',
+                                source='desktop', source_message_id='feedback-earlier')
+        detail = ('Fuchsia. ' + 'I left some other details here. ' * 28) if clipped else ''
+        corrected = conversation.record(owner_user_id='owner', role='user',
+                                        content=f'{detail}Orchard pickup update. I moved it to {final_time}.',
+                                        source='desktop', source_message_id='feedback-final')
+        source_id = 'conversation:' + corrected.event_id
+        for index in range(17):
+            conversation.record(owner_user_id='owner', role='user', content=f'Unrelated recipe {index}.',
+                                source='desktop', source_message_id=f'feedback-recent-{index}')
+        prompt = ('What pickup time did I put in my Fuchsia note?' if clipped
+                  else 'What time did I finally choose for the orchard pickup?')
+        message_id = client.request('experimental_owner_ingress', prompt=prompt)['message_id']
+        assert worker_status(lambda: daemon.owner_message_status(message_id), timeout=25) == 'ready'
+        assert planner_saw_feedback
+        assert reviews == (['supported'] if clipped else ['answer_conversation_latest_unverified'])
+        draft = client.request('experimental_owner_take_draft', message_id=message_id)
+        assert draft['message'] == expected
+        assert client.request('experimental_owner_ack_draft', message_id=message_id,
+                              acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+        history = client.request('desktop_conversation_history', user='owner')['messages']
+        [reply] = [row for row in history if row['id'] == 'owner:' + message_id]
+        assert reply['content'] == draft['message']
+        assert not any(row['content'] == original_draft for row in history)
+        record_property('model_calls', provider.calls)
+        record_property('review_dispositions', ','.join(reviews))
+        record_property('planner_received_specific_feedback', planner_saw_feedback)
