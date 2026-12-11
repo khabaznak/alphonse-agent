@@ -21,6 +21,88 @@ QuestionStatus = Literal["pending", "answered", "expired", "cancelled"]
 
 DEFAULT_EXPIRES_IN_SECONDS = 24 * 60 * 60
 
+# These checkpoints record a conversation turn, a retired engine run, or one
+# delivery of a parent task's question. None is a separate active commitment.
+_ACTIVE_WORK_CHECKPOINT = """
+    CASE WHEN json_valid(task_state_json) THEN
+        json_type(task_state_json) = 'object'
+        AND COALESCE(json_extract(task_state_json, '$.intelligence_engine'), '')
+            NOT IN ('single_loop_experimental', 'hierarchical_v3')
+        AND NOT EXISTS (
+            SELECT 1 FROM v2_task_dependencies AS dependency
+            WHERE dependency.parent_task_id = json_extract(task_state_json, '$.metadata.parent_task_id')
+              AND dependency.child_task_id = v2_task_checkpoints.task_id
+              AND dependency.question_id = json_extract(task_state_json, '$.metadata.question_id')
+        )
+    ELSE 0 END
+"""
+
+_LIVE_WORK_QUESTION = """
+    EXISTS (
+        SELECT 1 FROM v2_questions AS question
+        WHERE question.question_id = CASE WHEN json_valid(task_state_json)
+            THEN json_extract(task_state_json, '$.metadata.pending_question_id') END
+          AND question.task_id = v2_task_checkpoints.task_id
+          AND question.originator_user_id = v2_task_checkpoints.owner_id
+          AND question.project_id = COALESCE(v2_task_checkpoints.project_id, '')
+          AND question.status = 'pending' AND question.expires_at > ?
+    )
+"""
+
+
+def _live_queued_work_clause(conn: sqlite3.Connection) -> str:
+    tables = {row["name"] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name IN ('v2_inbound_messages', 'v2_scheduled_handoffs')"
+    )}
+    if "v2_inbound_messages" not in tables:
+        return "0"
+    handoff = """
+        OR EXISTS (
+            SELECT 1 FROM v2_scheduled_handoffs AS handoff
+            WHERE handoff.message_id = queued.message_id
+              AND handoff.task_id = v2_task_checkpoints.task_id
+              AND handoff.owner_id = queued.user_id
+        )
+    """ if "v2_scheduled_handoffs" in tables else ""
+    # A question answer can enqueue a new message from a different respondent.
+    # Its answered question binds that sender and envelope to the original task.
+    return f"""
+        EXISTS (
+            SELECT 1 FROM v2_inbound_messages AS queued
+            WHERE queued.status IN ('pending', 'processing', 'retry_wait')
+              AND queued.project_id = COALESCE(v2_task_checkpoints.project_id, '')
+              AND (
+                (queued.user_id = v2_task_checkpoints.owner_id AND (
+                    queued.message_id = v2_task_checkpoints.task_id
+                    OR queued.message_id = CASE WHEN json_valid(task_state_json)
+                        THEN json_extract(task_state_json, '$.message_id') END
+                    {handoff}
+                ))
+                OR CASE WHEN json_valid(queued.metadata_json) THEN
+                    json_extract(queued.metadata_json, '$.routing_disposition') = 'correlated_response'
+                    AND json_extract(queued.metadata_json, '$.task_state.task_id') = v2_task_checkpoints.task_id
+                    AND json_extract(queued.metadata_json, '$.task_state.user') = v2_task_checkpoints.owner_id
+                    AND EXISTS (
+                        SELECT 1 FROM v2_questions AS answer
+                        WHERE answer.question_id = json_extract(queued.metadata_json, '$.answered_question_id')
+                          AND answer.task_id = v2_task_checkpoints.task_id
+                          AND answer.originator_user_id = v2_task_checkpoints.owner_id
+                          AND answer.respondent_user_id = queued.user_id
+                          AND answer.project_id = queued.project_id AND answer.status = 'answered'
+                    )
+                ELSE 0 END
+              )
+        )
+    """
+
+
+def _live_active_work_clause(conn: sqlite3.Connection) -> str:
+    return f"""({_ACTIVE_WORK_CHECKPOINT}) AND CASE status
+        WHEN 'waiting_user' THEN ({_LIVE_WORK_QUESTION})
+        WHEN 'queued' THEN ({_live_queued_work_clause(conn)})
+        ELSE 1 END"""
+
 
 @dataclass(frozen=True)
 class QuestionChoice:
@@ -449,7 +531,7 @@ class SQLiteQuestionStore:
         return version
 
     def list_work_checkpoints(self, *, owner_id: str, view: str = "active", limit: int = 50, offset: int = 0, project_id: str = "") -> list[dict[str, Any]]:
-        """Bounded owner-scoped reads; status is independent of serialized state."""
+        """Bounded owner-scoped work reads using the persisted lifecycle status."""
         statuses = {
             "active": ("queued", "running", "waiting_user"),
             "attention": ("waiting_user", "failed"),
@@ -462,18 +544,29 @@ class SQLiteQuestionStore:
         if view == "attention":
             status_clause = (
                 f"({status_clause} OR (status IN ('queued','running') AND EXISTS ("
-                "SELECT 1 FROM json_each(json_extract(task_state_json, '$.acceptance_contract.criteria')) c "
+                "SELECT 1 FROM json_each(CASE WHEN json_valid(task_state_json) "
+                "THEN json_extract(task_state_json, '$.acceptance_contract.criteria') END) c "
                 "WHERE json_extract(c.value, '$.status')='blocked' "
                 "AND COALESCE(json_extract(c.value, '$.required'), 1)=1 "
                 "AND COALESCE(json_extract(c.value, '$.superseded'), 0)=0)))"
             )
         project_clause = " AND project_id=?" if project_id else ""
+        values: list[Any] = [owner_id, *statuses[view]]
         with self._connect() as conn:
+            if view in ("active", "attention"):
+                active_clause = _live_active_work_clause(conn)
+                if view == "attention":
+                    active_clause = f"status='failed' OR ({active_clause})"
+                status_clause += f" AND ({active_clause})"
+                values.append(_now().isoformat())
+            if project_id:
+                values.append(project_id)
+            values.extend((max(1, min(100, limit)), max(0, offset)))
             rows = conn.execute(
                 f"SELECT task_id, owner_id, project_id, status, created_at, updated_at, task_state_json "
                 f"FROM v2_task_checkpoints WHERE owner_id=? AND {status_clause}{project_clause} "
                 "ORDER BY updated_at DESC, task_id LIMIT ? OFFSET ?",
-                (owner_id, *statuses[view], *((project_id,) if project_id else ()), max(1, min(100, limit)), max(0, offset)),
+                values,
             ).fetchall()
         return [{**dict(row), "state": _json_object(row["task_state_json"])} for row in rows]
 
@@ -483,8 +576,9 @@ class SQLiteQuestionStore:
             rows = conn.execute(
                 "SELECT project_id, COUNT(*) AS total, SUM(status='done') AS completed, "
                 "SUM(status='failed') AS failed, SUM(status='cancelled') AS cancelled "
-                "FROM v2_task_checkpoints WHERE owner_id=? AND COALESCE(project_id, '')!='' GROUP BY project_id",
-                (owner_id,),
+                "FROM v2_task_checkpoints WHERE owner_id=? AND COALESCE(project_id, '')!='' "
+                f"AND (status IN ('done','failed','cancelled') OR ({_live_active_work_clause(conn)})) GROUP BY project_id",
+                (owner_id, _now().isoformat()),
             ).fetchall()
         return {row["project_id"]: {key: int(row[key]) for key in ("total", "completed", "failed", "cancelled")} for row in rows}
 

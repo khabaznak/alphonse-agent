@@ -1,6 +1,6 @@
 import { IntegrationDiagnosticCard } from "./IntegrationDiagnosticCard";
 import type { DiagnosticAction, IntegrationDiagnostic } from "./integrationDiagnostic";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ConversationPartialReport } from "./ConversationPartialReport";
 import { ConversationFailure, ConversationFailureRecovery, ConversationReadbackStatus, ConversationScheduleFailure, ConversationUnconfirmedAction } from "./ConversationFailure";
 import { ConversationWorkLog, focusRequestWorkLog } from "./ConversationWorkLog";
@@ -18,11 +18,12 @@ const OUTLOOK_RECOVERY = new Set([
 ]);
 
 /** Keep a locally observed failure directly after the matching conversation message. */
-export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, workLogHistoryRevision, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery, showPartialReport, checkingAction, waitingForSource, parkedWork, availableOwnerQuestions, onReplyToScheduleQuestion, onReviewSchedules, diagnosticPending, diagnosticUnavailable, onDiagnosticAction, onCancelDiagnostic }: {
+export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, workLogHistoryRevision, requestStatus, active, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, onActiveLogUpdate, showFailureRecovery, showPartialReport, checkingAction, waitingForSource, parkedWork, availableOwnerQuestions, onReplyToScheduleQuestion, onReviewSchedules, diagnosticPending, diagnosticUnavailable, onDiagnosticAction, onCancelDiagnostic }: {
   message: ChatMessage; questions: Question[]; user: string; timezone: string; onDone: () => Promise<void>;
   projectName: string; memoize: boolean; renderMarkdown: boolean; failures: ConversationFailureRecord[];
   onFailureDismissedChange: (messageId: string, dismissed: boolean) => void;
   showFailureRecovery?: boolean;
+  requestStatus?: ReactNode;
   showPartialReport?: boolean;
   checkingAction?: boolean;
   waitingForSource?: boolean;
@@ -56,24 +57,24 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   const display = mcpStatus ? { ...message, content: mcpSetupStatus[mcpStatus] } : message;
   const messageView = <ConversationTimelineMessage message={display} questions={questions} user={user} timezone={timezone} onDone={onDone} projectName={projectName} memoize={memoize} renderMarkdown={renderMarkdown} />;
   const workLog = workLogRequest && isDesktopRequest && <ConversationWorkLog request={workLogRequest} messageId={message.id} historyRevision={workLogHistoryRevision} active={Boolean(active)} timezone={timezone} revealFailure={failure?.failureCode === "model_response_invalid" && !failure.dismissed} actionRecovery={showFailureRecovery ? message.action_recovery : undefined} onActiveUpdate={onActiveLogUpdate} disclosureId={`conversation-work-log-${message.id}`} />;
-  if (partial) return <>{messageView}<ConversationPartialReport report={partial} onOpenIntegrations={onManageMcp} onOpenGmail={onOpenGmailSettings} recoveryButtonId={"partial-report-recovery-" + message.id} />{workLog}</>;
+  if (partial) return <>{messageView}<ConversationPartialReport report={partial} onOpenIntegrations={onManageMcp} onOpenGmail={onOpenGmailSettings} recoveryButtonId={"partial-report-recovery-" + message.id} />{workLog}{requestStatus}</>;
   if (recovery) {
     const failureCode = message.failure_code ?? failure?.failureCode;
-    return <>{messageView}<ConversationFailureRecovery recovery={recovery} failureCode={failureCode} />{failureCode && failureCode !== "source_unavailable" && workLog}</>;
+    return <>{messageView}<ConversationFailureRecovery recovery={recovery} failureCode={failureCode} />{failureCode && failureCode !== "source_unavailable" && workLog}{requestStatus}</>;
   }
   if (showFailureRecovery && isDesktopRequest && message.source === "desktop" && checkingAction) {
     return <>{messageView}<ConversationReadbackStatus recoveryTriggerId={`owner-recovery-trigger-${message.id}`}
-      onReviewRecovery={onReviewRecovery ? () => onReviewRecovery(message.id) : undefined} />{workLog}</>;
+      onReviewRecovery={onReviewRecovery ? () => onReviewRecovery(message.id) : undefined} />{workLog}{requestStatus}</>;
   }
   if (showFailureRecovery && isDesktopRequest && message.source === "desktop" && !active
       && message.failure_code === "action_unconfirmed") {
     return <>{messageView}<ConversationUnconfirmedAction recoveryTriggerId={`owner-recovery-trigger-${message.id}`}
-      onReviewRecovery={onReviewRecovery ? () => onReviewRecovery(message.id) : undefined} />{workLog}</>;
+      onReviewRecovery={onReviewRecovery ? () => onReviewRecovery(message.id) : undefined} />{workLog}{requestStatus}</>;
   }
   if (scheduleNotice) return <>{messageView}<ConversationScheduleFailure reason={scheduleNotice.reason}
     onReplyWithTime={canReplyWithTime && onReplyToScheduleQuestion ? () => onReplyToScheduleQuestion(scheduleReply) : undefined}
     onReviewSchedules={scheduleNotice.reason === "reply_question_consumed" ? onReviewSchedules : undefined}
-    onViewWorkLog={workLogRequest ? () => focusRequestWorkLog(message.id) : undefined} />{workLog}</>;
+    onViewWorkLog={workLogRequest ? () => focusRequestWorkLog(message.id) : undefined} />{workLog}{requestStatus}</>;
   return <>
     {messageView}
     {showPartialReport && message.role === "assistant" && message.private_reply_owner === user && message.integration_diagnostic
@@ -95,6 +96,7 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
     {waitingForSource && isDesktopRequest && !failure && workLogRequest
       && <ConversationSourceWait key={message.id} request={workLogRequest} messageId={message.id} />}
     {workLog}
+    {requestStatus}
   </>;
 }
 

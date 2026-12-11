@@ -69,8 +69,11 @@ def test_work_owner_scope_is_independent_of_private_shared_membership(work):
 
 def test_attention_history_and_pagination_are_bounded_without_mutation(work):
     daemon, admin, _, _, _ = work
-    for task_id, status in [("run", "running"), ("wait", "waiting_user"), ("fail", "failed"), ("done", "done"), ("cancel", "cancelled")]:
+    for task_id, status in [("run", "running"), ("fail", "failed"), ("done", "done"), ("cancel", "cancelled")]:
         save(daemon, admin, task_id, status=status)
+    daemon.runtime.question_store.create_question(
+        task=TaskState(task_id="wait", user=admin, goal="Finish the booking"), question="Which time works?",
+    )
     save(daemon, admin, "blocked", acceptance_contract={"criteria": [{"id": "ac-1", "statement": "Required", "status": "blocked"}]})
     assert {i["task_id"] for i in daemon.work_items(actor_user_id=admin, view="attention")["items"]} == {"wait", "fail", "blocked"}
     assert {i["task_id"] for i in daemon.work_items(actor_user_id=admin, view="history")["items"]} == {"done", "cancel", "fail"}
@@ -126,8 +129,11 @@ def test_optional_and_superseded_blockers_do_not_create_attention(work):
 
 def test_project_summary_covers_history_outside_active_page_without_cross_owner_leak(work):
     daemon, admin, member, _, _ = work
-    for index, status in enumerate(("running", "waiting_user", "done", "done", "failed", "cancelled")):
+    for index, status in enumerate(("running", "done", "done", "failed", "cancelled")):
         save(daemon, admin, f"task-{index}", status=status, project_id="effort")
+    daemon.runtime.question_store.create_question(
+        task=TaskState(task_id="wait", user=admin, project_id="effort", goal="Finish the booking"), question="Which time works?",
+    )
     save(daemon, member, "someone-else", status="done", project_id="effort")
     page = daemon.work_items(actor_user_id=admin, limit=1)
     assert len(page["items"]) == 1

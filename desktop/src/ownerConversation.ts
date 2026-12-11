@@ -378,8 +378,8 @@ export class OwnerConversation {
     } else if (blocked === "working") {
       throw new Error("Wait for the current conversation to finish.");
     }
-    if (blocked === "acknowledgement") throw new Error("The answer is shown, but saving it to conversation history is not confirmed. Check earlier work and recovery before sending another message.");
-    if (blocked === "uncertain") throw new Error("The previous message or answer has an uncertain result. Check earlier work and recovery before sending another message.");
+    if (blocked === "acknowledgement") throw new Error("The answer is shown. To finish saving it to conversation history, choose Retry saving answer.");
+    if (blocked === "uncertain") throw new Error("The previous message or answer could not be confirmed. Check the request in Conversation before trying again.");
     if ((pendingQuestion && !replyToMessageId)
         || (replyToMessageId !== undefined && !/^[0-9a-f]{32}$/.test(replyToMessageId))) {
       throw new Error("This question could not be selected for a reply.");

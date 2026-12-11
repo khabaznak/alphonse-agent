@@ -5,6 +5,7 @@ import pytest
 
 from alphonse.agent_v2.automations import EventAutomationStore
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
+from alphonse.agent_v2.core.messages import CommunicationChannel, SQLiteMessageQueue
 from alphonse.agent_v2.core.projects import ProjectStore
 from alphonse.agent_v2.core.questions import SQLiteQuestionStore
 from alphonse.agent_v2.core.scheduled_tasks import ScheduledTaskStore
@@ -56,6 +57,113 @@ def test_dashboard_exposes_only_authorized_other_owner_work(dashboard):
     after = work_dashboard(runtime, events, actor=admin)
     assert not after["projects"] and not after["project_summaries"]
     assert [row["task_id"] for row in after["work_items"]] == ["everyday"]
+
+
+def test_dashboard_filters_runtime_checkpoints_before_paging_active_work(dashboard):
+    runtime, events, admin, member, _, shared = dashboard
+    store = runtime.question_store
+    save_work(runtime, admin, shared, "Earlier delegated work")
+    question = store.create_question(
+        task=TaskState(task_id="Awaiting family input", user=admin, project_id=shared, goal="Arrange delivery"),
+        question="Which delivery window works?", respondent_user_id=member,
+    )
+    for index in range(101):
+        store.save_task_checkpoint(TaskState(
+            task_id=f"conversation-{index}", user=admin, goal="An ordinary conversation",
+            intelligence_engine="single_loop_experimental",
+            metadata={"single_loop_checkpoint": {"state": {"status": "completed"}}},
+        ), status="running")
+    for task_id, status in (("Retired checkpoint", "waiting_user"), ("Historical project work", "done")):
+        store.save_task_checkpoint(TaskState(
+            task_id=task_id, user=admin, project_id=shared, goal=task_id,
+            intelligence_engine="hierarchical_v3",
+        ), status=status)
+    save_work(runtime, admin, shared, "Queued without a queue store", status="queued")
+    with store._connect() as connection:
+        connection.execute(
+            "UPDATE v2_task_checkpoints SET task_state_json=json_remove(task_state_json, '$.intelligence_engine') WHERE task_id=?",
+            ("Earlier delegated work",),
+        )
+
+    result = work_dashboard(runtime, events, actor=admin)
+    rows = {row["task_id"]: row for row in result["work_items"]}
+    assert set(rows) == {"Earlier delegated work", question.task_id, "Historical project work"}
+    assert rows[question.task_id]["status"] == "waiting_user"
+    assert rows[question.task_id]["waiting_for_user_id"] == member
+    assert [item.question_id for item in store.list_pending_for_respondent(member)] == [question.question_id]
+    assert result["project_summaries"][shared] == {"total": 3, "completed": 1}
+    assert result["unavailable"] == [] and not result["truncated"] and not result["open_work_truncated"]
+    assert store.load_task_checkpoint("conversation-0") is not None
+    assert store.load_task_checkpoint("Retired checkpoint") is not None
+
+
+def test_dashboard_keeps_only_live_queued_work_and_question_blockers(dashboard, tmp_path):
+    runtime, events, admin, member, _, shared = dashboard
+    path = tmp_path / "active-work.sqlite3"
+    store = runtime.question_store = SQLiteQuestionStore(path)
+    channel = CommunicationChannel(SQLiteMessageQueue(path))
+
+    def ask(task_id):
+        return store.create_question(
+            task=TaskState(task_id=task_id, user=admin, project_id=shared, goal="Arrange delivery"),
+            question="Which time works?", respondent_user_id=member,
+        )
+
+    waiting = ask("Waiting for current decision")
+    expired = ask("Expired unswept decision")
+    answered = ask("Resume after member answered")
+    result = store.route_answer(respondent_user_id=member, question_id=answered.question_id, text="After 1 pm")
+    assert result.resumed_task is not None
+    channel.queue_message(prompt="After 1 pm", user=member, project_id=shared, metadata={
+        "routing_disposition": "correlated_response",
+        "task_state": result.resumed_task.to_dict(), "answered_question_id": answered.question_id,
+    })
+    store.save_task_checkpoint(TaskState(task_id="Queued for the owner", message_id="owner-envelope", user=admin,
+                                        project_id=shared, goal="Complete delivery"), status="queued")
+    channel.queue_message(prompt="Complete delivery", user=admin, project_id=shared, message_id="owner-envelope")
+    store.save_task_checkpoint(TaskState(task_id="Mismatched question", user=admin, project_id=shared, goal="Unrelated",
+        metadata={"pending_question_id": waiting.question_id}), status="waiting_user")
+    store.save_task_checkpoint(TaskState(task_id="Missing question", user=admin, project_id=shared, goal="Lost blocker",
+        metadata={"pending_question_id": "missing"}), status="waiting_user")
+    save_work(runtime, admin, shared, "Missing queued message", status="queued")
+    save_work(runtime, admin, shared, "Unrelated queued message", status="queued")
+    channel.queue_message(prompt="Unrelated work", user=member, project_id=shared, message_id="Unrelated queued message")
+    save_work(runtime, admin, shared, "Corrupt running checkpoint")
+    save_work(runtime, admin, shared, "Genuine historical failure", status="failed")
+    with store._connect() as connection:
+        connection.execute("UPDATE v2_questions SET expires_at = ? WHERE question_id = ?",
+                           ("2020-01-01T00:00:00+00:00", expired.question_id))
+        connection.execute("INSERT INTO v2_scheduled_handoffs(message_id,task_id,owner_id) VALUES(?,?,?)",
+                           ("missing-envelope", "Missing queued message", admin))
+        connection.execute("UPDATE v2_task_checkpoints SET task_state_json=? WHERE task_id=?",
+                           ("{", "Corrupt running checkpoint"))
+
+    dashboard_result = work_dashboard(runtime, events, actor=admin)
+    rows = {item["task_id"]: item for item in dashboard_result["work_items"]}
+    assert set(rows) == {waiting.task_id, answered.task_id, "Queued for the owner", "Genuine historical failure"}
+    assert rows[waiting.task_id]["waiting_for_user_id"] == member
+    assert rows[answered.task_id]["status"] == "queued"
+    assert dashboard_result["project_summaries"][shared] == {"total": 4, "completed": 0}
+    assert dashboard_result["unavailable"] == [] and not dashboard_result["open_work_truncated"]
+    attention = store.list_work_checkpoints(owner_id=admin, view="attention")
+    assert {item["task_id"] for item in attention} == {waiting.task_id, "Genuine historical failure"}
+    assert store.get_question(expired.question_id).status == "pending"
+    assert store.load_task_checkpoint("Missing queued message") is not None
+
+
+def test_dashboard_reports_when_open_work_count_is_truncated(dashboard, monkeypatch):
+    runtime, events, admin, _, _, shared = dashboard
+    monkeypatch.setattr("alphonse.agent_v2.work_dashboard._WORK_LIMIT", 1)
+    save_work(runtime, admin, shared, "Open project work")
+    save_work(runtime, admin, shared, "Finished project work", status="done")
+    save_work(runtime, admin, shared, "Another finished task", status="done")
+
+    history_limited = work_dashboard(runtime, events, actor=admin)
+    assert history_limited["truncated"] and not history_limited["open_work_truncated"]
+
+    save_work(runtime, admin, shared, "Another open task")
+    active_limited = work_dashboard(runtime, events, actor=admin)
+    assert active_limited["truncated"] and active_limited["open_work_truncated"]
 
 
 def test_dashboard_preserves_the_cutoff_for_expired_input_in_recent_work(dashboard):

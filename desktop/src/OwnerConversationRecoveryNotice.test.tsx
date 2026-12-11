@@ -19,7 +19,7 @@ describe("conversation acknowledgement recovery", () => {
     const retrying = renderToStaticMarkup(<OwnerConversationRecoveryNotice state="acknowledgement" retrying onRetry={() => {}} />);
     expect(retrying).toContain("disabled");
     const uncertain = renderToStaticMarkup(<OwnerConversationRecoveryNotice state="uncertain" retrying={false} onRetry={() => {}} />);
-    expect(uncertain).toContain("uncertain result");
+    expect(uncertain).toContain("Check the request in Conversation before trying again");
     expect(uncertain).not.toContain("Retry saving answer");
   });
 
