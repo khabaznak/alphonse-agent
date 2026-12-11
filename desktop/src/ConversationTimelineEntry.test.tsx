@@ -428,3 +428,13 @@ it.each([
   expect(html).not.toContain("example.test");
   expect(html.includes("<button")).toBe(interruption === "gmail_review_access_changed");
 });
+
+it("puts the live status immediately before the active request's work log", () => {
+  const message: ChatMessage = { id: "a".repeat(32), role: "user", source: "desktop", content: "Fixture request" };
+  const render = (active: boolean) => renderToStaticMarkup(<ConversationTimelineEntry message={message} questions={[]} user="owner"
+    timezone="UTC" onDone={async () => {}} projectName="" memoize={false} renderMarkdown
+    failures={[]} onFailureDismissedChange={() => {}} active={active}
+    workLogRequest={async () => { throw new Error("static render"); }} />);
+  expect(render(true)).toMatch(/class="conversation-request-work is-active"><div class="conversation-activity"[\s\S]*?<\/div><details id="conversation-work-log-[^"]+" class="conversation-work-log" open=""/);
+  expect(render(false)).not.toContain('class="conversation-activity"');
+});

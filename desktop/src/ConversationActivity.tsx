@@ -1,13 +1,16 @@
 import { useEffect, useState } from "react";
 import { MascotImage } from "./SkillMascot";
 
-export function ConversationActivity() {
-  const [startedAt] = useState(() => Date.now());
-  const [elapsed, setElapsed] = useState(0);
+export function ConversationActivity({ startedAt }: { startedAt?: number }) {
+  const [mountedAt] = useState(() => Date.now());
+  const start = startedAt ?? mountedAt;
+  const [elapsed, setElapsed] = useState(() => Math.floor((Date.now() - start) / 1000));
   useEffect(() => {
-    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - startedAt) / 1000)), 1000);
+    const update = () => setElapsed(Math.floor((Date.now() - start) / 1000));
+    update();
+    const timer = window.setInterval(update, 1000);
     return () => window.clearInterval(timer);
-  }, [startedAt]);
+  }, [start]);
   return <div className="conversation-activity" role="status" aria-label="Alphonse is working. Your request is in progress.">
     <MascotImage state="pending" className="conversation-activity-mascot" />
     <div className="conversation-activity-body">

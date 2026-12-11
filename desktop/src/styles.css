@@ -357,6 +357,9 @@ a { color: var(--accent); }
   gap: 16px;
 }
 
+/* Keep the active status in place as its log expands below it. */
+.timeline:has(> .conversation-request-work.is-active) { overflow-anchor: none; }
+
 .message {
   flex: 0 0 auto;
   white-space: pre-wrap;
@@ -1999,6 +2002,10 @@ button.mockup-skill-card > p { flex: 1; }
 .conversation-draft-review { margin: 8px 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-subtle); font-size: 12px; }
 .conversation-draft-review button { margin-left: 4px; }
 .conversation-work-log { align-self: flex-start; max-width: min(42rem, 90%); margin: .25rem 0 .75rem; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.conversation-request-work:not(.is-active) { display: contents; }
+.conversation-request-work.is-active > .conversation-activity { padding-bottom: 0; }
+.conversation-request-work.is-active > .conversation-work-log { margin-inline-start: 57px; max-width: min(42rem, calc(100% - 57px)); }
+.conversation-request-work.is-active > .conversation-gmail-progress { margin-inline-start: 70px; max-width: min(42rem, calc(100% - 70px)); }
 .conversation-gmail-progress { align-self: flex-start; display: grid; gap: 2px; max-width: min(42rem, 90%); margin: .25rem 0; color: var(--muted); font-size: .85rem; }
 .conversation-gmail-progress strong { color: var(--text); font-weight: 650; }
 .conversation-work-log summary { cursor: pointer; font-weight: 600; }

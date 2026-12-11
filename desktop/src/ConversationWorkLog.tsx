@@ -144,7 +144,7 @@ export function focusRequestWorkLog(messageId: string): boolean {
 }
 
 /** Render only bounded descriptions and counts returned by the owner-scoped endpoint. */
-export function ConversationWorkLog({ request, messageId, historyRevision = 0, active, timezone = "UTC", revealFailure = false, summary = "Work log", showEvidenceLimits = false, labelContextId, disclosureId, onActiveUpdate, actionRecovery }: { request: OwnerRequest; messageId: string; historyRevision?: number; active: boolean; timezone?: string; revealFailure?: boolean; summary?: string; showEvidenceLimits?: boolean; labelContextId?: string; disclosureId?: string; onActiveUpdate?: () => void; actionRecovery?: "check_device_state" }) {
+export function ConversationWorkLog({ request, messageId, historyRevision = 0, active, timezone = "UTC", revealFailure = false, summary = "Work log", showEvidenceLimits = false, labelContextId, disclosureId, actionRecovery }: { request: OwnerRequest; messageId: string; historyRevision?: number; active: boolean; timezone?: string; revealFailure?: boolean; summary?: string; showEvidenceLimits?: boolean; labelContextId?: string; disclosureId?: string; actionRecovery?: "check_device_state" }) {
   const [open, setOpen] = useState(active || revealFailure);
   const wasVisible = useRef({ active, revealFailure });
   useEffect(() => {
@@ -195,8 +195,6 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
     const timer = active ? window.setInterval(() => void load(), 2000) : undefined;
     return () => { cancelled = true; if (timer) window.clearInterval(timer); };
   }, [request, messageId, historyRevision, active, open, revealFailure]);
-
-  useEffect(() => { if (active) onActiveUpdate?.(); }, [active, log, unavailable, onActiveUpdate]);
 
   const groups: { event: WorkEvent; count: number }[] = [];
   for (const event of log?.events ?? []) {
