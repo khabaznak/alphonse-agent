@@ -426,12 +426,14 @@ def _already_saved(row: sqlite3.Row | None, payload: str, source_revision: str |
 
 
 def _require_reviewed_sources(revision: str, preview: RecoveryPreview | PreferenceRecoveryPreview) -> None:
-    if any(source.status == "unavailable" for source in preview.sources):
-        raise HouseholdContextError("unavailable", "household_context_recovery_unavailable")
     if revision != preview.source_revision:
         raise HouseholdContextError("conflict", "household_context_sources_changed")
-    if not any(source.status == "populated" for source in preview.sources):
-        raise HouseholdContextError("invalid", "household_context_no_recovery_sources")
+    statuses = {source.status for source in preview.sources}
+    if "populated" in statuses:
+        return
+    if "unavailable" in statuses:
+        raise HouseholdContextError("unavailable", "household_context_recovery_unavailable")
+    raise HouseholdContextError("invalid", "household_context_no_recovery_sources")
 
 
 def _household_row(conn: sqlite3.Connection) -> sqlite3.Row | None:

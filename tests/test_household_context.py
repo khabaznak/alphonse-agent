@@ -205,6 +205,38 @@ def test_unavailable_source_does_not_read_a_symlink_target_or_overwrite_anything
     assert context.read_household(actor_user_id=owner.user_id).status == "missing"
 
 
+def test_reviewed_partial_recovery_saves_only_after_reviewing_the_unavailable_state(stores, tmp_path):
+    _, owner, _, context, current, legacy, _ = stores
+    current_file = current / GLOBAL_CONTEXT_FILE
+    current_file.write_bytes(b"Usable household notes.\r\n")
+    legacy_file = legacy / PHILOSOPHY_FILE
+    legacy_file.write_bytes(b"Separate legacy guidance.\r\n")
+    first = context.preview_recovery(actor_user_id=owner.user_id)
+    assert all(source.status != "unavailable" for source in first.sources)
+
+    original_legacy = tmp_path / "original-legacy.md"
+    legacy_file.rename(original_legacy)
+    legacy_file.symlink_to(original_legacy)
+    draft = HouseholdProfile(notes=(HouseholdNote("Reviewed note", "Usable household notes."),))
+
+    assert_context_error("conflict", "household_context_sources_changed", context.apply_recovery,
+                         actor_user_id=owner.user_id, profile=draft,
+                         expected_revision=0, source_revision=first.source_revision)
+    assert context.read_household(actor_user_id=owner.user_id).status == "missing"
+
+    reviewed = context.preview_recovery(actor_user_id=owner.user_id)
+    statuses = {(source.origin, source.name): source.status for source in reviewed.sources}
+    assert statuses["workspace", GLOBAL_CONTEXT_FILE] == "populated"
+    assert statuses["legacy", PHILOSOPHY_FILE] == "unavailable"
+    saved = context.apply_recovery(actor_user_id=owner.user_id, profile=draft,
+                                   expected_revision=0, source_revision=reviewed.source_revision)
+    assert (saved.status, saved.revision, saved.value) == ("saved", 1, draft)
+    assert context.read_household(actor_user_id=owner.user_id).value == draft
+    assert current_file.read_bytes() == b"Usable household notes.\r\n"
+    assert legacy_file.is_symlink()
+    assert original_legacy.read_bytes() == b"Separate legacy guidance.\r\n"
+
+
 def test_short_fields_validate_utf8_bytes_and_reject_invalid_relationships(stores):
     _, owner, member, context, *_ = stores
     short = "é" * (INTERACTION_DEFAULTS_MAX_BYTES // 2)
