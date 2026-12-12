@@ -180,6 +180,14 @@ def test_conversation_drafts_exact_endpoint_without_network(owner_worker, prompt
     daemon, queue = owner_worker(provider, service)
     message_id, status = _submit(daemon, queue, prompt)
     assert status == 'ready', daemon.owner_message_status_payload(message_id)
+    assert len(provider.requests) == 1  # The host renders the verified draft receipt.
+    from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import TaskBudget
+    with queue._connect() as conn:
+        raw = json.loads(conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?',
+                                      (message_id,)).fetchone()[0])
+    budget = TaskBudget.from_dict(raw['metadata']['single_loop_checkpoint']['budget'])
+    assert budget.usage() == {'charged': {'actions': 1, 'model_calls': 1, 'input_tokens': 100, 'output_tokens': 20},
+                              'in_flight': [], 'unknown_usage': []}
     assert owner_mcp.SETUP_TOOL in provider.requests[0].prompt
     assert owner_mcp.READ_TOOL not in provider.requests[0].prompt
     pickup = daemon.take_owner_desktop_draft(message_id)
@@ -700,6 +708,7 @@ def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, m
     ])
     assert turn('Hola Alphonse, ¿sabes si está encendido el aire del taller?') == lookup
     assert HOME_CONTEXT_TOOL in provider.prompts[0]
+    assert '"independent_checks"' not in provider.prompts[0]
     assert 'Aire Taller Ficticio' in provider.prompts[1]
     assert not home.lamp_on and home.calls == [(HOME_CONTEXT_TOOL, {})]
 
@@ -1256,7 +1265,7 @@ def test_confirmed_mcp_effect_keeps_authorized_inventory_open_over_ipc(owner_wor
             elif call == 2:
                 assert 'Home Assistant reports the device is on.' in request.prompt
                 assert home.lamp_on and home.calls == [(WRITE, WRITE_ARGUMENTS), (HOME_CONTEXT_TOOL, {})]
-                catalog = request.prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0]
+                catalog = request.prompt.partition('following host tools available: ')[2].split('. To use a tool', 1)[0] or '[]'
                 assert [entry['tool_id'] for entry in json.loads(catalog)] == [INVENTORY_TOOL_ID]
                 planning_after_write.set()
                 if case == 'stop':
@@ -1397,7 +1406,7 @@ def test_scoped_home_assistant_lookup_keeps_one_power_action_over_ipc(owner_work
 
         def generate_json(self, request):
             self.requests.append(request)
-            catalog = request.prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0]
+            catalog = request.prompt.partition('following host tools available: ')[2].split('. To use a tool', 1)[0] or '[]'
             call = len(self.requests)
             if call == 1:
                 tool, args = INVENTORY_TOOL_ID, {}
@@ -1506,3 +1515,58 @@ def test_scoped_home_assistant_lookup_keeps_one_power_action_over_ipc(owner_work
         finally:
             release.set()
             daemon.stop()
+
+
+def test_fixed_setup_after_unavailable_lookup_preserves_receipt(owner_worker):
+    class UnavailableHome(FixtureService):
+        def call_read(self, actor, *, guard, **kwargs):
+            guard()
+            self.calls.append(kwargs['tool_name'])
+            return {'content': [json.dumps({'success': False, 'result': 'Live Context:'})]}
+
+    class Planner(ScriptedProvider):
+        def generate_json(self, request):
+            if not self.requests:
+                return super().generate_json(request)
+            self.requests.append(request)
+            return InferenceResult(json_value={'kind': 'tool', 'tool_id': owner_mcp.SETUP_TOOL,
+                'arguments': {'endpoint': ENDPOINT}, 'text': None}, usage={'input_tokens': 100, 'output_tokens': 20})
+
+    provider = Planner(owner_mcp.READ_TOOL, {**READ_ARGS, 'query': 'lab'})
+    service = UnavailableHome(True)
+    daemon, queue = owner_worker(provider, service)
+    mid, status = _submit(daemon, queue, f'Look for lab. If unavailable, draft a connection for {ENDPOINT}.')
+    assert status == 'ready' and len(provider.requests) == 2
+    assert service.calls == ['GetLiveContext']
+    pickup = daemon.take_owner_desktop_draft(mid)
+    assert pickup['message'] == owner_mcp.SETUP_MESSAGE
+    assert not pickup.get('private_mcp_read')
+    daemon.acknowledge_owner_desktop_draft(mid, pickup['acknowledgement_token'])
+    history = daemon.desktop_conversation_history(user=service.actor, include_verified_private_cards=True)
+    assert history[-1]['content'] == owner_mcp.SETUP_MESSAGE
+    assert history[-1]['private_card']['provider'] == 'mcp_setup'
+
+
+@pytest.mark.parametrize('fault', ['changed_text', 'cancelled', 'late_cancel'])
+def test_fixed_receipt_rejects_unbound_or_cancelled_selection(owner_worker, monkeypatch, fault):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
+    original = OwnerAtomicCheckpoint.complete_fixed_reply
+    attempts = []
+    def intercept(self, text, *, cancellation_checker):
+        attempts.append(text)
+        if fault == 'changed_text':
+            text = 'Connected and verified.'
+        elif fault == 'late_cancel':
+            cancellation_checker = iter([False, False, True]).__next__
+        else:
+            cancellation_checker = lambda: True
+        return original(self, text, cancellation_checker=cancellation_checker)
+    monkeypatch.setattr(OwnerAtomicCheckpoint, 'complete_fixed_reply', intercept)
+    provider = ScriptedProvider(owner_mcp.SETUP_TOOL, {'endpoint': ENDPOINT})
+    daemon, queue = owner_worker(provider, FixtureService(False))
+    mid, status = _submit(daemon, queue, f'Connect Home Assistant at {ENDPOINT}.')
+    assert attempts == [owner_mcp.SETUP_MESSAGE] and status == 'failed'
+    assert len(provider.requests) == 1
+    with queue._connect() as conn:
+        raw = json.loads(conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (mid,)).fetchone()[0])
+    assert 'owner_read_selected_draft' not in raw['metadata']

@@ -83,6 +83,7 @@ def test_scheduled_gmail_requires_live_occurrence_and_current_grant(f, tmp_path,
         def generate_json(self, request):
             self.calls += 1
             assert 'native.owner_gmail_unread' in request.prompt
+            assert '"independent_checks"' not in request.prompt
             result = ({'kind': 'tool', 'tool_id': 'native.owner_gmail_unread', 'arguments': {}, 'text': None}
                       if self.calls == 1 else {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Done.'})
             return InferenceResult(json_value=result, raw_response=str(result), usage={'input_tokens': 100, 'output_tokens': 20})

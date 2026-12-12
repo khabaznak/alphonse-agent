@@ -18,7 +18,7 @@ from alphonse.agent_v2.integrations.oauth import OAuthError
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
 from .integration_diagnostics import automatic_maintenance_matches, is_fresh, receipt, valid_receipt
 from .owner_direct_claim import verify_owner_execution_claim
-from .owner_status_followup import CHECK_SCHEMA, GMAIL_INBOX, INDEPENDENT_CHECKS, independent_checks
+from .owner_status_followup import GMAIL_INBOX, INDEPENDENT_CHECKS, check_schema, independent_checks
 
 OWNER_GMAIL_TOOL_ID = 'native.owner_gmail_unread'
 _FAILURE_MESSAGES = {
@@ -34,7 +34,7 @@ _FAILURE_MESSAGES = {
                          'access in Settings → Integrations and try again.'),
 }
 _SCHEMA = {'type': 'object', 'properties': {
-    INDEPENDENT_CHECKS: CHECK_SCHEMA,
+    INDEPENDENT_CHECKS: check_schema(GMAIL_INBOX),
     'unit': {'type': 'string', 'enum': ['messages', 'threads'], 'default': 'messages',
              'description': 'Count unread messages by default; use threads only when asked about conversations or threads.'},
 }, 'additionalProperties': False}

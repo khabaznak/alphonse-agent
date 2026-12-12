@@ -763,8 +763,13 @@ def test_real_owner_processor_to_peer_verified_one_time_pickup(setup, mode, tmp_
             with pytest.raises(RuntimeError, match='owner_desktop_pickup_payload_denied'):
                 client.request('experimental_owner_take_draft', message_id=task.message_id, user=owner.user_id)
             if mode in {'source_revoked', 'owner_deactivated'}:
-                with pytest.raises(RuntimeError, match='owner_recovery_unavailable'):
+                denial = 'owner_desktop_pickup_unavailable' if mode == 'source_revoked' else 'owner_recovery_unavailable'
+                with pytest.raises(RuntimeError, match=denial):
                     client.request('experimental_owner_take_draft', message_id=task.message_id)
+                with queue._connect() as conn:
+                    raw = json.loads(conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?',
+                                                  (task.message_id,)).fetchone()[0])
+                assert 'owner_read_desktop_pickup_started' not in raw['metadata']
             else:
                 picked = client.request('experimental_owner_take_draft', message_id=task.message_id)
                 assert picked['message_id'] == task.message_id and picked['message'] == 'Synthetic apples.'

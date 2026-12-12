@@ -227,8 +227,15 @@ def test_recovered_newer_search_overflow_is_not_cleared_by_older_complete_search
     class Provider:
         supports_image_input = False
         def generate_json(self, request):
-            assert 'next_offset' in request.prompt
-            decision = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Synthetic answer.'}
+            if request.metadata.get('owner_reasoning_review') == 'conversation_scope':
+                evidence = json.loads(request.prompt.rsplit('\n\n', 1)[1])
+                [scope] = evidence['open_searches']
+                assert scope['ref'] == 'owner-read:1' and scope['filters']['query'] == 'apples'
+                assert scope['checked_matches'] == 30 and scope['total_matches'] == 32
+                decision = {'status': 'answer_conversation_fact_unverified', 'resolutions': []}
+            else:
+                assert 'next_offset' in request.prompt
+                decision = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Synthetic answer.'}
             return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
                                    usage={'input_tokens': 10, 'output_tokens': 10})
     ctx.inference = InferenceRouter(provider=Provider(), default_profile=ModelProfile('test', 'fixture', 'offline'))

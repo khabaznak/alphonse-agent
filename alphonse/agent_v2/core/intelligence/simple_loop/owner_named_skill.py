@@ -1,9 +1,8 @@
 """Load one explicitly requested standard skill's instructions, without effects.
 
-This is a narrow direct-owner path, not automatic skill relevance. It accepts
-only an unambiguous explicit request naming an installed skill; Jev remains
-responsible for relevance-based selection among skills. No script or resource
-is executed or authorized by this read.
+The reasoning model judges the owner's intent. The owner loop checks the
+literal name and current claim before reading instructions. This path grants
+no script execution, resource access or automatic selection.
 """
 from __future__ import annotations
 
@@ -14,71 +13,71 @@ from typing import Any
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 from alphonse.agent_v2.core.tools.registry import ToolDefinition
 from alphonse.agent_v2.core.tools.registry.native.skill_catalog import execute_skill_catalog
+from alphonse.agent_v2.skills import _validate_skill_name
 from alphonse.agent_v2.skill_resources import authorized, package_revision, private_legacy_package
 
 OWNER_NAMED_SKILL_TOOL_ID = 'native.owner_named_skill'
 _SCHEMA = {'type': 'object', 'properties': {'skill_id': {'type': 'string', 'description': 'Exact package ID: skill: followed by the requested skill name, for example skill:meal-planning.'}},
            'required': ['skill_id'], 'additionalProperties': False}
-_NAME = r'[a-z0-9]+(?:-[a-z0-9]+)*'
-_DIRECT = re.compile(
-    r'^\s*(?:(?:please\s+)|(?:(?:can|could|would)\s+you\s+(?:please\s+)?))?'
-    r'(?:use|apply|follow)\s+(?:(?:the|my)\s+)?'
-    r'(?:(?P<before>' + _NAME + r')\s+skill|skill\s+(?:named\s+)?(?P<after>' + _NAME + r'))'
-    r'(?=$|[\s,.:;!?])', re.IGNORECASE)
-
-def explicit_requested_name(goal: str) -> str:
-    """Return the exact direct-request name, or empty for unsupported wording."""
-    if not isinstance(goal, str):
-        return ''
-    match = _DIRECT.search(goal)
-    # A later sentence or clause may revise the instruction. This narrow
-    # direct-request path cannot resolve conversational corrections, so do
-    # not activate from a multi-sentence or compound-punctuation request.
-    if not match:
-        return ''
-    remainder = goal[match.end():].strip()
-    if remainder.endswith(('.', '!')):
-        remainder = remainder[:-1]
-    if re.search(r'[.,!?;:\n\r]', remainder):
-        return ''
-    # Coordinating clauses may reverse or condition the initial request. The
-    # bounded parser cannot resolve that relationship, so decline activation.
-    if re.search(r'\b(?:and|but|or|yet|so)\b', remainder, re.IGNORECASE):
-        return ''
-    # Do not activate on questions, reversals, or contingent future requests.
-    # This deliberately fails closed on ambiguous wording; it is not a
-    # general natural-language intent classifier.
-    if ('?' in goal or re.search(r"\b\w+n['’]t\b", goal[match.end():], re.IGNORECASE) or re.search(
-            r'\b(?:no|not|never|unless|if|when|once|after|before|until|later|maybe|might)\b',
-            goal[match.end():], re.IGNORECASE)):
-        return ''
-    return (match.group('before') or match.group('after')).casefold()
+NAMED_SKILL_INTENT = (
+    'Does the owner explicitly ask Alphonse to use a skill by exact name now? If skill_id is supplied, '
+    'require a request for that specific name. Judge the meaning '
+    'in the original language, including polite requests. Apply the latest owner corrections. '
+    'Reject an incidental mention, quote, question about capabilities, negation, ambiguity, '
+    'withdrawal or conditional request. Relevance alone is insufficient. Judge only the '
+    'request to load guidance. This grants no execution or resource permissions.'
+)
 
 
-def explicit_requested_skill(goal: str, skills: list[dict[str, str]]) -> str:
-    """Resolve a limited explicit request; never guess among partial names.
+MULTIPLE_SKILL_REPLY = (
+    'Does the proposed reply respect the owner’s request and corrections for each named skill? '
+    'Only a skill with its own activated entry in skill_lookups can be described as used. '
+    'Reject any claim of using a missing or unavailable skill, including collective claims. '
+    'Reject disregarded withdrawals, conditions or refusals. Allow an honest partial answer '
+    'that explains which requested guidance was unavailable.'
+)
 
-    This intentionally does not classify implicit need, translate names, or
-    treat an incidental mention as a request. Unsupported wording returns an
-    empty string and must not activate anything.
-    """
-    if not isinstance(skills, list):
+
+WITHHELD_SKILL_REPLY = (
+    ' Reject any claim of using a skill without activation. Honor withdrawal, negation or '
+    'conditions and do not carry out the withdrawn request. Independent requests remain valid.'
+)
+
+
+def exact_skill_name(goal: str, skill_id: str) -> str:
+    """Check literal identifier boundaries only. Intent needs an independent review."""
+    if not isinstance(goal, str) or not isinstance(skill_id, str):
         return ''
-    name = explicit_requested_name(goal)
-    if not name:
+    name = skill_id.removeprefix('skill:')
+    try:
+        if _validate_skill_name(name) != name:
+            return ''
+    except ValueError:
         return ''
-    matches = []
-    for row in skills:
-        candidate, identity = row.get('name'), row.get('skill_id')
-        if not isinstance(candidate, str) or not isinstance(identity, str) or not identity:
-            continue
-        if candidate.casefold() == name:
-            matches.append(identity)
-    return matches[0] if len(matches) == 1 else ''
+    return name if re.search(r'(?<![\w-])' + re.escape(name) + r'(?![\w-])', goal.lower()) else ''
+
+
+def possible_skill_lookup(goal: str, store: Any, checked: dict[str, str]) -> bool:
+    """Find possible skipped lookups without opening or projecting any packages."""
+    if not isinstance(goal, str) or not hasattr(store, 'skills_dir'):
+        return False
+    if any(match.group().lower() not in checked for match in re.finditer(r'skill:[\w-]+', goal)):
+        return True
+    try:
+        return any(exact_skill_name(goal, path.name) for root in (store.skills_dir, store._bundled_skills_dir())
+                   if root.is_dir() for path in root.iterdir() if 'skill:' + path.name not in checked)
+    except OSError:
+        # Absence cannot be inferred from an unreadable package directory.
+        return True
 
 
 def execute_owner_named_skill(arguments: dict[str, Any], *, context: Any) -> dict[str, Any]:
-    """Load full instructions for an exact user-requested, authorized package."""
+    """Generic tool callers have neither the owner review nor its bound action."""
+    raise PermissionError('owner_named_skill_review_required')
+
+
+def read_reviewed_skill(arguments: dict[str, Any], *, context: Any) -> dict[str, Any]:
+    """Used only by the reviewed owner dispatch and its bound observation rechecks."""
     if not isinstance(arguments, dict) or set(arguments) != {'skill_id'} or not isinstance(arguments['skill_id'], str):
         raise ValueError('owner_named_skill_arguments_invalid')
     task = getattr(context, 'task', None)
@@ -87,7 +86,7 @@ def execute_owner_named_skill(arguments: dict[str, Any], *, context: Any) -> dic
     cancelled = getattr(context, 'cancellation_checker', None)
     if not actor or store is None or resources is None or not callable(cancelled) or cancelled() is not False:
         raise PermissionError('owner_named_skill_unavailable')
-    name = explicit_requested_name(getattr(task, 'goal', ''))
+    name = exact_skill_name(getattr(task, 'goal', ''), arguments['skill_id'])
     if not name or arguments['skill_id'] != 'skill:' + name:
         raise PermissionError('owner_named_skill_not_explicitly_requested')
     def unavailable():
@@ -100,11 +99,10 @@ def execute_owner_named_skill(arguments: dict[str, Any], *, context: Any) -> dic
         if str(exc) not in {'skill_catalog_incomplete', 'skill_catalog_too_large'}:
             raise
         return unavailable()
-    selected = explicit_requested_skill(getattr(task, 'goal', ''), catalog['skills'])
-    if not selected or not authorized(store, selected, actor):
+    selected = arguments['skill_id']
+    matches = [row['skill_id'] for row in catalog['skills'] if row['name'].casefold() == name.casefold()]
+    if matches != [selected] or not authorized(store, selected, actor):
         return unavailable()
-    if selected != arguments['skill_id']:
-        raise PermissionError('owner_named_skill_not_explicitly_requested')
     skill = store.get(selected)
     if skill is None or skill.skill_id != selected or private_legacy_package(skill, actor, resources):
         return unavailable()
@@ -133,7 +131,7 @@ def validate_owner_named_skill(actor: str, arguments: dict[str, Any], payload: d
     try:
         if not actor or actor != getattr(getattr(context, 'task', None), 'user', None) or not isinstance(payload, dict):
             return False
-        current = execute_owner_named_skill(arguments, context=context)
+        current = read_reviewed_skill(arguments, context=context)
         return json.dumps(current, sort_keys=True, allow_nan=False) == json.dumps(payload, sort_keys=True, allow_nan=False)
     except Exception:
         return False

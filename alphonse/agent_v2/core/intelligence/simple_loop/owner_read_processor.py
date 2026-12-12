@@ -26,7 +26,7 @@ from alphonse.agent_v2.core.tools.registry.native.skill_catalog import SKILL_CAT
 from alphonse.agent_v2.users import V2UserStore
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from .router_candidate_chooser import RouterCandidateChooser
-from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateHost, CandidateState, run_candidate
+from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateHost, CandidateState, FixedReply, run_candidate
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import SQLiteTaskBudgetStore, TaskBudget
 from .owner_budget import apply_owner_action_limit, explicit_owner_action_limit, owner_task_budget
 from .single_loop_checkpoint import ExperimentalCheckpointStore
@@ -39,7 +39,10 @@ from .owner_integration_audit import (
     AUDIT_REPLY, audit_connection_targets, audit_probe_candidates, audit_probe_descriptor, audit_study_targets,
 )
 from .owner_mcp_inventory import compound_write_reply, inventory_followup, settings_reply, verified_power_result
-from .owner_named_skill import OWNER_NAMED_SKILL_TOOL_ID, explicit_requested_name, validate_owner_named_skill
+from .owner_named_skill import (
+    MULTIPLE_SKILL_REPLY, NAMED_SKILL_INTENT, OWNER_NAMED_SKILL_TOOL_ID, WITHHELD_SKILL_REPLY,
+    exact_skill_name, possible_skill_lookup, validate_owner_named_skill,
+)
 from .integration_diagnostics import model_projection as diagnostic_model_projection
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, valid_owner_gmail, owner_gmail_unit
 from .owner_outlook import (
@@ -50,7 +53,7 @@ from .owner_status_followup import (
     status_batch, status_check_ids, status_plan,
 )
 from .owner_private_read_followup import (
-    SETTINGS_CHECK_SCHEMA, private_gmail_web_plan, private_read_settings_plan, public_web_limitation,
+    private_gmail_web_plan, private_read_settings_plan, public_web_limitation,
     public_web_requested, settings_requested,
 )
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, calendar_window, valid_owner_calendar
@@ -69,9 +72,7 @@ from .owner_reminder_create import (
 )
 from .owner_disposable_handoff import DisposableHandoffService, OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from . import owner_mcp
-from .owner_schedule_create import (
-    SCHEMA as OWNER_SCHEDULE_SCHEMA, SCHEDULED_TASK_TOOL_ID, TELEGRAM_REMINDER_SCHEMA,
-)
+from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID, owner_schedule_schema
 from .owner_schedule_cancel import valid_cancel_observation
 from .dojo_bash_guard import valid_dojo_observation, valid_dojo_session
 from .owner_knowledge_snapshot import (OWNER_KNOWLEDGE_TOOL_ID, owner_knowledge_projection,
@@ -457,11 +458,10 @@ class OwnerReadConversationProcessor:
                                    and (not telegram_origin or bool(telegram_gmail and telegram_gmail['labels']))
                                    and search_descriptor.read_only is True and context.owner_gmail_search_service is not None)
             if gmail_search_enabled:
-                if telegram_origin:
-                    search_schema = deepcopy(search_descriptor.argument_schema)
-                    search_schema['properties'][INDEPENDENT_CHECKS] = SETTINGS_CHECK_SCHEMA
-                    search_descriptor = replace(search_descriptor, argument_schema=search_schema)
                 descriptors += (search_descriptor,)
+            if telegram_origin or scheduled_origin or separate or self.atomic_checkpoints is None:
+                # Only a direct Desktop owner turn may initiate independent checks.
+                descriptors = tuple(continuation_descriptor(item) for item in descriptors)
             reminder_descriptor = context.tools.get(OWNER_REMINDER_CREATE_TOOL_ID)
             if (not scheduled_origin and not telegram_origin and reminder_descriptor is not None and reminder_descriptor.read_only is False
                     and self.atomic_checkpoints is not None and callable(context.owner_effect_commit)):
@@ -478,14 +478,13 @@ class OwnerReadConversationProcessor:
                 and context.owner_schedule_store is not None and self.atomic_checkpoints is not None
                 and callable(context.owner_effect_commit))
             if schedule_enabled:
-                schedule_schema = deepcopy(OWNER_SCHEDULE_SCHEMA)
+                schedule_schema = owner_schedule_schema(telegram=telegram_origin)
                 description = ('Create or cancel a one-time owner scheduled task. To create, supply run_at as an '
-                    'ISO datetime with an explicit offset. To cancel, first list owner_schedules, identify the '
+                    'ISO datetime with an explicit offset within the next 366 days. To cancel, first list owner_schedules, identify the '
                     'specific matching owner-worker task, and supply operation cancel and its exact scheduled_task_id. '
                     'Ask if the intended task is ambiguous. Quote the entire current owner request verbatim. '
                     'Without a reminder, the original scheduled request will be attempted when due.')
                 if telegram_origin:
-                    schedule_schema['properties']['reminder'] = deepcopy(TELEGRAM_REMINDER_SCHEMA)
                     description += (' When the user asks to be reminded, use reminder to save the self-contained '
                         'notification for automatic delivery to this chat. Save the reminder even if the request '
                         'mentions optional research or preparation. Do not do that work before scheduling the '
@@ -549,19 +548,23 @@ class OwnerReadConversationProcessor:
                     allow_owner_host_bash=host_bash_enabled, allow_disposable_handoff=bool(handoff_scope),
                     allow_owner_mcp_write=mcp_write_descriptor is not None,
                     allow_owner_monitor=any(item.tool_id == OWNER_MONITOR_TOOL_ID for item in tools),
-                    output_schema=action_schema(include_activity_intent=bool(tools),
-                                                include_mcp_inventory_check=inventory_after_write))
+                    output_schema=action_schema(include_activity_intent=True,
+                                                include_mcp_inventory_check=inventory_after_write) if tools else None)
 
             base_chooser = coordinator_chooser(descriptors)
             recall_chooser = coordinator_chooser(conversation_tools)
             mail_summary_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
                 max_input_tokens=65536, cancellation_checker=context.is_cancelled, private_mail_summary=True)
             web_summary_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
+                max_input_tokens=65536, cancellation_checker=context.is_cancelled, answer_only=True)
+            lookup_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
                 max_input_tokens=65536, cancellation_checker=context.is_cancelled)
             if outlook_enabled:
                 outlook_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
                     max_input_tokens=65536, cancellation_checker=context.is_cancelled)
             if gmail_search_enabled:
+                # Refinements follow an established search. Only the opening read can add checks.
+                search_descriptor = continuation_descriptor(search_descriptor)
                 refinement_descriptor = replace(search_descriptor, description=search_descriptor.description +
                     ' The previous searches shown in the observations returned zero matches in their stated scopes. '
                     'If an empty query relied on an exact phrase or unverified sender filter, try a simpler distinctive '
@@ -862,27 +865,21 @@ class OwnerReadConversationProcessor:
                     generate = coordinator_chooser((descriptor,), scoped_power=True).prepare(projection, max_output_tokens)
                     return lambda: finish_lookup(generate())
                 if scoped_private and owner_mcp.unavailable_lookup(mcp_read):
-                    generate = web_summary_chooser.prepare(projection, min(4096, max_output_tokens))
-                    return lambda: {'kind': 'answer', 'text': owner_mcp.READ_UNAVAILABLE, 'usage': generate()['usage']}
+                    return FixedReply(owner_mcp.READ_UNAVAILABLE)
                 if scoped_lookup_partial() is not None or any(
                         owner_mcp.is_lookup_result(item) and (scoped_private or not content_free_lookup(item))
                         for item in (mcp_read, mcp_write)):
-                    generate = web_summary_chooser.prepare(projection, min(4096, max_output_tokens))
+                    generate = lookup_chooser.prepare(projection, min(4096, max_output_tokens))
                     return lambda: finish_lookup(generate())
-                if mcp_draft is not None or mcp_read is not None and not content_free_lookup(mcp_read):
-                    generate = web_summary_chooser.prepare(projection, min(4096, max_output_tokens))
-                    if mcp_draft is not None:
-                        return lambda: {'kind': 'answer', 'text': owner_mcp.SETUP_MESSAGE,
-                                        'usage': generate()['usage']}
+                if mcp_draft is not None:
+                    return FixedReply(owner_mcp.SETUP_MESSAGE)
+                if mcp_read is not None and not content_free_lookup(mcp_read):
                     if mcp_read['status'] == 'unavailable':
-                        return lambda: {'kind': 'answer', 'text': owner_mcp.read_unavailable_response(mcp_read),
-                                        'usage': generate()['usage']}
-                    return generate
+                        return FixedReply(owner_mcp.read_unavailable_response(mcp_read))
+                    return web_summary_chooser.prepare(projection, min(4096, max_output_tokens))
                 calendar_edit = calendar_edit_observation()
                 if calendar_edit is not None and calendar_edit['status'] == 'unavailable':
-                    generate = web_summary_chooser.prepare(projection, min(4096, max_output_tokens))
-                    return lambda: {'kind': 'answer', 'text': calendar_edit_response(calendar_edit),
-                                    'usage': generate()['usage']}
+                    return FixedReply(calendar_edit_response(calendar_edit))
                 outlook = outlook_observation()
                 if outlook is not None:
                     generate = outlook_chooser.prepare(projection, min(4096, max_output_tokens))
@@ -920,11 +917,7 @@ class OwnerReadConversationProcessor:
                     generate = selected.prepare(projection, min(4096, max_output_tokens))
                     return lambda: finish_decision(generate(), mail=mail, refining=refining)
                 if scoped_private:
-                    generate = web_summary_chooser.prepare(
-                        'The private read could not be verified. The host will supply the separate Settings outcome.',
-                        min(4096, max_output_tokens))
-                    return lambda: {'kind': 'answer', 'text': 'The private read could not be verified.',
-                                    'usage': generate()['usage']}
+                    return FixedReply('The private read could not be verified.')
                 if gmail_searches(include_earlier=True):
                     tools = (search_descriptor,) if gmail_search_enabled else ()
                     if allow_defer():
@@ -1028,7 +1021,7 @@ class OwnerReadConversationProcessor:
                         args['limit'] = 30
                 if decision.get('kind') == 'tool' and decision.get('tool_id') == OWNER_NAMED_SKILL_TOOL_ID:
                     args = decision.get('arguments')
-                    name = explicit_requested_name(task.goal)
+                    name = exact_skill_name(task.goal, args.get('skill_id')) if isinstance(args, dict) else ''
                     if name and args == {'skill_id': name}:
                         args['skill_id'] = 'skill:' + name
                 return decision
@@ -1505,7 +1498,7 @@ class OwnerReadConversationProcessor:
             if tool_id == SKILL_CATALOG_TOOL_ID:
                 return args == {} and atomic is not None and context.skill_store is not None and context.artifact_resources is not None
             if tool_id == OWNER_NAMED_SKILL_TOOL_ID:
-                name = explicit_requested_name(task.goal)
+                name = exact_skill_name(task.goal, args.get('skill_id'))
                 return (bool(name) and args == {'skill_id': 'skill:' + name} and atomic is not None
                         and context.skill_store is not None and context.artifact_resources is not None)
             if tool_id == OWNER_GMAIL_TOOL_ID:
@@ -2143,10 +2136,36 @@ class OwnerReadConversationProcessor:
             knowledge_bindings[ref] = digest
             return ref
 
-        def requested_skill_status(actor_id, name):
-            return next((payload['status'] for tool, args, payload in reversed(returned_observations().values())
-                         if tool == OWNER_NAMED_SKILL_TOOL_ID and args == {'skill_id': 'skill:' + name}
-                         and valid(actor_id, tool, args, payload)), None)
+        def review_named_skill(decision, fingerprint):
+            return reason_about(decision, fingerprint, 'named_skill', NAMED_SKILL_INTENT,
+                {'owner_request': task.goal, 'owner_corrections': atomic.steering_context(),
+                 'skill_id': decision['arguments']['skill_id']})
+
+        def requested_skill_status(actor_id, decision, fingerprint):
+            if atomic is None or context.artifact_resources is None:
+                return None
+            checked = {args['skill_id']: payload['status'] for tool, args, payload in returned_observations().values()
+                       if tool == OWNER_NAMED_SKILL_TOOL_ID and valid(actor_id, tool, args, payload)}
+            # Check remaining names without projecting installation status or
+            # private metadata. A lookup covers only the exact ID it verified.
+            remaining = possible_skill_lookup(task.goal, context.skill_store, checked)
+            if not remaining and len(checked) <= 1:
+                return next(iter(checked.values()), None)
+            evidence = {'owner_request': task.goal, 'owner_corrections': atomic.steering_context()}
+            if checked:
+                evidence['skill_lookups'] = checked
+            if remaining:
+                instructions = NAMED_SKILL_INTENT
+                if checked:
+                    instructions += ' Consider only requests for names absent from skill_lookups.'
+                if reason_about(decision, fingerprint, 'named_skill_lookup', instructions, evidence):
+                    return 'missing'
+                if not checked:
+                    return 'not_requested'
+            if not reason_about(decision, fingerprint, 'named_skill_reply', MULTIPLE_SKILL_REPLY,
+                                {**evidence, 'proposed_reply': decision['text']}):
+                return 'unsupported'
+            return None
 
         separate_scope_refused = False
 
@@ -2260,9 +2279,8 @@ class OwnerReadConversationProcessor:
             if mcp_read is not None:
                 return (len(text.encode('utf-8')) <= 4096 if mcp_read['status'] == 'complete'
                         else text == owner_mcp.read_unavailable_response(mcp_read))
-            name = explicit_requested_name(task.goal)
-            skill_status = requested_skill_status(actor_id, name) if name else None
-            if name and skill_status not in {'activated', 'unavailable'}:
+            skill_status = requested_skill_status(actor_id, decision, fingerprint)
+            if skill_status in {'missing', 'unsupported'}:
                 separate_scope_refused = separate
                 return False
             observed = returned_observations()
@@ -2302,17 +2320,19 @@ class OwnerReadConversationProcessor:
                     return ANSWER_SOURCE_TEXT_MISSING
             if saved_reminders:
                 return review_reminder_reply(decision, fingerprint, 'answer', saved_reminders)
-            if (skill_status == 'unavailable' or after_withheld_question or followup is not None or clarification is not None
+            if (skill_status in {'unavailable', 'not_requested'} or after_withheld_question or followup is not None or clarification is not None
                     or (atomic is not None and atomic.steering_context())):
                 review_context = str(task.goal or '') if after_withheld_question else load(actor_id, 'goal')
                 evidence = {'owner_request': review_context, 'proposed_reply': text}
-                if name:
+                if skill_status:
                     evidence['requested_skill_status'] = skill_status
                 reviewed_connections = [owner_mcp.connection_summary(observations[ref][2]) for ref in refs
                                         if ref in observations and observations[ref][0] == owner_mcp.CONNECTION_TOOL
                                         and owner_mcp.valid_tool_result(owner_mcp.CONNECTION_TOOL, observations[ref][2],
                                                                         arguments=observations[ref][1])]
                 instructions = REPLY_INSTRUCTIONS
+                if skill_status == 'not_requested':
+                    instructions += WITHHELD_SKILL_REPLY
                 if reviewed_connections:
                     evidence['verified_mcp_connection_checks'] = reviewed_connections
                     instructions += (' A claim about a read-only MCP check is supported when it matches '
@@ -2540,17 +2560,20 @@ class OwnerReadConversationProcessor:
                      'proposed_reply': proposed, 'recorded_check_types': [tool for tool, _, _ in observations.values()]})
             if private_provider_observed() or any(tool == OWNER_GMAIL_TOOL_ID for tool, _, _ in observations.values()):
                 return QUESTION_PRIVATE_REPLY
-            name = explicit_requested_name(task.goal)
-            skill_status = requested_skill_status(actor, name) if name else None
-            if name and skill_status not in {'activated', 'unavailable'}:
+            skill_status = requested_skill_status(actor, decision, fingerprint)
+            if skill_status == 'unsupported':
+                return False
+            if skill_status == 'missing':
                 return QUESTION_SKILL_LOOKUP
             receipts = reminder_receipts()
             if receipts:
                 return review_reminder_reply(decision, fingerprint, 'question', receipts)
             evidence = {'owner_request': task.goal, 'proposed_reply': decision['text']}
-            if name:
+            if skill_status:
                 evidence['requested_skill_status'] = skill_status
             instructions = REPLY_INSTRUCTIONS
+            if skill_status == 'not_requested':
+                instructions += WITHHELD_SKILL_REPLY
             if (candidate_state.prerequisite_feedback == 'owner_schedule_time'
                     and not candidate_state.evidence_sources and clarification is None and followup is None
                     and task.metadata.get('owner_failed_request') is None and not scheduled_origin
@@ -2849,6 +2872,7 @@ class OwnerReadConversationProcessor:
             commit_owner_schedule=commit_schedule if schedule_enabled else None,
             commit_owner_monitor=commit_monitor if monitor_enabled else None,
             commit_disposable_handoff=commit_disposable_handoff if handoff_scope else None,
+            review_named_skill=review_named_skill,
             review_mcp_operation=review_mcp_operation if mcp_channel == 'desktop' else None,
             execute_mcp_write=execute_mcp_write if mcp_write_descriptor is not None else None,
             execute_mcp_read=execute_mcp_read if mcp_read_descriptor is not None else None,
@@ -3015,6 +3039,7 @@ class OwnerReadConversationProcessor:
                             result.blocker == 'candidate_schedule_time_unavailable'
                             or clarification is not None and result.blocker in {
                                 'candidate_action_proposal_unchanged', 'candidate_evidence_changed_or_revoked',
+                                'candidate_evidence_access_unverified',
                             }):
                         publish = prepare_owner_schedule_failure(
                             atomic, authorized=authorized_recovery, cancelled=context.is_cancelled)

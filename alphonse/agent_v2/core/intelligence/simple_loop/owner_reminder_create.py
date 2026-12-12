@@ -12,8 +12,9 @@ OWNER_REMINDER_CREATE_TOOL_ID = 'native.owner_reminder_create'
 REMINDER_REJECTION = {'status': 'blocked', 'reason': 'reminder_scope_unconfirmed', 'effect_status': 'none'}
 _SCHEMA = {'type': 'object', 'additionalProperties': False,
     'properties': {'message': {'type': 'string', 'minLength': 1, 'maxLength': 500},
-                   'due_at': {'type': 'string', 'description': 'One ISO 8601 datetime with explicit offset in the owner timezone.'},
-                   'request_quote': {'type': 'string', 'description': 'The entire direct-owner request, verbatim.'}},
+                   'due_at': {'type': 'string', 'minLength': 1, 'description': 'ISO 8601 within the next 366 days, '
+                              'with the owner timezone’s offset at that instant. Avoid repeated or nonexistent local times.'},
+                   'request_quote': {'type': 'string', 'minLength': 1, 'description': 'The entire direct-owner request, verbatim.'}},
     'required': ['message', 'due_at', 'request_quote']}
 _EXPLICIT = re.compile(r'(?i)(?<!\w)(?:remind\s+me|set\s+(?:me\s+)?(?:a\s+)?reminder)(?!\w)')
 
@@ -66,12 +67,12 @@ def build_owner_reminder_create_tool_definition():
         raise PermissionError('owner_reminder_atomic_host_required')
     descriptor = ToolDescriptor(OWNER_REMINDER_CREATE_TOOL_ID, 'owner_reminder_create', ToolKind.NATIVE,
         'Create one one-time reminder per call for the direct owner on this Desktop only. '
-        'First call owner_clock; use the observed owner timezone and current time. '
+        'First call owner_clock for the owner timezone and current time. '
         "Interpret the owner’s words in their language and resolve the requested time to an ISO timestamp. "
         "The current request may authorize several distinct reminders. Propose the next outstanding reminder "
         "and quote the whole current request verbatim, even when it refers to earlier turns. "
         'Ask a question if time, timezone, or reminder content is unclear. '
-        'The reminder appears only while Desktop is open; no external delivery or recurrence.',
+        'The reminder appears only while Desktop is open. No external delivery or recurrence.',
         _SCHEMA, ('reminders',), ('native',), read_only=False)
     return ToolDefinition(descriptor, unavailable, _SCHEMA, accepts_context=True)
 

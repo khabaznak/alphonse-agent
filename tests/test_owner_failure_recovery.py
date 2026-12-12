@@ -59,8 +59,14 @@ def test_owner_status_rejects_invalid_message_ids_before_recovery_lookup(message
     assert daemon.owner_message_status_payload(message_id) == {'status': 'unavailable'}
 
 
-@pytest.mark.parametrize('case', ['stays_blocked', 'other_language', 'model_tool', 'invalid_step', 'unknown_usage', 'cancelled', 'no_observation'])
+@pytest.mark.parametrize('case', ['stays_blocked', 'other_language', 'model_tool', 'invalid_step', 'unknown_usage', 'cancelled', 'no_observation', 'partial'])
 def test_contextual_failure_is_a_scoped_recovery_reply_not_a_draft(tmp_path, monkeypatch, case):
+    # A deterministic report takes priority. Exercise the scoped composition
+    # fallback separately when there is no publishable report.
+    report = case in {'partial', 'no_observation'}
+    if not report:
+        from alphonse.agent_v2.core.intelligence.simple_loop import owner_partial_report
+        monkeypatch.setattr(owner_partial_report, 'prepare_owner_partial_report', lambda *args, **kwargs: None)
     prompt = PROMPT
     composition = RECOVERY_COMPOSITION
     copy = RECOVERY
@@ -99,7 +105,7 @@ def test_contextual_failure_is_a_scoped_recovery_reply_not_a_draft(tmp_path, mon
             if len(self.work_calls) == 1 and case != 'no_observation':
                 decision = {'kind': 'tool', 'tool_id': 'native.search_memory', 'text': None,
                             'arguments': {'query': topic, 'source_types': ['conversation']}}
-            elif len(self.work_calls) <= 2:
+            elif 'suggested_followup' not in request.prompt:
                 decision = {'kind': 'tool', 'tool_id': 'native.read_memory_source', 'text': None,
                             'arguments': {'source_id': 'inaccessible-synthetic-source'}}
             else:
@@ -133,18 +139,29 @@ def test_contextual_failure_is_a_scoped_recovery_reply_not_a_draft(tmp_path, mon
         expected = {'status': 'failed', 'failure_code': 'cancel_requested' if case == 'cancelled' else 'source_unavailable'}
         if case in {'stays_blocked', 'other_language'}:
             expected['failure_recovery'] = copy
+        if report:
+            expected['failure_recovery'] = {
+                'kind': 'partial', 'interruption': 'source_unavailable',
+                'rows': [{'source': 'evidence', 'status': 'denied'}], 'open_checks': 1,
+                'open_criteria': [], 'unresolved_action': False, 'next_action': None,
+            }
         assert _wait(daemon, message_id) == expected
-        assert len(provider.recovery_calls) == (0 if case == 'no_observation' else 1)
+        assert len(provider.recovery_calls) == (0 if report else 1)
         log = owner_work_log(queue, message_id)
         assert log['status'] == 'blocked'
         assert log['events'] == ([] if case == 'no_observation' else [
             {'label': 'Searched conversation history', 'outcome': 'Observation recorded'},
-        ])
+        ]) + [{'label': 'Tool action',
+               'outcome': 'The tool did not run because its prerequisites or access checks did not pass'}]
         with pytest.raises(ValueError, match='owner_desktop_pickup_unavailable'):
             daemon.take_owner_desktop_draft(message_id)
         history = daemon.desktop_conversation_history(user=owner.user_id)
         row = next(item for item in history if item['id'] == message_id)
         assert row['role'] == 'user'
+        if report:
+            assert 'failure_recovery' not in row
+            private = daemon.desktop_conversation_history(user=owner.user_id, include_verified_private_cards=True)
+            row = next(item for item in private if item['id'] == message_id)
         assert row.get('failure_recovery') == expected.get('failure_recovery')
         assert not any(item['role'] == 'assistant' for item in history)
         with queue._connect() as conn:

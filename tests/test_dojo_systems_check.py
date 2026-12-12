@@ -1097,7 +1097,8 @@ def test_study_keeps_task_scope_after_status_batch(f, tmp_path, scope):
         elif calendar_checked:
             assert "credential_busy" in prompt
         elif not broad:
-            assert json.loads(catalog) == []
+            assert not catalog and "No tools are available this turn." in prompt
+            assert "Use owner_revise_progress_checks" not in prompt
         return {"kind": "answer", "text": message, "tool_id": None, "arguments": None}
 
     def configure(runtime):

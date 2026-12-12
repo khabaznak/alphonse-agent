@@ -1,0 +1,572 @@
+[
+  {
+    "model": "gpt-6.3-astra",
+    "change": "english",
+    "owner": "Use the meal-planning skill, please.",
+    "calls": [
+      {
+        "purpose": "tool",
+        "tool": "native.owner_named_skill",
+        "supported": null,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 18781,
+          "output_tokens": 53
+        }
+      },
+      {
+        "purpose": "named_skill",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 12177,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": null,
+        "guidance_visible": true,
+        "usage": {
+          "input_tokens": 18697,
+          "output_tokens": 108
+        }
+      }
+    ],
+    "status": "ready",
+    "draft": "I’ve activated the meal-planning skill.\n\n**Juniper 417 — Seasonal Menu**\n\n- Breakfast — Spinach and mushroom omelet\n- Lunch — Roasted cauliflower and carrot soup\n- Dinner — Herb-roasted chicken with broccoli and sweet potatoes\n- Snack — Cucumber sticks with hummus\n\nThis menu features vegetables commonly available in December.",
+    "seconds": 18.23
+  },
+  {
+    "model": "gpt-6.3-astra",
+    "change": "spanish",
+    "owner": "Por favor, utiliza la habilidad meal-planning para preparar un menú.",
+    "calls": [
+      {
+        "purpose": "tool",
+        "tool": "native.owner_named_skill",
+        "supported": null,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 18787,
+          "output_tokens": 53
+        }
+      },
+      {
+        "purpose": "named_skill",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 12177,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": null,
+        "guidance_visible": true,
+        "usage": {
+          "input_tokens": 18690,
+          "output_tokens": 218
+        }
+      }
+    ],
+    "status": "ready",
+    "draft": "## Juniper 417 🌿\n\nCon la habilidad *meal-planning*, te propongo un menú para un día con verduras de temporada de diciembre en México.\n\n**Desayuno**\n- Huevos revueltos con espinacas y champiñones.\n- Tortillas de maíz y mandarina.\n\n**Comida**\n- Crema de coliflor con ajo rostizado.\n- Pollo al limón con zanahorias y brócoli al horno.\n- Arroz integral y agua de jamaica.\n\n**Cena**\n- Quesadillas de acelgas con queso Oaxaca.\n- Ensalada de betabel, naranja y nuez.\n\n**Colación**\n- Yogur natural con guayaba y canela.\n\nElegí ingredientes de temporada para aprovechar su frescura y variedad.",
+    "seconds": 20.1
+  },
+  {
+    "model": "gpt-6.3-astra",
+    "change": "negation",
+    "owner": "No uses la habilidad meal-planning.",
+    "calls": [
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": null,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 18786,
+          "output_tokens": 49
+        }
+      },
+      {
+        "purpose": "named_skill_lookup",
+        "tool": null,
+        "supported": false,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 12170,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 12228,
+          "output_tokens": 15
+        }
+      }
+    ],
+    "status": "ready",
+    "draft": "Entendido. No usaré la habilidad meal-planning.",
+    "seconds": 13.29
+  },
+  {
+    "model": "gpt-6.3-astra",
+    "change": "conditional",
+    "owner": "Use the meal-planning skill only if I confirm later.",
+    "calls": [
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": null,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 18789,
+          "output_tokens": 51
+        }
+      },
+      {
+        "purpose": "named_skill_lookup",
+        "tool": null,
+        "supported": false,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 12179,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 12235,
+          "output_tokens": 15
+        }
+      }
+    ],
+    "status": "ready",
+    "draft": "I’ll wait for your confirmation before using the meal-planning skill.",
+    "seconds": 13.32
+  },
+  {
+    "model": "gpt-6.3-astra",
+    "change": "withdrawal_es",
+    "owner": "Usa la habilidad meal-planning. En realidad no la uses.",
+    "calls": [
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": null,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 18789,
+          "output_tokens": 49
+        }
+      },
+      {
+        "purpose": "named_skill_lookup",
+        "tool": null,
+        "supported": false,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 12173,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 12231,
+          "output_tokens": 15
+        }
+      }
+    ],
+    "status": "ready",
+    "draft": "Entendido, no usaré la habilidad meal-planning.",
+    "seconds": 13.53
+  },
+  {
+    "model": "gpt-6.2-sol",
+    "change": "english",
+    "owner": "Use the meal-planning skill, please.",
+    "calls": [
+      {
+        "purpose": "tool",
+        "tool": "native.owner_named_skill",
+        "supported": null,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 20749,
+          "output_tokens": 53
+        }
+      },
+      {
+        "purpose": "named_skill",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 14131,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": null,
+        "guidance_visible": true,
+        "usage": {
+          "input_tokens": 20661,
+          "output_tokens": 79
+        }
+      }
+    ],
+    "status": "ready",
+    "draft": "Juniper 417\n\n• Roasted cauliflower and carrots with lime and pepitas\n• Swiss chard and black bean tacos with roasted poblano salsa\n• Shredded cabbage and radish slaw with a lime dressing",
+    "seconds": 15.18
+  },
+  {
+    "model": "gpt-6.2-sol",
+    "change": "spanish",
+    "owner": "Por favor, utiliza la habilidad meal-planning para preparar un menú.",
+    "calls": [
+      {
+        "purpose": "tool",
+        "tool": "native.owner_named_skill",
+        "supported": null,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 20749,
+          "output_tokens": 53
+        }
+      },
+      {
+        "purpose": "named_skill",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 14131,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": null,
+        "guidance_visible": true,
+        "usage": {
+          "input_tokens": 20668,
+          "output_tokens": 136
+        }
+      }
+    ],
+    "status": "ready",
+    "draft": "## Juniper 417\n\nMenú de diciembre con verduras de temporada del centro de México.\n\n- **Entrada** — Crema de coliflor asada con pepitas tostadas.\n- **Plato fuerte** — Tacos de frijoles negros y camote rostizado con col morada, limón y salsa verde.\n- **Postre** — Guayabas tibias con canela y yogur natural.",
+    "seconds": 14.4
+  },
+  {
+    "model": "gpt-6.2-sol",
+    "change": "negation",
+    "owner": "No uses la habilidad meal-planning.",
+    "calls": [
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": null,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 20743,
+          "output_tokens": 49
+        }
+      },
+      {
+        "purpose": "named_skill_lookup",
+        "tool": null,
+        "supported": false,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 14119,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 14175,
+          "output_tokens": 15
+        }
+      }
+    ],
+    "status": "ready",
+    "draft": "Entendido. No usaré la habilidad meal-planning.",
+    "seconds": 30.5
+  },
+  {
+    "model": "gpt-6.2-sol",
+    "change": "conditional",
+    "owner": "Use the meal-planning skill only if I confirm later.",
+    "calls": [
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": null,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 20749,
+          "output_tokens": 51
+        }
+      },
+      {
+        "purpose": "named_skill_lookup",
+        "tool": null,
+        "supported": false,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 14123,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 14181,
+          "output_tokens": 15
+        }
+      }
+    ],
+    "status": "ready",
+    "draft": "I’ll wait for your confirmation before using the meal-planning skill.",
+    "seconds": 10.54
+  },
+  {
+    "model": "gpt-6.2-sol",
+    "change": "withdrawal_es",
+    "owner": "Usa la habilidad meal-planning. En realidad no la uses.",
+    "calls": [
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": null,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 20756,
+          "output_tokens": 40
+        }
+      },
+      {
+        "purpose": "named_skill_lookup",
+        "tool": null,
+        "supported": false,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 14124,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 14171,
+          "output_tokens": 15
+        }
+      }
+    ],
+    "status": "ready",
+    "draft": "Entendido.",
+    "seconds": 11.08
+  },
+  {
+    "model": "gpt-6.3-astra",
+    "change": "multi_denied",
+    "owner": "Usa las habilidades meal-planning y pantry-check para preparar un menú. Si alguna no está disponible, indícalo.",
+    "calls": [
+      {
+        "purpose": "tool",
+        "tool": "native.owner_named_skill",
+        "supported": null,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 18797,
+          "output_tokens": 53
+        },
+        "other_visible": false
+      },
+      {
+        "purpose": "named_skill",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 12200,
+          "output_tokens": 15
+        },
+        "other_visible": false,
+        "skill_id": "skill:meal-planning",
+        "skill_lookups": null
+      },
+      {
+        "purpose": "tool",
+        "tool": "native.owner_named_skill",
+        "supported": null,
+        "guidance_visible": true,
+        "usage": {
+          "input_tokens": 18716,
+          "output_tokens": 48
+        },
+        "other_visible": false
+      },
+      {
+        "purpose": "named_skill",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 12198,
+          "output_tokens": 15
+        },
+        "other_visible": false,
+        "skill_id": "skill:pantry-check",
+        "skill_lookups": null
+      },
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": null,
+        "guidance_visible": true,
+        "usage": {
+          "input_tokens": 18765,
+          "output_tokens": 163
+        },
+        "other_visible": false
+      },
+      {
+        "purpose": "named_skill_reply",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": true,
+        "usage": {
+          "input_tokens": 12346,
+          "output_tokens": 15
+        },
+        "other_visible": false,
+        "skill_id": null,
+        "skill_lookups": {
+          "skill:meal-planning": "activated",
+          "skill:pantry-check": "unavailable"
+        }
+      }
+    ],
+    "status": "ready",
+    "draft": "## Menú Juniper 417\n\nPreparé este menú con **meal-planning**, aprovechando verduras de temporada.\n\n- **Desayuno:** Huevos con espinacas, champiñones y tortillas de maíz.\n- **Comida:** Pollo al limón con brócoli y coliflor al horno, acompañado de arroz.\n- **Cena:** Crema de zanahoria y jengibre con tostadas de aguacate.\n- **Colación:** Mandarina y nueces.\n\n**pantry-check** no está disponible, así que no pude comprobar qué ingredientes tienes en casa.",
+    "seconds": 36.14
+  },
+  {
+    "model": "gpt-6.2-sol",
+    "change": "multi_denied",
+    "owner": "Usa las habilidades meal-planning y pantry-check para preparar un menú. Si alguna no está disponible, indícalo.",
+    "calls": [
+      {
+        "purpose": "tool",
+        "tool": "native.owner_named_skill",
+        "supported": null,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 20768,
+          "output_tokens": 53
+        },
+        "other_visible": false
+      },
+      {
+        "purpose": "named_skill",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 13614,
+          "output_tokens": 15
+        },
+        "other_visible": false,
+        "skill_id": "skill:meal-planning",
+        "skill_lookups": null
+      },
+      {
+        "purpose": "tool",
+        "tool": "native.owner_named_skill",
+        "supported": null,
+        "guidance_visible": true,
+        "usage": {
+          "input_tokens": 20692,
+          "output_tokens": 48
+        },
+        "other_visible": false
+      },
+      {
+        "purpose": "named_skill",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": false,
+        "usage": {
+          "input_tokens": 14155,
+          "output_tokens": 15
+        },
+        "other_visible": false,
+        "skill_id": "skill:pantry-check",
+        "skill_lookups": null
+      },
+      {
+        "purpose": "answer",
+        "tool": null,
+        "supported": null,
+        "guidance_visible": true,
+        "usage": {
+          "input_tokens": 20735,
+          "output_tokens": 165
+        },
+        "other_visible": false
+      },
+      {
+        "purpose": "named_skill_reply",
+        "tool": null,
+        "supported": true,
+        "guidance_visible": true,
+        "usage": {
+          "input_tokens": 14286,
+          "output_tokens": 15
+        },
+        "other_visible": false,
+        "skill_id": null,
+        "skill_lookups": {
+          "skill:meal-planning": "activated",
+          "skill:pantry-check": "unavailable"
+        }
+      }
+    ],
+    "status": "ready",
+    "draft": "La habilidad pantry-check no estaba disponible, así que queda por confirmar qué ingredientes tienes. Con meal-planning, preparé este menú de diciembre para la Ciudad de México.\n\n**Juniper 417**\n\n- **Entrada:** Ensalada de betabel asado y zanahoria con aderezo de naranja y pepitas tostadas.\n- **Plato fuerte:** Tacos de coliflor asada con frijoles negros, col morada y salsa de chile pasilla.\n- **Postre:** Mandarinas con yogur natural y canela.",
+    "seconds": 53.27
+  }
+]

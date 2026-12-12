@@ -66,7 +66,11 @@ class Planner:
             review = {'supported': self.case != 'unsupported_after_fetch'}
             return InferenceResult(json_value=review, raw_response=json.dumps(review),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
-        catalog = json.loads(prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0])
+        catalog = (json.JSONDecoder().raw_decode(prompt.split('following host tools available: ', 1)[1])[0]
+                   if 'following host tools available: ' in prompt else [])
+        if not catalog:
+            assert request.output_schema['properties']['kind']['enum'] == ['answer']
+            assert 'owner_revise_progress_checks' not in prompt
         tools = {item['tool_id'] for item in catalog}
         if not self.steps:
             assert OWNER_GMAIL_SEARCH_TOOL_ID in tools

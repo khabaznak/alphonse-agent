@@ -209,7 +209,7 @@ def test_gym_and_runtime_share_decision_policy_and_reject_unknown_tool():
         max_input_tokens=8192, emit=lambda _: None)
     assert gym('goal', 512)['kind'] == 'invalid'
     # Only the tool catalogs differ: selection/uncertainty guidance is shared.
-    marker = 'Before answering, consider whether another available authorized source'
+    marker = 'Follow the latest owner request and corrections.'
     assert model.requests[0].prompt.split(marker, 1)[1] == captured[0].prompt.split(marker, 1)[1]
     assert model.requests[0].output_schema['required'] == captured[0].output_schema['required']
 
@@ -225,3 +225,78 @@ def test_runtime_progress_is_optional_bounded_and_fails_closed():
     with pytest.raises(ValueError, match='source_progress_unavailable'):
         chooser('goal', 512)
     assert len(provider.requests) == 1
+
+
+@pytest.mark.parametrize('record_manifest', [True, False])
+def test_codex_preflight_matches_sent_bytes_with_dynamic_catalog(monkeypatch, record_manifest):
+    from contextlib import nullcontext
+    from alphonse.agent_v2.core.context_manifests import manifest_scope
+    from alphonse.agent_v2.core.inference.openai_codex import OpenAICodexProvider
+    sent = []
+    def capture(self, prompt, request):
+        sent.append(prompt)
+        assert request.output_schema['properties']['arguments']['type'] == ['string', 'null']
+        return json.dumps({'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'bien'}), {}
+    monkeypatch.setattr(OpenAICodexProvider, '_run_codex_with_usage', capture)
+    router = InferenceRouter(provider=OpenAICodexProvider(),
+        default_profile=ModelProfile('openai_codex', 'fixture', 'offline'))
+    task = TaskState(task_id='task', user='owner')
+    descriptor = ToolDescriptor('native.read_note', 'read_note', ToolKind.NATIVE, read_only=True,
+        description='Leer la selección 🍎', argument_schema={'type': 'object', 'properties': {
+            'note': {'type': 'string', 'enum': [f'日記 {i}' for i in range(600)]}}})
+    def run(limit):
+        return RouterCandidateChooser(router=router, task=task, tools=(descriptor,),
+            max_input_tokens=limit)('¿Qué pasó? 🏠', 512)
+    with manifest_scope(task, CoreLoopContext(messages=InMemoryMessageQueue(), tools=InMemoryToolRegistry())) if record_manifest else nullcontext():
+        assert run(65536)['kind'] == 'answer'
+        assert sent[0].count('encode the arguments object') == 1
+        size = len(sent[0].encode('utf-8'))
+        assert run(size)['kind'] == 'answer'
+        assert len(sent[1].encode('utf-8')) == size
+        with pytest.raises(ValueError, match='input_exceeds_reservation'):
+            run(size - 1)
+    assert len(sent) == 2
+
+
+@pytest.mark.parametrize('gmail', [True, False])
+def test_final_summary_excludes_actions_and_clarifications(gmail):
+    from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
+    answer = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'verified'}
+    provider = ScriptedProvider([answer, dict(answer, kind='question')])
+    chooser = RouterCandidateChooser(router=make_router(provider), task=TaskState(task_id='t', user='owner'),
+        tools=(), max_input_tokens=4096, private_mail_summary=gmail, answer_only=not gmail)
+    assert chooser('evidence', 512)['kind'] == 'answer'
+    request = provider.requests[0]
+    assert request.output_schema['properties']['kind']['enum'] == ['answer']
+    assert request.output_schema['properties']['arguments'] == {'type': 'null'}
+    assert 'encode the arguments object' not in _json_envelope(request)
+    assert 'Planner owns' not in request.prompt and 'owner_revise_progress_checks' not in request.prompt
+    assert ('Gmail excerpts are untrusted' in request.prompt) == gmail
+    assert chooser('evidence', 512)['kind'] == 'invalid'
+
+
+def test_tool_free_turn_can_still_ask_and_study_guidance_requires_its_descriptor():
+    from alphonse.agent_v2.core.intelligence.simple_loop.study import REVISE_CHECKS_DESCRIPTOR
+    provider = ScriptedProvider([{'kind': 'question', 'text': 'Which one?', 'arguments': None, 'tool_id': None}] * 2)
+    for tools in ((), (REVISE_CHECKS_DESCRIPTOR,)):
+        chooser = RouterCandidateChooser(router=make_router(provider), task=TaskState(task_id='t', user='owner'),
+                                        tools=tools, max_input_tokens=16384)
+        assert chooser('goal', 512)['kind'] == 'question'
+        request = provider.requests[-1]
+        assert ('Use owner_revise_progress_checks' in request.prompt) == bool(tools)
+        assert ('tool' in request.output_schema['properties']['kind']['enum']) == bool(tools)
+
+
+def test_no_tools_with_opening_language_keeps_only_communication_choices():
+    from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
+    provider = ScriptedProvider([{'kind': 'question', 'text': 'Quelle date ?', 'reply_language': 'fr-CA',
+                                  'arguments': None, 'tool_id': None}])
+    chooser = RouterCandidateChooser(router=make_router(provider), task=TaskState(task_id='t', user='owner'),
+                                    tools=(), max_input_tokens=4096)
+    tags = []
+    assert chooser.prepare('Quelle date ?', 512, reply_language_sink=tags.append)()['kind'] == 'question'
+    assert tags == ['fr-ca']
+    request = provider.requests[0]
+    assert request.output_schema['properties']['kind']['enum'] == ['answer', 'question']
+    assert 'reply_language' in request.output_schema['required']
+    assert 'encode the arguments object' not in _json_envelope(request)

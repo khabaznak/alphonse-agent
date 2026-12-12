@@ -1135,7 +1135,7 @@ class OwnerAtomicCheckpoint:
                 raise CheckpointConflict('owner_schedule_result_unavailable')
             # Recheck Gmail's DB-backed account/grant at the exact publication
             # transaction, after the separate source-refresh check above.
-            from .owner_gmail import OWNER_GMAIL_TOOL_ID
+            from .owner_gmail import OWNER_GMAIL_TOOL_ID, valid_owner_gmail_locked
             for binding in bindings.values():
                 if 'tool_outcome' in binding:
                     if not valid_tool_outcome_binding(binding, state.actor, context):
@@ -1172,6 +1172,68 @@ class OwnerAtomicCheckpoint:
             if cancellation_checker() is not False:
                 raise CheckpointConflict('owner_budget_policy_unavailable')
         self.version = result.version
+
+    def _select_receipt(self, metadata, state, observations, text):
+        state.status, state.blocker, state.response = 'completed', '', text
+        metadata.pop(MODEL_VIEW_KEY, None)
+        selection = {
+            'schema_version': 1, 'kind': 'answer',
+            'claim_digest': _claim_digest(self.receipt),
+            'answer_sha256': hashlib.sha256(state.response.encode('utf-8')).hexdigest(),
+            'evidence_refs': list(state.evidence_sources), 'evidence_bindings_sha256': _decision_digest(observations),
+        }
+        steering = metadata.get('owner_steering_included_projection')
+        if steering is not None:
+            selection['model_reservation_id'] = steering['reservation_id']
+            selection['projection_sha256'] = steering['projection_sha256']
+        metadata['owner_read_selected_draft'] = selection
+
+    def complete_fixed_reply(self, text: str, *, cancellation_checker) -> Checkpoint:
+        """Bind a verified host reply to recorded evidence without booking a model call."""
+        from . import owner_mcp
+        from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID, calendar_edit_response
+        from .owner_private_read_followup import private_read_settings_plan
+
+        with self._transaction() as conn:
+            row, raw, state, budget = self._load(conn, self.version)
+            metadata = raw['metadata']
+            observations = metadata['owner_read_observations']
+            if (state.status != 'running' or state.inflight or not observations
+                    or set(state.evidence_sources) != set(observations)
+                    or budget.usage()['unknown_usage'] or not budget.within_work_limits()
+                    or any(key in metadata for key in ('owner_read_selected_draft', 'owner_read_pending_action',
+                           'owner_read_pending_decision', 'owner_steering_pending_projection'))
+                    or not callable(cancellation_checker) or cancellation_checker() is not False):
+                raise CheckpointConflict('owner_receipt_unavailable')
+            scoped = private_read_settings_plan((b['tool_id'], b['arguments']) for b in observations.values())
+            # Reconstruct the only permitted text from the sealed observations.
+            expected = None
+            for ref in state.evidence_sources:
+                binding = observations[ref]
+                tool = binding['tool_id']
+                mcp = binding.get('mcp_observation')
+                edit = binding.get('calendar_edit_observation')
+                if tool == owner_mcp.SETUP_TOOL and mcp is not None:
+                    expected = owner_mcp.SETUP_MESSAGE
+                elif tool == owner_mcp.READ_TOOL and mcp is not None:
+                    if scoped and owner_mcp.unavailable_lookup(mcp):
+                        expected = owner_mcp.READ_UNAVAILABLE
+                    elif mcp.get('status') == 'unavailable':
+                        expected = owner_mcp.read_unavailable_response(mcp)
+                elif tool == OWNER_CALENDAR_EDIT_TOOL_ID and edit and edit.get('status') == 'unavailable':
+                    expected = calendar_edit_response(edit)
+                elif scoped and 'tool_outcome' in binding and tool != INVENTORY_TOOL_ID:
+                    expected = 'The private read could not be verified.'
+            if not expected or text != expected or cancellation_checker() is not False:
+                raise CheckpointConflict('owner_receipt_unavailable')
+            self._select_receipt(metadata, state, observations, expected)
+            if not self.scheduled_origin and not self.telegram_origin:
+                metadata['owner_read_selected_draft'].update(preserve_mixed_report=True, report_unavailable_lookup=True)
+            result = self.store._write(conn, row, raw, state, budget)
+            if cancellation_checker() is not False:
+                raise CheckpointConflict('owner_receipt_unavailable')
+        self.version = result.version
+        return result
 
     def save_state(self, state: CandidateState, *, consume_decision: bool = False,
                    selected_decision: dict | None = None, projection_fingerprint: str = '',
@@ -1952,19 +2014,7 @@ class OwnerAtomicCheckpoint:
                         or 'owner_read_selected_draft' in metadata
                         or not calendar_edit_reply_available(conn, self.task, read_context, observation)):
                     raise CheckpointConflict('owner_calendar_edit_evidence_unavailable')
-                state.status, state.blocker, state.response = 'completed', '', calendar_edit_response(observation)
-                metadata.pop(MODEL_VIEW_KEY, None)
-                selection = {
-                    'schema_version': 1, 'kind': 'answer',
-                    'claim_digest': _claim_digest(self.receipt),
-                    'answer_sha256': hashlib.sha256(state.response.encode('utf-8')).hexdigest(),
-                    'evidence_refs': list(state.evidence_sources), 'evidence_bindings_sha256': _decision_digest(observations),
-                }
-                steering = metadata.get('owner_steering_included_projection')
-                if steering is not None:
-                    selection['model_reservation_id'] = steering['reservation_id']
-                    selection['projection_sha256'] = steering['projection_sha256']
-                metadata['owner_read_selected_draft'] = selection
+                self._select_receipt(metadata, state, observations, calendar_edit_response(observation))
             if mcp_write:
                 del raw['metadata'][_MCP_WRITE_DECISION]
             state.inflight = ''
@@ -2489,7 +2539,7 @@ class OwnerAtomicCheckpoint:
             exchange = None
             if self.task.metadata.get('owner_clarification') is not None:
                 candidate = schedule_clarification(conn, self.task, args)
-                if candidate != reviewed_clarification or confirmation_language not in ('en', 'es'):
+                if candidate != reviewed_clarification or reply_language_tag(confirmation_language) is None:
                     raise ActionRejected('owner_schedule_clarification_unverified')
                 exchange = candidate.exchange
             work = self.task.goal if exchange is None else exchange.prior_user_message

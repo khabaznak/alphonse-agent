@@ -20,6 +20,16 @@ SETTINGS = 'fixture-status (1)'
 SETTINGS_GAP = 'I couldn’t verify which integrations are enabled in Settings.'
 
 
+def planner_catalog(request):
+    fields = request.output_schema['properties']
+    if 'tool' not in fields['kind']['enum']:
+        assert fields['tool_id']['type'] == fields['arguments']['type'] == 'null'
+        assert 'following host tools available' not in request.prompt
+        return {}
+    catalog, _ = json.JSONDecoder().raw_decode(request.prompt.split('following host tools available: ', 1)[1])
+    return {item['tool_id']: item for item in catalog}
+
+
 class Planner:
     supports_image_input = False
 
@@ -32,13 +42,13 @@ class Planner:
         self.catalogs = []
 
     def generate_json(self, request):
-        catalog_text = request.prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0]
-        tools = {row['tool_id'] for row in json.loads(catalog_text)}
+        catalog = planner_catalog(request)
+        tools = set(catalog)
         self.catalogs.append(tools)
         if len(self.catalogs) == 1:
             args = dict(self.arguments)
             if self.case != 'standalone':
-                assert 'independent_checks' in catalog_text
+                assert 'independent_checks' in catalog[self.source]['argument_schema']['properties']
                 args['independent_checks'] = ['enabled_integrations']
             action = {'kind': 'tool', 'tool_id': self.source, 'arguments': args, 'text': None}
         elif self.case != 'standalone' and len(self.catalogs) == 2:
@@ -241,8 +251,7 @@ def test_named_mcp_read_corrects_wrapper_query_before_any_remote_dispatch(owner_
             self.arguments = {}
 
         def generate_json(self, request):
-            section = request.prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0]
-            catalog = {item['tool_id']: item for item in json.loads(section)}
+            catalog = planner_catalog(request)
             step, self.step = self.step, self.step + 1
             if step <= 2:
                 properties = catalog[owner_mcp.READ_TOOL]['argument_schema']['properties']

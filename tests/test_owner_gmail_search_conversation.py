@@ -495,7 +495,9 @@ def test_search_evidence_and_summary_stay_in_private_desktop_path(f, tmp_path, c
         assert 'native.owner_gmail_unread' not in provider.prompts[1]
         if case == 'question_after_mail':
             assert len(provider.prompts) == 3
-            assert 'restricted to the private answer path' in provider.prompts[-1]
+            assert 'invalid format' in provider.prompts[-1]
+            assert 'Return kind="answer"' in provider.prompts[-1]
+            assert 'tool action with tool_id' not in provider.prompts[-1]
             assert 'Can you grant access?' not in provider.prompts[-1]
         if case == 'revoked':
             f.accounts.revoke_grant(f.owner, grant_id='content', expected_revision=1)

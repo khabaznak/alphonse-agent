@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 from alphonse.agent_v2.core.tools.registry import ToolDefinition
 from alphonse.agent_v2.monitor import (
-    DEFAULT_INTERVAL_MINUTES, GMAIL_INBOX_SOURCE, MAX_INTERVAL_MINUTES, MIN_INTERVAL_MINUTES, normalize_monitor_query,
+    DEFAULT_INTERVAL_MINUTES, GMAIL_INBOX_SOURCE, MAX_INTERVAL_MINUTES, MAX_QUERY, MIN_INTERVAL_MINUTES, normalize_monitor_query,
 )
 
 from .owner_atomic_checkpoint import _claim_digest, _decision_digest, _matches_decision
@@ -20,17 +20,28 @@ from .single_loop_checkpoint import CheckpointConflict
 
 OWNER_MONITOR_TOOL_ID = 'native.owner_monitor'
 _ACTIONS = ('start', 'snooze', 'answer', 'dismiss', 'cancel')
+_LANGUAGE_PATTERN = r'[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}'
 _SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['operation'],
     'properties': {
         'operation': {'type': 'string', 'enum': list(_ACTIONS)},
         'source': {'type': 'string', 'enum': [GMAIL_INBOX_SOURCE], 'description': 'The authorized source to check.'},
-        'query': {'type': 'string', 'description': 'Narrow literal phrase from the current owner request, without search operators.'},
-        'acceptance_criterion': {'type': 'string', 'description': 'What observable evidence settles the owner’s requested outcome.'},
-        'language': {'type': 'string', 'description': 'BCP 47 language tag for messages to the owner.'},
+        'query': {'type': 'string', 'minLength': 1, 'maxLength': MAX_QUERY - 2,
+                  'description': 'Narrow literal phrase from the current owner request, without search operators.'},
+        'acceptance_criterion': {'type': 'string', 'minLength': 1, 'maxLength': 1000,
+                                 'description': 'What observable evidence settles the owner’s requested outcome.'},
+        'language': {'type': 'string', 'pattern': f'^{_LANGUAGE_PATTERN}$', 'description': 'BCP 47 language tag for messages to the owner.'},
         'interval_minutes': {'type': 'integer', 'minimum': MIN_INTERVAL_MINUTES, 'maximum': MAX_INTERVAL_MINUTES,
                              'description': 'Minutes between evidence checks. Defaults to 60.'},
-        'resume_at': {'type': 'string', 'description': 'Snooze until this ISO date and time with an explicit UTC offset.'},
+        'resume_at': {'type': 'string', 'minLength': 1, 'description': 'Snooze until this future ISO date and time with an explicit UTC offset.'},
+    },
+    'if': {'properties': {'operation': {'const': 'start'}}},
+    'then': {'required': ['source', 'query', 'acceptance_criterion', 'language'], 'properties': {'resume_at': False}},
+    'else': {
+        'properties': {'source': False, 'language': False, 'acceptance_criterion': False, 'interval_minutes': False},
+        'if': {'properties': {'operation': {'const': 'snooze'}}},
+        'then': {'required': ['resume_at']},
+        'else': {'properties': {'resume_at': False}},
     },
 }
 MONITOR_REVIEW = (
@@ -85,7 +96,7 @@ def normalize_monitor_action(arguments, *, goal, bound_id, now):
         if (set(arguments) - {'operation', 'source', 'query', 'acceptance_criterion', 'language', 'interval_minutes'}
                 or source != GMAIL_INBOX_SOURCE or query is None or not isinstance(criterion, str)
                 or not 1 <= len(criterion.strip()) <= 1000 or not isinstance(language, str)
-                or re.fullmatch(r'[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,3}', language) is None
+                or re.fullmatch(_LANGUAGE_PATTERN, language) is None
                 or type(interval) is not int or not MIN_INTERVAL_MINUTES <= interval <= MAX_INTERVAL_MINUTES):
             raise ActionRejected('owner_monitor_arguments_invalid')
         return {'operation': operation, 'source': source, 'query': query, 'acceptance_criterion': criterion.strip(),

@@ -10,11 +10,14 @@ from unittest.mock import patch
 from urllib.parse import urlencode
 
 import pytest
+from jsonschema import Draft202012Validator
 
 from alphonse.agent_v2.conversations import SQLiteConversationStore
 from alphonse.agent_v2.core.inference.models import InferenceResult, ModelProfile
 from alphonse.agent_v2.core.inference.router import InferenceRouter
-from alphonse.agent_v2.core.intelligence.simple_loop.owner_calendar import OWNER_CALENDAR_TOOL_ID, OwnerCalendarService, calendar_window
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_calendar import (
+    OWNER_CALENDAR_TOOL_ID, OwnerCalendarService, build_owner_calendar_tool_definition, calendar_window,
+)
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable
 from alphonse.agent_v2.core.io.outbox import SQLiteOutboundStore
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
@@ -185,6 +188,91 @@ def test_calendar_observation_distinguishes_blockers_and_coverage(f, tmp_path, c
         answer = daemon.take_owner_desktop_draft(message)
         assert expected in answer['message'] and 'private-cursor' not in answer['message']
         assert len(wire.calls) == (1 if case in {'partial', 'empty', 'api_disabled', 'approval_required'} else 0)
+
+
+def test_calendar_schema_and_host_agree_on_precision_and_day_limits():
+    agenda = build_owner_calendar_tool_definition().descriptor_with_schema()
+    assert 'whole seconds' in agenda.description and 'at most 32 days' in agenda.description
+    schema = Draft202012Validator(agenda.argument_schema)
+    full = {'time_min': '2027-01-01T00:00:00.000Z', 'time_max': '2027-02-01T18:00:00-06:00'}
+    assert schema.is_valid(full)
+    start, end = calendar_window(full)
+    assert end - start == timedelta(days=32)
+    for key, value in [('time_min', '2027-01-01T00:00:00.1Z'), ('time_max', '2027-02-01T18:00:00.000001-06:00'),
+                       ('time_min', '2027-01-01T00:00:00')]:
+        invalid = {**full, key: value}
+        assert not schema.is_valid(invalid)
+        with pytest.raises(ValueError):
+            calendar_window(invalid)
+    # Elapsed time between two fields is checked by the host after accounting for offsets.
+    with pytest.raises(ValueError, match='owner_calendar_window_invalid'):
+        calendar_window({**full, 'time_max': '2027-02-01T18:00:01-06:00'})
+    relative = {'day_offset': 0, 'days': 31}
+    assert schema.is_valid(relative)
+    assert calendar_window(relative, at=start, timezone_name='UTC') == (start, start + timedelta(days=31))
+    relative['days'] = 32
+    assert not schema.is_valid(relative)
+    with pytest.raises(ValueError, match='owner_calendar_relative_window_invalid'):
+        calendar_window(relative, at=start, timezone_name='UTC')
+
+
+@pytest.mark.parametrize('revoke', [False, True], ids=['authorized-followup', 'revoked-after-first-read'])
+def test_extended_agenda_reports_only_verified_dates(f, tmp_path, revoke):
+    """Exercise private Desktop delivery with a synthetic event just beyond the first read."""
+    connect_calendar(f)
+    f.accounts.users.set_timezone('UTC', f.owner.actor_user_id)
+    events = [
+        {'summary': 'Synthetic first appointment', 'start': {'dateTime': '2027-01-01T10:00:00.125Z'},
+         'end': {'dateTime': '2027-01-01T11:00:00Z'}},
+        {'summary': 'Synthetic day 33 appointment', 'start': {'dateTime': '2027-02-02T00:00:00Z'},
+         'end': {'dateTime': '2027-02-02T01:00:00Z'}},
+    ]
+
+    class Agenda(Wire):
+        def call(self, product, tool, arguments, **kwargs):
+            start, end = (datetime.fromisoformat(arguments[key]) for key in ('startTime', 'endTime'))
+            matches = [event for event in events if datetime.fromisoformat(event['start']['dateTime']) < end
+                       and datetime.fromisoformat(event['end']['dateTime']) > start]
+            self.responses.append({'accessRole': 'owner', 'timeZone': 'UTC', 'events': matches})
+            return super().call(product, tool, arguments, **kwargs)
+
+    first = '2027-01-01T00:00:00+00:00'
+    boundary = '2027-02-02T00:00:00+00:00'
+    end = '2027-02-03T00:00:00+00:00'
+    wire, model = Agenda(), ScriptedProvider()
+    with calendar_worker(f, tmp_path, wire, model, socket=True) as (_, _, conversation, client):
+        def ask(prompt, lower, upper):
+            model.requests.clear()
+            model.arguments = {'time_min': lower, 'time_max': upper}
+            task = client.request('experimental_owner_ingress', prompt=prompt)['message_id']
+            assert worker_status(lambda: client.request('experimental_owner_status', message_id=task)['status']) == 'ready'
+            draft = client.request('experimental_owner_take_draft', message_id=task)
+            assert client.request('experimental_owner_ack_draft', message_id=task,
+                                  acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+            private = [event['summary'] for event in events]
+            assert all(title not in request.prompt for request in model.requests for title in private)
+            assert all(title not in row.content for row in conversation.list(owner_user_id='owner') for title in private)
+            return draft
+
+        initial = ask('Show my agenda from January 1 through February 2, 2027 inclusive, in UTC.', first, boundary)
+        assert len(wire.calls) == 1
+        assert first.replace('T', ' ') in initial['message'] and boundary.replace('T', ' ') in initial['message']
+        assert '(exclusive). Only this window was checked.' in initial['message']
+        assert events[0]['summary'] in initial['message'] and events[1]['summary'] not in repr(initial)
+        card = initial['private_a2ui'][1]['updateComponents']['components']
+        assert 'Jan 1–Feb 1 schedule' in [item.get('text') for item in card]
+        if revoke:
+            f.accounts.revoke_grant(f.owner, grant_id='grant', expected_revision=1)
+            history = client.request('desktop_conversation_history', user='owner', include_private_cards=True)
+            assert events[0]['summary'] not in repr(history)
+        followup = ask('Ahora revisa el 2 de febrero de 2027 en UTC.', boundary, end)
+        if revoke:
+            assert 'grant access' in followup['message'] and 'private_a2ui' not in followup
+            assert events[1]['summary'] not in repr(followup)
+        else:
+            assert events[1]['summary'] in followup['message'] and events[1]['summary'] in repr(followup['private_a2ui'])
+        observed = [(call['params']['startTime'], call['params']['endTime']) for _, call in wire.calls]
+        assert observed == ([(first, boundary)] if revoke else [(first, boundary), (boundary, end)])
 
 
 def test_relative_calendar_days_use_owner_zone_and_local_midnights():

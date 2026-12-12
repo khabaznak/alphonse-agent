@@ -32,7 +32,7 @@ from . import owner_mcp
 from .owner_mcp_inventory import ENABLED_INTEGRATIONS, POST_WRITE_CHECK, verified_power_result
 from .owner_schedules import OWNER_SCHEDULES_TOOL_ID, execute_owner_schedules, valid_schedules_observation
 from alphonse.agent_v2.core.tools.registry.native.skill_catalog import SKILL_CATALOG_TOOL_ID, execute_skill_catalog, validate_skill_catalog_observation
-from .owner_named_skill import OWNER_NAMED_SKILL_TOOL_ID, execute_owner_named_skill, validate_owner_named_skill
+from .owner_named_skill import OWNER_NAMED_SKILL_TOOL_ID, read_reviewed_skill, validate_owner_named_skill
 from .owner_knowledge_snapshot import (OWNER_KNOWLEDGE_TOOL_ID, snapshot_owner_knowledge,
                                        owner_knowledge_projection)
 from .dojo_bash_guard import valid_dojo_observation, valid_dojo_session
@@ -307,7 +307,7 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                 observation = execute_skill_catalog(args, context=execution)
             elif tool == OWNER_NAMED_SKILL_TOOL_ID:
                 recheck()
-                observation = execute_owner_named_skill(args, context=execution)
+                observation = read_reviewed_skill(args, context=execution)
             elif tool in {SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID}:
                 if tool == SEARCH_MEMORY_TOOL_ID:
                     if args.get('source_types') != ['conversation'] or type(args.get('offset', 0)) is not int or args.get('offset', 0) < 0:

@@ -18,13 +18,13 @@ from alphonse.agent_v2.integrations.graph_mail import ROOT, GraphHTTP
 from alphonse.agent_v2.integrations.oauth import OAuthError
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
 
-from .owner_status_followup import CHECK_SCHEMA, INDEPENDENT_CHECKS, OUTLOOK_INBOX, independent_checks
+from .owner_status_followup import INDEPENDENT_CHECKS, OUTLOOK_INBOX, check_schema, independent_checks
 
 
 OWNER_OUTLOOK_TOOL_ID = 'native.owner_outlook_unread'
 _URL = ROOT + 'inbox?$select=id,unreadItemCount'
 _MAX_RESPONSE_BYTES = 8192
-_SCHEMA = {'type': 'object', 'properties': {INDEPENDENT_CHECKS: CHECK_SCHEMA}, 'additionalProperties': False}
+_SCHEMA = {'type': 'object', 'properties': {INDEPENDENT_CHECKS: check_schema(OUTLOOK_INBOX)}, 'additionalProperties': False}
 _FAILURES = {
     'inbox_access_required': ('To check Outlook Inbox, open Settings → Integrations → Outlook / Hotmail. '
                               'Connect your account and grant Inbox access.'),

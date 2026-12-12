@@ -18,7 +18,7 @@ from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
 from alphonse.agent_v2.core.inference.router import InferenceRouter, _simple_loop_failure_category
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from .candidate_decision_policy import (
-    action_schema, make_request, normalize_action, reply_language_tag, validate_source_progress,
+    action_schema, make_request, normalize_action, reply_language_tag, reply_schema, validate_source_progress,
 )
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_mcp import WRITE_TOOL
@@ -38,7 +38,7 @@ class RouterCandidateChooser:
                  allow_owner_schedule: bool = False, allow_owner_host_bash: bool = False,
                  allow_disposable_handoff: bool = False, allow_owner_mcp_write: bool = False,
                  allow_owner_monitor: bool = False,
-                 private_mail_summary: bool = False, output_schema: dict | None = None):
+                 private_mail_summary: bool = False, answer_only: bool = False, output_schema: dict | None = None):
         if not isinstance(router, InferenceRouter) or type(max_input_tokens) is not int or max_input_tokens <= 0:
             raise ValueError('candidate_router_configuration_invalid')
         if (not isinstance(task, TaskState) or not isinstance(task.task_id, str) or not task.task_id.strip()
@@ -56,9 +56,11 @@ class RouterCandidateChooser:
             raise ValueError('candidate_router_configuration_invalid')
         if not isinstance(tools, tuple):
             raise ValueError('candidate_router_tools_invalid')
-        if type(private_mail_summary) is not bool or (private_mail_summary and tools):
+        if (type(private_mail_summary) is not bool or type(answer_only) is not bool
+                or ((private_mail_summary or answer_only) and (tools or output_schema is not None))):
             raise ValueError('candidate_router_configuration_invalid')
         self.private_mail_summary = private_mail_summary
+        self.answer_only = answer_only or private_mail_summary
         catalog = []
         seen = set()
         for tool in tools:
@@ -83,8 +85,12 @@ class RouterCandidateChooser:
             raise ValueError('candidate_router_tools_invalid') from exc
         if output_schema is not None and not isinstance(output_schema, dict):
             raise ValueError('candidate_router_configuration_invalid')
-        self._output_schema = deepcopy(output_schema) if output_schema is not None else action_schema(
-            include_activity_intent=bool(catalog))
+        if output_schema is not None:
+            self._output_schema = deepcopy(output_schema)
+        elif catalog:
+            self._output_schema = action_schema(include_activity_intent=True)
+        else:
+            self._output_schema = reply_schema(answer_only=self.answer_only)
         self._catalog = catalog
         self._tool_ids = frozenset(seen)
         self.router = router
@@ -118,6 +124,8 @@ class RouterCandidateChooser:
             raise ValueError('candidate_router_cancelled')
         if (self._task.task_id, self._task.user, self._task.project_id) != self._identity:
             raise ValueError('candidate_router_task_identity_changed')
+        if self.answer_only and (study_only or reply_language_sink is not None):
+            raise ValueError('candidate_router_configuration_invalid')
         try:
             progress = (validate_source_progress(self.observation_progress())
                         if self.observation_progress is not None else None)
@@ -138,14 +146,14 @@ class RouterCandidateChooser:
         # framing of another provider or hidden provider tokens.
         envelope_bytes = len(_json_envelope(request).encode('utf-8'))
         if envelope_bytes > self.max_input_tokens:
-            catalog_bytes = len(json.dumps(self._catalog, ensure_ascii=False).encode('utf-8')) if not study_only else 0
+            catalog_bytes = len(json.dumps(self._catalog, ensure_ascii=False).encode('utf-8')) if self._catalog and not study_only else 0
             context_bytes = len(projection.encode('utf-8'))
             instructions_bytes = len(request.prompt.encode('utf-8')) - context_bytes - catalog_bytes
             logger.info('candidate_router_input_preflight phase=%s envelope_bytes=%d ceiling_bytes=%d '
                         'context_bytes=%d instructions_bytes=%d catalog_bytes=%d schema_bytes=%d',
                         'study' if study_only else 'choice', envelope_bytes, self.max_input_tokens,
                         context_bytes, instructions_bytes, catalog_bytes,
-                        len(json.dumps(schema).encode('utf-8')))
+                        len(json.dumps(request.output_schema).encode('utf-8')))
             raise ValueError('candidate_router_input_exceeds_reservation')
         if reply_language_sink is None:
             return lambda: self._generate(request, max_output_tokens)
@@ -192,6 +200,8 @@ class RouterCandidateChooser:
         language = reply_language_tag(selected.pop('reply_language', None)) if reply_language_sink is not None else None
         decision = normalize_action(selected, self._tool_ids,
             include_mcp_inventory_check=POST_WRITE_CHECK in self._output_schema.get('properties', {}))
+        if self.answer_only and (decision['kind'] != 'answer' or set(selected) != set(request.output_schema['required'])):
+            decision = {'kind': 'invalid'}
         if language is not None and decision['kind'] != 'invalid':
             reply_language_sink(language)
         decision['usage'] = {key: usage.get(key) if type(usage.get(key)) is int and usage[key] >= 0 else None
