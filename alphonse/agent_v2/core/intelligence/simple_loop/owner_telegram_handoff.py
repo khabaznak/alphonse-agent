@@ -15,6 +15,7 @@ from alphonse.agent_v2.core.messages.experimental_claim_checkpoint import _claim
 from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, _decision_digest
 from .owner_authority_bridge import context_authority_active
 from .owner_clock import display_response
+from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, format_telegram_gmail_search, valid_owner_gmail_search_locked
 from .owner_read_recovery import restore_owner_read_observations
 from .owner_mcp_reply import unresolved_delivery_usage, valid_write_reply
 from .owner_telegram_delivery import TelegramReplyUnavailable, dispatch_once, stage_locked
@@ -27,6 +28,9 @@ _RECIPIENT = ('message_id', 'owner_id', 'integration_id', 'provider_user_id', 'c
 
 def _telegram_text(response, observations):
     from . import owner_mcp
+    searches = [item for item in observations.values() if item.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID]
+    if searches:
+        return format_telegram_gmail_search(response, searches)
     for binding in observations.values():
         tool = binding.get('tool_id')
         if tool == owner_mcp.READ_TOOL or tool == owner_mcp.WRITE_TOOL:
@@ -38,6 +42,8 @@ def _telegram_text(response, observations):
 
 def _telegram_history_text(response, observations):
     from . import owner_mcp
+    if any(binding.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID for binding in observations.values()):
+        return 'A Gmail search result was sent privately in Telegram.'
     if any(binding.get('tool_id') == owner_mcp.READ_TOOL
             or binding.get('tool_id') == owner_mcp.WRITE_TOOL
                and owner_mcp.is_lookup_result(binding.get('mcp_observation'))
@@ -103,6 +109,8 @@ def _reply_locked(conn, checkpoint, context):
                 conn, task, binding.get('knowledge_snapshot_digest'), cancellation_checker=context.cancellation_checker, clock=checkpoint.clock))
                 or tool == OWNER_GMAIL_TOOL_ID and (state.status != 'completed' or not valid_owner_gmail_locked(
                     conn, task.user, binding.get('gmail_observation'), context=context))
+                or tool == OWNER_GMAIL_SEARCH_TOOL_ID and (state.status != 'completed' or not valid_owner_gmail_search_locked(
+                    conn, task.user, args, binding.get('gmail_search_observation'), context=context, telegram_origin=origin))
                 or tool == OWNER_REMINDER_CREATE_TOOL_ID and not valid_reminder_locked(
                     conn, task.user, args, binding.get('reminder_observation'), task=task)
                 or tool == SCHEDULED_TASK_TOOL_ID and not (valid_cancel_locked if isinstance(args, dict)
@@ -295,24 +303,38 @@ def previous_telegram_turn(queue, receipt, task, context):
 
 def send_failure_reply(queue, receipt, task, *, cancelled, send):
     """Send a minimal outcome on the existing one-shot reply ledger."""
+    def failure_text(conn):
+        row = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=? AND owner_id=?',
+                           (receipt.message_id, receipt.user_id)).fetchone()
+        if row is not None:
+            try:
+                observations = json.loads(row[0])['metadata'].get('owner_read_observations', {})
+                if any(item.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID
+                       and item['arguments'].get('reply_language', '').split('-')[0].lower() == 'es'
+                       for item in observations.values()):
+                    return 'No pude verificar la entrega del resultado de Gmail en este chat.'
+            except (AttributeError, KeyError, TypeError, ValueError):
+                pass
+        return _FAILURE_REPLY
+
     def verify(conn, candidate):
         if cancelled():
             return False
         _read_claim(conn, receipt, _time(datetime.now(timezone.utc)))
         origin = verified_telegram_origin_locked(conn, receipt.message_id)
         return (origin is not None and origin['owner_id'] == task.user
-                and candidate == ({key: origin[key] for key in _RECIPIENT} | {'text': _FAILURE_REPLY}))
+                and candidate == ({key: origin[key] for key in _RECIPIENT} | {'text': failure_text(conn)}))
 
     with telegram_owner_claim_transaction(queue, receipt, task) as conn:
         origin = verified_telegram_origin_locked(conn, receipt.message_id)
-        reply = {key: origin[key] for key in _RECIPIENT} | {'text': _FAILURE_REPLY}
+        reply = {key: origin[key] for key in _RECIPIENT} | {'text': failure_text(conn)}
         if not verify(conn, reply):
             raise TelegramReplyUnavailable('telegram_reply_unavailable')
         # A prepared response whose sources were revoked can be replaced
         # before dispatch. A started or accepted send must stay untouched.
         conn.execute("""UPDATE v2_owner_telegram_replies SET text=? WHERE message_id=? AND status='pending'
             AND owner_id=? AND integration_id=? AND provider_user_id=? AND chat_id=? AND provider_message_id=?""",
-            (_FAILURE_REPLY, *(reply[key] for key in _RECIPIENT)))
+            (reply['text'], *(reply[key] for key in _RECIPIENT)))
         stage_locked(conn, reply, verify=verify)
     status = dispatch_once(queue.db_path, receipt.message_id, verify=verify, send=send)
     if status != 'provider_accepted':
@@ -332,9 +354,9 @@ def send_failure_reply(queue, receipt, task, *, cancelled, send):
         timestamp = datetime.now(timezone.utc).isoformat()
         changed = conn.execute("""UPDATE v2_owner_telegram_replies SET status='finalized'
             WHERE message_id=? AND status='provider_accepted' AND text=? AND reply_provider_message_id<>''""",
-            (receipt.message_id, _FAILURE_REPLY))
+            (receipt.message_id, reply['text']))
         if changed.rowcount != 1 or SQLiteConversationStore._record(conn, event_id=str(uuid4()),
-                owner=receipt.user_id, project='', session='', role='assistant', message=_FAILURE_REPLY,
+                owner=receipt.user_id, project='', session='', role='assistant', message=reply['text'],
                 source='telegram', source_id=f'outbound:owner-failure:{receipt.message_id}', timestamp=timestamp) is None:
             raise TelegramReplyUnavailable('telegram_finalize_unavailable')
         conn.execute("""UPDATE v2_task_checkpoints SET status='failed', version=version+1, updated_at=?

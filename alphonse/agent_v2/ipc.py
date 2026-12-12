@@ -1265,7 +1265,7 @@ class V2DaemonServer:
         if owner_only:
             if action not in {'catalog', 'begin', 'save_grant', 'revoke_grant', 'pause', 'disconnect',
                               'retry_deletion', 'refresh_gmail_access', 'refresh_outlook_inbox_access', 'list_gmail_labels',
-                              'oauth_attempt_status', 'cancel_oauth_attempt'}:
+                              'oauth_attempt_status', 'cancel_oauth_attempt', 'set_gmail_telegram_delivery'}:
                 raise PermissionError('owner_only_account_action_unavailable')
             if action == 'catalog' and values:
                 raise ValueError('management_values_invalid')
@@ -1338,11 +1338,12 @@ class V2DaemonServer:
             raise PermissionError('oauth_callback_transport_required')
         if diagnostic_id is not None:
             return self._diagnostic_maintenance(session, action, values, diagnostic_id, oauth)
-        if owner_only and (action == 'list_gmail_labels' or action == 'begin' and (outlook_begin or calendar_write_begin)
+        if owner_only and (action in {'list_gmail_labels', 'set_gmail_telegram_delivery'}
+                or action == 'begin' and (outlook_begin or calendar_write_begin)
                 or (action == 'save_grant' and (operations in ([GMAIL_CONTENT_OPERATION], [CALENDAR_WRITE_OPERATION]) or outlook_grant))):
             return management.request(session, action, values, channel='owner_desktop')
-        result = management.request(session, action, values)
         if owner_only and action == 'catalog':
+            result = management.request(session, action, values, channel='owner_desktop')
             result['owner_gmail_setup_only'] = True
             result['owner_google_setup_only'] = True
             result['owner_gmail_content_setup'] = True
@@ -1363,7 +1364,8 @@ class V2DaemonServer:
             ]
             connection_ids = {item['connection_id'] for item in result['connections']}
             result['grants'] = [grant for grant in result['grants'] if grant['connection_id'] in connection_ids]
-        return result
+            return result
+        return management.request(session, action, values)
 
     def _diagnostic_maintenance(self, session, action, values, action_id, oauth):
         from alphonse.agent_v2.core.intelligence.simple_loop import owner_diagnostic_history as diagnostics

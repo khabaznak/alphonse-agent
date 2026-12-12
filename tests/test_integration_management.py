@@ -161,7 +161,8 @@ def test_owner_google_setup_uses_canonical_owner_and_limits_actions(management, 
                              optional_accounts=lambda session: oauth)
     server = V2DaemonServer(daemon)
     peer = SimpleNamespace(getpeereid=lambda: (os.getuid(), 0))
-    def invoke(session, action, values):
+    def invoke(session, action, values, *, channel='desktop'):
+        assert channel == ('owner_desktop' if action == 'catalog' else 'desktop')
         captured.append((session.actor_user_id, action, values))
         return {'providers': [{'provider': 'google', 'capabilities': ['mail_read', 'calendar_read']},
                               {'provider': 'microsoft', 'capabilities': ['mail_read']}],

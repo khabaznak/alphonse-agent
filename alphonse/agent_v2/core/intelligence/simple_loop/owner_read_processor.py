@@ -53,6 +53,7 @@ from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID, calendar_edit_resp
 from .owner_gmail_search import (
     OWNER_GMAIL_SEARCH_TOOL_ID, final_gmail_search_result, gmail_search_arguments, gmail_search_can_refine,
     gmail_review_blocked, gmail_search_prompt, new_gmail_search_attempt, owner_gmail_planner_labels,
+    owner_gmail_search_authority,
     private_gmail_search_result, record_gmail_blocked_guidance, review_gmail_batch,
     valid_owner_gmail_search,
 )
@@ -442,7 +443,10 @@ class OwnerReadConversationProcessor:
                                                    mcp_catalog_descriptor, mcp_connection_descriptor)
                                  if item is not None)
             search_descriptor = context.tools.get(OWNER_GMAIL_SEARCH_TOOL_ID)
-            gmail_search_enabled = (not scheduled_origin and not telegram_origin and search_descriptor is not None
+            telegram_gmail = (owner_gmail_planner_labels(actor, context=context.tool_execution_context(task))
+                              if telegram_origin and search_descriptor is not None else None)
+            gmail_search_enabled = (not scheduled_origin and search_descriptor is not None
+                                   and (not telegram_origin or bool(telegram_gmail and telegram_gmail['labels']))
                                    and search_descriptor.read_only is True and context.owner_gmail_search_service is not None)
             if gmail_search_enabled:
                 descriptors += (search_descriptor,)
@@ -841,7 +845,7 @@ class OwnerReadConversationProcessor:
                         request = {'current_user_request': str(task.goal or '')}
                         if language:
                             request['reply_language'] = language
-                        if selected is mail_summary_chooser and private_gmail_search_result(mail):
+                        if not telegram_origin and selected is mail_summary_chooser and private_gmail_search_result(mail):
                             from .owner_question_retirement import (
                                 GMAIL_QUESTION_RESOLUTION_INSTRUCTIONS, pending_questions_for_gmail_review,
                             )
@@ -1322,6 +1326,8 @@ class OwnerReadConversationProcessor:
                     return False
                 try:
                     search = gmail_search_arguments(args)
+                    if telegram_origin and owner_gmail_search_authority(actor, args, context=execution_context) is None:
+                        return False
                     if INDEPENDENT_CHECKS in args and not starting_private_settings(tool_id, args):
                         return False
                     if private_provider_observed():
@@ -1750,7 +1756,8 @@ class OwnerReadConversationProcessor:
                         'Do not write a sentence or report any count.'})
                 if tool_id == OWNER_GMAIL_SEARCH_TOOL_ID:
                     return gmail_search_prompt(payload, refinement_arguments=args
-                        if ref in prior_refs or can_refine_gmail_search() or allow_defer() else None)
+                        if ref in prior_refs or can_refine_gmail_search() or allow_defer() else None,
+                        telegram=telegram_origin)
                 if tool_id == READ_MEMORY_SOURCE_TOOL_ID:
                     item = payload['items'][0]
                     expansions = {}
@@ -1920,6 +1927,12 @@ class OwnerReadConversationProcessor:
                     'Send questions in this Telegram conversation. Use the currently listed tools when authorized. '
                     'Those approvals are standing permissions. If a requested operation is unavailable here, '
                     'explain the limitation without claiming it happened or asking for credentials.')
+                if not gmail_search_enabled:
+                    payload['channel_guidance'] += (
+                        ' If the owner asks to find or read Gmail, explain that Gmail search for this private chat '
+                        'needs delivery permission for the relevant Gmail label. The owner can manage it in '
+                        'Alphonse Desktop, Settings, Integrations, Gmail. An unread Inbox total cannot answer '
+                        'a sender, subject, or message-content question.')
             if has_labels:
                 payload['authorized_gmail_search_labels'] = labels
             if specific_failure is not None:

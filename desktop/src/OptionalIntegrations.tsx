@@ -155,9 +155,16 @@ export function OptionalAccounts({ identity, messaging, onConversation, outlookR
   };
   const run = async (action: string, values: Record<string, unknown>) => {
     setBusy(true); setNotice("");
-    try { await optionalManagement(action, values); setNotice(action === "refresh_gmail_access" ? "Gmail access refreshed." : "Saved. Dependent checks may require review."); await refresh(); }
-    catch (cause) { setNotice(cause instanceof Error ? cause.message : String(cause)); await refresh(); }
-    finally { setBusy(false); }
+    const delivery = action === "set_gmail_telegram_delivery" ? diagnosticCopy().gmailTelegram : null;
+    try {
+      await optionalManagement(action, values);
+      setNotice(delivery ? (values.target === null ? delivery.removed : delivery.saved)
+        : action === "refresh_gmail_access" ? "Gmail access refreshed." : "Saved. Dependent checks may require review.");
+      await refresh();
+    } catch (cause) {
+      setNotice(delivery?.failed ?? (cause instanceof Error ? cause.message : String(cause)));
+      await refresh();
+    } finally { setBusy(false); }
   };
   const begin = async (label: string, capabilities: string[], connection?: Connection) => {
     setBusy(true); setNotice("");
@@ -218,6 +225,10 @@ export function OptionalAccounts({ identity, messaging, onConversation, outlookR
         onGrantContent={connection => manageGrant(connection, 'mail_content_read')}
         onAddGmailLabel={connection => selectGrant(connection, 'mail_content_read', undefined, true)}
         onEditGmailLabel={(connection, grant) => selectGrant(connection, 'mail_content_read', grant, true)}
+        onSetGmailTelegramDelivery={(grant, target) => void run('set_gmail_telegram_delivery', {
+          grant_id: grant.grant_id, expected_revision: grant.revision,
+          expected_delivery_revision: grant.telegram_delivery_revision ?? 0, target,
+        })}
         onPause={connection => void run('pause', { connection_id: connection.connection_id, expected_revision: connection.revision })}
         onDisconnect={setDisconnectFor}
         onRetryDeletion={connection => void run('retry_deletion', { connection_id: connection.connection_id, expected_revision: connection.revision })} />
@@ -364,7 +375,8 @@ function GrantCard({ grant: g, catalog, busy, run, onEdit }: { grant: Grant; cat
     <p>{g.operations.map(o => labels[o] || friendly(o)).join(', ')} in {resource} · {g.expires_at
       ? `Expires ${new Date(g.expires_at).toLocaleString()}`
       : isGmailContent ? 'Until revoked' : 'No expiry available'} · {status}</p>
-    {isCalendarEdit || (isGmailContent || isOutlookInbox) && isOwnerReadGrant(catalog, g) ? <p>Private Desktop conversation</p>
+    {isCalendarEdit || (isGmailContent || isOutlookInbox) && isOwnerReadGrant(catalog, g) ? <p>{isGmailContent && g.telegram_delivery_enabled
+        ? "Private Desktop conversation and linked Telegram chat" : "Private Desktop conversation"}</p>
       : <p>Recipients: {g.recipient_user_ids.map(id => catalog.members.find(m => m.user_id === id)?.display_name || id).join(', ')} · Project: {catalog.projects.find(p => p.project_id === g.project_id)?.name || (g.project_id ? 'Restricted project' : 'Any permitted project')}</p>}
     {g.grantor_user_id === catalog.actor_user_id && !g.revoked_at && <>
       {(!(catalog.owner_gmail_setup_only || catalog.owner_google_setup_only) || isOwnerReadGrant(catalog, g) || isCalendarEdit) &&

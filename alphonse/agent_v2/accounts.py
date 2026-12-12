@@ -95,6 +95,10 @@ class AccountService:
             conn.execute('''CREATE TABLE IF NOT EXISTS v2_account_grants (
                 grant_id TEXT PRIMARY KEY, connection_id TEXT NOT NULL,
                 revision INTEGER NOT NULL, definition TEXT NOT NULL)''')
+            conn.execute('''CREATE TABLE IF NOT EXISTS v2_gmail_telegram_delivery (
+                grant_id TEXT PRIMARY KEY REFERENCES v2_account_grants(grant_id) ON DELETE CASCADE,
+                grant_revision INTEGER NOT NULL, revision INTEGER NOT NULL, target TEXT, authorized_at TEXT,
+                CHECK((target IS NULL) = (authorized_at IS NULL))) STRICT''')
 
     def _active(self, user_id: str) -> None:
         user = self.users.get_user(user_id)
@@ -315,6 +319,55 @@ class AccountService:
                 conn.execute('INSERT INTO v2_account_grants VALUES (?, ?, ?, ?)',
                              (grant_id, connection_id, value['revision'], json.dumps(value)))
         return value
+
+    def set_gmail_telegram_delivery(self, session: AccountSession, *, grant_id: str,
+                                   expected_revision: int, target: str | None,
+                                   expected_delivery_revision: int | None = None) -> dict[str, Any]:
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_telegram_permission import (
+            personal_gmail_content_grant, telegram_gmail_delivery_target_locked,
+        )
+
+        if (not isinstance(grant_id, str) or not grant_id or type(expected_revision) is not int
+                or expected_revision < 1 or (target is not None
+                    and (not isinstance(target, str) or re.fullmatch(r'[0-9a-f]{64}', target) is None))
+                or (expected_delivery_revision is not None and
+                    (type(expected_delivery_revision) is not int or expected_delivery_revision < 0))):
+            raise ValueError('management_values_invalid')
+        actor = session.actor_user_id
+        self._active(actor)
+        with self.integrations._connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            row = conn.execute('''SELECT g.revision, g.definition, i.connection_json
+                FROM v2_account_grants g JOIN v2_integrations i ON i.integration_id=g.connection_id
+                WHERE g.grant_id=? AND i.provider_key='google' ''', (grant_id,)).fetchone()
+            if row is None:
+                raise PermissionError('gmail_telegram_delivery_unavailable')
+            grant = json.loads(row['definition'])
+            connection = json.loads(row['connection_json'])
+            if (not personal_gmail_content_grant(grant, actor) or grant.get('grant_id') != grant_id
+                    or connection.get('owner_user_id') != actor or grant.get('revoked_at')):
+                raise PermissionError('gmail_telegram_delivery_unavailable')
+            if row['revision'] != expected_revision or grant.get('revision') != expected_revision:
+                raise ValueError('account_revision_conflict')
+            consent = conn.execute('''SELECT revision, grant_revision, target FROM v2_gmail_telegram_delivery
+                WHERE grant_id=?''', (grant_id,)).fetchone()
+            revision = consent['revision'] if consent is not None else 0
+            if expected_delivery_revision is not None and expected_delivery_revision != revision:
+                raise ValueError('account_revision_conflict')
+            if target is not None:
+                if not account_grant_is_live(grant, datetime.now(timezone.utc)):
+                    raise PermissionError('gmail_telegram_delivery_unavailable')
+                if target != telegram_gmail_delivery_target_locked(conn, actor):
+                    raise PermissionError('gmail_telegram_delivery_target_changed')
+            previous = (consent['grant_revision'], consent['target']) if consent is not None else (expected_revision, None)
+            if previous != (expected_revision, target):
+                revision += 1
+                conn.execute('''INSERT INTO v2_gmail_telegram_delivery
+                    (grant_id, grant_revision, revision, target, authorized_at) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(grant_id) DO UPDATE SET grant_revision=excluded.grant_revision,
+                        revision=excluded.revision, target=excluded.target, authorized_at=excluded.authorized_at''',
+                    (grant_id, expected_revision, revision, target, _now_iso() if target is not None else None))
+        return {**grant, 'telegram_delivery_enabled': target is not None, 'telegram_delivery_revision': revision}
 
     def revoke_grant(self, session: AccountSession, *, grant_id: str, expected_revision: int) -> None:
         with self.integrations._connect() as conn:
