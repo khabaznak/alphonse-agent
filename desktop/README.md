@@ -22,13 +22,22 @@ requirements.txt`), including the event-worker JSON Schema dependency.
 
 Tauri expects a target-specific executable at
 `src-tauri/binaries/alphonse-daemon-<target-triple>`. The committed macOS ARM
-wrapper starts the daemon from the project virtual environment for development. Replace it with the
-standalone executable before packaging:
+wrapper starts the daemon from the project virtual environment for development.
+Run the release build from `desktop/` to bundle the standalone daemon.
 
 ```bash
-python -m pip install pyinstaller
-./scripts/build-daemon-sidecar.sh aarch64-apple-darwin
-npm run tauri build
+../.venv/bin/python -m pip install pyinstaller
+npm run tauri:build -- --bundles app
+```
+
+From the repository root, verify that the executable inside the macOS app
+starts its owner worker, answers over Unix IPC, and shuts down cleanly.
+The test uses a temporary home, database and socket.
+
+```bash
+bundle_target=$(rustc -vV | awk '/^host:/ { print $2 }')
+ALPHONSE_MACOS_APP_BUNDLE="$PWD/desktop/src-tauri/target/$bundle_target/release/bundle/macos/Alphonse Desktop.app" \
+  .venv/bin/python -m pytest -q tests/test_macos_bundled_daemon.py
 ```
 
 The packaged executable is launched only when the app cannot connect to an
