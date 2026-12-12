@@ -3,11 +3,13 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const service = vi.hoisted(() => ({ pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopParked: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), questions: vi.fn(), timezone: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn(), diagnosticAction: vi.fn() }));
+const service = vi.hoisted(() => ({ dreamList: vi.fn(), dreamAction: vi.fn(), pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopParked: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), questions: vi.fn(), timezone: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn(), diagnosticAction: vi.fn() }));
 vi.mock("./api", () => ({
   ensureDaemon: async () => {}, playAlertSound: async () => {}, showInFinder: async () => {}, stopDaemon: async () => {},
   optionalManagement: service.optionalManagement,
   daemonRequest: async (method: string, params: Record<string, unknown> = {}) => {
+    if (method === "list_dream_suggestions") return service.dreamList();
+    if (method === "dream_suggestion") return service.dreamAction(params);
     if (method === "current_user") return { onboarded: true, workspace_configured: true, user: { user_id: "fixture", display_name: "Fixture", role: "admin", is_active: true } };
     if (method === "desktop_poll") return { next_sequence: 0, next_ui_sequence: 0, daemon_id: "fixture", active_owner_readback_message_id: params.include_owner_readback === true ? service.activeReadback() : undefined, active_owner_waiting_message_id: params.include_owner_waiting === true ? service.activeWaiting() : undefined, questions: [], events: [], deliveries: [], ui_events: [], status: { queue: { ready: 0, processing: 0 }, activity: { state: "idle" }, active_work: {} }, ...service.pollState() };
     if (method === "experimental_owner_status") return params.message_id ? service.ownerStatus(params.message_id) : { processing_ready: true, owner_only: true, paused_legacy_requests: 0 };
@@ -54,6 +56,7 @@ describe("confirmed conversation sends", () => {
     Object.defineProperty(window, "localStorage", { configurable: true, value: storage });
     window.matchMedia = vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() });
     HTMLElement.prototype.scrollTo = vi.fn();
+    service.dreamList.mockReset().mockResolvedValue({ items: [] }); service.dreamAction.mockReset();
     service.ingress.mockReset(); service.followup.mockReset(); service.steer.mockReset(); service.followupList.mockReset();
     service.pollState.mockReset(); service.workLog.mockReset();
     service.questions.mockReset(); service.questions.mockResolvedValue({ questions: [] });
@@ -67,6 +70,41 @@ describe("confirmed conversation sends", () => {
     service.ackDraft.mockResolvedValue({ status: "client_acknowledged" });
   });
   afterEach(() => vi.restoreAllMocks());
+  it.each([true, false])("reviews a dream draft and checks access before sending (valid=%s)", async valid => {
+    const item = { id: "offer", title: "Prepare a list?", reason: "You asked last week.", draft: "Make a list on Friday.", sources: [{ date: "Monday", text: "I keep rebuilding my list." }] };
+    let dismissed = false;
+    service.dreamList.mockImplementation(async () => ({ items: dismissed ? [] : [item] }));
+    service.dreamAction.mockImplementation(async ({ action }) => {
+      if (action === "dismiss" || action === "undo") dismissed = action === "dismiss";
+      return { ok: action !== "validate" || valid };
+    });
+    service.ingress.mockResolvedValue({ message_id: "a".repeat(32) });
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    const click = (name: string) => act(async () => { [...element.querySelectorAll(".dream button")].find(button => button.textContent === name)!.dispatchEvent(new MouseEvent("click", { bubbles: true })); await flush(); });
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      await act(async () => { await flush(); });
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      expect(element.textContent).toContain(item.sources[0].text);
+      await click("Dismiss");
+      expect(element.textContent).not.toContain(item.title);
+      await click("Undo");
+      await click("Draft a request");
+      expect(textarea.value).toBe(item.draft);
+      expect(service.ingress).not.toHaveBeenCalled();
+      await act(async () => typeValue(textarea, "Make a list on Thursday."));
+      await act(async () => { textarea.closest("form")!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
+      expect(service.dreamAction).toHaveBeenCalledWith({ id: "offer", action: "validate" });
+      if (valid) {
+        expect(service.ingress).toHaveBeenCalledExactlyOnceWith({ prompt: "Make a list on Thursday." });
+        expect(dismissed).toBe(true);
+      } else {
+        expect(service.ingress).not.toHaveBeenCalled();
+        expect(element.textContent).toContain("Nothing was sent");
+      }
+    } finally { await act(async () => root.unmount()); element.remove(); }
+  });
   it.each([
     ["en-US", "Waiting until the next check", "Review or stop request", "Stop this request?", true],
     ["es-MX", "En espera hasta la próxima comprobación", "Revisar o detener la solicitud", "¿Detener esta solicitud?", true],
