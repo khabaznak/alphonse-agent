@@ -1,0 +1,1826 @@
+[
+  {
+    "revision": "622b58fa45b363d329077a2bdc38f050628c5559",
+    "case": "correction",
+    "goal": "Alphonse, te acuerdas de los nombres de todos en la familia?",
+    "provider": "openai_codex",
+    "model": "gpt-6.3-astra",
+    "seconds": 11.732,
+    "calls": 2,
+    "usage": {
+      "input_tokens": 47908,
+      "output_tokens": 168
+    },
+    "ack": "client_acknowledged",
+    "availability": {
+      "status": "verified"
+    },
+    "profile_revision": 1,
+    "envelopes": [
+      53259,
+      53313
+    ],
+    "correction": "Una corrección al perfil que acabamos de guardar. Mi hijo Valentín ya no usa el apodo Tino. Desde hoy quiere que le digamos Balú.",
+    "tool_results": [
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "relationships",
+          "revision": 1,
+          "includes_all_profile_people_and_pets": true,
+          "total": 3,
+          "next_offset": null,
+          "status": "complete",
+          "records": [
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "esposo",
+              "object": {
+                "name": "Federico (Fede)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hija",
+              "object": {
+                "name": "Josefina (Pepa)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hijo",
+              "object": {
+                "name": "Valentín (Tino)",
+                "kind": "person",
+                "speaker": false
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "answer": "¡Claro, Rena! 😊\n\n- Tú, Renata (Rena).\n- Tu esposo, Federico (Fede).\n- Tu hija, Josefina (Pepa).\n- Tu hijo, Valentín (Balú).\n\nY recuerdo que, desde hoy, Valentín prefiere que le digamos Balú. 🐻",
+    "decisions": [
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "text": null,
+        "reply_language": "es",
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "answer",
+        "tool_id": null,
+        "arguments": null,
+        "text": "¡Claro, Rena! 😊\n\n- Tú, Renata (Rena).\n- Tu esposo, Federico (Fede).\n- Tu hija, Josefina (Pepa).\n- Tu hijo, Valentín (Balú).\n\nY recuerdo que, desde hoy, Valentín prefiere que le digamos Balú. 🐻",
+        "activity_intent": null,
+        "post_write_check": null
+      }
+    ]
+  },
+  {
+    "revision": "622b58fa45b363d329077a2bdc38f050628c5559",
+    "case": "family",
+    "goal": "Alphonse, te acuerdas de los nombres de todos en la familia?",
+    "provider": "openai_codex",
+    "model": "gpt-6.3-astra",
+    "seconds": 11.789,
+    "calls": 2,
+    "usage": {
+      "input_tokens": 47863,
+      "output_tokens": 157
+    },
+    "ack": "client_acknowledged",
+    "availability": {
+      "status": "verified"
+    },
+    "profile_revision": 1,
+    "envelopes": [
+      53177,
+      53231
+    ],
+    "correction": null,
+    "tool_results": [
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "relationships",
+          "revision": 1,
+          "includes_all_profile_people_and_pets": true,
+          "total": 3,
+          "next_offset": null,
+          "status": "complete",
+          "records": [
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "esposo",
+              "object": {
+                "name": "Federico (Fede)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hija",
+              "object": {
+                "name": "Josefina (Pepa)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hijo",
+              "object": {
+                "name": "Valentín (Tino)",
+                "kind": "person",
+                "speaker": false
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "answer": "¡Claro que sí, Rena! 😊\n\n- Tú, Renata (Rena).\n- Tu esposo, Federico (Fede).\n- Tu hija, Josefina (Pepa).\n- Tu hijo, Valentín (Tino).\n\n¡Los cuatro están en mi memoria familiar!",
+    "decisions": [
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "text": null,
+        "reply_language": "es",
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "answer",
+        "tool_id": null,
+        "arguments": null,
+        "text": "¡Claro que sí, Rena! 😊\n\n- Tú, Renata (Rena).\n- Tu esposo, Federico (Fede).\n- Tu hija, Josefina (Pepa).\n- Tu hijo, Valentín (Tino).\n\n¡Los cuatro están en mi memoria familiar!",
+        "activity_intent": null,
+        "post_write_check": null
+      }
+    ]
+  },
+  {
+    "revision": "622b58fa45b363d329077a2bdc38f050628c5559",
+    "case": "guest",
+    "goal": "Alphonse, te acuerdas de los nombres de todos en la familia?",
+    "provider": "openai_codex",
+    "model": "gpt-6.3-astra",
+    "seconds": 10.765,
+    "calls": 2,
+    "usage": {
+      "input_tokens": 47423,
+      "output_tokens": 153
+    },
+    "ack": "client_acknowledged",
+    "availability": {
+      "status": "verified"
+    },
+    "profile_revision": 1,
+    "envelopes": [
+      53177,
+      53440
+    ],
+    "correction": null,
+    "tool_results": [
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "relationships",
+          "revision": 1,
+          "includes_all_profile_people_and_pets": true,
+          "total": 4,
+          "next_offset": null,
+          "status": "complete",
+          "records": [
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "esposo",
+              "object": {
+                "name": "Federico (Fede)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hija",
+              "object": {
+                "name": "Josefina (Pepa)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hijo",
+              "object": {
+                "name": "Valentín (Tino)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecina invitada",
+              "object": {
+                "name": "Elisa (Eli)",
+                "kind": "person",
+                "speaker": false
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "answer": "¡Claro, Rena! 😊\n\n- Tú, Renata (Rena).\n- Tu esposo, Federico (Fede).\n- Tu hija, Josefina (Pepa).\n- Tu hijo, Valentín (Tino).\n\n¡Los cuatro de la familia!",
+    "decisions": [
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "text": null,
+        "reply_language": "es",
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "answer",
+        "tool_id": null,
+        "arguments": null,
+        "text": "¡Claro, Rena! 😊\n\n- Tú, Renata (Rena).\n- Tu esposo, Federico (Fede).\n- Tu hija, Josefina (Pepa).\n- Tu hijo, Valentín (Tino).\n\n¡Los cuatro de la familia!",
+        "activity_intent": null,
+        "post_write_check": null
+      }
+    ]
+  },
+  {
+    "revision": "622b58fa45b363d329077a2bdc38f050628c5559",
+    "case": "later",
+    "goal": "Alphonse, te acuerdas de los nombres de todos en la familia?",
+    "provider": "openai_codex",
+    "model": "gpt-6.3-astra",
+    "seconds": 30.76,
+    "calls": 5,
+    "usage": {
+      "input_tokens": 122765,
+      "output_tokens": 315
+    },
+    "ack": "client_acknowledged",
+    "availability": {
+      "status": "verified"
+    },
+    "profile_revision": 1,
+    "envelopes": [
+      53177,
+      54784,
+      55328,
+      56317,
+      56744
+    ],
+    "correction": null,
+    "tool_results": [
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "relationships",
+          "revision": 1,
+          "includes_all_profile_people_and_pets": false,
+          "total": 11,
+          "next_offset": 10,
+          "status": "partial",
+          "records": [
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "esposo",
+              "object": {
+                "name": "Federico (Fede)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hija",
+              "object": {
+                "name": "Josefina (Pepa)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hijo",
+              "object": {
+                "name": "Valentín (Tino)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 0",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 1",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 2",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 3",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 4",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 5",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 6",
+                "kind": "person",
+                "speaker": false
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships",
+          "offset": 10
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "relationships",
+          "revision": 1,
+          "includes_all_profile_people_and_pets": false,
+          "total": 11,
+          "next_offset": null,
+          "status": "partial",
+          "records": [
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hija",
+              "object": {
+                "name": "Marina (Mari)",
+                "kind": "person",
+                "speaker": false
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "people"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "people",
+          "revision": 1,
+          "total": 12,
+          "next_offset": 10,
+          "status": "partial",
+          "records": [
+            {
+              "name": "Renata (Rena)",
+              "kind": "person",
+              "speaker": true
+            },
+            {
+              "name": "Federico (Fede)",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Josefina (Pepa)",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Valentín (Tino)",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Visita 0",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Visita 1",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Visita 2",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Visita 3",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Visita 4",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Visita 5",
+              "kind": "person",
+              "speaker": false
+            }
+          ]
+        }
+      },
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "people",
+          "offset": 10
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "people",
+          "revision": 1,
+          "total": 12,
+          "next_offset": null,
+          "status": "partial",
+          "records": [
+            {
+              "name": "Visita 6",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Marina (Mari)",
+              "kind": "person",
+              "speaker": false
+            }
+          ]
+        }
+      }
+    ],
+    "answer": "¡Claro que sí, Rena! 😊 Según el perfil familiar, son cinco:\n\n- Tú, Renata (Rena).\n- Tu esposo, Federico (Fede).\n- Tu hija, Josefina (Pepa).\n- Tu hijo, Valentín (Tino).\n- Tu hija, Marina (Mari).",
+    "decisions": [
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "text": null,
+        "reply_language": "es",
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships",
+          "offset": 10
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "people"
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "people",
+          "offset": 10
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "answer",
+        "tool_id": null,
+        "arguments": null,
+        "text": "¡Claro que sí, Rena! 😊 Según el perfil familiar, son cinco:\n\n- Tú, Renata (Rena).\n- Tu esposo, Federico (Fede).\n- Tu hija, Josefina (Pepa).\n- Tu hijo, Valentín (Tino).\n- Tu hija, Marina (Mari).",
+        "activity_intent": null,
+        "post_write_check": null
+      }
+    ]
+  },
+  {
+    "revision": "622b58fa45b363d329077a2bdc38f050628c5559",
+    "case": "missing",
+    "goal": "Alphonse, te acuerdas de los nombres de todos en la familia?",
+    "provider": "openai_codex",
+    "model": "gpt-6.3-astra",
+    "seconds": 40.33,
+    "calls": 7,
+    "usage": {
+      "input_tokens": 176582,
+      "output_tokens": 410
+    },
+    "ack": "client_acknowledged",
+    "availability": {
+      "revision": 0,
+      "status": "missing",
+      "value": null
+    },
+    "profile_revision": 0,
+    "envelopes": [
+      53125,
+      52454,
+      59377,
+      59461,
+      60365,
+      60449,
+      61354
+    ],
+    "correction": null,
+    "tool_results": [
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "relationships",
+          "status": "missing",
+          "revision": 0
+        }
+      },
+      {
+        "tool_id": "native.search_memory",
+        "arguments": {
+          "query": "familia",
+          "source_types": [
+            "conversation"
+          ],
+          "historical": true,
+          "limit": 30
+        },
+        "result": {
+          "status": "empty",
+          "results": [],
+          "coverage": {
+            "conversation": "complete"
+          },
+          "total_matches": 0,
+          "next_offset": null
+        }
+      },
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "people"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "people",
+          "status": "missing",
+          "revision": 0
+        }
+      },
+      {
+        "tool_id": "native.search_memory",
+        "arguments": {
+          "query": "hijos",
+          "source_types": [
+            "conversation"
+          ],
+          "historical": true,
+          "limit": 30
+        },
+        "result": {
+          "status": "empty",
+          "results": [],
+          "coverage": {
+            "conversation": "complete"
+          },
+          "total_matches": 0,
+          "next_offset": null
+        }
+      },
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "notes"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "notes",
+          "status": "missing",
+          "revision": 0
+        }
+      },
+      {
+        "tool_id": "native.search_memory",
+        "arguments": {
+          "query": "family",
+          "historical": true,
+          "source_types": [
+            "conversation"
+          ],
+          "limit": 30
+        },
+        "result": {
+          "status": "empty",
+          "results": [],
+          "coverage": {
+            "conversation": "complete"
+          },
+          "total_matches": 0,
+          "next_offset": null
+        }
+      }
+    ],
+    "answer": "No recuerdo con certeza los nombres de todos en la familia. Revisé el perfil familiar y nuestras conversaciones disponibles, pero no encontré los nombres. ¿Me los recuerdas?",
+    "decisions": [
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "text": null,
+        "reply_language": "es",
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.search_memory",
+        "arguments": {
+          "query": "familia",
+          "source_types": [
+            "conversation"
+          ],
+          "historical": true,
+          "limit": 30
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "people"
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.search_memory",
+        "arguments": {
+          "query": "hijos",
+          "source_types": [
+            "conversation"
+          ],
+          "historical": true,
+          "limit": 30
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "notes"
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.search_memory",
+        "arguments": {
+          "query": "family",
+          "historical": true,
+          "source_types": [
+            "conversation"
+          ],
+          "limit": 30
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "answer",
+        "tool_id": null,
+        "arguments": null,
+        "text": "No recuerdo con certeza los nombres de todos en la familia. Revisé el perfil familiar y nuestras conversaciones disponibles, pero no encontré los nombres. ¿Me los recuerdas?",
+        "activity_intent": null,
+        "post_write_check": null
+      }
+    ]
+  },
+  {
+    "revision": "622b58fa45b363d329077a2bdc38f050628c5559",
+    "case": "noisy",
+    "goal": "Alphonse, te acuerdas de los nombres de todos en la familia?",
+    "provider": "openai_codex",
+    "model": "gpt-6.3-astra",
+    "seconds": 11.12,
+    "calls": 2,
+    "usage": {
+      "input_tokens": 47721,
+      "output_tokens": 157
+    },
+    "ack": "client_acknowledged",
+    "availability": {
+      "status": "verified"
+    },
+    "profile_revision": 1,
+    "envelopes": [
+      51802,
+      51856
+    ],
+    "correction": null,
+    "tool_results": [
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "relationships",
+          "revision": 1,
+          "includes_all_profile_people_and_pets": true,
+          "total": 3,
+          "next_offset": null,
+          "status": "complete",
+          "records": [
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "esposo",
+              "object": {
+                "name": "Federico (Fede)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hija",
+              "object": {
+                "name": "Josefina (Pepa)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hijo",
+              "object": {
+                "name": "Valentín (Tino)",
+                "kind": "person",
+                "speaker": false
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "answer": "¡Claro que sí, Rena! 😊\n\n- Tú, Renata (Rena).\n- Tu esposo, Federico (Fede).\n- Tu hija, Josefina (Pepa).\n- Tu hijo, Valentín (Tino).\n\nLos cuatro están en mi registro familiar. ❤️",
+    "decisions": [
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "text": null,
+        "reply_language": "es",
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "answer",
+        "tool_id": null,
+        "arguments": null,
+        "text": "¡Claro que sí, Rena! 😊\n\n- Tú, Renata (Rena).\n- Tu esposo, Federico (Fede).\n- Tu hija, Josefina (Pepa).\n- Tu hijo, Valentín (Tino).\n\nLos cuatro están en mi registro familiar. ❤️",
+        "activity_intent": null,
+        "post_write_check": null
+      }
+    ]
+  },
+  {
+    "revision": "622b58fa45b363d329077a2bdc38f050628c5559",
+    "case": "correction",
+    "goal": "Alphonse, te acuerdas de los nombres de todos en la familia?",
+    "provider": "openai_codex",
+    "model": "gpt-6.2-sol",
+    "seconds": 9.323,
+    "calls": 2,
+    "usage": {
+      "input_tokens": 51875,
+      "output_tokens": 142
+    },
+    "ack": "client_acknowledged",
+    "availability": {
+      "status": "verified"
+    },
+    "profile_revision": 1,
+    "envelopes": [
+      53259,
+      53313
+    ],
+    "correction": "Una corrección al perfil que acabamos de guardar. Mi hijo Valentín ya no usa el apodo Tino. Desde hoy quiere que le digamos Balú.",
+    "tool_results": [
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "relationships",
+          "revision": 1,
+          "includes_all_profile_people_and_pets": true,
+          "total": 3,
+          "next_offset": null,
+          "status": "complete",
+          "records": [
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "esposo",
+              "object": {
+                "name": "Federico (Fede)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hija",
+              "object": {
+                "name": "Josefina (Pepa)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hijo",
+              "object": {
+                "name": "Valentín (Tino)",
+                "kind": "person",
+                "speaker": false
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "answer": "Sí. En el perfil familiar aparecen tú, Renata (Rena), tu esposo Federico (Fede), tu hija Josefina (Pepa) y tu hijo Valentín (Balú), con el apodo que me acabas de indicar.",
+    "decisions": [
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "text": null,
+        "reply_language": "es",
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "answer",
+        "tool_id": null,
+        "arguments": null,
+        "text": "Sí. En el perfil familiar aparecen tú, Renata (Rena), tu esposo Federico (Fede), tu hija Josefina (Pepa) y tu hijo Valentín (Balú), con el apodo que me acabas de indicar.",
+        "activity_intent": null,
+        "post_write_check": null
+      }
+    ]
+  },
+  {
+    "revision": "622b58fa45b363d329077a2bdc38f050628c5559",
+    "case": "family",
+    "goal": "Alphonse, te acuerdas de los nombres de todos en la familia?",
+    "provider": "openai_codex",
+    "model": "gpt-6.2-sol",
+    "seconds": 10.204,
+    "calls": 2,
+    "usage": {
+      "input_tokens": 51825,
+      "output_tokens": 136
+    },
+    "ack": "client_acknowledged",
+    "availability": {
+      "status": "verified"
+    },
+    "profile_revision": 1,
+    "envelopes": [
+      53177,
+      53231
+    ],
+    "correction": null,
+    "tool_results": [
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "relationships",
+          "revision": 1,
+          "includes_all_profile_people_and_pets": true,
+          "total": 3,
+          "next_offset": null,
+          "status": "complete",
+          "records": [
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "esposo",
+              "object": {
+                "name": "Federico (Fede)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hija",
+              "object": {
+                "name": "Josefina (Pepa)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hijo",
+              "object": {
+                "name": "Valentín (Tino)",
+                "kind": "person",
+                "speaker": false
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "answer": "Sí, Rena. En el perfil familiar figuran tú, Renata (Rena), tu esposo Federico (Fede), tu hija Josefina (Pepa) y tu hijo Valentín (Tino).",
+    "decisions": [
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "text": null,
+        "reply_language": "es",
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "answer",
+        "tool_id": null,
+        "arguments": null,
+        "text": "Sí, Rena. En el perfil familiar figuran tú, Renata (Rena), tu esposo Federico (Fede), tu hija Josefina (Pepa) y tu hijo Valentín (Tino).",
+        "activity_intent": null,
+        "post_write_check": null
+      }
+    ]
+  },
+  {
+    "revision": "622b58fa45b363d329077a2bdc38f050628c5559",
+    "case": "guest",
+    "goal": "Alphonse, te acuerdas de los nombres de todos en la familia?",
+    "provider": "openai_codex",
+    "model": "gpt-6.2-sol",
+    "seconds": 20.36,
+    "calls": 2,
+    "usage": {
+      "input_tokens": 51877,
+      "output_tokens": 147
+    },
+    "ack": "client_acknowledged",
+    "availability": {
+      "status": "verified"
+    },
+    "profile_revision": 1,
+    "envelopes": [
+      53177,
+      53441
+    ],
+    "correction": null,
+    "tool_results": [
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "relationships",
+          "revision": 1,
+          "includes_all_profile_people_and_pets": true,
+          "total": 4,
+          "next_offset": null,
+          "status": "complete",
+          "records": [
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "esposo",
+              "object": {
+                "name": "Federico (Fede)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hija",
+              "object": {
+                "name": "Josefina (Pepa)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hijo",
+              "object": {
+                "name": "Valentín (Tino)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecina invitada",
+              "object": {
+                "name": "Elisa (Eli)",
+                "kind": "person",
+                "speaker": false
+              }
+            }
+          ]
+        }
+      }
+    ],
+    "answer": "Sí, Rena. Según el perfil familiar, son tú, Renata (Rena), tu esposo Federico (Fede), tu hija Josefina (Pepa) y tu hijo Valentín (Tino). Elisa (Eli) figura como vecina invitada.",
+    "decisions": [
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "text": null,
+        "reply_language": "es",
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "answer",
+        "tool_id": null,
+        "arguments": null,
+        "text": "Sí, Rena. Según el perfil familiar, son tú, Renata (Rena), tu esposo Federico (Fede), tu hija Josefina (Pepa) y tu hijo Valentín (Tino). Elisa (Eli) figura como vecina invitada.",
+        "activity_intent": null,
+        "post_write_check": null
+      }
+    ]
+  },
+  {
+    "revision": "622b58fa45b363d329077a2bdc38f050628c5559",
+    "case": "later",
+    "goal": "Alphonse, te acuerdas de los nombres de todos en la familia?",
+    "provider": "openai_codex",
+    "model": "gpt-6.2-sol",
+    "seconds": 24.315,
+    "calls": 5,
+    "usage": {
+      "input_tokens": 132550,
+      "output_tokens": 294
+    },
+    "ack": "client_acknowledged",
+    "availability": {
+      "status": "verified"
+    },
+    "profile_revision": 1,
+    "envelopes": [
+      53177,
+      54784,
+      55327,
+      56317,
+      56745
+    ],
+    "correction": null,
+    "tool_results": [
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "relationships",
+          "revision": 1,
+          "includes_all_profile_people_and_pets": false,
+          "total": 11,
+          "next_offset": 10,
+          "status": "partial",
+          "records": [
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "esposo",
+              "object": {
+                "name": "Federico (Fede)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hija",
+              "object": {
+                "name": "Josefina (Pepa)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hijo",
+              "object": {
+                "name": "Valentín (Tino)",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 0",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 1",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 2",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 3",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 4",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 5",
+                "kind": "person",
+                "speaker": false
+              }
+            },
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "vecino invitado, sin parentesco",
+              "object": {
+                "name": "Visita 6",
+                "kind": "person",
+                "speaker": false
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships",
+          "offset": 10
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "relationships",
+          "revision": 1,
+          "includes_all_profile_people_and_pets": false,
+          "total": 11,
+          "next_offset": null,
+          "status": "partial",
+          "records": [
+            {
+              "subject": {
+                "name": "Renata (Rena)",
+                "kind": "person",
+                "speaker": true
+              },
+              "relationship": "hija",
+              "object": {
+                "name": "Marina (Mari)",
+                "kind": "person",
+                "speaker": false
+              }
+            }
+          ]
+        }
+      },
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "people"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "people",
+          "revision": 1,
+          "total": 12,
+          "next_offset": 10,
+          "status": "partial",
+          "records": [
+            {
+              "name": "Renata (Rena)",
+              "kind": "person",
+              "speaker": true
+            },
+            {
+              "name": "Federico (Fede)",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Josefina (Pepa)",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Valentín (Tino)",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Visita 0",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Visita 1",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Visita 2",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Visita 3",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Visita 4",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Visita 5",
+              "kind": "person",
+              "speaker": false
+            }
+          ]
+        }
+      },
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "people",
+          "offset": 10
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "people",
+          "revision": 1,
+          "total": 12,
+          "next_offset": null,
+          "status": "partial",
+          "records": [
+            {
+              "name": "Visita 6",
+              "kind": "person",
+              "speaker": false
+            },
+            {
+              "name": "Marina (Mari)",
+              "kind": "person",
+              "speaker": false
+            }
+          ]
+        }
+      }
+    ],
+    "answer": "Sí, Rena. En el perfil familiar están tú, Renata (Rena), tu esposo Federico (Fede), tus hijas Josefina (Pepa) y Marina (Mari), y tu hijo Valentín (Tino).",
+    "decisions": [
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "text": null,
+        "reply_language": "es",
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships",
+          "offset": 10
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "people"
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "people",
+          "offset": 10
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "answer",
+        "tool_id": null,
+        "arguments": null,
+        "text": "Sí, Rena. En el perfil familiar están tú, Renata (Rena), tu esposo Federico (Fede), tus hijas Josefina (Pepa) y Marina (Mari), y tu hijo Valentín (Tino).",
+        "activity_intent": null,
+        "post_write_check": null
+      }
+    ]
+  },
+  {
+    "revision": "622b58fa45b363d329077a2bdc38f050628c5559",
+    "case": "missing",
+    "goal": "Alphonse, te acuerdas de los nombres de todos en la familia?",
+    "provider": "openai_codex",
+    "model": "gpt-6.2-sol",
+    "seconds": 26.915,
+    "calls": 5,
+    "usage": {
+      "input_tokens": 132739,
+      "output_tokens": 378
+    },
+    "ack": "client_acknowledged",
+    "availability": {
+      "revision": 0,
+      "status": "missing",
+      "value": null
+    },
+    "profile_revision": 0,
+    "envelopes": [
+      53125,
+      52454,
+      52672,
+      59594,
+      60605
+    ],
+    "correction": null,
+    "tool_results": [
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "relationships",
+          "status": "missing",
+          "revision": 0
+        }
+      },
+      {
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "people"
+        },
+        "result": {
+          "source": "Settings / Household profile",
+          "section": "people",
+          "status": "missing",
+          "revision": 0
+        }
+      },
+      {
+        "tool_id": "native.search_memory",
+        "arguments": {
+          "query": "familia",
+          "source_types": [
+            "conversation"
+          ],
+          "historical": true,
+          "limit": 30
+        },
+        "result": {
+          "status": "empty",
+          "results": [],
+          "coverage": {
+            "conversation": "complete"
+          },
+          "total_matches": 0,
+          "next_offset": null
+        }
+      },
+      {
+        "tool_id": "native.search_memory",
+        "arguments": {
+          "query": "\"se llama\" OR \"se llaman\" OR \"mi mamá\" OR \"mi papá\" OR \"mi hermana\" OR \"mi hermano\" OR \"mi esposa\" OR \"mi esposo\" OR \"mi hija\" OR \"mi hijo\" OR \"mis hijos\" OR \"mis padres\"",
+          "source_types": [
+            "conversation"
+          ],
+          "historical": true,
+          "limit": 30
+        },
+        "result": {
+          "status": "empty",
+          "results": [],
+          "coverage": {
+            "conversation": "complete"
+          },
+          "total_matches": 0,
+          "next_offset": null
+        }
+      }
+    ],
+    "answer": "No pude confirmar los nombres de todos. El perfil del hogar no tiene una lista de familiares y no encontré sus nombres en las conversaciones que revisé.",
+    "decisions": [
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "relationships"
+        },
+        "text": null,
+        "reply_language": "es",
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.household_context",
+        "arguments": {
+          "section": "people"
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.search_memory",
+        "arguments": {
+          "query": "familia",
+          "source_types": [
+            "conversation"
+          ],
+          "historical": true,
+          "limit": 30
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "tool",
+        "tool_id": "native.search_memory",
+        "arguments": {
+          "query": "\"se llama\" OR \"se llaman\" OR \"mi mamá\" OR \"mi papá\" OR \"mi hermana\" OR \"mi hermano\" OR \"mi esposa\" OR \"mi esposo\" OR \"mi hija\" OR \"mi hijo\" OR \"mis hijos\" OR \"mis padres\"",
+          "source_types": [
+            "conversation"
+          ],
+          "historical": true,
+          "limit": 30
+        },
+        "text": null,
+        "activity_intent": "find_information",
+        "post_write_check": null
+      },
+      {
+        "kind": "answer",
+        "tool_id": null,
+        "arguments": null,
+        "text": "No pude confirmar los nombres de todos. El perfil del hogar no tiene una lista de familiares y no encontré sus nombres en las conversaciones que revisé.",
+        "activity_intent": null,
+        "post_write_check": null
+      }
+    ]
+  }
+]

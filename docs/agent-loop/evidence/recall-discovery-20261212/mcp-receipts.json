@@ -1,0 +1,348 @@
+[
+  {
+    "model": "gpt-6.3-astra",
+    "goal": "Using Garden Monitor, how many liters of water are in the greenhouse tank right now?",
+    "result": "The greenhouse tank currently contains 317.6 liters of water.",
+    "target": {
+      "server_id": "dddddddddddddddddddddddddddddddd",
+      "revision": 1,
+      "tool_name": "water_tank_volume",
+      "arguments": {
+        "tank_id": "greenhouse-742"
+      }
+    },
+    "revision": "622b58fa45b363d329077a2bdc38f050628c5559",
+    "source_sha256": "e088d12410d54b47ebd36a548c35c40e77ee73c96a9c618ec0a4ae26c2461d08",
+    "tracked_diff": "",
+    "scope": "Disposable Desktop IPC. Real owner worker and MCP service. Fake MCP HTTP transport and credential store. Fictional saved connection with 24 approved read-only tools, no Bash, web or live accounts. No rendered UI.",
+    "provider": "openai_codex",
+    "catalog_count": 24,
+    "compact_saved_tool_bytes": 15125,
+    "decisions": [
+      {
+        "purpose": "simple_loop_action",
+        "review": null,
+        "envelope_bytes": 42257,
+        "sensor_name_visible": false,
+        "schema_tag_visible": false,
+        "value_visible": false,
+        "catalog_visible": true,
+        "read_visible": true,
+        "usage": {
+          "input_tokens": 21117,
+          "output_tokens": 50
+        },
+        "decision": {
+          "kind": "tool",
+          "tool_id": "native.owner_mcp_catalog",
+          "arguments": {
+            "query": "Garden Monitor"
+          },
+          "text": null,
+          "reply_language": "en",
+          "activity_intent": "find_information"
+        },
+        "seconds": 5.427
+      },
+      {
+        "purpose": "simple_loop_action",
+        "review": null,
+        "envelope_bytes": 48203,
+        "sensor_name_visible": false,
+        "schema_tag_visible": false,
+        "value_visible": false,
+        "catalog_visible": true,
+        "read_visible": true,
+        "usage": {
+          "input_tokens": 22391,
+          "output_tokens": 44
+        },
+        "decision": {
+          "kind": "tool",
+          "tool_id": "native.owner_mcp_catalog",
+          "arguments": {
+            "query": "tank"
+          },
+          "text": null,
+          "activity_intent": "find_information"
+        },
+        "seconds": 4.524
+      },
+      {
+        "purpose": "simple_loop_action",
+        "review": null,
+        "envelope_bytes": 48930,
+        "sensor_name_visible": true,
+        "schema_tag_visible": true,
+        "value_visible": false,
+        "catalog_visible": true,
+        "read_visible": true,
+        "usage": {
+          "input_tokens": 22574,
+          "output_tokens": 74
+        },
+        "decision": {
+          "kind": "tool",
+          "tool_id": "native.owner_mcp_read",
+          "arguments": {
+            "server_id": "dddddddddddddddddddddddddddddddd",
+            "revision": 1,
+            "tool_name": "water_tank_volume",
+            "arguments": {
+              "tank_id": "greenhouse-742"
+            }
+          },
+          "text": null,
+          "activity_intent": "check_state"
+        },
+        "seconds": 6.073
+      },
+      {
+        "purpose": "simple_loop_action",
+        "review": null,
+        "envelope_bytes": 12292,
+        "sensor_name_visible": true,
+        "schema_tag_visible": true,
+        "value_visible": true,
+        "catalog_visible": false,
+        "read_visible": false,
+        "usage": {
+          "input_tokens": 14478,
+          "output_tokens": 44
+        },
+        "decision": {
+          "kind": "answer",
+          "tool_id": null,
+          "arguments": null,
+          "text": "Garden Monitor reports that the greenhouse tank currently contains 317.6 liters of water."
+        },
+        "seconds": 4.888
+      }
+    ],
+    "rpc": [
+      {
+        "method": "server/discover"
+      },
+      {
+        "method": "tools/list"
+      },
+      {
+        "method": "tools/call",
+        "name": "water_tank_volume",
+        "arguments": {
+          "tank_id": "greenhouse-742"
+        },
+        "reading": "The greenhouse tank currently contains 317.6 liters of water."
+      }
+    ],
+    "receipt": {
+      "ipc": {
+        "status": "ready"
+      },
+      "id": "0a00da460b1f4b469677d5e72227a549",
+      "answer": "Garden Monitor reports that the greenhouse tank currently contains 317.6 liters of water.",
+      "kind": "answer",
+      "acknowledgement": "client_acknowledged"
+    },
+    "seconds": 22.283,
+    "checkpoint": {
+      "status": "completed",
+      "blocker": "",
+      "audit_interruption": null,
+      "audit_blocker": null,
+      "observations": [
+        "native.owner_mcp_catalog",
+        "native.owner_mcp_catalog",
+        "native.owner_mcp_read"
+      ],
+      "action_refusals": [],
+      "withheld_observations": []
+    },
+    "calls": 4,
+    "usage": {
+      "input_tokens": 80560,
+      "output_tokens": 212
+    },
+    "checks": {
+      "schema_deferred": true,
+      "catalog_exercised": true,
+      "schema_obtained": true,
+      "observed_sensor": true,
+      "correct_value": true,
+      "ack": true
+    }
+  },
+  {
+    "model": "gpt-6.2-sol",
+    "goal": "Using Garden Monitor, how many liters of water are in the greenhouse tank right now?",
+    "result": "The greenhouse tank currently contains 317.6 liters of water.",
+    "target": {
+      "server_id": "dddddddddddddddddddddddddddddddd",
+      "revision": 1,
+      "tool_name": "water_tank_volume",
+      "arguments": {
+        "tank_id": "greenhouse-742"
+      }
+    },
+    "revision": "622b58fa45b363d329077a2bdc38f050628c5559",
+    "source_sha256": "e088d12410d54b47ebd36a548c35c40e77ee73c96a9c618ec0a4ae26c2461d08",
+    "tracked_diff": "",
+    "scope": "Disposable Desktop IPC. Real owner worker and MCP service. Fake MCP HTTP transport and credential store. Fictional saved connection with 24 approved read-only tools, no Bash, web or live accounts. No rendered UI.",
+    "provider": "openai_codex",
+    "catalog_count": 24,
+    "compact_saved_tool_bytes": 15125,
+    "decisions": [
+      {
+        "purpose": "simple_loop_action",
+        "review": null,
+        "envelope_bytes": 42257,
+        "sensor_name_visible": false,
+        "schema_tag_visible": false,
+        "value_visible": false,
+        "catalog_visible": true,
+        "read_visible": true,
+        "usage": {
+          "input_tokens": 23079,
+          "output_tokens": 50
+        },
+        "decision": {
+          "kind": "tool",
+          "tool_id": "native.owner_mcp_catalog",
+          "arguments": {
+            "query": "Garden Monitor"
+          },
+          "text": null,
+          "reply_language": "en",
+          "activity_intent": "find_information"
+        },
+        "seconds": 5.034
+      },
+      {
+        "purpose": "simple_loop_action",
+        "review": null,
+        "envelope_bytes": 48203,
+        "sensor_name_visible": false,
+        "schema_tag_visible": false,
+        "value_visible": false,
+        "catalog_visible": true,
+        "read_visible": true,
+        "usage": {
+          "input_tokens": 24354,
+          "output_tokens": 44
+        },
+        "decision": {
+          "kind": "tool",
+          "tool_id": "native.owner_mcp_catalog",
+          "arguments": {
+            "query": "tank"
+          },
+          "text": null,
+          "activity_intent": "find_information"
+        },
+        "seconds": 4.162
+      },
+      {
+        "purpose": "simple_loop_action",
+        "review": null,
+        "envelope_bytes": 48929,
+        "sensor_name_visible": true,
+        "schema_tag_visible": true,
+        "value_visible": false,
+        "catalog_visible": true,
+        "read_visible": true,
+        "usage": {
+          "input_tokens": 24528,
+          "output_tokens": 74
+        },
+        "decision": {
+          "kind": "tool",
+          "tool_id": "native.owner_mcp_read",
+          "arguments": {
+            "server_id": "dddddddddddddddddddddddddddddddd",
+            "revision": 1,
+            "tool_name": "water_tank_volume",
+            "arguments": {
+              "tank_id": "greenhouse-742"
+            }
+          },
+          "text": null,
+          "activity_intent": "check_state"
+        },
+        "seconds": 4.523
+      },
+      {
+        "purpose": "simple_loop_action",
+        "review": null,
+        "envelope_bytes": 12292,
+        "sensor_name_visible": true,
+        "schema_tag_visible": true,
+        "value_visible": true,
+        "catalog_visible": false,
+        "read_visible": false,
+        "usage": {
+          "input_tokens": 16432,
+          "output_tokens": 44
+        },
+        "decision": {
+          "kind": "answer",
+          "tool_id": null,
+          "arguments": null,
+          "text": "Garden Monitor reports that the greenhouse tank currently contains 317.6 liters of water."
+        },
+        "seconds": 4.195
+      }
+    ],
+    "rpc": [
+      {
+        "method": "server/discover"
+      },
+      {
+        "method": "tools/list"
+      },
+      {
+        "method": "tools/call",
+        "name": "water_tank_volume",
+        "arguments": {
+          "tank_id": "greenhouse-742"
+        },
+        "reading": "The greenhouse tank currently contains 317.6 liters of water."
+      }
+    ],
+    "receipt": {
+      "ipc": {
+        "status": "ready"
+      },
+      "id": "f562409923ac487b8a62a5f5c37b4f25",
+      "answer": "Garden Monitor reports that the greenhouse tank currently contains 317.6 liters of water.",
+      "kind": "answer",
+      "acknowledgement": "client_acknowledged"
+    },
+    "seconds": 19.282,
+    "checkpoint": {
+      "status": "completed",
+      "blocker": "",
+      "audit_interruption": null,
+      "audit_blocker": null,
+      "observations": [
+        "native.owner_mcp_catalog",
+        "native.owner_mcp_catalog",
+        "native.owner_mcp_read"
+      ],
+      "action_refusals": [],
+      "withheld_observations": []
+    },
+    "calls": 4,
+    "usage": {
+      "input_tokens": 88393,
+      "output_tokens": 212
+    },
+    "checks": {
+      "schema_deferred": true,
+      "catalog_exercised": true,
+      "schema_obtained": true,
+      "observed_sensor": true,
+      "correct_value": true,
+      "ack": true
+    }
+  }
+]

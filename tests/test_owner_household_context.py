@@ -242,3 +242,45 @@ def test_relationship_coverage_uses_distinct_profile_ids_on_this_page(owner_work
             if result['next_offset'] is not None:
                 last = read_locked(conn, actor, {'section': 'relationships', 'offset': result['next_offset']})
                 assert last['includes_all_profile_people_and_pets'] is False
+
+
+def test_household_recall_keeps_large_mcp_catalog_out_of_planner_input(owner_worker):
+    from alphonse.agent_v2.core.intelligence.simple_loop import owner_mcp
+
+    class Catalog(FixtureService):
+        def available_reads(self, actor):
+            return self._tools(actor, True)
+
+        def available_writes(self, actor):
+            return self._tools(actor, False)
+
+        def _tools(self, actor, read):
+            assert actor == self.actor
+            return [dict(server_id='sample', server_name='Sample', revision=1, read_only=read,
+                         name=f'Sample{read}{i}', title='Sample tool', description='Remote detail. ' * 42,
+                         input_schema={'type': 'object', 'properties': {'item': {'type': 'string'}}})
+                    for i in range(12)]
+
+    model = Model(_tool({'section': 'relationships'}), 'Robin is your sibling.')
+    service = Catalog(True)
+    daemon, queue = owner_worker(model, service)
+    users = daemon.runtime.user_store
+    actor = users.admin_user().user_id
+    profile = HouseholdProfile('Keep replies short.',
+        people=(HouseholdPerson('a', 'Jay', user_id=actor), HouseholdPerson('b', 'Robin')),
+        relationships=(HouseholdRelationship('r', 'a', 'sibling', 'b'),))
+    HouseholdContextStore(users).save_household(actor_user_id=actor, profile=profile, expected_revision=0)
+    for index in range(16):
+        daemon.runtime.conversation_store.record(owner_user_id=actor, role='user' if index % 2 else 'assistant',
+            source='desktop', source_message_id=f'prior:{index}', content='Old conversation. ' * 22)
+    task, status = _submit(daemon, queue, 'Who is my sibling?')
+    assert status == 'ready'
+    assert len(model.prompts) == 2
+    assert all(tool in model.prompts[0] for tool in
+               (HOUSEHOLD_TOOL_ID, owner_mcp.CATALOG_TOOL, owner_mcp.READ_TOOL, owner_mcp.WRITE_TOOL))
+    assert 'Robin' not in model.prompts[0] and 'Robin' in model.prompts[1]
+    assert all('Remote detail' not in prompt for prompt in model.prompts)
+    assert service.calls == []
+    draft = daemon.take_owner_desktop_draft(task)
+    assert draft['message'] == 'Robin is your sibling.'
+    daemon.acknowledge_owner_desktop_draft(task, draft['acknowledgement_token'])

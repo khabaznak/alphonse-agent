@@ -1,0 +1,99 @@
+{
+  "revision": "01b8a790e99e40b345089e0c8f9354a3476c1d4c",
+  "goal": "Alphonse, te acuerdas de los nombres de todos en la familia?",
+  "answer": "¡Claro, Rena! 😊 Según el perfil familiar, son cuatro:\n\n- Tú, Renata (Rena).\n- Tu esposo, Federico (Fede).\n- Tu hija, Josefina (Pepa).\n- Tu hijo, Valentín (Tino).",
+  "ack": "client_acknowledged",
+  "availability": "verified",
+  "seconds": 12.01,
+  "observations": {
+    "owner-read:a35eaec6b03940b894a5517a77e1465c": {
+      "actor": "owner",
+      "arguments": {
+        "section": "relationships"
+      },
+      "observation_sha256": "223954808003b42c92af8a17aac64b499e01747385745a2f518ce69814a2a9a2",
+      "tool_id": "native.household_context"
+    }
+  },
+  "budget": {
+    "last_observed_at_ms": 1797115810548,
+    "limits": {
+      "elapsed_ms": null,
+      "final_reserve": {
+        "actions": 0,
+        "input_tokens": 65536,
+        "model_calls": 1,
+        "output_tokens": 16384
+      },
+      "final_reserve_ms": 0,
+      "total": {
+        "actions": null,
+        "input_tokens": null,
+        "model_calls": null,
+        "output_tokens": null
+      }
+    },
+    "reservations": {
+      "model-3cbd1326c6c74a9eabaae2de3d355742": {
+        "actual": {
+          "actions": 0,
+          "input_tokens": 21168,
+          "model_calls": 1,
+          "output_tokens": 97
+        },
+        "kind": "model",
+        "lane": "work",
+        "outcome": "success",
+        "reserved": {
+          "actions": 0,
+          "input_tokens": 65536,
+          "model_calls": 1,
+          "output_tokens": 16384
+        },
+        "status": "settled",
+        "unknown_tokens": []
+      },
+      "model-982c18c559184984bd2755204cb81c49": {
+        "actual": {
+          "actions": 0,
+          "input_tokens": 21104,
+          "model_calls": 1,
+          "output_tokens": 54
+        },
+        "kind": "model",
+        "lane": "work",
+        "outcome": "success",
+        "reserved": {
+          "actions": 0,
+          "input_tokens": 65536,
+          "model_calls": 1,
+          "output_tokens": 16384
+        },
+        "status": "settled",
+        "unknown_tokens": []
+      },
+      "tool-53d5a12f51ee455c818dd36b7c0d7afe": {
+        "actual": {
+          "actions": 1,
+          "input_tokens": 0,
+          "model_calls": 0,
+          "output_tokens": 0
+        },
+        "kind": "tool",
+        "lane": "work",
+        "outcome": "success",
+        "reserved": {
+          "actions": 1,
+          "input_tokens": 0,
+          "model_calls": 0,
+          "output_tokens": 0
+        },
+        "status": "settled",
+        "unknown_tokens": []
+      }
+    },
+    "revision": 6,
+    "schema_version": 1,
+    "started_at_ms": 1797115804983
+  }
+}
