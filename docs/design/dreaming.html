@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dreaming · Alphonse design preview</title>
+<style>
+@font-face{font-family:DM;src:url(../../desktop/public/fonts/dm-sans-variable.ttf)}
+@font-face{font-family:Manrope;src:url(../../desktop/public/fonts/manrope-variable.ttf)}
+*{box-sizing:border-box}
+:root{--green:#225d4e;--line:#dfe4db;--soft:#e3eee5;--muted:#5f6a63;color:#252e2b;background:#f7f7f3;font:14px/1.5 DM,system-ui,sans-serif;accent-color:var(--green)}
+body,h1,h2,p{margin:0}
+header,.row,nav,label,.actions{display:flex;align-items:center;gap:12px}
+header,.row{justify-content:space-between}
+header{padding:12px 4vw;background:#fffefa;border-bottom:1px solid var(--line)}
+header b,h1,h2{font-family:Manrope,system-ui,sans-serif;letter-spacing:-.025em}
+header b{font-size:18px}
+main{width:min(740px,94%);margin:24px auto 64px}
+nav{padding:4px;background:#e9ede5;border-radius:10px;gap:4px;margin-bottom:26px}
+button,input,select,textarea{font:inherit;color:inherit}
+button,select,input,summary{cursor:pointer}
+button,select,input[type=time],textarea{border:1px solid var(--line);background:white;border-radius:7px;padding:8px 13px}
+button{color:var(--green);font-weight:650}
+button:hover:not(:disabled){background:var(--soft)}
+button:disabled{opacity:.55;cursor:default}
+nav button{flex:1;background:none;border:0;color:var(--muted)}
+nav [aria-pressed=true]{background:white;color:var(--green);box-shadow:0 1px 4px #202e2514}
+.link{background:none;border:0;padding:7px}
+.primary,.primary:hover:not(:disabled){background:var(--green);color:white}
+.primary:hover:not(:disabled){background:#194b3e}
+small,p,.muted{color:var(--muted)}
+small{font-size:13px}
+h1{font-size:28px}
+h2{font-size:17px}
+.intro{margin:5px 0 20px;max-width:65ch}
+section{padding:20px;margin:12px 0;background:#fffefa;border:1px solid var(--line);border-radius:10px}
+.badge{padding:4px 9px;border-radius:7px;background:var(--soft);color:var(--green);font-size:12px;font-weight:650}
+.icon{display:grid;place-items:center;width:44px;height:44px;background:var(--soft);border-radius:10px;color:var(--green)}
+input[type=checkbox]{width:18px;height:18px;margin:0;flex:none}
+input[role=switch]{appearance:none;width:44px;height:25px;padding:3px;background:#707b74;border-radius:30px}
+input[role=switch]:checked{background:var(--green)}
+input[role=switch]:before{content:"";display:block;width:19px;height:19px;border-radius:50%;background:white}
+input[role=switch]:checked:before{margin-left:19px}
+.scope{display:grid;grid-template-columns:145px 1fr 82px;align-items:center;gap:28px;padding:16px 0;border-top:1px solid var(--line)}
+#scopes{margin-top:15px}
+.scope label{display:grid;gap:4px}
+.scope label,.slider b{font-size:13px}
+input[type=range]{width:100%;margin:8px 0 0}
+.scale{display:flex;justify-content:space-between;color:var(--muted);font-size:12px}
+.rule{padding-top:14px;margin-top:14px;border-top:1px solid var(--line)}
+#hours{display:flex;flex-wrap:wrap;gap:14px;padding:12px 0 0 30px}
+#summary{color:var(--green);padding:12px 14px;background:var(--soft);border-radius:7px;margin-top:16px}
+.actions{flex-wrap:wrap}
+summary{font-weight:650;color:var(--green)}
+details{padding:15px 0;margin:20px 0;border-block:1px solid var(--line)}
+details p{margin-top:12px}
+textarea{width:100%;min-height:115px;cursor:text;margin:12px 0}
+[hidden]{display:none!important}
+@media(max-width:580px){
+main{margin-top:14px}section{padding:15px}header{gap:5px}header b{font-size:16px}nav button{font-size:13px;padding:8px 4px}
+.scope{grid-template-columns:1fr auto;gap:12px}.slider{grid-row:2;grid-column:1/-1}.scope label{display:flex}.scope button{justify-self:end}
+#hours{padding-left:0}#hours label{display:grid;gap:4px}input[type=time]{padding:6px}.icon{display:none}.row{gap:7px}.row h1{font-size:24px}.actions{gap:8px}
+}
+</style>
+<header><b>Alphonse</b><small>Interactive preview</small><button class="link" onclick="location.reload()">Reset demo</button></header>
+<main>
+<nav aria-label="Preview screens">
+<button id="settingsTab" aria-pressed="true">Settings · Dreaming</button>
+<button id="suggestionsTab" aria-pressed="false">Conversation · Suggestions</button>
+</nav>
+<form id="settings">
+<div class="row"><h1>Dreaming</h1><span class="badge">Admin</span></div>
+<p class="intro">Alphonse can revisit conversations, memories and notes to spot chores he could take on. He’ll ask before taking responsibility.</p>
+<section class="row">
+<div class="actions"><span class="icon"><svg width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M10 3a9 9 0 1 0 11 11A9 9 0 0 1 10 3Z"/><path d="M17 2v7m-3.5-3.5h7M21 9v3m-1.5-1.5h3"/></svg></span>
+<div><h2>Allow dreaming</h2><p>Only people who opt in receive private suggestions.</p></div></div>
+<label><b id="state">On</b><input type="checkbox" role="switch" id="enabled" aria-label="Allow dreaming" checked></label>
+</section>
+<div id="options">
+<section>
+<div class="row"><h2>Dream scopes</h2><small id="count"></small></div>
+<p>Choose how often to review and how far back to look.</p>
+<div id="scopes"></div>
+<button type="button" id="add">+ Add scope</button>
+</section>
+<section>
+<h2>When can Alphonse dream?</h2>
+<label class="rule"><input type="checkbox" id="windowed" checked>Only during these hours · Mexico City</label>
+<div id="hours"><label>From <input id="start" type="time" value="22:00" required></label><label>Until <input id="end" type="time" value="06:00" required></label></div>
+<label class="rule"><input type="checkbox" id="idle" checked>Only while idle</label>
+<p style="margin-left:30px">Pause when foreground work is waiting or running.</p>
+<p id="summary" aria-live="polite"></p>
+<p id="next" style="margin-top:8px"></p>
+</section>
+</div>
+<div class="row"><small role="status" id="notice">Sample settings · Changes last until reload.</small><button class="primary" id="save" disabled>Save changes</button></div>
+</form>
+<article id="suggestions" hidden>
+<div class="row"><h1>Suggestions</h1><span class="badge">Only you</span></div>
+<p class="intro">Example from a weekly review of the past 7 days.</p>
+<section id="idea">
+<small>Alphonse · Dec 12</small>
+<h2 style="margin:12px 0 6px">Could I get the grocery list ready each Friday?</h2>
+<p>You’ve been putting the list together before Saturday shopping. I could draft it here every Friday at 5 pm from the shared shopping note. You’d review it before the weekend. I wouldn’t order anything or send the list.</p>
+<details><summary>Why this suggestion?</summary>
+<p><b>Dec 6 · Your conversation</b><br>“I keep rebuilding the grocery list on Saturday mornings.”</p>
+<p><b>Dec 11 · Shared shopping note</b><br>“For Saturday — oats, tortillas, dish soap.”</p>
+<p>Friday at 5 pm is a suggested time. Nothing is scheduled.</p></details>
+<div class="actions"><button class="primary" id="prepare">Draft a request</button><button id="dismiss">Dismiss</button></div>
+</section>
+<section id="draft" hidden>
+<h2>Review your request</h2>
+<textarea aria-label="Request draft">Every Friday at 5 pm Mexico City time, draft a grocery list here from the shared shopping note for my review. Don’t order or send anything.</textarea>
+<p>Preview only. In Conversation, you’d send this request to start setup.</p>
+<button class="link" onclick="showIdea('idea')">Back to suggestion</button>
+</section>
+<section id="gone" class="row" hidden><p>Suggestion dismissed.</p><button onclick="showIdea('idea')">Undo</button></section>
+</article>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+function switchView(isSettings){
+ $('settings').hidden=!isSettings
+ $('suggestions').hidden=isSettings
+ $('settingsTab').setAttribute('aria-pressed',isSettings)
+ $('suggestionsTab').setAttribute('aria-pressed',!isSettings)
+}
+$('settingsTab').onclick=()=>switchView(true)
+$('suggestionsTab').onclick=()=>switchView(false)
+function showIdea(view){for(const id of ['idea','draft','gone'])$(id).hidden=id!==view}
+$('prepare').onclick=()=>{showIdea('draft');document.querySelector('textarea').focus()}
+$('dismiss').onclick=()=>showIdea('gone')
+const days=[1,7,30,90,365], periods=['Daily','Weekly','Monthly','Quarterly','Yearly'], rows=[[0,0],[1,1]]
+function render(){
+ $('scopes').replaceChildren()
+ rows.forEach((pair,i)=>{
+  const el=document.createElement('div')
+  el.className='scope'
+  el.innerHTML='<label>Review<select aria-label="Scope '+(i+1)+' frequency">'+periods.map(p=>'<option>'+p+'</option>').join('')+'</select></label><div class="slider"><b></b><input type="range" min="0" max="4" aria-label="Scope '+(i+1)+' lookback"><div class="scale"><span>1d</span><span>7d</span><span>30d</span><span>90d</span><span>365d</span></div></div><button type="button" class="link" aria-label="Remove scope '+(i+1)+'">Remove</button>'
+  const select=el.querySelector('select'),range=el.querySelector('input'),remove=el.querySelector('button')
+  select.selectedIndex=pair[0]
+  select.oninput=()=>pair[0]=select.selectedIndex
+  range.value=pair[1]
+  range.oninput=()=>{
+   pair[1]=+range.value
+   const label=pair[1]?'Past '+days[pair[1]]+' days':'Past 24 hours'
+   el.querySelector('b').textContent=label
+   range.setAttribute('aria-valuetext',label)
+  }
+  range.oninput()
+  remove.hidden=rows.length===1
+  remove.onclick=()=>{rows.splice(i,1);render();update();$('add').focus()}
+  $('scopes').append(el)
+ })
+ $('count').textContent=rows.length+' of 3'
+ $('add').hidden=rows.length===3
+}
+$('add').onclick=()=>{
+ const n=periods.findIndex((_,i)=>!rows.some(r=>r[0]===i))
+ rows.push([n,n===2?3:n]);render();update();$('scopes').lastChild.querySelector('select').focus()
+}
+function update(changed=true){
+ const active=$('enabled').checked,limited=$('windowed').checked,a=$('start').value,b=$('end').value
+ $('options').hidden=!active
+ $('state').textContent=active?'On':'Off'
+ $('hours').hidden=!limited
+ for(const id of ['start','end'])$(id).disabled=!limited||!active
+ const invalid=limited&&(!a||!b||a===b)
+ $('summary').textContent=invalid?'Choose different start and end times.':'Reviews can run '+(limited?'from '+a+' to '+b+(b<a?' the next day':''):'at any time')+($('idle').checked?', while Alphonse is idle.':', even during other work.')
+ // Use a fixed local clock so the two sample screens share a timeline.
+ const time=limited?a:'00:00'
+ const day=period=>period===0?(time>'12:00'?12:13):period===1?14:32
+ const earliest=Math.min(...rows.map(([period])=>day(period)))
+ const due=rows.filter(([period])=>day(period)===earliest).map(([period,i])=>periods[period]+' ('+days[i]+'d)').join(', ')
+ $('next').textContent=invalid?'':'From Dec 12 at noon, the next review is due '+(earliest===32?'Jan 1':'Dec '+earliest)+' at '+time+' · '+due
+ const duplicate=new Set(rows.map(String)).size!==rows.length
+ $('save').disabled=!changed||(active&&(invalid||duplicate))
+ if(changed)$('notice').textContent=active&&duplicate?'Two scopes are identical. Change or remove one.':'Unsaved changes'
+}
+$('settings').oninput=()=>update()
+$('settings').onsubmit=e=>{e.preventDefault();$('notice').textContent='Saved in this preview. Reload to reset.';$('save').disabled=true}
+render();update(false)
+</script>
+</html>
