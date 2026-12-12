@@ -377,6 +377,15 @@ class SQLiteIntegrationStore:
 
                 CREATE INDEX IF NOT EXISTS idx_v2_calendar_edit_receipts_owner_day
                   ON v2_calendar_edit_receipts (owner_user_id, approved_at, receipt_id);
+
+                CREATE TABLE IF NOT EXISTS v2_calendar_conversation_reviews (
+                  owner_user_id TEXT NOT NULL,
+                  origin_message_id TEXT NOT NULL,
+                  review_token TEXT NOT NULL UNIQUE,
+                  expires_at TEXT NOT NULL,
+                  review_json TEXT NOT NULL,
+                  PRIMARY KEY (owner_user_id, origin_message_id)
+                ) STRICT;
                 """
             )
 

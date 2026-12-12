@@ -699,8 +699,8 @@ class OwnerAtomicCheckpoint:
             from .owner_gmail import OWNER_GMAIL_TOOL_ID
             from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, outlook_inbox_result
             from .owner_calendar import OWNER_CALENDAR_TOOL_ID
-            from .owner_calendar_edit import (OWNER_CALENDAR_EDIT_TOOL_ID, calendar_edit_response,
-                                               valid_calendar_edit_observation)
+            from .owner_calendar_edit import (OWNER_CALENDAR_EDIT_TOOL_ID, calendar_edit_reply_available,
+                                               calendar_edit_response)
             from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
             from .owner_private_history import private_card_companion, render_private_card
             from . import owner_mcp
@@ -746,8 +746,8 @@ class OwnerAtomicCheckpoint:
                         raise CheckpointConflict('owner_desktop_pickup_unavailable')
                 if binding.get('tool_id') == OWNER_CALENDAR_EDIT_TOOL_ID:
                     proposal = binding.get('calendar_edit_observation')
-                    if (self.scheduled_origin or state.status != 'completed' or context.owner_calendar_edit_service is None
-                            or not valid_calendar_edit_observation(proposal)
+                    if (self.scheduled_origin or state.status != 'completed'
+                            or not calendar_edit_reply_available(conn, self.task, context, proposal)
                             or state.response != calendar_edit_response(proposal)):
                         raise CheckpointConflict('owner_calendar_edit_evidence_unavailable')
                 if binding.get('tool_id') in owner_mcp.MCP_TOOLS:
@@ -993,7 +993,13 @@ class OwnerAtomicCheckpoint:
             deferred = raw['metadata'].get('owner_deferred_resume')
             historical_refs = frozenset(deferred['evidence_refs']) if deferred else frozenset()
             presented_at = datetime.fromisoformat(deferred['delivery_as_of']) if deferred and 'delivery_as_of' in deferred else None
+            from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID, calendar_edit_reply_available
+
             for ref, binding in observations.items():
+                if (binding.get('tool_id') == OWNER_CALENDAR_EDIT_TOOL_ID
+                        and not calendar_edit_reply_available(
+                            conn, self.task, context, binding.get('calendar_edit_observation'))):
+                    raise CheckpointConflict('owner_calendar_edit_evidence_unavailable')
                 if (owner_history_read_binding(binding.get('tool_id'))
                         and self._history_read_withdrawn_locked(conn, state.actor, binding, context)):
                     withheld.add(ref)
@@ -1786,6 +1792,8 @@ class OwnerAtomicCheckpoint:
                 raise CheckpointConflict('owner_knowledge_binding_unavailable')
             from .owner_web import WEB_TOOL_IDS, is_web_failure_observation
             from . import owner_mcp
+            from .owner_calendar_edit import (OWNER_CALENDAR_EDIT_TOOL_ID, calendar_edit_reply_available,
+                                               calendar_edit_response, valid_calendar_edit_observation)
 
             failed_web_read = is_web_failure_observation(tool_id, observation)
             bounded_outcome = is_tool_outcome(observation) and not failed_web_read
@@ -1907,9 +1915,8 @@ class OwnerAtomicCheckpoint:
                 from .owner_calendar import OWNER_CALENDAR_TOOL_ID
                 if tool_id == OWNER_CALENDAR_TOOL_ID:
                     observations[evidence_ref]['calendar_observation'] = deepcopy(observation)
-                from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID, valid_calendar_edit_observation
                 if tool_id == OWNER_CALENDAR_EDIT_TOOL_ID:
-                    if self.scheduled_origin or not valid_calendar_edit_observation(observation):
+                    if self.scheduled_origin or self.telegram_origin or not valid_calendar_edit_observation(observation):
                         raise CheckpointConflict('owner_calendar_edit_evidence_unavailable')
                     observations[evidence_ref]['calendar_edit_observation'] = deepcopy(observation)
                 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
@@ -1938,6 +1945,26 @@ class OwnerAtomicCheckpoint:
                 }
                 if not self.telegram_origin:
                     raw['metadata']['owner_read_selected_draft']['report_unavailable_lookup'] = True
+            if tool_id == OWNER_CALENDAR_EDIT_TOOL_ID and observation['status'] == 'review_required':
+                metadata = raw['metadata']
+                if (read_context is None or read_context.is_cancelled() is not False
+                        or budget.usage()['unknown_usage'] or not budget.within_work_limits()
+                        or 'owner_read_selected_draft' in metadata
+                        or not calendar_edit_reply_available(conn, self.task, read_context, observation)):
+                    raise CheckpointConflict('owner_calendar_edit_evidence_unavailable')
+                state.status, state.blocker, state.response = 'completed', '', calendar_edit_response(observation)
+                metadata.pop(MODEL_VIEW_KEY, None)
+                selection = {
+                    'schema_version': 1, 'kind': 'answer',
+                    'claim_digest': _claim_digest(self.receipt),
+                    'answer_sha256': hashlib.sha256(state.response.encode('utf-8')).hexdigest(),
+                    'evidence_refs': list(state.evidence_sources), 'evidence_bindings_sha256': _decision_digest(observations),
+                }
+                steering = metadata.get('owner_steering_included_projection')
+                if steering is not None:
+                    selection['model_reservation_id'] = steering['reservation_id']
+                    selection['projection_sha256'] = steering['projection_sha256']
+                metadata['owner_read_selected_draft'] = selection
             if mcp_write:
                 del raw['metadata'][_MCP_WRITE_DECISION]
             state.inflight = ''

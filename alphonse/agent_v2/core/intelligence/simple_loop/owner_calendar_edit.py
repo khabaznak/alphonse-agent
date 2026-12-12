@@ -71,9 +71,23 @@ def _trusted(context):
 
 
 def valid_calendar_edit_observation(payload):
-    return (payload == {'status': 'review_required'} or isinstance(payload, dict)
+    return (payload == {'status': 'review_required'} or calendar_review_receipt(payload) or isinstance(payload, dict)
             and set(payload) == {'status', 'reason'} and payload['status'] == 'unavailable'
             and isinstance(payload['reason'], str) and payload['reason'] in _FAILURES)
+
+
+def calendar_review_receipt(payload):
+    return (isinstance(payload, dict) and payload.keys() == {'status', 'review_ref'}
+            and payload['status'] == 'review_required' and isinstance(payload['review_ref'], str)
+            and len(payload['review_ref']) == 64 and all(value in '0123456789abcdef' for value in payload['review_ref']))
+
+
+def calendar_edit_reply_available(conn, task, context, payload):
+    service = context.owner_calendar_edit_service
+    return (service is not None and valid_calendar_edit_observation(payload)
+            and (payload['status'] == 'unavailable' or calendar_review_receipt(payload)
+                 and service.conversation_review_is_current(
+                     task.user, task.message_id, payload['review_ref'], connection=conn)))
 
 
 def calendar_edit_response(payload):

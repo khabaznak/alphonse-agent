@@ -371,9 +371,10 @@ def test_moving_occurrence_requires_explicit_scope_and_reviews_exact_timing(f, e
 class ScriptedCalendarEdit:
     supports_image_input = False
 
-    def __init__(self, fields):
+    def __init__(self, fields, *, inference_outage=False):
         self.fields = fields
         self.requests = []
+        self.inference_outage = inference_outage
 
     def generate_json(self, request):
         self.requests.append(request)
@@ -382,6 +383,8 @@ class ScriptedCalendarEdit:
                 'target': {'summary': EVENT['summary'], **WINDOW}, 'fields': self.fields,
             }}
         else:
+            if self.inference_outage:
+                raise RuntimeError('simulated inference outage after Calendar review preparation')
             action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': (
                 'I already changed the event, updated the location, and verified the result. '
                 'There is no further approval required to apply this change in Calendar.')}
@@ -413,8 +416,12 @@ def test_local_conversation_stages_review_and_only_desktop_ipc_can_commit(f, edi
             text += f' Invita a {NEW_GUEST}.'
         message = queue.enqueue_trusted_local_owner(prompt=text, peer_uid=os.getuid())
         assert worker_status(lambda: daemon.owner_message_status(message)) == 'ready'
+        assert len(provider.requests) == 1
         assert [tool for tool, _ in wire.calls] == ['list_events', 'get_event']
         [review] = request('calendar_edit_reviews')['reviews']
+        draft = daemon.take_owner_desktop_draft(message)
+        assert 'prepared your Calendar edit for review' in draft['message']
+        daemon.acknowledge_owner_desktop_draft(message, draft['acknowledgement_token'])
         prompt = '\n'.join(request.prompt for request in provider.requests)
         assert review['review_token'] not in prompt and EVENT['description'] not in prompt
         assert CURRENT_GUEST['email'] not in prompt
@@ -436,5 +443,87 @@ def test_local_conversation_stages_review_and_only_desktop_ipc_can_commit(f, edi
         with pytest.raises(PermissionError):
             request('calendar_edit_commit', review_token=review['review_token'], **approval)
         assert request('calendar_edit_reviews') == {'reviews': []}
-        # The owner can review and approve before picking up the chat reply.
-        assert 'prepared your Calendar edit for review' in daemon.take_owner_desktop_draft(message)['message']
+
+
+@pytest.mark.parametrize('case', ['outage', 'restart', 'cancelled', 'revoked', 'expired', 'mismatched',
+                                  'revoked_after_pickup', 'approved_before_pickup'])
+def test_calendar_receipt_acknowledgment_dojo(f, edit_service, tmp_path, case):
+    service, wire = edit_service
+    provider = ScriptedCalendarEdit({'location': 'Workshop B'}, inference_outage=True)
+    goal = f'Change the location of {EVENT["summary"]} on December 1 to Workshop B.'
+
+    def configure(runtime):
+        runtime.integration_management.calendar_edits = service
+
+    def manage(client, action, **values):
+        return client.request('optional_management', action=action, values=values)
+
+    def pick_up(client, message, conversation, expected_review):
+        assert manage(client, 'calendar_edit_reviews')['reviews'] == [expected_review]
+        draft = client.request('experimental_owner_take_draft', message_id=message)
+        assert draft['message'] == ('I prepared your Calendar edit for review. While the review is available above '
+                                    'the message composer, you can approve it there to send the update to Google Calendar.')
+        assert expected_review['review_token'] not in draft['message']
+        with pytest.raises(RuntimeError):
+            client.request('experimental_owner_take_draft', message_id=message)
+        for _ in range(2):
+            assert client.request('experimental_owner_ack_draft', message_id=message,
+                acknowledgement_token=draft['acknowledgement_token'])['status'] == 'client_acknowledged'
+        replies = [e.content for e in conversation.list(owner_user_id='owner') if e.role == 'assistant']
+        assert replies == [draft['message']]
+
+    with calendar_worker(f, tmp_path, Wire(PAGE), provider, socket=True, configure_runtime=configure) as (
+            _, queue, conversation, client):
+        message = client.request('experimental_owner_ingress', prompt=goal)['message_id']
+        status = worker_status(lambda: client.request('experimental_owner_status', message_id=message)['status'])
+        assert status == 'ready', (status, len(provider.requests), [tool for tool, _ in wire.calls])
+        assert len(provider.requests) == 1
+        [review] = manage(client, 'calendar_edit_reviews')['reviews']
+        assert review['after'] == {'location': 'Workshop B'}
+        assert [tool for tool, _ in wire.calls] == ['list_events', 'get_event']
+        if case == 'outage':
+            pick_up(client, message, conversation, review)
+        elif case != 'restart':
+            if case == 'revoked_after_pickup':
+                draft = client.request('experimental_owner_take_draft', message_id=message)
+            if case in {'revoked', 'revoked_after_pickup'}:
+                f.accounts.revoke_grant(f.owner, grant_id='write-grant', expected_revision=1)
+            if case == 'cancelled':
+                assert manage(client, 'calendar_edit_cancel', review_token=review['review_token'])['status'] == 'cancelled'
+            if case == 'expired':
+                service.clock = lambda: datetime.fromisoformat(review['expires_at']) + timedelta(seconds=1)
+            if case == 'mismatched':
+                with queue._connect() as conn:
+                    conn.execute('UPDATE v2_calendar_conversation_reviews SET origin_message_id=? WHERE review_token=?',
+                                 ('another-turn', review['review_token']))
+            if case == 'approved_before_pickup':
+                outcome = manage(client, 'calendar_edit_commit', review_token=review['review_token'])
+                assert outcome['status'] == 'updated' and outcome['receipt']['changes'] == {'location': 'Workshop B'}
+            with pytest.raises(RuntimeError):
+                if case == 'revoked_after_pickup':
+                    client.request('experimental_owner_ack_draft', message_id=message,
+                                   acknowledgement_token=draft['acknowledgement_token'])
+                else:
+                    client.request('experimental_owner_take_draft', message_id=message)
+            assert not [e for e in conversation.list(owner_user_id='owner') if e.role == 'assistant']
+
+    if case == 'restart':
+        with queue._connect() as conn:
+            [expiry] = conn.execute('SELECT lease_expires_at FROM v2_inbound_messages WHERE message_id=?',
+                                    (message,)).fetchone()
+        restarted_at = datetime.fromisoformat(expiry) + timedelta(seconds=1)
+        assert restarted_at < datetime.fromisoformat(review['expires_at'])
+        service = CalendarEditService(f.accounts, lambda _: f.service, mcp=wire, clock=lambda: restarted_at)
+        with calendar_worker(f, tmp_path, Wire(PAGE), provider, socket=True, configure_runtime=configure,
+                             daemon_id='calendar-dojo-restarted') as (replacement, _, conversation, client):
+            replacement._owner_claim_clock = lambda: restarted_at
+            assert client.request('experimental_owner_status', message_id=message)['status'] == 'ready'
+            pick_up(client, message, conversation, review)
+            assert [tool for tool, _ in wire.calls] == ['list_events', 'get_event']
+            result = manage(client, 'calendar_edit_commit', review_token=review['review_token'])
+            assert result['status'] == 'updated' and result['receipt']['changes'] == {'location': 'Workshop B'}
+            with pytest.raises(RuntimeError):
+                manage(client, 'calendar_edit_commit', review_token=review['review_token'])
+            assert manage(client, 'calendar_edit_reviews')['reviews'] == []
+    assert len(provider.requests) == 1
+    assert [tool for tool, _ in wire.calls].count('update_event') == int(case in {'restart', 'approved_before_pickup'})
