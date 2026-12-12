@@ -1,0 +1,458 @@
+.household-people-settings {
+  --people-gap: 16px;
+  container: household-people / inline-size;
+  display: grid;
+  gap: var(--people-gap);
+  min-width: 0;
+}
+
+.household-people-settings :is(h2, h3, p),
+.household-people-dialog :is(h2, h3, p) {
+  margin: 0;
+}
+
+.household-people-settings h3,
+.household-people-dialog h3 {
+  font-size: 16px;
+}
+
+.household-people-settings p,
+.household-people-dialog p,
+.household-person-state small,
+.household-person-name small {
+  color: var(--muted);
+}
+
+.household-people-toolbar,
+.household-preferences-card header,
+.household-preferences-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.household-people-toolbar > p {
+  max-width: 560px;
+}
+
+.household-people-settings button,
+.household-people-dialog button {
+  min-height: 36px;
+  width: fit-content;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 700;
+}
+
+.household-people-settings button:disabled,
+.household-people-dialog button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.household-people-settings .household-people-primary,
+.household-people-dialog .household-people-primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.household-people-settings .household-people-primary:not(:disabled):hover,
+.household-people-dialog .household-people-primary:not(:disabled):hover {
+  background: var(--accent-hover);
+}
+
+.household-people-card {
+  padding: 18px 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.household-people-table {
+  padding: 0;
+  overflow: clip;
+}
+
+.household-people-table-head,
+.household-people-settings .household-person-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) repeat(2, minmax(0, 0.9fr)) 14px;
+  align-items: center;
+  gap: 10px 18px;
+  width: 100%;
+  padding: 13px 18px;
+  text-align: left;
+}
+
+.household-people-table-head {
+  font-size: 12px;
+  font-weight: 750;
+  color: var(--muted);
+  background: var(--surface-subtle);
+}
+
+.household-people-table-head:has(> :last-child:nth-child(2)),
+.household-people-settings .household-person-static {
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 0.9fr);
+}
+
+.household-people-settings .household-person-row {
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  min-height: 68px;
+  font-size: inherit;
+  font-weight: 400;
+}
+
+.household-people-settings button.household-person-row:hover {
+  background: var(--surface-subtle);
+}
+
+.household-people-settings button.household-person-row:focus-visible {
+  outline-offset: -3px;
+}
+
+.household-person-name {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+}
+
+.household-person-name strong,
+.household-person-name small,
+.household-person-state small,
+.household-person-detail-title {
+  overflow-wrap: anywhere;
+}
+
+.household-person-name small,
+.household-person-state small {
+  display: block;
+  font-size: 12px;
+}
+
+.household-person-avatar {
+  display: grid;
+  place-items: center;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.household-person-row:nth-child(odd) .household-person-avatar {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.household-person-state {
+  display: grid;
+  justify-items: start;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+}
+
+.household-person-pill {
+  width: fit-content;
+  max-width: 100%;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1.3;
+}
+
+.household-person-pill-success {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.household-person-pill-warning {
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+
+.household-person-chevron {
+  color: var(--accent);
+}
+
+.household-people-empty {
+  border-top: 1px solid var(--border);
+  padding: 20px 18px;
+}
+
+.household-people-settings .household-people-back {
+  color: var(--accent);
+  min-height: 28px;
+  padding: 2px 0;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: transparent;
+  border-color: transparent;
+}
+
+.household-person-detail-title {
+  font-size: clamp(23px, 4cqi, 32px);
+  font-family: var(--font-display);
+}
+
+.household-people-detail-grid,
+.household-people-field-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--people-gap, 16px);
+}
+
+.household-person-detail-state {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.8fr);
+  gap: 8px 14px;
+  align-items: start;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.household-person-relationship {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.household-person-relationship button {
+  width: 100%;
+  text-align: left;
+  justify-content: start;
+  border-color: transparent;
+}
+
+.household-person-relationship button svg:last-child {
+  margin-left: auto;
+}
+
+.household-person-relationship p {
+  font-size: 12px;
+  padding-inline: 10px;
+}
+
+.household-people-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.household-people-detail-grid .household-people-actions {
+  margin-top: 14px;
+}
+
+.household-people-actions-end {
+  justify-content: flex-end;
+}
+
+.household-people-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 12px 14px;
+  background: var(--success-soft);
+}
+
+.household-people-notice > svg {
+  flex: none;
+}
+
+.household-people-notice > div {
+  flex: 1 1 240px;
+}
+
+.household-people-notice-error {
+  background: var(--danger-soft);
+}
+
+.household-people-dialog {
+  width: min(600px, calc(100% - 36px));
+  max-height: calc(100% - 32px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  padding: 24px;
+  overflow: auto;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 18px 48px var(--shadow);
+}
+
+.household-people-dialog::backdrop {
+  background: color-mix(in srgb, var(--overlay) 64%, transparent);
+}
+
+.household-people-dialog header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.household-people-dialog header h2,
+.household-preferences-card header h2 {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 750;
+}
+
+.household-people-dialog .household-people-icon-button {
+  padding: 6px;
+  min-height: 34px;
+  border-color: transparent;
+}
+
+.household-people-dialog form,
+.household-preferences-card fieldset,
+.household-preferences-source {
+  display: grid;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.household-people-dialog form > .household-people-actions {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+
+.household-people-dialog label,
+.household-preferences-card label {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.household-people-dialog :is(input, select),
+.household-preferences-card :is(input, textarea) {
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius-control);
+  padding: 9px 10px;
+  background: var(--canvas);
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+}
+
+.household-preferences-card textarea {
+  min-height: 84px;
+  resize: vertical;
+}
+
+.household-preferences-card [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.household-preferences-card header {
+  align-items: flex-start;
+  margin-bottom: 24px;
+}
+
+.household-preferences-card label small,
+.household-preference-count {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.household-preference-count {
+  justify-self: end;
+}
+
+.household-preference-count-error {
+  color: var(--danger);
+}
+
+.household-preferences-footer {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+
+.household-preferences-source {
+  margin-block: 16px;
+}
+
+.household-preferences-source pre {
+  margin: 0;
+  max-height: 230px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+@container household-people (max-width: 520px) {
+  .household-people-table-head {
+    display: none;
+  }
+
+  .household-people-settings .household-person-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+    padding: 10px 12px;
+  }
+
+  .household-person-name {
+    grid-column: 1 / 3;
+    grid-row: 1;
+  }
+
+  .household-person-chevron {
+    grid-column: 3;
+    grid-row: 1;
+  }
+
+  .household-people-detail-grid,
+  .household-people-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .household-people-toolbar {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 530px) {
+  .household-people-dialog {
+    padding: 16px;
+  }
+
+  .household-people-dialog .household-people-field-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

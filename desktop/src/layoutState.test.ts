@@ -28,7 +28,7 @@ describe("Desktop layout state helpers", () => {
     const memberSections = SETTINGS_SECTIONS
       .filter(([id]) => canOpenSettingsSection(id, false))
       .map(([id]) => id);
-    expect(memberSections).toEqual(expect.arrayContaining(["appearance", "general", "members", "integrations", "notifications"]));
+    expect(memberSections).toEqual(expect.arrayContaining(["appearance", "general", "members", "member-preferences", "integrations", "notifications"]));
     expect(canOpenSettingsSection("household-profile", false)).toBe(false);
     expect(canOpenSettingsSection("household-profile", true)).toBe(true);
     expect(canOpenSettingsSection("notifications", false)).toBe(true);
