@@ -498,6 +498,13 @@ class V2DaemonServer:
                     result = self._owner_recovery_triage(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {'experimental_owner_continuation_list', 'experimental_owner_continuation_choose'}:
                     result = self._owner_continuation(connection, request)
+                elif isinstance(request, dict) and request.get('method') in {
+                        'get_dream_settings', 'set_dream_settings', 'list_dream_suggestions', 'dream_suggestion'}:
+                    if (not self.experimental_owner_ingress or not self.daemon.experimental_owner_only
+                            or request.get('version') != PROTOCOL_VERSION or not getattr(self.daemon, 'dreaming', None)):
+                        raise PermissionError('dream_unavailable')
+                    self._local_peer_uid(connection)
+                    result = self.daemon.dreaming.request(request['method'], request.get('params'))
                 elif isinstance(request, dict) and request.get('method') in {'get_owner_continuation_settings', 'set_owner_continuation_settings'}:
                     result = self._owner_continuation_settings(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
