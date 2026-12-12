@@ -41,6 +41,8 @@ import { FailedReferenceUnavailableError, PendingQuestionUnavailableError, Owner
 import { abandonOwnerRequest, decodeOwnerDeferral, listOwnerRecovery, sameOwnerDeferral, stopOwnerReadback, type OwnerDeferral, type OwnerRecoveryItem } from "./ownerRecovery";
 import { focusOwnerRecovery, OwnerRequestRecovery } from "./OwnerRecoveryPanel";
 import { ownerReadbackCopy } from "./ownerReadbackCopy";
+import { MoonStar } from "lucide-react";
+import { DreamSettings, DreamSuggestions, dreamAction } from "./Dreaming";
 import { OwnerContinuation } from "./OwnerContinuation";
 import { OwnerGmailApprovals } from "./OwnerGmailApprovals";
 import { OwnerContinuationSettings } from "./OwnerContinuationSettings";
@@ -90,7 +92,7 @@ type PollResponse = {
   active_owner_waiting_message_id?: unknown;
   status: { active_work: Record<string, string>; activity: { state?: string }; queue?: { ready?: number; processing?: number; retry_wait?: number } };
 };
-const SETTINGS_ICONS = { general: Settings, appearance: Palette, tools: Wrench, integrations: Plug, notifications: Bell, automations: CalendarClock, model: Brain, "system-one": Gauge, "agent-config": FileText, skills: Sparkles, members: UsersRound };
+const SETTINGS_ICONS = { dreaming: MoonStar, general: Settings, appearance: Palette, tools: Wrench, integrations: Plug, notifications: Bell, automations: CalendarClock, model: Brain, "system-one": Gauge, "agent-config": FileText, skills: Sparkles, members: UsersRound };
 const localDay = (timezone: string) => {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
@@ -1110,7 +1112,18 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const [draftNeedsReview, setDraftNeedsReview] = useState(false);
   const selectedFailure = failedReference?.owner === user && prompt.includes(failedReference.quote) ? failedReference : null;
   const command = prompt.trim().split(/\s+/, 1)[0].toLowerCase();
-  const killSwitchRequested = command === "/killswitch" && !selectedFailure;
+  const [dreamDraft, setDreamDraft] = useState<{ owner: string; id: string }>();
+  const validatingDream = useRef(false);
+  const dreamDraftCurrent = useRef({ prompt, dreamDraft });
+  dreamDraftCurrent.current = { prompt, dreamDraft };
+  useEffect(() => {
+    if (!dreamDraft) return;
+    if (!prompt.trim() || dreamDraft.owner !== user || !isAdmin || !connected) {
+      setDreamDraft(undefined);
+      setPrompt("");
+    }
+  }, [prompt, dreamDraft, user, isAdmin, connected]);
+  const killSwitchRequested = !dreamDraft && command === "/killswitch" && !selectedFailure;
   const reviewDraft = Boolean(prompt.trim()) && !killSwitchRequested && (draftNeedsReview || draftTaskChanged(draftTask, activeConversationMessageId));
   useEffect(() => {
     if (!prompt.trim()) { setDraftTask(undefined); setDraftNeedsReview(false); }
@@ -1133,6 +1146,10 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     const limitSnapshot = toolActionLimit;
     const value = draftSnapshot.trim();
     if (!value) return;
+    if (dreamDraft && (dreamDraft.owner !== user || !connected || !isAdmin || value.startsWith("/") || mode !== "normal" || ownerReplyTarget || selectedFailure)) {
+      setError("Send this suggestion as a new everyday request after other work finishes.");
+      return;
+    }
     if (killSwitchRequested) {
       setPrompt("");
       try {
@@ -1220,10 +1237,25 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         if (mode === "separate" && (!expectedActiveMessageId || ownerReplyTarget || selectedFailure)) {
           throw new Error("A separate request cannot use a reply or failed-request reference. Your draft is preserved.");
         }
+        if (dreamDraft) {
+          if (validatingDream.current) return;
+          validatingDream.current = true;
+          try {
+            await dreamAction(dreamDraft.id, "validate");
+          } catch {
+            throw new Error("Couldn’t verify the suggestion. Nothing was sent.");
+          } finally { validatingDream.current = false; }
+          if (ownerConversationRef.current !== ownerConversation || dreamDraftCurrent.current.prompt !== draftSnapshot
+            || dreamDraftCurrent.current.dreamDraft !== dreamDraft || ownerConversation.isWorking()) return;
+        }
         setOwnerConversationBusy(true);
         const submittedAt = new Date().toISOString();
         const queued = await ownerConversation.send(messagePrompt, ownerReplyTarget || undefined, selectedFailure?.id,
           mode === "separate" ? expectedActiveMessageId : undefined, maxToolActions, workReply);
+        if (dreamDraft) {
+          setDreamDraft(undefined);
+          void dreamAction(dreamDraft.id, "dismiss").catch(() => setError("Request submitted. Couldn’t dismiss the suggestion."));
+        }
         setToolActionLimit((current) => current === limitSnapshot ? "" : current);
         setOwnerClarificationNotice("");
         liveWorkReply.current = undefined;
@@ -1493,6 +1525,15 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           {timelineNodes}
           {calendarHistory.truncated && <p>Showing the latest 100 Calendar approvals for this day.</p>}
           {ownerConversationWorking && !activeTimelineMessageId && conversationDay === localDay(timezone) && <ConversationActivity startedAt={activityStartedAt} />}
+          {isAdmin && connected && workspace === "conversation" && conversationDay === localDay(timezone) &&
+            <DreamSuggestions key={`dream:${user}`} draftId={dreamDraft?.id}
+              blocked={!!(prompt || ownerReplyTarget || composerProject || activeConversationMessageId || ownerConversationBusy || dreamDraft)}
+              onWithdraw={() => { setPrompt(""); setDreamDraft(undefined); setError("This suggestion is no longer available. Its draft was removed."); }}
+              onDraft={(id, draft) => {
+                setDreamDraft({ owner: user, id });
+                setPrompt(draft);
+                window.requestAnimationFrame(() => textareaRef.current?.focus());
+              }} />}
           <OwnerContinuation key={user} request={daemonRequest} active={isAdmin && connected && ownerContinuationAvailable && conversationDay === localDay(timezone)} />
         </div>
         <CalendarEditReviews key={`calendar-edit:${user}`} timezone={timezone} active={ownerOnly && isAdmin && connected && workspace === "conversation" && conversationDay === localDay(timezone)}
@@ -1632,7 +1673,7 @@ function SettingsWorkspace({ active, isAdmin, user, initialTab, workspaceRequire
   const saveMemory = async () => { if (!memory) return; try { const current = await daemonRequest<{ user: { user_id: string } | null }>("current_user"); if (!current.user) return; const result = await daemonRequest<{ settings: MemorySettings }>("save_memory_settings", { actor_user_id: current.user.user_id, values: memory }); setMemory(result.settings); setMemoryNotice("Saved. New tasks use these limits."); } catch (cause) { setMemoryNotice(cause instanceof Error ? cause.message : "Memory settings could not be saved"); } };
   const allowed = canOpenSettingsSection(tab, isAdmin);
   return <section className="settings-workspace">
-    {tab !== "integrations" && <header className={`settings-workspace-header${tab === "model" ? " model-settings-header" : ""}`}><div>{tab === "members" && selectedMember ? <><nav className="settings-breadcrumb" aria-label="Breadcrumb"><span>Settings</span><ChevronRight aria-hidden="true" /><button onClick={returnToMembers}>Household members</button><ChevronRight aria-hidden="true" /><span aria-current="page">{selectedMember.name}</span></nav><h1 ref={headingRef} tabIndex={-1}>{selectedMember.name}</h1><p>Manage this member’s details and communication preferences.</p></> : <><p className="eyebrow">Settings / {SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</p><h1 ref={headingRef} tabIndex={-1}>{workspaceRequired ? "Set up Alphonse Workspace" : tab === "appearance" ? "Make yourself at home." : SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</h1><p>{tab === "appearance" ? "A familiar Alphonse, with a quieter canvas." : tab === "model" ? "Choose the model Alphonse uses for new tasks." : "Manage Alphonse from a dedicated workspace."}</p></>}</div></header>}
+    {tab !== "integrations" && <header className={`settings-workspace-header${tab === "model" ? " model-settings-header" : ""}`}><div>{tab === "members" && selectedMember ? <><nav className="settings-breadcrumb" aria-label="Breadcrumb"><span>Settings</span><ChevronRight aria-hidden="true" /><button onClick={returnToMembers}>Household members</button><ChevronRight aria-hidden="true" /><span aria-current="page">{selectedMember.name}</span></nav><h1 ref={headingRef} tabIndex={-1}>{selectedMember.name}</h1><p>Manage this member’s details and communication preferences.</p></> : <><p className="eyebrow">Settings / {SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</p><h1 ref={headingRef} tabIndex={-1}>{workspaceRequired ? "Set up Alphonse Workspace" : tab === "appearance" ? "Make yourself at home." : SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</h1><p>{tab === "appearance" ? "A familiar Alphonse, with a quieter canvas." : tab === "dreaming" ? "Alphonse can revisit conversations to spot chores he could take on. He’ll ask before taking responsibility." : tab === "model" ? "Choose the model Alphonse uses for new tasks." : "Manage Alphonse from a dedicated workspace."}</p></>}</div></header>}
     {!allowed && <p role="alert">This section requires an administrator.</p>}
     {workspaceRequired && <p className="settings-setup-notice" role="alert">{isAdmin ? "Choose and save a Workspace directory to continue." : "Ask the administrator to configure the Workspace directory."}</p>}
     {visitedSections.has("general") && <div hidden={tab !== "general"} className="general-settings">
@@ -1701,6 +1742,7 @@ function SettingsWorkspace({ active, isAdmin, user, initialTab, workspaceRequire
       <div className="setting-group"><MediaToolsSettingsSection /></div>
     </div>}
     {visitedSections.has("integrations") && <div hidden={tab !== "integrations"} className="mcp-workspace"><IntegrationsWorkspace key={`${user}:${integrationsOverviewRevision}`} user={user} isAdmin={isAdmin} active={active && tab === "integrations"} outlookRequested={outlookRequested} onOutlookOpened={onOutlookOpened} gmailRequested={gmailRequested} onGmailOpened={onGmailOpened} diagnosticTarget={diagnosticTarget} onCompleteDiagnostic={onCompleteDiagnostic} onReturnDiagnostic={onReturnDiagnostic} mcpSetupRequest={mcpSetupRequest} onCancelMcpSetup={onCancelMcpSetup} onConversation={onConversation} /></div>}
+    {visitedSections.has("dreaming") && isAdmin && <div hidden={tab !== "dreaming"}><DreamSettings key={user} active={active && tab === "dreaming"} /></div>}
     {visitedSections.has("automations") && isAdmin && <div hidden={tab !== "automations"}><AutomationsSettingsSection user={user} /></div>}
     {visitedSections.has("model") && isAdmin && <div hidden={tab !== "model"}><ModelSettingsSection /></div>}
     {visitedSections.has("system-one") && isAdmin && <div hidden={tab !== "system-one"}><SystemOneSettingsSection user={user} /></div>}

@@ -368,6 +368,8 @@ class V2Daemon:
             self.runtime.owner_gmail_search_service = OwnerGmailSearchService(
                 self.runtime.integration_management.accounts, self.optional_accounts)
         if self.experimental_owner_only and getattr(self.runtime.queue, 'db_path', None) not in (None, ':memory:'):
+            from alphonse.agent_v2.dreaming import Dreaming
+            self.dreaming = Dreaming(self.runtime)
             from alphonse.agent_v2.monitor import Monitor
             self.monitor = Monitor(self.runtime.queue, self.runtime.owner_gmail_search_service,
                 lambda: self.runtime.core.inference, lambda: datetime.now(timezone.utc))
@@ -609,6 +611,8 @@ class V2Daemon:
                     self._owner_monitor_thread = threading.Thread(
                         target=self._owner_monitor_loop, name='alphonse-monitor', daemon=True)
                     self._owner_monitor_thread.start()
+                if getattr(self, 'dreaming', None) is not None:
+                    self.dreaming.worker.start()
             except Exception as exc:
                 # Block another start before releasing the lifecycle lock,
                 # but perform stop/join after releasing it: IPC and worker
@@ -648,6 +652,8 @@ class V2Daemon:
 
     def _release_after_owner_quiescence(self) -> None:
         """Retain process exclusion until worker and accepted requests exit."""
+        if getattr(self, 'dreaming', None) is not None:
+            self.dreaming.worker.join()
         worker = self._processor_thread
         if worker is not None and worker.is_alive():
             worker.join()
@@ -2007,6 +2013,9 @@ class V2Daemon:
         self.ipc.stop()
         if self.experimental_owner_only:
             listener = getattr(self, '_owner_telegram_listener', None)
+            dreaming = getattr(self, 'dreaming', None)
+            if dreaming is not None:
+                dreaming.worker.stop()
             listener_stopped = listener is None or listener.stop(timeout=12)
             if self._processor_thread is not None and self._processor_thread.is_alive():
                 self._processor_thread.join(timeout=5)
@@ -2027,6 +2036,7 @@ class V2Daemon:
                     and (separate is None or not separate.is_alive())
                     and (readback is None or not readback.is_alive())
                     and (reminders is None or not reminders.is_alive())
+                    and (dreaming is None or not dreaming.worker.is_alive())
                     and (monitor_worker is None or not monitor_worker.is_alive())
                     and callable(wait) and wait(0)):
                 self._release_single_instance_lock()
