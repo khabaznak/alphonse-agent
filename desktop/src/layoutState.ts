@@ -42,7 +42,7 @@ export type Workspace = "conversation" | "household" | "work" | "settings";
 export const SETTINGS_SECTIONS = [
   ["appearance", "Appearance"], ["general", "General"], ["skills", "Skills & appearances"],
   ["household-profile", "Household profile"], ["members", "People"], ["member-preferences", "My preferences"], ["integrations", "Integrations"], ["notifications", "Notifications"],
-  ["agent-config", "Agent & diagnostics"], ["tools", "Tools"], ["automations", "Automations"],
+  ["dreaming", "Dreaming"], ["agent-config", "Agent & diagnostics"], ["tools", "Tools"], ["automations", "Automations"],
   ["model", "Model"], ["system-one", "System One"],
 ] as const;
 

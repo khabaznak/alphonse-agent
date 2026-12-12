@@ -1,0 +1,65 @@
+.dream {
+  container-type: inline-size;
+  width: min(740px, 100%);
+  min-width: 0;
+  padding: 0;
+  border: none;
+  margin: 0 auto;
+  overflow-wrap: anywhere;
+}
+.dream section {
+  padding: 20px;
+  margin: 12px 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+}
+.dream h2 { margin: 0; font-size: 17px; }
+.dream p { margin: 4px 0 0; color: var(--muted); white-space: pre-wrap; }
+.dream small { color: var(--muted); font-size: 13px; }
+.dream button { color: var(--accent); border: 1px solid var(--border); font-weight: 650; }
+.dream button:hover:enabled { background: var(--accent-soft); }
+.dream button.dream-primary { background: var(--accent); color: var(--accent-contrast); }
+.dream button.dream-primary:hover:enabled { background: var(--accent-hover); }
+.dream button.dream-link { background: transparent; border: none; }
+.dream-row, .dream-hours, .dream-actions, .dream label { display: flex; align-items: center; gap: 12px; }
+.dream-row { justify-content: space-between; }
+.dream-row small:first-child { flex: 1; }
+.dream-moon { flex: none; box-sizing: content-box; padding: 10px; border-radius: var(--radius-card); color: var(--accent); background: var(--accent-soft); }
+.dream input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 0; padding: 0; cursor: pointer; }
+.dream input[role=switch] {
+  appearance: none; width: 44px; height: 25px; padding: 3px; border: none;
+  border-radius: 30px; background: var(--muted);
+}
+.dream input[role=switch]:checked { background: var(--accent); }
+.dream input[role=switch]::before { content: ""; display: block; border-radius: 50%; background: var(--surface-raised); width: 19px; height: 19px; }
+.dream input[role=switch]:checked::before { margin-left: 19px; }
+.dream-scope {
+  display: grid; grid-template-columns: 145px 1fr 82px; gap: 28px;
+  align-items: center; padding: 16px 0; border-top: 1px solid var(--border); font-size: 13px;
+}
+.dream-scope:first-of-type, .dream p + .dream-scope { margin-top: 14px; }
+.dream-scope label { display: grid; gap: 4px; }
+.dream input[type=range] { width: 100%; padding: 0; margin: 8px 0 0; cursor: pointer; }
+.dream-scale > div { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+.dream-rule { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+.dream-hours, .dream-actions { flex-wrap: wrap; }
+.dream-hours { padding: 12px 0 0 30px; }
+.dream .dream-rule + p { margin-left: 30px; }
+.dream p.dream-summary { background: var(--accent-soft); color: var(--accent); padding: 12px 14px; border-radius: var(--radius-control); margin-top: 16px; }
+.dream details { margin: 20px 0; border-block: 1px solid var(--border); padding: 15px 0; }
+.dream details p { margin-top: 12px; }
+.dream summary { cursor: pointer; font-weight: 650; color: var(--accent); }
+@container (max-width: 580px) {
+  .dream section { padding: 15px; }
+  .dream-moon { display: none; }
+  .dream-scope { grid-template-columns: 1fr auto; gap: 12px; }
+  .dream-scope label { display: flex; }
+  .dream-scale { grid-column: 1 / -1; grid-row: 2; }
+  .dream-hours { padding-left: 0; }
+  .dream-hours label { display: grid; gap: 4px; }
+  .dream-hours input { padding: 6px; }
+  .dream-row { gap: 7px; }
+}
+
+.dream-row > label { flex: none; white-space: nowrap; }
