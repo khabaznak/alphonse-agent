@@ -586,3 +586,135 @@ it.each([
     localeSpy.mockRestore();
   }
 });
+
+it("distinguishes verified Settings evidence from a provider's live response", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const receipt = { label: "Read enabled integration settings", outcome: "Configuration read. Provider health requires a separate check" };
+  let events = [receipt];
+  const request = vi.fn(async () => ({ status: "completed", failure_code: null, notice: "Recorded evidence.", events })) as unknown as OwnerRequest;
+  const render = (historyRevision: number) => root.render(<ConversationWorkLog request={request} messageId={"a".repeat(32)} historyRevision={historyRevision} revealFailure active={false} />);
+  const card = () => container.querySelector(".conversation-evidence");
+  const hint = () => container.querySelector(".conversation-evidence-summary")?.textContent;
+  const statuses = () => [...(card()?.querySelectorAll(".conversation-evidence-status") ?? [])].map((status) => status.textContent);
+
+  try {
+    await act(async () => render(0));
+    expect(hint()).toBe("Settings read");
+    expect(card()?.textContent).toContain("This conversation");
+    expect(statuses()).toEqual(["Read", "Unchecked"]);
+    expect(card()?.textContent).not.toContain("Available");
+    expect(card()?.querySelector("button, a")).toBeNull();
+
+    events = [receipt, { label: "MCP connection check", outcome: "Server returned a tool catalog" }];
+    await act(async () => render(1));
+    expect(hint()).toBe("Live check");
+    expect(statuses()).toEqual(["Read", "Unchecked", "Checked"]);
+    expect(card()?.textContent).toContain("The Settings read did not test any provider connection.");
+    expect(card()?.textContent).toContain("The server returned its list of tools during this request.");
+
+    events = [{ ...receipt, outcome: "Settings read could not be verified" }, { label: "MCP connection check", outcome: "Connection check failed" }];
+    await act(async () => render(2));
+    expect(hint()).toBe("Check failed");
+    expect(statuses()).toEqual(["Unverified", "Check failed"]);
+    expect(card()?.querySelector("button, a")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it.each([
+  ["The tool did not run because its prerequisites or access checks did not pass", "Did not run", "Tool did not run"],
+  ["The check failed", "Failed", "Check failed"],
+  ["Source reported a pending result", "Pending", "Source reported pending"],
+  ["The action may have run. Its effect is unconfirmed", "Unconfirmed", "Effect unconfirmed"],
+])("shows the exact scope of the host receipt %s", async (outcome, expectedStatus, expectedHint) => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const request = vi.fn(async () => ({ status: "completed", failure_code: null, notice: "Recorded evidence.", events: [{ label: "Tool action", outcome }] })) as unknown as OwnerRequest;
+  try {
+    await act(async () => root.render(<ConversationWorkLog request={request} messageId={"c".repeat(32)} revealFailure active={false} />));
+    expect(container.querySelector(".conversation-evidence-status")?.textContent).toBe(expectedStatus);
+    expect(container.querySelector(".conversation-evidence-summary")?.textContent).toBe(expectedHint);
+    expect(container.querySelector(".conversation-evidence")?.textContent).not.toMatch(/Delivered|Queued|Granted/);
+    expect(container.querySelector(".conversation-evidence button, .conversation-evidence a")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("keeps cancellation separate from evidence about whether an action ran", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const request = vi.fn(async () => ({ status: "cancelled", failure_code: null, notice: "Recorded evidence.",
+    events: [{ label: "Tool action", outcome: "The action may have run. Its effect is unconfirmed" }],
+    activity: { recorded_action_count: 1, unconfirmed_effect_count: 1, pending_tool: true },
+  })) as unknown as OwnerRequest;
+  try {
+    await act(async () => root.render(<ConversationWorkLog request={request} messageId={"d".repeat(32)} revealFailure active={false} />));
+    expect(container.querySelector(".conversation-evidence-summary")?.textContent).toBe("Cancelled");
+    const card = container.querySelector(".conversation-evidence");
+    expect(card?.textContent).toContain("This request was cancelled.");
+    expect(card?.textContent).toContain("An action may have run.");
+    expect(card?.textContent).not.toContain("Tool request");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("preserves focus while expiring a receipt and renders only generic withheld evidence", async () => {
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  let resolveRefresh: (result: unknown) => void = () => {};
+  const refresh = new Promise((resolve) => { resolveRefresh = resolve; });
+  const request = vi.fn().mockResolvedValueOnce({ status: "completed", failure_code: null, notice: "Recorded evidence.",
+    events: [{ label: "MCP connection check", outcome: "Server returned a tool catalog" }],
+  }).mockReturnValue(refresh) as unknown as OwnerRequest;
+  const render = (historyRevision: number) => root.render(<ConversationWorkLog request={request} messageId={"e".repeat(32)} historyRevision={historyRevision} revealFailure active={false} />);
+
+  try {
+    await act(async () => render(0));
+    const summary = container.querySelector("summary")!;
+    const details = container.querySelector<HTMLDetailsElement>(".conversation-work-log-details")!;
+    details.open = true;
+    details.querySelector("summary")?.focus();
+    expect(container.querySelector(".conversation-evidence-status")?.textContent).toBe("Checked");
+    await act(async () => render(1));
+    expect(container.querySelector("summary")).toBe(summary);
+    expect(document.activeElement).toBe(details.querySelector("summary"));
+    expect(container.querySelector(".conversation-evidence")).toBeNull();
+    expect(container.textContent).not.toContain("Server returned a tool catalog");
+
+    await act(async () => resolveRefresh({ status: "completed", failure_code: null, notice: "Recorded evidence.",
+      events: [{ label: "Private provider", outcome: "Earlier evidence is unavailable", gmail_label: "Private channel" }],
+      activity: { recorded_action_count: 1, unconfirmed_effect_count: 0, pending_tool: false,
+        latest: { tool_kind: "mail_search", outcome: "source_withheld", effects: "not_reported", gmail_label: "Private label" } },
+    }));
+    expect(document.activeElement).toBe(details.querySelector("summary"));
+    expect(container.querySelector(".conversation-evidence-summary")?.textContent).toBe("Evidence withheld");
+    expect(container.querySelector(".conversation-evidence-status")?.textContent).toBe("Withheld");
+    expect(container.textContent).not.toMatch(/Private|MCP connection|tool catalog/);
+    expect(container.querySelector(".conversation-evidence button, .conversation-evidence a")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
+
+it("does not derive a receipt from generic technical labels or prose", async () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const request = vi.fn(async () => ({ status: "completed", failure_code: null, notice: "Recorded evidence.", events: [
+    { label: "Checked Google Calendar", outcome: "Observation recorded" },
+    { label: "Read enabled integration settings", outcome: "Configured, available, and checked" },
+    { label: "MCP connection check", outcome: "Connected and delivered to a household member" },
+  ] })) as unknown as OwnerRequest;
+  try {
+    await act(async () => root.render(<ConversationWorkLog request={request} messageId={"f".repeat(32)} revealFailure active={false} />));
+    expect(container.querySelector(".conversation-evidence")).toBeNull();
+    expect(container.querySelector(".conversation-evidence-summary")).toBeNull();
+    expect(container.textContent).toContain("Recorded work is available in technical details.");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

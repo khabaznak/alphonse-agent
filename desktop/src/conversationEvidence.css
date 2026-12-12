@@ -1,0 +1,75 @@
+.conversation-evidence-summary {
+  display: inline-block;
+  margin-inline-start: .6rem;
+  font-weight: 400;
+}
+
+.conversation-evidence {
+  margin-block: .35rem .5rem;
+  padding: .75rem .9rem .15rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+
+.conversation-evidence p {
+  margin: 0;
+}
+
+.conversation-evidence strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.conversation-evidence-scope strong {
+  margin-inline-end: .3rem;
+}
+
+.conversation-evidence ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.conversation-work-log .conversation-evidence li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, max-content);
+  align-items: start;
+  gap: .15rem .65rem;
+  margin: 0;
+  padding-block: .55rem;
+}
+
+.conversation-evidence li + li {
+  border-block-start: 1px solid var(--border);
+}
+
+.conversation-evidence li p {
+  grid-column: 1 / -1;
+}
+
+.conversation-evidence-status {
+  justify-self: end;
+  max-inline-size: 9.5rem;
+  padding: .1rem .4rem;
+  border-radius: 5px;
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: .75rem;
+  text-align: end;
+}
+
+.conversation-evidence-status[data-tone="verified"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.conversation-evidence-status[data-tone="uncertain"] {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.conversation-evidence-status[data-tone="restricted"] {
+  background: var(--danger-soft);
+  color: var(--danger);
+}

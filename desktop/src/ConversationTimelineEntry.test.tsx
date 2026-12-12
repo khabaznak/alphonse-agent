@@ -487,3 +487,18 @@ it("puts the live status immediately before the active request's work log", () =
   expect(render(true)).toMatch(/class="conversation-request-work is-active"><div class="conversation-activity"[\s\S]*?<\/div><details id="conversation-work-log-[^"]+" class="conversation-work-log" open=""/);
   expect(render(false)).not.toContain('class="conversation-activity"');
 });
+
+it("renders one completed Work log after its owner reply using the request ID", () => {
+  const request: ChatMessage = { id: "f".repeat(32), role: "user", content: "Check the connection" };
+  const reply: ChatMessage = { id: `owner:${request.id}`, role: "assistant", content: "The MCP server responded" };
+  const props = { questions: [], user: "owner", timezone: "UTC", onDone: async () => {},
+    projectName: "", memoize: false, renderMarkdown: false, failures: [], onFailureDismissedChange: () => {},
+    workLogRequest: async () => { throw new Error("static render"); } };
+  const html = renderToStaticMarkup(<>
+    <ConversationTimelineEntry {...props} message={request} workLogPlacement={{ kind: "after-reply" }} />
+    <ConversationTimelineEntry {...props} message={reply} workLogPlacement={{ kind: "reply", request }} />
+  </>);
+  expect(html.match(/class="conversation-work-log"/g)).toHaveLength(1);
+  expect(html.indexOf("The MCP server responded")).toBeLessThan(html.indexOf(`id="conversation-work-log-${request.id}"`));
+  expect(html).not.toContain(`id="conversation-work-log-${reply.id}"`);
+});

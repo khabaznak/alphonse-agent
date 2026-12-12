@@ -81,3 +81,42 @@ it("places a Calendar approval between its request and newer conversation", () =
   expect(buildConversationTimeline(messages, [], {}, {}, [], {}, [receipt]).map(item => item.key))
     .toEqual(["message:propose", "calendar-receipt:approved", "message:later"]);
 });
+
+it("binds Work log placement to a visible desktop request and its owner reply ID across intervening turns", () => {
+  const request: ChatMessage = { id: "a".repeat(32), role: "user", source: "desktop", content: "First request", sequence: 1 };
+  const interleaved: ChatMessage = { id: "b".repeat(32), role: "user", content: "Newer request", sequence: 2 };
+  const reply: ChatMessage = { id: `owner:${request.id}`, role: "assistant", content: "Answer to first request", sequence: 3 };
+  const items = buildConversationTimeline([reply, interleaved, request], [], {}, {}, [], {}, [], { owner: "owner", keepBesideRequest: [] });
+  expect(items).toMatchObject([
+    { message: request, workLogPlacement: { kind: "after-reply" } },
+    { message: interleaved },
+    { message: reply, workLogPlacement: { kind: "reply", request } },
+  ]);
+  expect(items[1]).not.toHaveProperty("workLogPlacement");
+  const durable = { ...reply, source: "desktop", private_reply_owner: "owner" };
+  expect(buildConversationTimeline([request, durable], [], {}, {}, [], {}, [], { owner: "owner", keepBesideRequest: [] })[1])
+    .toMatchObject({ workLogPlacement: { kind: "reply", request } });
+});
+
+it("keeps Work logs with active, failed, and partial requests and requires an authorized visible reply", () => {
+  const request: ChatMessage = { id: "c".repeat(32), role: "user", source: "desktop", content: "Request" };
+  const reply: ChatMessage = { id: `owner:${request.id}`, role: "assistant", source: "desktop", content: "Answer" };
+  const active = { owner: "owner", keepBesideRequest: [request.id] };
+  const settled = { owner: "owner", keepBesideRequest: [] };
+  const examples: { messages: ChatMessage[]; placement?: typeof active; pending?: Record<string, ChatMessage> }[] = [
+    { messages: [request, reply], placement: active },
+    { messages: [{ ...request, failure_code: "answer_unverified" }, reply], placement: settled },
+    { messages: [{ ...request, failure_recovery: { kind: "partial" } }, reply], placement: settled },
+    { messages: [request, reply], placement: settled, pending: { task: reply } },
+    { messages: [request, { ...reply, private_reply_owner: "different-owner" }], placement: settled },
+    { messages: [{ ...request, source: "telegram" }, reply], placement: settled },
+    { messages: [request, { ...reply, role: "system" }], placement: settled },
+    { messages: [request, { ...reply, id: "different-reply" }], placement: settled },
+    { messages: [reply], placement: settled },
+    { messages: [request, reply] },
+  ];
+  for (const { messages, placement, pending = {} } of examples) {
+    expect(buildConversationTimeline(messages, [], pending, {}, [], {}, [], placement)
+      .every((item) => !("workLogPlacement" in item))).toBe(true);
+  }
+});
