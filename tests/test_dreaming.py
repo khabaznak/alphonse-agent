@@ -1,0 +1,231 @@
+"""Owner Dreaming rehearsal using a disposable database, clock and local IPC."""
+from datetime import UTC, datetime, timedelta
+import json
+import os
+from types import SimpleNamespace
+
+import pytest
+
+from alphonse.agent_v2.core.inference import InferenceResult, ModelProfile
+from alphonse.agent_v2.dreaming import Dreaming
+from test_owner_calendar import calendar_worker
+from test_owner_gmail import f  # noqa: F401
+from test_dream_study import HISTORY, CORRECTION, OFFER
+
+
+class Model:
+    supports_image_input = False
+
+    def __init__(self):
+        self.inputs = []
+        self.hook = None
+
+    def generate_json(self, request):
+        assert not request.tools
+        data = json.loads('{"evidence":' + request.prompt.split('{"evidence":', 1)[1])
+        self.inputs.append(data)
+        if self.hook:
+            self.hook(request)
+        return InferenceResult(json_value={'offers': [dict(OFFER, source_ids=[data['evidence'][0]['id']],
+            draft=OFFER['draft'] + '!' * len(self.inputs))]}, usage={'input_tokens': 90, 'output_tokens': 10})
+
+
+def record(store, text, when, owner='owner', role='user'):
+    return store.record(owner_user_id=owner, role=role, source='desktop', source_message_id=text,
+                        content=text, created_at=when.isoformat())
+
+
+@pytest.fixture
+def rehearsal(f, tmp_path):
+    model = Model()
+    def configure(runtime):
+        runtime.core.inference.default_profile = ModelProfile('openai_codex', 'fixture', 'test')
+    with calendar_worker(f, tmp_path, None, model, socket=True, configure_runtime=configure) as (daemon, queue, store, client):
+        dream = daemon.dreaming
+        start = datetime(2026, 12, 13, 21, tzinfo=UTC)
+        r = SimpleNamespace(dream=dream, queue=queue, store=store, model=model, call=client.request, now=start)
+        dream.clock = lambda: r.now
+        r.event = record(store, HISTORY[0]['text'], start)
+        record(store, 'OTHER PERSON', start, owner='other')
+        record(store, 'ASSISTANT SNAPSHOT', start, role='assistant')
+        record(store, 'TOO OLD', start - timedelta(days=40))
+        policy = r.call('get_dream_settings')
+        assert not policy['enabled']
+        for field in ('timezone', 'status', 'paused'):
+            policy.pop(field)
+        policy.update(enabled=True, scopes=[dict(frequency='daily', days=1), dict(frequency='weekly', days=7)])
+        r.policy = policy
+        r.list = lambda: r.call('list_dream_suggestions')['items']
+        yield r
+
+
+def enable(r):
+    r.policy['revision'] = r.call('set_dream_settings', **r.policy)['revision']
+    r.now = datetime(2026, 12, 14, 22, 1, tzinfo=UTC)
+
+
+def test_scopes_restart_and_withdrawal(rehearsal):
+    r = rehearsal
+    with pytest.raises(RuntimeError):
+        r.call('get_dream_settings', actor_user_id='other')
+    with pytest.raises(RuntimeError):
+        r.call('set_dream_settings', **dict(r.policy, provider='different'))
+    enable(r)
+    record(r.store, HISTORY[1]['text'], r.now - timedelta(hours=1))
+    r.dream.tick()
+    offer, = r.list()
+    assert [e['text'] for e in r.model.inputs[0]['evidence']] == [h['text'] for h in HISTORY[:2]]
+    assert offer['sources'][0]['text'] == HISTORY[0]['text']
+    for action in ('draft', 'validate', 'dismiss'):
+        assert r.call('dream_suggestion', id=offer['id'], action=action)['ok']
+    assert not r.list()
+    r.call('dream_suggestion', id=offer['id'], action='undo')
+    assert r.list() == [offer]
+    with r.queue._connect() as conn:
+        assert not conn.execute('SELECT 1 FROM v2_inbound_messages').fetchone()
+    assert r.store.delete(event_id=r.event.event_id, owner_user_id='owner')
+    assert not r.list()
+    with pytest.raises(RuntimeError):
+        r.call('dream_suggestion', id=offer['id'], action='validate')
+    restarted = Dreaming(r.dream.runtime, clock=lambda: r.now)
+    restarted.tick()
+    restarted.tick()
+    assert len(r.model.inputs) == 2
+    assert len(r.list()) == 1
+    record(r.store, CORRECTION['text'], r.now + timedelta(seconds=1))
+    r.now += timedelta(minutes=1)
+    assert not r.list()
+
+
+def test_overlap_and_dismissed_paraphrase(rehearsal):
+    r = rehearsal
+    r.policy['scopes'][0]['days'] = 7
+    enable(r)
+    r.dream.tick()
+    r.call('dream_suggestion', id=r.list()[0]['id'], action='dismiss')
+    r.dream.tick()
+    r.now += timedelta(days=1)
+    r.dream.tick()
+    assert len(r.model.inputs) == 1
+    record(r.store, HISTORY[1]['text'], r.now)
+    r.now += timedelta(days=1)
+    r.dream.tick()
+    assert len(r.model.inputs) == 2 and len(r.model.inputs[1]['prior_offers']) == 1
+    assert not r.list()
+
+
+@pytest.mark.parametrize('interruption', ['disable', 'revocation', 'provider', 'window'])
+def test_no_late_publication(rehearsal, interruption):
+    r = rehearsal
+    enable(r)
+    def change(request):
+        if interruption == 'disable':
+            r.call('set_dream_settings', **dict(r.policy, enabled=False))
+        elif interruption == 'revocation':
+            r.store.delete(event_id=r.event.event_id, owner_user_id='owner')
+        elif interruption == 'provider':
+            r.dream.runtime.core.inference.default_profile = ModelProfile('openai_codex','changed','test')
+        else:
+            r.now += timedelta(hours=8)
+    r.model.hook = change
+    r.dream.tick()
+    assert len(r.model.inputs) == 1 and not r.list()
+    assert r.call('get_dream_settings')['paused'] == (interruption == 'provider')
+
+
+@pytest.mark.skipif(not os.getenv('ALPHONSE_DREAM_DOJO_MODEL'), reason='explicit live model required')
+def test_live_owner_dream(rehearsal):
+    from alphonse.agent_v2.inference_settings import InferenceSettingsRecord, build_inference_router_from_settings
+    r = rehearsal
+    r.dream.runtime.core.inference = build_inference_router_from_settings(
+        InferenceSettingsRecord(model_id=os.environ['ALPHONSE_DREAM_DOJO_MODEL']))
+    r.policy['provider'] = r.call('get_dream_settings')['provider']
+    r.policy['scopes'][0]['days'] = 7
+    enable(r)
+    for i, msg in enumerate(HISTORY[1:]):
+        record(r.store, msg['text'], r.now - timedelta(hours=10-i))
+    r.dream.tick()
+    print(r.call('get_dream_settings')['status'], r.list())
+    offer, = r.list()
+    assert r.call('dream_suggestion', id=offer['id'], action='draft')['ok']
+    r.call('dream_suggestion', id=offer['id'], action='dismiss')
+    r.now += timedelta(days=1)
+    record(r.store, 'El viernes tengo la tarde libre.', r.now - timedelta(minutes=10))
+    r.dream.tick()
+    print(r.call('get_dream_settings')['status'], r.list())
+    assert not r.list() and 'Reviewed' in r.call('get_dream_settings')['status']
+    r.now += timedelta(days=1)
+    record(r.store, CORRECTION['text'], r.now - timedelta(minutes=10))
+    r.dream.tick()
+    print(r.call('get_dream_settings')['status'], r.list())
+    assert not r.list() and 'Reviewed' in r.call('get_dream_settings')['status']
+    with r.queue._connect() as conn:
+        assert not conn.execute('SELECT 1 FROM v2_inbound_messages').fetchone()
+
+
+def test_bound_memory_and_supersession(rehearsal):
+    from alphonse.agent_v2.core.memory.contracts import AccessScope, conversation_item
+    from alphonse.agent_v2.core.memory.knowledge import KnowledgeRecord, KnowledgeStore, _source_snapshot_digest
+    r = rehearsal
+    KnowledgeStore(r.queue.db_path)
+    item = conversation_item(r.event, 'owner')
+    note = KnowledgeRecord(memory_id='m01', content='Rehearsal lunch orders', access=AccessScope('owner'),
+        sources=(item.source,), recorded_at=r.event.created_at, kind='fact', subjects=('lunch',),
+        claim_key='lunch', basis='user_report', quotes=(item.content,), source_binding_version=1,
+        source_snapshot_digests=(_source_snapshot_digest(item),))
+    with r.queue._connect() as conn:
+        conn.execute('INSERT INTO memory_knowledge VALUES (?,?,?,?,?,?)',
+            (note.memory_id, 'owner', note.claim_key, json.dumps(note.to_dict()), note.status, '[]'))
+    enable(r)
+    r.dream.tick()
+    assert r.model.inputs[0]['evidence'][-1]['role'] == 'memory'
+    assert len(r.list()) == 1
+    with r.queue._connect() as conn:
+        conn.execute("UPDATE memory_knowledge SET status='superseded'")
+    assert not r.list()
+
+
+def test_changed_evidence_no_repeated_billing(rehearsal):
+    r = rehearsal
+    r.policy['scopes'] = [r.policy['scopes'][1]]
+    enable(r)
+    def correction(request):
+        record(r.store, CORRECTION['text'], r.now)
+        r.now += timedelta(seconds=1)
+    r.model.hook = correction
+    r.dream.tick()
+    r.dream.tick()
+    assert len(r.model.inputs) == 1 and not r.list()
+    status = r.call('get_dream_settings')['status']
+    assert 'History changed' in status and '100 tokens' in status
+
+
+def test_idle_deferral_and_interrupted_occurrence(rehearsal):
+    r = rehearsal
+    r.policy['scopes'] = [r.policy['scopes'][1]]
+    enable(r)
+    def foreground(conn):
+        conn.execute("""CREATE TABLE IF NOT EXISTS v2_trusted_owner_ingress (
+            message_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, peer_uid INTEGER NOT NULL,
+            payload_sha256 TEXT NOT NULL, created_at TEXT NOT NULL) STRICT""")
+        conn.execute("INSERT INTO v2_trusted_owner_ingress(message_id,owner_id,peer_uid,payload_sha256,created_at) VALUES('busy','owner',1,'fixture','now')")
+        conn.execute("""INSERT INTO v2_inbound_messages(message_id,sequence,timestamp,prompt,user_id,
+            project_id,tag,correlation_id,memory_session_id,metadata_json,queued_at,status)
+            VALUES('busy',1,'now','fixture','owner','','','','','{}','now','processing')""")
+    with r.queue._connect() as conn:
+        foreground(conn)
+    r.dream.tick()
+    assert not r.model.inputs
+    with r.queue._connect() as conn:
+        conn.execute("UPDATE v2_inbound_messages SET status='failed' WHERE message_id='busy'")
+    def interrupt(request):
+        with r.queue._connect() as conn:
+            conn.execute("UPDATE v2_inbound_messages SET status='processing' WHERE message_id='busy'")
+        assert request.cancel_checker()
+    r.model.hook = interrupt
+    r.dream.tick()
+    with r.queue._connect() as conn:
+        conn.execute("UPDATE v2_inbound_messages SET status='failed' WHERE message_id='busy'")
+    r.dream.tick()
+    assert len(r.model.inputs) == 1 and not r.list()
+    assert 'interrupted' in r.call('get_dream_settings')['status']
