@@ -777,7 +777,7 @@ def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, m
     assert home.calls == expected_calls
 
 
-@pytest.mark.parametrize('condition', ['authorized', 'eligible_later', 'missing_dispatch', 'unapproved_readback',
+@pytest.mark.parametrize('condition', ['authorized', 'discovered', 'eligible_later', 'missing_dispatch', 'unapproved_readback',
                                        'revoked_before_readback', 'revoked_during_readback',
                                        'stopped', 'stop_foreground', 'superseded',
                                        'revoked_before_pickup', 'revoked_before_ack'])
@@ -829,7 +829,12 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
                 value = {'kind': 'tool', 'tool_id': OWNER_CLOCK_TOOL_ID, 'arguments': {}, 'text': None}
                 return InferenceResult(json_value=value, raw_response=json.dumps(value),
                                        usage={'input_tokens': 100, 'output_tokens': 20})
-            assert len(self.requests) == 1
+            if condition == 'discovered' and len(self.requests) == 1:
+                self.requests.append(request)
+                value = {'kind': 'tool', 'tool_id': owner_mcp.CATALOG_TOOL, 'arguments': {'query': WRITE}, 'text': None}
+                return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
+            assert len(self.requests) == (2 if condition == 'discovered' else 1)
             self.requests.append(request)
             value = {'kind': 'tool', 'tool_id': self.tool_id, 'arguments': self.arguments, 'text': None}
             return InferenceResult(json_value=value, raw_response=json.dumps(value),
@@ -934,8 +939,11 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
         assert 'failure_code' not in history_entry(old_client)
         before = checkpoint()
         saved = json.loads(before['task_state_json'])['metadata']
-        assert len(saved['owner_read_observations']) == 1
-        assert next(iter(saved['owner_read_observations'].values()))['tool_id'] == OWNER_CLOCK_TOOL_ID
+        expected_tools = [OWNER_CLOCK_TOOL_ID]
+        if condition == 'discovered':
+            expected_tools.append(owner_mcp.CATALOG_TOOL)
+        assert sorted(item['tool_id'] for item in saved['owner_read_observations'].values()) == sorted(expected_tools)
+        assert 'owner_household_view' in saved
         assert saved['owner_read_pending_action']['tool_id'] == owner_mcp.WRITE_TOOL
 
         with queue._connect() as conn:
@@ -1073,7 +1081,7 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
             pause(client)
             with pytest.raises(RuntimeError, match='owner_recovery_unavailable'):
                 client.request('experimental_owner_take_draft', message_id=message_id)
-        elif condition in {'authorized', 'eligible_later', 'stop_foreground', 'revoked_before_ack'}:
+        elif condition in {'authorized', 'discovered', 'eligible_later', 'stop_foreground', 'revoked_before_ack'}:
             wait_for_status(client, message_id, 'ready')
             answer = client.request('experimental_owner_take_draft', message_id=message_id)
             assert answer['message_id'] == message_id and 'Home Assistant reported the device was on.' in answer['message']
@@ -1125,7 +1133,7 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
             with pytest.raises(RuntimeError, match='owner_desktop_pickup_unavailable'):
                 client.request('experimental_owner_take_draft', message_id=message_id)
         assert poll_readback(client)['active_owner_readback_message_id'] is None
-        assert len(provider.requests) == 2
+        assert len(provider.requests) == 1 + len(expected_tools)
         assert home.lamp_on and home.calls == expected_calls
 
         if separate_id is None:

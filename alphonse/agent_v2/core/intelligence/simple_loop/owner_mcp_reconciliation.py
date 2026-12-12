@@ -13,7 +13,7 @@ from alphonse.agent_v2.core.messages.sqlite_queue import _row_to_message
 from alphonse.agent_v2.integrations.mcp_management import McpManagement
 
 from . import owner_mcp
-from .owner_atomic_checkpoint import _decision_digest, observation_digest
+from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, _decision_digest, observation_digest
 from .owner_claim_continuity import _expired_checkpoint, _has_other_work, _rebind
 from .owner_deferred_work import _restorable_binding
 from .single_loop_candidate import CandidateState
@@ -116,7 +116,16 @@ def _matches_attempt(attempt, pending, arguments):
             and attempt['arguments_sha256'] == _decision_digest(arguments))
 
 
-def _decode(raw, task):
+def _restorable_read(connection, service, actor, item):
+    if not isinstance(item, dict) or item.get('tool_id') != owner_mcp.CATALOG_TOOL:
+        return _restorable_binding(item)
+    # Discovery is a Settings read. A previous page grants no authority for readback.
+    page = item.get('mcp_observation')
+    return (item.get('actor') == actor and observation_digest(page) == item.get('observation_sha256')
+            and owner_mcp._catalog_page(service.approved_tools_locked(connection, actor), item['arguments']) == page)
+
+
+def _decode(raw, task, connection, service):
     metadata = raw['metadata']
     envelope = metadata[STATE_KEY]
     if (set(envelope) != {'schema_version', 'state', 'budget'}
@@ -127,10 +136,11 @@ def _decode(raw, task):
     observations = metadata[_OBSERVATIONS]
     required = set(task.metadata) | {STATE_KEY, _OBSERVATIONS, _PENDING, _SELECTION}
     if (state.task_id != task.message_id or state.actor != task.user
-            or not required <= metadata.keys() <= required | {'owner_activity_intent'}
+            or not required <= metadata.keys() <= required | {'owner_activity_intent', 'owner_household_view'}
             or not isinstance(observations, dict) or set(observations) != set(state.evidence_sources)
-            or not all(_restorable_binding(item) for item in observations.values())):
+            or not all(_restorable_read(connection, service, state.actor, item) for item in observations.values())):
         raise CheckpointConflict('owner_mcp_reconciliation_unavailable')
+    OwnerAtomicCheckpoint._check_household(connection, state.actor, metadata)
     return state, budget
 
 
@@ -150,7 +160,7 @@ def _eligible_readback(connection, queue, store, service, message_id, lease_owne
         if old.claim_receipt.lease_owner == lease_owner:
             return None
         attempt = _attempt(connection, message_id)
-        state, budget = _decode(raw, task)
+        state, budget = _decode(raw, task, connection, service)
         pending, arguments = _pending_write(raw, state, budget)
         if (not _matches_attempt(attempt, pending, arguments)
                 or attempt['successor_claim'] is not None
