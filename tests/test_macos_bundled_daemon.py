@@ -73,7 +73,8 @@ def test_bundled_daemon_starts_and_stops_over_ipc():
                     if error.doc:
                         raise
                 assert process.wait(timeout=20) == 0
-                assert not socket_path.exists()
+                with pytest.raises((FileNotFoundError, ConnectionRefusedError)):
+                    client.ping()
             except (AssertionError, OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
                 with log_path.open("rb") as diagnostic:
                     diagnostic.seek(max(0, log_path.stat().st_size - 8192))

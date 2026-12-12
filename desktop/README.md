@@ -23,7 +23,7 @@ requirements.txt`), including the event-worker JSON Schema dependency.
 Tauri expects a target-specific executable at
 `src-tauri/binaries/alphonse-daemon-<target-triple>`. The committed macOS ARM
 wrapper starts the daemon from the project virtual environment for development.
-Build the release bundle with the standalone sidecar from `desktop/`:
+Run the release build from `desktop/` to bundle the standalone daemon.
 
 ```bash
 ../.venv/bin/python -m pip install pyinstaller
