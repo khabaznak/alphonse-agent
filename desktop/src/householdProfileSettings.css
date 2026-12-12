@@ -1,0 +1,321 @@
+.household-profile,
+.household-profile-form {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.household-profile-card {
+  min-width: 0;
+  padding: clamp(14px, 2.15vw, 22px);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.household-profile-card-heading,
+.household-profile-banner,
+.household-profile-banner-text,
+.household-profile-field-meta,
+.household-profile-footer,
+.household-profile-dialog-heading,
+.household-profile-note-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+}
+.household-profile-card-heading h2,
+.household-profile-dialog-heading h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.household-profile-card p,
+.household-profile-dialog-heading p,
+.household-profile-footer p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.household-profile-tag {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--success-soft);
+  color: var(--success);
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.household-profile-tag-neutral {
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--muted);
+}
+.household-profile button,
+.household-profile-dialog button {
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-raised);
+  font-weight: 700;
+}
+.household-profile button:not(:disabled):hover,
+.household-profile-dialog button:not(:disabled):hover {
+  background: var(--surface-subtle);
+}
+.household-profile-card-heading button,
+.household-profile-footer [role="status"] span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.household-profile textarea,
+.household-profile-dialog textarea {
+  display: block;
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 12px;
+  border: 1px solid var(--input-border);
+  border-radius: 8px;
+  background: var(--canvas);
+  resize: vertical;
+}
+.household-profile-card > textarea,
+.household-profile-note {
+  margin-top: 12px;
+}
+.household-profile-note-heading label {
+  overflow-wrap: anywhere;
+  font-weight: 700;
+}
+.household-profile-note-heading:not(:empty) label:not(.household-profile-hidden-label) {
+  align-self: center;
+}
+.household-profile-note-heading:has(label:not(.household-profile-hidden-label)) {
+  margin-bottom: 5px;
+}
+.household-profile-field-meta {
+  font-size: 12px;
+  color: var(--muted);
+}
+.household-profile-field-meta output {
+  flex: none;
+  align-self: center;
+  font-variant-numeric: tabular-nums;
+}
+.household-profile .household-profile-field-error,
+.household-profile-dialog .household-profile-field-error,
+.household-profile .household-profile-remove,
+.household-profile-dialog .household-profile-remove {
+  color: var(--danger);
+}
+.household-profile textarea[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+.household-profile-banner {
+  align-items: center;
+  padding: 12px 15px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-subtle);
+}
+.household-profile-banner-text {
+  align-items: center;
+  justify-content: flex-start;
+}
+.household-profile-banner-text svg {
+  flex: none;
+  color: var(--warning);
+}
+.household-profile-banner p {
+  margin: 2px 0 0;
+  color: var(--muted);
+}
+.household-profile-banner button {
+  flex: none;
+}
+.household-profile-recovery,
+.household-profile-inline-warning {
+  background: var(--warning-soft);
+}
+.household-profile-error {
+  background: var(--danger-soft);
+}
+.household-profile-relationships {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.household-profile-relationships li + li {
+  border-top: 1px solid var(--border);
+}
+.household-profile-relationships button {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 40px;
+  padding: 7px 4px;
+  border: 0;
+  background: transparent;
+  font-weight: 500;
+  text-align: left;
+}
+.household-profile-relationships button span {
+  overflow-wrap: anywhere;
+}
+.household-profile-relationships button > svg:last-child {
+  color: var(--accent);
+}
+.household-profile .household-profile-primary,
+.household-profile-dialog .household-profile-primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+.household-profile .household-profile-primary:not(:disabled):hover,
+.household-profile-dialog .household-profile-primary:not(:disabled):hover {
+  border-color: var(--accent-hover);
+  background: var(--accent-hover);
+}
+.household-profile-footer {
+  align-items: center;
+  padding: 12px 0 2px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 13px;
+}
+.household-profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.household-profile-status-message {
+  margin: 0;
+  color: var(--muted);
+}
+.household-profile-status-message:empty,
+.household-profile-hidden-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.household-profile-dialog {
+  width: min(690px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: clamp(14px, 3vw, 24px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  overscroll-behavior: contain;
+  box-shadow: 0 12px 38px var(--shadow);
+}
+.household-profile-dialog::backdrop {
+  background: var(--overlay);
+}
+.household-profile-dialog-heading {
+  margin-bottom: 12px;
+}
+.household-profile-dialog .household-profile-icon-button {
+  display: grid;
+  flex: none;
+  align-items: center;
+  justify-items: center;
+  width: 36px;
+  padding: 0;
+}
+.household-profile-dialog-fields,
+.household-profile-relationship-fields,
+.household-profile-comparison {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.household-profile-comparison,
+.household-profile-relationship-fields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.household-profile-dialog-fields > label,
+.household-profile-relationship-fields > label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-weight: 700;
+}
+.household-profile-dialog .household-profile-inline-warning {
+  padding: 8px 10px;
+  border-radius: 7px;
+  color: var(--warning);
+}
+.household-profile-dialog-fields p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.household-profile-fieldset,
+.household-profile-current {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.household-profile-current summary,
+.household-profile-fieldset legend {
+  font-weight: 700;
+}
+.household-profile-source {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+}
+.household-profile-source h3,
+.household-profile-current h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.household-profile-source label,
+.household-profile-source > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.household-profile-dialog pre {
+  max-height: 160px;
+  margin: 0;
+  padding: 8px;
+  overflow: auto;
+  border-radius: 5px;
+  background: var(--surface);
+  font: inherit;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 820px) {
+  .household-profile-card-heading,
+  .household-profile-banner {
+    flex-wrap: wrap;
+  }
+  .household-profile-footer {
+    flex-wrap: wrap;
+  }
+  .household-profile-dialog .household-profile-comparison,
+  .household-profile-dialog .household-profile-relationship-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

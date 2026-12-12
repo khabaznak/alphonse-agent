@@ -19,6 +19,7 @@ import { confirmedScheduleMutation } from "./scheduleMutation";
 import { SkillMascot, SkillAppearanceSettings, SkillAppearancePreview, MascotImage } from "./SkillMascot";
 import { BASE_CONTEXT, type AppearanceContext, type SkillAppearance } from "./skillAppearances";
 import { HouseholdWorkspace } from "./HouseholdWorkspace";
+import { HouseholdProfileSettings } from "./HouseholdProfileSettings";
 import { ConversationTimelineEntry } from "./ConversationTimelineEntry";
 import { decodePartialReport, decodeScheduleNotice, readConversationFailures, saveConversationFailures, type ConversationFailureRecord } from "./conversationFailures";
 import { ConversationActivity } from "./ConversationActivity";
@@ -67,7 +68,7 @@ import { readDismissedScheduledSurfaces, rememberDismissedScheduledSurface, with
 import { avatarState, avatarStateLabel, capdActivityLabel, canOpenSettingsSection, isCurrentDesktopAdmin, type Workspace, SETTINGS_SECTIONS } from "./layoutState";
 import { DesktopPollCycle, pollForKnownUser, reconcileQuestionSurfaces, reuseQuestions, withoutTaskProgressSurfaces } from "./pollState";
 import { appendQueueSample, type QueueSample } from "./queueHistory";
-import type { ActivityEvent, AgentDocument, ChatMessage, CodeModeSettings, MediaToolsSettings, MemorySettings, Project, Question, SystemOneSettings, WebToolsSettings } from "./types";
+import type { ActivityEvent, ChatMessage, CodeModeSettings, MediaToolsSettings, MemorySettings, Project, Question, SystemOneSettings, WebToolsSettings } from "./types";
 
 type Modal = "onboarding" | null;
 type SettingsTab = (typeof SETTINGS_SECTIONS)[number][0];
@@ -90,7 +91,7 @@ type PollResponse = {
   active_owner_waiting_message_id?: unknown;
   status: { active_work: Record<string, string>; activity: { state?: string }; queue?: { ready?: number; processing?: number; retry_wait?: number } };
 };
-const SETTINGS_ICONS = { general: Settings, appearance: Palette, tools: Wrench, integrations: Plug, notifications: Bell, automations: CalendarClock, model: Brain, "system-one": Gauge, "agent-config": FileText, skills: Sparkles, members: UsersRound };
+const SETTINGS_ICONS = { general: Settings, appearance: Palette, tools: Wrench, integrations: Plug, notifications: Bell, automations: CalendarClock, model: Brain, "system-one": Gauge, "agent-config": FileText, skills: Sparkles, "household-profile": House, members: UsersRound };
 const localDay = (timezone: string) => {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
@@ -1632,7 +1633,7 @@ function SettingsWorkspace({ active, isAdmin, user, initialTab, workspaceRequire
   const saveMemory = async () => { if (!memory) return; try { const current = await daemonRequest<{ user: { user_id: string } | null }>("current_user"); if (!current.user) return; const result = await daemonRequest<{ settings: MemorySettings }>("save_memory_settings", { actor_user_id: current.user.user_id, values: memory }); setMemory(result.settings); setMemoryNotice("Saved. New tasks use these limits."); } catch (cause) { setMemoryNotice(cause instanceof Error ? cause.message : "Memory settings could not be saved"); } };
   const allowed = canOpenSettingsSection(tab, isAdmin);
   return <section className="settings-workspace">
-    {tab !== "integrations" && <header className={`settings-workspace-header${tab === "model" ? " model-settings-header" : ""}`}><div>{tab === "members" && selectedMember ? <><nav className="settings-breadcrumb" aria-label="Breadcrumb"><span>Settings</span><ChevronRight aria-hidden="true" /><button onClick={returnToMembers}>Household members</button><ChevronRight aria-hidden="true" /><span aria-current="page">{selectedMember.name}</span></nav><h1 ref={headingRef} tabIndex={-1}>{selectedMember.name}</h1><p>Manage this member’s details and communication preferences.</p></> : <><p className="eyebrow">Settings / {SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</p><h1 ref={headingRef} tabIndex={-1}>{workspaceRequired ? "Set up Alphonse Workspace" : tab === "appearance" ? "Make yourself at home." : SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</h1><p>{tab === "appearance" ? "A familiar Alphonse, with a quieter canvas." : tab === "model" ? "Choose the model Alphonse uses for new tasks." : "Manage Alphonse from a dedicated workspace."}</p></>}</div></header>}
+    {tab !== "integrations" && <header className={`settings-workspace-header${tab === "model" ? " model-settings-header" : ""}`}><div>{tab === "members" && selectedMember ? <><nav className="settings-breadcrumb" aria-label="Breadcrumb"><span>Settings</span><ChevronRight aria-hidden="true" /><button onClick={returnToMembers}>Household members</button><ChevronRight aria-hidden="true" /><span aria-current="page">{selectedMember.name}</span></nav><h1 ref={headingRef} tabIndex={-1}>{selectedMember.name}</h1><p>Manage this member’s details and communication preferences.</p></> : <><p className="eyebrow">Settings / {tab === "household-profile" ? "Household" : SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</p><h1 ref={headingRef} tabIndex={-1}>{workspaceRequired ? "Set up Alphonse Workspace" : tab === "appearance" ? "Make yourself at home." : SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</h1><p>{tab === "appearance" ? "A familiar Alphonse, with a quieter canvas." : tab === "model" ? "Choose the model Alphonse uses for new tasks." : tab === "household-profile" ? "Edit the shared guidance and facts Alphonse can use around the household." : "Manage Alphonse from a dedicated workspace."}</p></>}</div></header>}
     {!allowed && <p role="alert">This section requires an administrator.</p>}
     {workspaceRequired && <p className="settings-setup-notice" role="alert">{isAdmin ? "Choose and save a Workspace directory to continue." : "Ask the administrator to configure the Workspace directory."}</p>}
     {visitedSections.has("general") && <div hidden={tab !== "general"} className="general-settings">
@@ -1704,7 +1705,8 @@ function SettingsWorkspace({ active, isAdmin, user, initialTab, workspaceRequire
     {visitedSections.has("automations") && isAdmin && <div hidden={tab !== "automations"}><AutomationsSettingsSection user={user} /></div>}
     {visitedSections.has("model") && isAdmin && <div hidden={tab !== "model"}><ModelSettingsSection /></div>}
     {visitedSections.has("system-one") && isAdmin && <div hidden={tab !== "system-one"}><SystemOneSettingsSection user={user} /></div>}
-    {visitedSections.has("agent-config") && isAdmin && <div hidden={tab !== "agent-config"} className="mockup-settings-content"><section className="mockup-settings-card"><h3>Agent configuration</h3><p>Model settings, System One, native tools, and diagnostics are available to the administrator.</p><details className="mockup-config-details"><summary>Configure agent →</summary><AgentConfigSettingsSection /></details></section><p className="mockup-warning">Detailed diagnostic information is available deliberately. Everyday conversation shows useful actions, outcomes, and blockers.</p></div>}
+    {visitedSections.has("household-profile") && isAdmin && <div hidden={tab !== "household-profile"} className="mockup-settings-content"><HouseholdProfileSettings key={user} user={user} active={active && tab === "household-profile"} /></div>}
+    {visitedSections.has("agent-config") && isAdmin && <div hidden={tab !== "agent-config"} className="mockup-settings-content"><section className="mockup-settings-card"><h3>Household guidance</h3><p>Use Household profile to edit shared guidance or review the previous documents.</p><button type="button" onClick={() => onNavigate("household-profile")}>Open Household profile</button></section><p className="mockup-warning">Detailed diagnostic information is available deliberately. Everyday conversation shows useful actions, outcomes, and blockers.</p></div>}
     {visitedSections.has("skills") && isAdmin && <div className={skillsEditor === null ? "mockup-settings-content" : "settings-skills-screen"} hidden={tab !== "skills"}>{skillsEditor === null ? <SettingsSkillsOverview user={user} onSelect={setSkillsEditor} /> : <SkillsWorkspace user={user} initialSkillId={skillsEditor} onClose={() => setSkillsEditor(null)} />}</div>}
     {visitedSections.has("members") && <div hidden={tab !== "members"} className="mockup-settings-content">{isAdmin && selectedMember ? <section className="member-details-screen" aria-label="Member details"><UsersModal key={selectedMember.id || "new"} embedded initialUserId={selectedMember.id} createOnly={!selectedMember.id} onCreated={member => setSelectedMember({ id: member.user_id, name: member.display_name })} onClose={returnToMembers} /></section> : <><SettingsMembersOverview key={`members:${overviewRevision}`} user={user} isAdmin={isAdmin} onSelect={setSelectedMember} />{isAdmin && <button className="member-add" onClick={() => setSelectedMember({ id: "", name: "Add household member" })}><Plus size={15} /> Add member</button>}</>}</div>}
   </section>;
@@ -2385,24 +2387,4 @@ function errorNotice(cause: unknown, fallback: string): string {
     if (typeof message === "string" && message.trim()) return message.trim();
   }
   return fallback;
-}
-
-function AgentConfigSettingsSection() {
-  const [documents, setDocuments] = useState<AgentDocument[]>([]); const [fileName, setFileName] = useState(""); const [content, setContent] = useState(""); const [notice, setNotice] = useState("");
-  useEffect(() => { void daemonRequest<{ documents: AgentDocument[] }>("agent_config_documents").then((result) => { setDocuments(result.documents); setFileName(result.documents[0]?.file_name || ""); }).catch((cause: unknown) => setNotice(errorNotice(cause, "Configuration unavailable"))); }, []);
-  const drafts = useRef<Record<string, string>>({});
-  const [loading, setLoading] = useState(false);
-  useEffect(() => {
-    if (!fileName) return;
-    if (fileName in drafts.current) { setLoading(false); setContent(drafts.current[fileName]); return; }
-    let active = true;
-    setLoading(true); setContent("");
-    void daemonRequest<{ document: AgentDocument }>("read_agent_config", { file_name: fileName }).then((result) => {
-      if (!active) return;
-      drafts.current[fileName] = result.document.content || ""; setContent(drafts.current[fileName]);
-    }).catch((cause: unknown) => { if (active) setNotice(errorNotice(cause, "Configuration could not be loaded")); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [fileName]);
-  return <section className="settings-panel"><h3>Agent configuration</h3><select aria-label="Configuration document" value={fileName} onChange={(event) => setFileName(event.target.value)}>{documents.map((item) => <option value={item.file_name} key={item.file_name}>{item.display_name}</option>)}</select>{fileName === "GlobalContext.md" && <p className="settings-help">Use the household sections: Family definition; Household location and setup; Household norms; Alphonse's household-wide interaction defaults; Privacy and sharing boundaries; Context maintenance. Keep language, accessibility, communication, and address preferences per member in user_context.md or user settings. This file is editable here.</p>}<textarea aria-label="Configuration contents" disabled={loading || !(fileName in drafts.current)} value={content} onChange={(event) => { drafts.current[fileName] = event.target.value; setContent(event.target.value); }} rows={14} /><button disabled={loading || !(fileName in drafts.current)} onClick={() => void daemonRequest("save_agent_config", { file_name: fileName, content }).then(() => setNotice("Saved. New tasks will read the updated configuration.")).catch((cause: unknown) => setNotice(cause instanceof Error ? cause.message : "Configuration could not be saved."))}>Save configuration</button><p>{notice}</p></section>;
 }

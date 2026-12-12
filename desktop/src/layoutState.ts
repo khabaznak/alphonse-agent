@@ -41,7 +41,7 @@ export function avatarStateLabel(state: AvatarState): string {
 export type Workspace = "conversation" | "household" | "work" | "settings";
 export const SETTINGS_SECTIONS = [
   ["appearance", "Appearance"], ["general", "General"], ["skills", "Skills & appearances"],
-  ["members", "Household members"], ["integrations", "Integrations"], ["notifications", "Notifications"],
+  ["household-profile", "Household profile"], ["members", "Household members"], ["integrations", "Integrations"], ["notifications", "Notifications"],
   ["agent-config", "Agent & diagnostics"], ["tools", "Tools"], ["automations", "Automations"],
   ["model", "Model"], ["system-one", "System One"],
 ] as const;
