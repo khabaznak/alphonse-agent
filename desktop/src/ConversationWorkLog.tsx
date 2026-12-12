@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { type OwnerRequest } from "./ownerConversation";
+import { ConversationEvidence, WITHHELD_OUTCOME, conversationEvidence } from "./ConversationEvidence";
 
 type WorkEvent = { label: string; outcome: string; gmail_label?: string };
 type WorkLog = {
@@ -151,8 +152,8 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
     if ((active && !wasVisible.current.active) || (revealFailure && !wasVisible.current.revealFailure)) setOpen(true);
     wasVisible.current = { active, revealFailure };
   }, [active, revealFailure]);
-  const [response, setResponse] = useState<{ messageId: string; historyRevision: number; log: WorkLog | null } | null>(null);
-  const lastResponseForTurn = response?.messageId === messageId ? response : null;
+  const [response, setResponse] = useState<{ request: OwnerRequest; messageId: string; historyRevision: number; log: WorkLog | null } | null>(null);
+  const lastResponseForTurn = response?.messageId === messageId && response.request === request ? response : null;
   const currentResponse = lastResponseForTurn?.historyRevision === historyRevision ? lastResponseForTurn : null;
   // Keep the disclosure node and keyboard focus while dropping obsolete contents.
   const detailsLog = (currentResponse ?? lastResponseForTurn)?.log;
@@ -188,16 +189,20 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
                   typeof item.tool_kind === "string" && item.tool_kind.length <= 40 && typeof item.outcome === "string" && item.outcome.length <= 40 &&
                   Number.isSafeInteger(item.count) && item.count > 0 && item.count <= 100) ||
                 result.activity.outcome_counts.reduce((total, item) => total + item.count, 0) > 100))))) throw new Error("invalid");
-        if (!cancelled && sequence > applied) { applied = sequence; setResponse({ messageId, historyRevision, log: result }); }
-      } catch { if (!cancelled && sequence > applied) { applied = sequence; setResponse({ messageId, historyRevision, log: null }); } }
+        if (!cancelled && sequence > applied) { applied = sequence; setResponse({ request, messageId, historyRevision, log: result }); }
+      } catch { if (!cancelled && sequence > applied) { applied = sequence; setResponse({ request, messageId, historyRevision, log: null }); } }
     };
     void load();
     const timer = active ? window.setInterval(() => void load(), 2000) : undefined;
     return () => { cancelled = true; if (timer) window.clearInterval(timer); };
   }, [request, messageId, historyRevision, active, open, revealFailure]);
 
+  const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
   const groups: { event: WorkEvent; count: number }[] = [];
-  for (const event of log?.events ?? []) {
+  for (const recorded of log?.events ?? []) {
+    const event: WorkEvent = recorded.outcome === WITHHELD_OUTCOME
+      ? { label: language === "es" ? "Evidencia anterior" : "Earlier evidence", outcome: recorded.outcome }
+      : recorded;
     // Preserve order and do not merge observations separated by a different event.
     const last = groups[groups.length - 1];
     if (last && last.event.label === event.label && last.event.outcome === event.outcome
@@ -206,10 +211,10 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
   }
   const count = log?.activity?.recorded_action_count;
   const latest = log?.activity?.latest;
-  const latestLabel = latest && Object.hasOwn(TOOL_LABELS, latest.tool_kind) ? TOOL_LABELS[latest.tool_kind] : undefined;
-  const latestGmailLabel = latest?.tool_kind === "mail_search" && validGmailLabel(latest.gmail_label) ? latest.gmail_label : undefined;
+  const latestLabel = latest && latest.outcome !== "source_withheld" && Object.hasOwn(TOOL_LABELS, latest.tool_kind) ? TOOL_LABELS[latest.tool_kind] : undefined;
+  const latestGmailLabel = latest?.tool_kind === "mail_search" && latest.outcome !== "source_withheld" && validGmailLabel(latest.gmail_label) ? latest.gmail_label : undefined;
   const latestOutcome = latest && Object.hasOwn(OUTCOME_LABELS, latest.outcome) ? OUTCOME_LABELS[latest.outcome] : undefined;
-  const gmailLabels = (log?.events ?? []).flatMap(({ gmail_label }) => gmail_label ? [gmail_label] : []);
+  const gmailLabels = (log?.events ?? []).flatMap(({ gmail_label, outcome }) => gmail_label && outcome !== WITHHELD_OUTCOME ? [gmail_label] : []);
   const gmailSearchOrder = gmailLabels.length > 1 ? gmailLabels.join(" → ") : null;
   const latestIncludedInSearchOrder = gmailSearchOrder && latestGmailLabel && latest?.outcome === "recorded";
   const commands = (log?.activity?.outcome_counts ?? []).filter((item) => item.tool_kind === "local_command");
@@ -221,7 +226,7 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
   const parseStages = log?.model_parse_stages ?? [];
   const review = active && log?.status === "running" ? gmailReview(log.gmail_review) : undefined;
   const progress = active && log?.status === "running" ? log.activity?.progress : undefined;
-  const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es" ? "es" : "en";
+  const evidence = conversationEvidence(log, language);
   const mcpLabels = MCP_CONNECTION_LABELS[language];
   const latestMcpOutcome = latest?.tool_kind === "mcp_connection" && Object.hasOwn(mcpLabels, latest.outcome)
     ? mcpLabels[latest.outcome] : latest?.tool_kind === "mcp_tool" && latest.outcome === "not_dispatched"
@@ -240,9 +245,13 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
     <span>{review.pagesChecked} {review.pagesChecked === 1 ? "page" : "pages"} checked · {review.messagesChecked} {review.messagesChecked === 1 ? "message" : "messages"} checked so far</span>
   </div>}
   <details id={disclosureId} className="conversation-work-log" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-    <summary id={labelContextId ? `work-log-summary-${messageId}` : undefined} aria-labelledby={labelContextId ? `work-log-summary-${messageId} ${labelContextId}` : undefined}>{summary}</summary>
+    <summary id={labelContextId ? `work-log-summary-${messageId}` : undefined} aria-labelledby={labelContextId ? `work-log-summary-${messageId} ${labelContextId}` : undefined}>
+      {summary}
+      {evidence.summary && <span className="conversation-evidence-summary" lang={language}>{evidence.summary}</span>}
+    </summary>
     {children}
     {showEvidenceLimits && <p>These are recorded observations, not source content or proof of an action’s effects.</p>}
+    <ConversationEvidence rows={evidence.rows} language={language} />
     {unavailable ? <p>Work log is unavailable or not recorded for this request.</p> : !log ? <p>Checking recorded work…</p> : <>
       {count ? <p>{count} tool {count === 1 ? "observation" : "observations"} recorded.</p>
         : count === undefined && log.events.length > 0 ? <p>Recorded work is available in technical details.</p>
