@@ -261,6 +261,7 @@ function HouseholdProfileEditor({ user, active }: { user: string; active: boolea
   const [modal, setModal] = useState<Modal | null>(null);
   const [status, setStatus] = useState("");
   const guidance = useRef<HTMLTextAreaElement>(null);
+  const asyncDialogOpener = useRef<HTMLButtonElement | null>(null);
   const wasActive = useRef(active);
   const refreshable = useRef(false);
   const formId = useId();
@@ -310,6 +311,14 @@ function HouseholdProfileEditor({ user, active }: { user: string; active: boolea
     return () => { current = false; };
   }, [active, user]);
 
+  useLayoutEffect(() => {
+    const opener = asyncDialogOpener.current;
+    if (modal || !opener) return;
+    asyncDialogOpener.current = null;
+    const target = opener.isConnected && !opener.disabled ? opener : guidance.current;
+    target?.focus();
+  }, [modal]);
+
   function retryLoad() {
     setLoadFailed(false);
     setRecoveryFailed(false);
@@ -322,12 +331,13 @@ function HouseholdProfileEditor({ user, active }: { user: string; active: boolea
     if (notice === "saved") setNotice(null);
   }
 
-  async function reviewRecovery() {
+  async function reviewRecovery(opener: HTMLButtonElement) {
     setRecoveryLoading(true);
     setRecoveryFailed(false);
     try {
       const preview = await previewHouseholdRecovery(user);
       setRecovery(preview);
+      asyncDialogOpener.current = opener;
       setModal({ kind: "recovery", preview });
     } catch {
       setRecoveryFailed(true);
@@ -336,10 +346,11 @@ function HouseholdProfileEditor({ user, active }: { user: string; active: boolea
     }
   }
 
-  async function reviewCurrent() {
+  async function reviewCurrent(opener: HTMLButtonElement) {
     setRecoveryLoading(true);
     try {
       const current = await readHouseholdProfile(user);
+      asyncDialogOpener.current = opener;
       setModal({ kind: "compare", current });
     } catch {
       setStatus("The current settings could not be loaded. Your draft is still here.");
@@ -428,14 +439,14 @@ function HouseholdProfileEditor({ user, active }: { user: string; active: boolea
       <div className="household-profile-banner-text"><History size={19} aria-hidden="true" /><div>
         <strong>Earlier household profile found</strong><p>Review it alongside the current profile. The originals will be kept.</p>
       </div></div>
-      <button type="button" onClick={() => void reviewRecovery()} disabled={busy || recoveryLoading}>Review earlier profile</button>
+      <button type="button" onClick={event => void reviewRecovery(event.currentTarget)} disabled={busy || recoveryLoading}>Review earlier profile</button>
     </div>}
     {!needsRecovery && record.revision === 0 && !changed && !recoveryFailed && <div className="household-profile-banner">
       <div><strong>Start with what matters</strong><p>Add shared guidance, a household note, or a relationship whenever you’re ready.</p></div>
     </div>}
     {recoveryFailed && <div className="household-profile-banner household-profile-error" role="alert">
       <div><strong>Earlier profiles couldn’t be checked</strong><p>Your current profile and any draft edits are still here.</p></div>
-      <button type="button" onClick={() => void reviewRecovery()} disabled={busy || recoveryLoading}>Retry recovery</button>
+      <button type="button" onClick={event => void reviewRecovery(event.currentTarget)} disabled={busy || recoveryLoading}>Retry recovery</button>
     </div>}
     {notice === "save-error" && <div className="household-profile-banner household-profile-error" role="alert">
       <div><strong>Changes couldn’t be saved</strong><p>Your draft is still here.</p></div>
@@ -443,11 +454,11 @@ function HouseholdProfileEditor({ user, active }: { user: string; active: boolea
     </div>}
     {notice === "profile-conflict" && <div className="household-profile-banner household-profile-recovery" role="alert">
       <div><strong>Household profile changed elsewhere</strong><p>Review the current settings alongside your draft before saving.</p></div>
-      <button type="button" onClick={() => void reviewCurrent()} disabled={recoveryLoading}>Review current settings</button>
+      <button type="button" onClick={event => void reviewCurrent(event.currentTarget)} disabled={recoveryLoading}>Review current settings</button>
     </div>}
     {notice === "source-conflict" && <div className="household-profile-banner household-profile-recovery" role="alert">
       <div><strong>Earlier profiles changed since review</strong><p>Review the current copies before saving. Your draft is still here.</p></div>
-      <button type="button" onClick={() => void reviewRecovery()} disabled={recoveryLoading}>Review earlier profile</button>
+      <button type="button" onClick={event => void reviewRecovery(event.currentTarget)} disabled={recoveryLoading}>Review earlier profile</button>
     </div>}
     <p className="household-profile-status-message" role="status">{status || (notice === "saved" ? "Profile saved. Conversational use is unverified." : "")}</p>
     <form id={formId} className="household-profile-form" onSubmit={save} noValidate>

@@ -1723,6 +1723,13 @@ button.agenda-today-event:hover { background: var(--surface-subtle); }
 .settings-active .sidebar > .brand, .settings-active .sidebar-bottom { display: none; }
 .settings-active .shell-navigation { margin-top: 0; }
 .settings-active .shell-navigation .sidebar-section-label { margin-top: 18px; }
+@media (min-width: 741px) and (max-width: 960px) {
+  .desktop-shell.settings-active { --nav-width: 184px; }
+  .desktop-shell.settings-active .shell-navigation span,
+  .desktop-shell.settings-active .shell-navigation .sidebar-section-label { display: block; }
+  .desktop-shell.settings-active .shell-navigation button { justify-content: flex-start; }
+}
+
 .desktop-shell .shell-navigation button.settings-advanced-link { padding-left: 32px; font-size: 12px; }
 .settings-workspace-header { width: 100%; max-width: 906px; align-self: center; padding: 28px 28px 12px; border-bottom: 0; }
 .settings-workspace-header .eyebrow { color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; }

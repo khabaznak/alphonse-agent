@@ -135,6 +135,7 @@ describe("Household profile settings", () => {
     await click("Review earlier profile");
     await act(async () => element.querySelector<HTMLInputElement>("dialog input[type=checkbox]")!.click());
     await click("Apply to draft");
+    expect(document.activeElement).toBe(review);
     expect(save).not.toHaveBeenCalled();
     expect(element.querySelector("textarea")?.value).toBe(initial.interaction_defaults);
     expect([...element.querySelectorAll("textarea")].map(node => node.value)).toContain(earlier.sources[0].content);
