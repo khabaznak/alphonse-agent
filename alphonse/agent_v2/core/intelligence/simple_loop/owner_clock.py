@@ -54,7 +54,7 @@ def build_owner_clock_tool_definition():
 
 
 def display_response(response, bindings, *, private_desktop=False, timezone_name=None, preserve_mixed_report=False,
-                     status_question=False, continued_status=False, reply_language=None):
+                     status_question=False, continued_status=False, reply_language=None, gmail_summary=None):
     from .integration_diagnostics import model_projection
     from .owner_calendar import OWNER_CALENDAR_TOOL_ID, format_calendar_observation
     from .owner_schedules import OWNER_SCHEDULES_TOOL_ID
@@ -65,9 +65,10 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
     from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, final_gmail_search_result, format_gmail_search_observation
     from .owner_mcp_inventory import settings_reply
     from .owner_status_followup import status_report, ENABLED_INTEGRATIONS, UNAVAILABLE
-    from .owner_private_read_followup import private_read_settings_reply
+    from .owner_private_read_followup import private_gmail_web_plan, private_read_settings_reply
 
     settings = private_read_settings_reply(bindings)
+    private_web = private_gmail_web_plan((item['tool_id'], item['arguments']) for item in bindings.values())
     report = status_report(bindings)
     observed_tools = {binding.get('tool_id') for binding in bindings.values()}
     bindings = {ref: binding for ref, binding in bindings.items() if 'tool_outcome' not in binding}
@@ -135,8 +136,14 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
                 if binding.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID]
     if searches:
         has_private_result = True
-        provider_reads.append(format_gmail_search_observation(final_gmail_search_result(searches), response,
+        guidance = (gmail_summary or '') if private_web else response
+        provider_reads.append(format_gmail_search_observation(final_gmail_search_result(searches), guidance,
             private_delivery=private_desktop, searches=searches))
+    if private_web:
+        if not searches:
+            provider_reads.append('El resultado de Gmail ya no está disponible.' if (
+                reply_language or '').split('-')[0].lower() == 'es' else 'The Gmail finding is no longer available.')
+        return '\n\n'.join([*provider_reads, response])
     if settings is not None:
         if not provider_reads:
             provider_reads.append('The private read could not be verified.')

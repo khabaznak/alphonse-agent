@@ -156,10 +156,10 @@ def _public_web_row(binding):
         return None
     text = ' '.join(payload['text'].split())
     sentence = _WEB_SENTENCE_END.search(text[:_WEB_EXCERPT_CHARS + 1])
-    if sentence is not None and sentence.end() <= _WEB_EXCERPT_CHARS:
-        excerpt = text[:sentence.end()]
-    elif len(text) <= _WEB_EXCERPT_CHARS and not payload['truncated']:
+    if len(text) <= _WEB_EXCERPT_CHARS and not payload['truncated']:
         excerpt = text
+    elif sentence is not None and sentence.end() <= _WEB_EXCERPT_CHARS:
+        excerpt = text[:sentence.end()]
     else:
         return None
     # Render literal prose only. The authorized URL may contain private
@@ -225,6 +225,12 @@ def withheld_desktop_report(conn, actor, bindings):
                 row = _independent_inbox_row(conn, actor, binding, presented_at=presented_at)
                 if row is not None:
                     evidence[ref] = {'digest': observation_digest(binding), 'inbox_as_of': presented_at.isoformat()}
+    from .owner_private_read_followup import private_gmail_web_plan
+
+    if private_gmail_web_plan((item['tool_id'], item['arguments']) for item in bindings.values()):
+        web_refs = [ref for ref, binding in bindings.items() if _public_web_row(binding) is not None]
+        for ref in web_refs[:_WEB_REPORT_ROWS]:
+            evidence[ref] = {'digest': observation_digest(bindings[ref]), 'public_web': True}
     return {'schema_version': 1, 'evidence': evidence, 'withheld': False}
 
 
@@ -340,7 +346,7 @@ def checkpoint_partial_report(conn, raw):
                                  'checked': visible_chars, **gap})
             elif ref in coverage_gaps:
                 rows.append(coverage_gaps[ref])
-            elif token_stop and saved.get('public_web') is True:
+            elif saved.get('public_web') is True:
                 row = _public_web_row(binding)
                 if row is None:
                     withheld = True
