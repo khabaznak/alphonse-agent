@@ -47,7 +47,8 @@ export const SETTINGS_SECTIONS = [
 ] as const;
 
 
-export function canOpenSettingsSection(section: (typeof SETTINGS_SECTIONS)[number][0], isAdmin: boolean): boolean {
+export function canOpenSettingsSection(section: (typeof SETTINGS_SECTIONS)[number][0], isAdmin: boolean, canEditHousehold = isAdmin): boolean {
+  if (section === "household-profile") return canEditHousehold;
   return isAdmin || section === "general" || section === "appearance" || section === "integrations" || section === "notifications" || section === "members";
 }
 
