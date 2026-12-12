@@ -39,6 +39,44 @@ def test_sanitized_observations_preserve_order_and_unknown_effects(work_log_conn
     assert 'PRIVATE' not in json.dumps(projected)
 
 
+def test_configuration_receipt_reports_a_local_read_even_for_audit_inventory(work_log_connection):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory import INVENTORY_TOOL_ID
+
+    inventory = {'status': 'complete', 'connections': [{'name': 'PRIVATE CONNECTION', 'ref': 'PRIVATE REFERENCE'}]}
+    binding = {'actor': 'owner', 'tool_id': INVENTORY_TOOL_ID, 'arguments': {'include_health_checks': True},
+               'inventory_observation': inventory, 'observation_sha256': observation_digest(inventory)}
+    event, = _events(work_log_connection, 'owner', ['config'], {'config': binding}, None)
+    assert event == {'label': 'Read enabled integration settings',
+                     'outcome': 'Configuration read. Provider health requires a separate check'}
+
+    binding['observation_sha256'] = 'changed'
+    event, = _events(work_log_connection, 'owner', ['config'], {'config': binding}, None)
+    assert event['outcome'] == 'Settings read could not be verified'
+
+
+def test_failure_explanations_keep_provider_scope_out(work_log_connection):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_work_log import failure_activity_locked
+
+    evidence = {'status': 'complete', 'authority': {'grant_id': 'PRIVATE GRANT', 'resource': 'Label_12',
+                                                    'label_name': 'PRIVATE LABEL'}}
+    bindings = {'mail': {'actor': 'owner', 'tool_id': OWNER_GMAIL_SEARCH_TOOL_ID,
+                         'gmail_search_observation': evidence, 'observation_sha256': observation_digest(evidence)}}
+    metadata = {'owner_read_observations': bindings,
+                'owner_read_pending_action': {'kind': 'tool', 'arguments': {'url': 'PRIVATE URL'}}}
+    state = {'actor': 'owner', 'task_id': 'task', 'evidence_sources': ['mail']}
+    assert 'gmail_label' in _events(work_log_connection, 'owner', ['mail'], bindings, None)[0]
+    summary = failure_activity_locked(work_log_connection, 'owner', 'task', state, metadata)
+    assert summary['recorded_activity'] == [
+        {'label': 'Searched Gmail', 'outcome': 'Observation recorded'},
+        {'label': 'Tool action', 'outcome': 'Reserved; execution or effects are unconfirmed'},
+    ]
+    assert 'PRIVATE' not in json.dumps(summary)
+    assert failure_activity_locked(work_log_connection, 'another', 'task', state, metadata) == {
+        'recorded_activity': 'unavailable',
+    }
+
+
 def test_foreign_observation_is_rejected(work_log_connection):
     with pytest.raises(ValueError, match='owner_work_log_unavailable'):
         _events(work_log_connection, 'owner', ['foreign'], {'foreign': {'actor': 'other', 'tool_id': 'native.search_memory'}}, None)

@@ -17,6 +17,7 @@ from .owner_failure_diagnostics import public_failure_code
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message
 from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, owner_outlook_failure_message
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
+from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_arguments
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION
 from .owner_web import WEB_TOOL_IDS, is_web_failure_observation
@@ -35,6 +36,7 @@ _LABELS = {
     'native.bash': 'Local command',
     'native.owner_clock': 'Checked the clock',
     'native.owner_schedules': 'Checked schedules',
+    INVENTORY_TOOL_ID: 'Read enabled integration settings',
     'native.owner_gmail_unread': 'Checked unread mail',
     OWNER_OUTLOOK_TOOL_ID: 'Checked Outlook Inbox',
     OWNER_GMAIL_SEARCH_TOOL_ID: 'Searched Gmail',
@@ -55,6 +57,7 @@ _TOOL_KINDS = {
     'native.bash': 'local_command',
     'native.owner_clock': 'clock',
     'native.owner_schedules': 'schedules',
+    INVENTORY_TOOL_ID: 'integration_settings',
     'native.owner_gmail_unread': 'mail',
     OWNER_OUTLOOK_TOOL_ID: 'mail',
     OWNER_GMAIL_SEARCH_TOOL_ID: 'mail_search',
@@ -335,7 +338,7 @@ def _activity(conn, actor: str, refs: list, observations: dict, pending: object,
 
 
 def _events(conn, actor: str, refs: list, observations: dict, pending: object, *,
-            connection_statuses: dict | None = None) -> list[dict]:
+            connection_statuses: dict | None = None, for_failure_explanation: bool = False) -> list[dict]:
     from .owner_mcp import write_work_log
 
     events = []
@@ -365,6 +368,9 @@ def _events(conn, actor: str, refs: list, observations: dict, pending: object, *
             events.append({'label': label, 'outcome': _SCOPED_OUTCOMES[scoped][1]})
             continue
         if tool == WRITE_TOOL:
+            if for_failure_explanation:
+                events.append({'label': 'Integration action', 'outcome': 'Observation recorded'})
+                continue
             observation = item.get('mcp_observation')
             if isinstance(observation, dict) and item.get('observation_sha256') == observation_digest(observation):
                 details = write_work_log(item.get('arguments'), observation)
@@ -375,6 +381,14 @@ def _events(conn, actor: str, refs: list, observations: dict, pending: object, *
             events.append({'label': 'Used an available tool', 'outcome': 'Observation recorded'})
             continue
         outcome = 'Observation recorded'
+        if tool == INVENTORY_TOOL_ID:
+            inventory = item.get('inventory_observation')
+            if (inventory_arguments(item.get('arguments')) and isinstance(inventory, dict)
+                    and inventory.get('status') == 'complete'
+                    and item.get('observation_sha256') == observation_digest(inventory)):
+                outcome = 'Configuration read. Provider health requires a separate check'
+            else:
+                outcome = 'Settings read could not be verified'
         if tool == CONNECTION_TOOL:
             outcome = {'complete': 'Server returned a tool catalog', 'unavailable': 'Connection check failed',
                        'withheld': _SCOPED_OUTCOMES['withheld'][1]}.get(
@@ -416,12 +430,38 @@ def _events(conn, actor: str, refs: list, observations: dict, pending: object, *
         elif tool == OWNER_DISPOSABLE_HANDOFF_TOOL_ID:
             outcome = _HANDOFF_OUTCOMES[_handoff_status(item)]
         event = {'label': _LABELS[tool], 'outcome': outcome}
-        if tool == OWNER_GMAIL_SEARCH_TOOL_ID:
+        if tool == OWNER_GMAIL_SEARCH_TOOL_ID and not for_failure_explanation:
             event.update(_gmail_scope(item))
         events.append(event)
     if isinstance(pending, dict) and pending.get('kind') == 'tool':
         events.append({'label': 'Tool action', 'outcome': 'Reserved; execution or effects are unconfirmed'})
     return events
+
+
+def _observation_trace(actor, message_id, state, metadata):
+    refs = state['evidence_sources']
+    observations = metadata.get('owner_read_observations', {})
+    if (state.get('task_id') != message_id or state.get('actor') != actor
+            or not isinstance(refs, list) or not isinstance(observations, dict)
+            or len(refs) > 100 or len(set(refs)) != len(refs)
+            or set(refs) != set(observations)):
+        raise ValueError('owner_work_log_unavailable')
+    return refs, observations
+
+
+def failure_activity_locked(conn, actor: str, message_id: str, state: dict, metadata: dict) -> dict:
+    """Project existing receipts from an already authenticated failed turn.
+
+    A follow-up needs historical dispositions. Keep provider details out of
+    this view, and leave a pending action unconfirmed.
+    """
+    try:
+        refs, observations = _observation_trace(actor, message_id, state, metadata)
+        events = _events(conn, actor, refs, observations, metadata.get('owner_read_pending_action'),
+                         for_failure_explanation=True)
+    except (KeyError, TypeError, ValueError, AttributeError, sqlite3.Error):
+        return {'recorded_activity': 'unavailable'}
+    return {'recorded_activity': events[-10:], 'earlier_activity_omitted': len(events) > 10}
 
 
 def owner_work_log(queue, message_id: str, *, mcp_service=None) -> dict:
@@ -451,13 +491,7 @@ def owner_work_log(queue, message_id: str, *, mcp_service=None) -> dict:
             metadata = raw['metadata']
             checkpoint = metadata['single_loop_checkpoint']
             state = checkpoint['state']
-            observations = metadata['owner_read_observations']
-            refs = state['evidence_sources']
-            if (state.get('task_id') != message_id or state.get('actor') != actor
-                    or not isinstance(refs, list) or not isinstance(observations, dict)
-                    or len(refs) > 100 or len(set(refs)) != len(refs)
-                    or set(refs) != set(observations)):
-                raise ValueError('owner_work_log_unavailable')
+            refs, observations = _observation_trace(actor, message_id, state, metadata)
             # A settled probe can appear in the work log before the Desktop acknowledges the draft.
             # Apply the same current grant during that window, using this projection's transaction.
             acknowledged = (metadata.get('owner_read_desktop_pickup_started') or {}).get('status') == 'client_acknowledged'

@@ -13,6 +13,7 @@ from alphonse.agent_v2.core.io.outbox import SQLiteOutboundStore
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.questions import SQLiteQuestionStore
 from alphonse.agent_v2.daemon import V2Daemon
+from alphonse.agent_v2.integrations.store import SQLiteIntegrationStore
 from alphonse.agent_v2.runtime import build_runtime_host
 from alphonse.agent_v2.users import V2UserStore
 
@@ -24,22 +25,28 @@ def test_only_exact_safe_failure_categories_are_public():
     assert public_failure_code('candidate_model_timeout', cancelled=True) == 'cancel_requested'
 
 
-@pytest.mark.parametrize(('failure', 'code', 'description'), [
-    ('openai_codex_timeout', 'model_timeout', 'The model provider timed out.'),
-    ('private provider payload', 'model_unavailable', 'The model step failed; its specific cause was not recorded.'),
+@pytest.mark.parametrize(('failure', 'code', 'description', 'read_settings'), [
+    ('openai_codex_timeout', 'model_timeout', 'The model provider timed out.', False),
+    ('private provider payload', 'model_unavailable', 'The model step failed; its specific cause was not recorded.', False),
+    ('openai_codex_timeout', 'model_timeout', 'The model provider timed out.', True),
 ])
 @pytest.mark.parametrize('first_prompt', ['Synthetic first request', 'Synthetic first request ' + ('x' * 600)])
-def test_owner_followup_sees_prior_safe_failure_without_private_provider_text(tmp_path, monkeypatch, failure, code, description, first_prompt):
+def test_owner_followup_sees_prior_safe_failure_without_private_provider_text(
+        tmp_path, monkeypatch, failure, code, description, read_settings, first_prompt):
     class Provider:
         supports_image_input = False
         def __init__(self):
             self.prompts = []
         def generate_json(self, request):
             self.prompts.append(request.prompt)
-            if len(self.prompts) == 1:
-                raise ValueError(failure)
-            decision = {'kind': 'answer', 'tool_id': None, 'arguments': None,
-                        'text': 'The previous model step timed out.'}
+            if read_settings and len(self.prompts) == 1:
+                decision = {'kind': 'tool', 'tool_id': 'native.owner_integration_inventory',
+                            'arguments': {}, 'text': None}
+            else:
+                if len(self.prompts) == 1 + read_settings:
+                    raise ValueError(failure)
+                decision = {'kind': 'answer', 'tool_id': None, 'arguments': None,
+                            'text': 'The previous model step timed out.'}
             return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
 
@@ -51,7 +58,7 @@ def test_owner_followup_sees_prior_safe_failure_without_private_provider_text(tm
     provider = Provider()
     runtime = build_runtime_host(user_store=users, messages=queue,
         question_store=SQLiteQuestionStore(path), conversation_store=conversation,
-        outbox=SQLiteOutboundStore(path),
+        outbox=SQLiteOutboundStore(path), integration_store=SQLiteIntegrationStore(path),
         inference=InferenceRouter(provider=provider, default_profile=ModelProfile('test', 'fixture', 'offline')),
         experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
     daemon = V2Daemon(runtime, daemon_id='diagnostics-fixture', experimental_owner_only=True)
@@ -65,7 +72,10 @@ def test_owner_followup_sees_prior_safe_failure_without_private_provider_text(tm
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline and daemon.owner_message_status(first) in {'pending', 'processing'}:
             time.sleep(.01)
-        assert daemon.owner_message_status_payload(first) == {'status': 'failed', 'failure_code': code}
+        first_status = daemon.owner_message_status_payload(first)
+        assert first_status['status'] == 'failed'
+        assert first_status['failure_code'] == code
+        assert ('failure_recovery' in first_status) is read_settings
         second = queue.enqueue_trusted_local_owner(prompt='What happened to the previous request?', peer_uid=os.getuid(),
                                                    failed_request_message_id=first)
         deadline = time.monotonic() + 8
@@ -74,7 +84,11 @@ def test_owner_followup_sees_prior_safe_failure_without_private_provider_text(tm
         assert daemon.owner_message_status(second) == 'ready'
         assert description in provider.prompts[-1]
         assert 'explicitly_referenced_failed_request' in provider.prompts[-1]
+        assert 'recorded_request_failures' not in provider.prompts[-1]
         assert first in provider.prompts[-1]
+        if read_settings:
+            assert provider.prompts[-1].count('Read enabled integration settings') == 1
+            assert 'Provider health requires a separate check' in provider.prompts[-1]
         assert 'not established by this diagnostic' in provider.prompts[-1]
         assert failure not in provider.prompts[-1]
         assert '"failure_code"' not in provider.prompts[-1]

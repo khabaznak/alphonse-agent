@@ -1149,7 +1149,7 @@ class OwnerReadConversationProcessor:
         followup = task.metadata.get('owner_followup') if isinstance(task.metadata, dict) else None
         failed_request = task.metadata.get('owner_failed_request') if isinstance(task.metadata, dict) else None
 
-        def linked_failure() -> dict | None:
+        def linked_failure(*, include_activity: bool = True) -> dict | None:
             if failed_request is None:
                 return None
             if (clarification is not None or followup is not None or atomic is None
@@ -1157,7 +1157,7 @@ class OwnerReadConversationProcessor:
                 raise ValueError('owner_failure_reference_unavailable')
             from .owner_failure_diagnostics import load_bound_failed_request
             with context.messages.trusted_local_owner_claim_transaction(context.claim_receipt, task) as conn:
-                return load_bound_failed_request(conn, actor, failed_request)
+                return load_bound_failed_request(conn, actor, failed_request, include_activity=include_activity)
 
         def linked_question() -> tuple[str, str] | None:
             if clarification is None and followup is None:
@@ -1657,7 +1657,7 @@ class OwnerReadConversationProcessor:
             if ref == 'goal':
                 try:
                     linked_question()
-                    linked_failure()
+                    linked_failure(include_activity=False)
                     return True
                 except Exception:
                     return False
@@ -2059,7 +2059,8 @@ class OwnerReadConversationProcessor:
                     owner_user_id=actor_id, project_id=str(task.project_id or ''),
                     source_message_id='inbound:' + str(task.message_id), limit=16)
                 failures = recent_owner_failures(context.messages, prior_events, actor=actor_id,
-                    project_id=str(task.project_id or ''), current_message_id=str(task.message_id))
+                    project_id=str(task.project_id or ''), current_message_id=str(task.message_id),
+                    exclude_message_id=specific_failure['message_id'] if specific_failure else None)
                 if not access(actor_id, 'goal'):
                     raise ValueError('owner_read_evidence_unavailable')
                 if omitted_for_connection:
