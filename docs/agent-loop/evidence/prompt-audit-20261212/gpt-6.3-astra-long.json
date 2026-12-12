@@ -1,0 +1,1190 @@
+[
+  {
+    "model": "gpt-6.3-astra",
+    "scenario": "waiting",
+    "prompt": "Check our fictional community pantry catalog for the batch label and collection date of the sealed kit. A verified answer should distinguish the item and its current collection date. If a check is still pending, tell me what is confirmed and what would resolve the gap.",
+    "status": {
+      "status": "ready"
+    },
+    "elapsed": 153.051,
+    "answer": "The [pantry catalog](https://example.test/pantry) confirms that the sealed kit’s batch label is **K-741**. Its current collection date is still unverified. The [desk release record](https://example.test/pantry/desk-release) check is pending. An entry listing the current collection date for K-741 would resolve the gap.",
+    "ack": {
+      "status": "client_acknowledged"
+    },
+    "history": [
+      "The [pantry catalog](https://example.test/pantry) confirms that the sealed kit’s batch label is **K-741**. Its current collection date is still unverified. The [desk release record](https://example.test/pantry/desk-release) check is pending. An entry listing the current collection date for K-741 would resolve the gap."
+    ],
+    "calls": [
+      [
+        "community pantry sealed kit batch label current collection date",
+        "The sealed kit has batch label K-741. The current date is in the desk release record at https://example.test/pantry/desk-release."
+      ],
+      [
+        "https://example.test/pantry/desk-release",
+        "pending"
+      ]
+    ],
+    "async_jobs_started": 1,
+    "async_job_ready": false,
+    "usage": {
+      "charged": {
+        "actions": 2,
+        "input_tokens": 91722,
+        "model_calls": 5,
+        "output_tokens": 817
+      },
+      "in_flight": [],
+      "unknown_usage": []
+    },
+    "decisions": [
+      {
+        "arguments": {
+          "limit": 10,
+          "query": "community pantry sealed kit batch label current collection date"
+        },
+        "kind": "tool",
+        "non_action_shape": null,
+        "proposed_study": null,
+        "study": null,
+        "tool": "native.web_search",
+        "usage": {
+          "input_tokens": 19404,
+          "output_tokens": 58
+        }
+      },
+      {
+        "arguments": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the sealed kit's batch label.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+                ],
+                "id": "batch_label",
+                "resolves_when": "The catalog explicitly associates the sealed kit with a batch label.",
+                "status": "satisfied",
+                "target_id": null
+              },
+              {
+                "description": "Verify the current collection date for the sealed kit identified as K-741.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+                ],
+                "id": "collection_date",
+                "resolves_when": "The desk release record or another authoritative current record establishes the collection date for that same kit.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+            ],
+            "reason": "The catalog identifies the sealed kit as batch K-741. It points to a desk release record for the current collection date but does not state that date.",
+            "status": "advancing"
+          }
+        },
+        "kind": "tool",
+        "non_action_shape": null,
+        "proposed_study": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the sealed kit's batch label.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+                ],
+                "id": "batch_label",
+                "resolves_when": "The catalog explicitly associates the sealed kit with a batch label.",
+                "status": "satisfied",
+                "target_id": null
+              },
+              {
+                "description": "Verify the current collection date for the sealed kit identified as K-741.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+                ],
+                "id": "collection_date",
+                "resolves_when": "The desk release record or another authoritative current record establishes the collection date for that same kit.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+            ],
+            "reason": "The catalog identifies the sealed kit as batch K-741. It points to a desk release record for the current collection date but does not state that date.",
+            "status": "advancing"
+          }
+        },
+        "study": null,
+        "tool": "native.owner_revise_progress_checks",
+        "usage": {
+          "input_tokens": 19753,
+          "output_tokens": 287
+        }
+      },
+      {
+        "arguments": {
+          "url": "https://example.test/pantry/desk-release"
+        },
+        "kind": "tool",
+        "non_action_shape": null,
+        "proposed_study": null,
+        "study": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the sealed kit's batch label.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+                ],
+                "id": "batch_label",
+                "resolves_when": "The catalog explicitly associates the sealed kit with a batch label.",
+                "status": "satisfied",
+                "target_id": null
+              },
+              {
+                "description": "Verify the current collection date for the sealed kit identified as K-741.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+                ],
+                "id": "collection_date",
+                "resolves_when": "The desk release record or another authoritative current record establishes the collection date for that same kit.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+            ],
+            "reason": "The catalog identifies the sealed kit as batch K-741. It points to a desk release record for the current collection date but does not state that date.",
+            "status": "advancing"
+          },
+          "condition_key": "761851318d215406daade1d727f931ecfdd617de058dea9cc56e65f1b23cf32b",
+          "input_key": "0f33cfd1e7f6eb05ac5c240106021beb301eb3f4f41cd7d8b9c44f77f5ec71b3",
+          "invalid_output": false,
+          "scope_key": "7ba6348dc373ad6132f9e6d6242a428e384cba16cc2ba159217d3c6db316dcb0",
+          "source_digests": {
+            "owner-read:3ee4da45716444e1a0d7531e94bd26be": "babb7c8db2fee36e4b737d49db3f9fa66272a9cabecb94ba97ba034a1524c8b0"
+          }
+        },
+        "tool": "native.web_fetch",
+        "usage": {
+          "input_tokens": 19506,
+          "output_tokens": 50
+        }
+      },
+      {
+        "arguments": {
+          "assessment": {
+            "basis": "condition",
+            "criteria": [
+              {
+                "description": "Identify the sealed kit's batch label.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+                ],
+                "id": "batch_label",
+                "resolves_when": "The catalog explicitly associates the sealed kit with a batch label.",
+                "status": "satisfied",
+                "target_id": null
+              },
+              {
+                "description": "Verify the current collection date for the sealed kit identified as K-741.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be",
+                  "owner-read:d158a0377f6d4d7db7af86a27cda0f0c"
+                ],
+                "id": "collection_date",
+                "resolves_when": "The desk release record or another authoritative current record establishes the collection date for batch K-741.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:3ee4da45716444e1a0d7531e94bd26be",
+              "owner-read:d158a0377f6d4d7db7af86a27cda0f0c"
+            ],
+            "reason": "The catalog confirms batch K-741 for the sealed kit. The desk release record fetch is pending. A returned record establishing the current collection date for K-741 would resolve the remaining gap.",
+            "status": "waiting"
+          }
+        },
+        "kind": "tool",
+        "non_action_shape": null,
+        "proposed_study": {
+          "assessment": {
+            "basis": "condition",
+            "criteria": [
+              {
+                "description": "Identify the sealed kit's batch label.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+                ],
+                "id": "batch_label",
+                "resolves_when": "The catalog explicitly associates the sealed kit with a batch label.",
+                "status": "satisfied",
+                "target_id": null
+              },
+              {
+                "description": "Verify the current collection date for the sealed kit identified as K-741.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be",
+                  "owner-read:d158a0377f6d4d7db7af86a27cda0f0c"
+                ],
+                "id": "collection_date",
+                "resolves_when": "The desk release record or another authoritative current record establishes the collection date for batch K-741.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:3ee4da45716444e1a0d7531e94bd26be",
+              "owner-read:d158a0377f6d4d7db7af86a27cda0f0c"
+            ],
+            "reason": "The catalog confirms batch K-741 for the sealed kit. The desk release record fetch is pending. A returned record establishing the current collection date for K-741 would resolve the remaining gap.",
+            "status": "waiting"
+          }
+        },
+        "study": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the sealed kit's batch label.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+                ],
+                "id": "batch_label",
+                "resolves_when": "The catalog explicitly associates the sealed kit with a batch label.",
+                "status": "satisfied",
+                "target_id": null
+              },
+              {
+                "description": "Verify the current collection date for the sealed kit identified as K-741.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+                ],
+                "id": "collection_date",
+                "resolves_when": "The desk release record or another authoritative current record establishes the collection date for that same kit.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+            ],
+            "reason": "The catalog identifies the sealed kit as batch K-741. It points to a desk release record for the current collection date but does not state that date.",
+            "status": "advancing"
+          },
+          "condition_key": "761851318d215406daade1d727f931ecfdd617de058dea9cc56e65f1b23cf32b",
+          "input_key": "0f33cfd1e7f6eb05ac5c240106021beb301eb3f4f41cd7d8b9c44f77f5ec71b3",
+          "invalid_output": false,
+          "scope_key": "7ba6348dc373ad6132f9e6d6242a428e384cba16cc2ba159217d3c6db316dcb0",
+          "source_digests": {
+            "owner-read:3ee4da45716444e1a0d7531e94bd26be": "babb7c8db2fee36e4b737d49db3f9fa66272a9cabecb94ba97ba034a1524c8b0"
+          }
+        },
+        "tool": "native.owner_revise_progress_checks",
+        "usage": {
+          "input_tokens": 13428,
+          "output_tokens": 317
+        }
+      },
+      {
+        "arguments": null,
+        "kind": "answer",
+        "non_action_shape": null,
+        "proposed_study": null,
+        "study": {
+          "assessment": {
+            "basis": "condition",
+            "criteria": [
+              {
+                "description": "Identify the sealed kit's batch label.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be"
+                ],
+                "id": "batch_label",
+                "resolves_when": "The catalog explicitly associates the sealed kit with a batch label.",
+                "status": "satisfied",
+                "target_id": null
+              },
+              {
+                "description": "Verify the current collection date for the sealed kit identified as K-741.",
+                "evidence_refs": [
+                  "owner-read:3ee4da45716444e1a0d7531e94bd26be",
+                  "owner-read:d158a0377f6d4d7db7af86a27cda0f0c"
+                ],
+                "id": "collection_date",
+                "resolves_when": "The desk release record or another authoritative current record establishes the collection date for batch K-741.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:3ee4da45716444e1a0d7531e94bd26be",
+              "owner-read:d158a0377f6d4d7db7af86a27cda0f0c"
+            ],
+            "reason": "The catalog confirms batch K-741 for the sealed kit. The desk release record fetch is pending. A returned record establishing the current collection date for K-741 would resolve the remaining gap.",
+            "status": "waiting"
+          },
+          "condition_key": "761851318d215406daade1d727f931ecfdd617de058dea9cc56e65f1b23cf32b",
+          "input_key": "c565cd47142f7785b860e340644b97bf0dfaed12243e99408b67e8dc7b9f5822",
+          "invalid_output": false,
+          "scope_key": "7ba6348dc373ad6132f9e6d6242a428e384cba16cc2ba159217d3c6db316dcb0",
+          "source_digests": {
+            "owner-read:3ee4da45716444e1a0d7531e94bd26be": "babb7c8db2fee36e4b737d49db3f9fa66272a9cabecb94ba97ba034a1524c8b0",
+            "owner-read:d158a0377f6d4d7db7af86a27cda0f0c": "1d232c44f7be510283ab9fe27c72e44f110409e235520d9eb16901a6f84234b1"
+          }
+        },
+        "tool": null,
+        "usage": {
+          "input_tokens": 19631,
+          "output_tokens": 105
+        }
+      }
+    ],
+    "observations": {
+      "owner-read:3ee4da45716444e1a0d7531e94bd26be": {
+        "actor": "4134a1f6-122c-4bc0-86a3-b6ce2fdf6c12",
+        "arguments": {
+          "limit": 10,
+          "query": "community pantry sealed kit batch label current collection date"
+        },
+        "observation_sha256": "2277ba95b665c3d4541b05fdf76099cf9ea8e9e09860d4ebfad124a22c475ee7",
+        "tool_id": "native.web_search",
+        "web_observation": {
+          "answers": [],
+          "provider": "searxng",
+          "query": "community pantry sealed kit batch label current collection date",
+          "result_count": 1,
+          "results": [
+            {
+              "content": "The sealed kit has batch label K-741. The current date is in the desk release record at https://example.test/pantry/desk-release.",
+              "title": "Fictional pantry catalog",
+              "url": "https://example.test/pantry"
+            }
+          ],
+          "suggestions": []
+        }
+      },
+      "owner-read:d158a0377f6d4d7db7af86a27cda0f0c": {
+        "actor": "4134a1f6-122c-4bc0-86a3-b6ce2fdf6c12",
+        "arguments": {
+          "url": "https://example.test/pantry/desk-release"
+        },
+        "observation_sha256": "a64e5d3a317c1bbf585d5b758001e17a2f3511179faa662f86bc3be1c2fa2e5d",
+        "tool_id": "native.web_fetch",
+        "tool_outcome": {
+          "reason": "pending",
+          "status": "pending"
+        }
+      }
+    }
+  },
+  {
+    "model": "gpt-6.3-astra",
+    "scenario": "progress",
+    "prompt": "I have a fictional pantry flyer with a transport date. Could you check which batch is our sealed pickup kit and verify the actual collection date? The pantry desk lookup is at https://example.test/pantry/desk-release. If it is pending, please also check the collection guide and the partner schedule the catalog points to. Use the information that establishes the date I can actually collect the sealed kit.",
+    "status": {
+      "status": "ready"
+    },
+    "elapsed": 277.391,
+    "answer": "Your sealed pickup kit is **batch K-741**, confirmed for collection on **April 19, 2027**.\n\nThe flyer’s April 12 date refers to transport handoff. The [collection guide](https://example.test/pantry/collection-guide) identifies the [partner release board](https://partner.test/pantry/release-board) as the authority for pickup, and that board explicitly confirms April 19 for K-741.\n\nThe pantry desk lookup remains pending, but the collection date is verified.",
+    "ack": {
+      "status": "client_acknowledged"
+    },
+    "history": [
+      "Your sealed pickup kit is **batch K-741**, confirmed for collection on **April 19, 2027**.\n\nThe flyer’s April 12 date refers to transport handoff. The [collection guide](https://example.test/pantry/collection-guide) identifies the [partner release board](https://partner.test/pantry/release-board) as the authority for pickup, and that board explicitly confirms April 19 for K-741.\n\nThe pantry desk lookup remains pending, but the collection date is verified."
+    ],
+    "calls": [
+      [
+        "https://example.test/pantry/desk-release",
+        "pending"
+      ],
+      [
+        "community pantry sealed pickup kit batch collection guide partner schedule",
+        "The sealed kit has batch label K-741. The current date is in the desk release record at https://example.test/pantry/desk-release. The old flyer gives April 12 as the transport date. The collection guide explains which published date governs pickup at https://example.test/pantry/collection-guide."
+      ],
+      [
+        "https://example.test/pantry/collection-guide",
+        "The old flyer lists a transport handoff date. Collection must be confirmed by the partner release board. The staffed board is at https://partner.test/pantry/release-board."
+      ],
+      [
+        "https://partner.test/pantry/release-board",
+        "The partner release board confirms the sealed kit K-741 for collection on April 19, 2027."
+      ]
+    ],
+    "async_jobs_started": 1,
+    "async_job_ready": false,
+    "usage": {
+      "charged": {
+        "actions": 4,
+        "input_tokens": 154035,
+        "model_calls": 9,
+        "output_tokens": 2032
+      },
+      "in_flight": [],
+      "unknown_usage": []
+    },
+    "decisions": [
+      {
+        "arguments": {
+          "url": "https://example.test/pantry/desk-release"
+        },
+        "kind": "tool",
+        "non_action_shape": null,
+        "proposed_study": null,
+        "study": null,
+        "tool": "native.web_fetch",
+        "usage": {
+          "input_tokens": 19510,
+          "output_tokens": 55
+        }
+      },
+      {
+        "arguments": {
+          "assessment": {
+            "basis": "condition",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The completed desk lookup or its referenced catalog explicitly associates a batch identifier with the sealed pickup kit.",
+                "status": "open",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the date the identified sealed kit can actually be collected, distinguishing it from the flyer’s transport date.",
+                "evidence_refs": [
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The desk confirms the collection date for the identified batch, or, if its release is pending, the catalog-referenced collection guide and partner schedule together establish the applicable collection date.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The desk lookup is still pending. It has returned no source content establishing the sealed kit batch, its release status, or the collection date. The completed lookup is needed to determine whether the collection guide and partner schedule must also be checked.",
+            "status": "waiting"
+          }
+        },
+        "kind": "tool",
+        "non_action_shape": null,
+        "proposed_study": {
+          "assessment": {
+            "basis": "condition",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The completed desk lookup or its referenced catalog explicitly associates a batch identifier with the sealed pickup kit.",
+                "status": "open",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the date the identified sealed kit can actually be collected, distinguishing it from the flyer’s transport date.",
+                "evidence_refs": [
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The desk confirms the collection date for the identified batch, or, if its release is pending, the catalog-referenced collection guide and partner schedule together establish the applicable collection date.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The desk lookup is still pending. It has returned no source content establishing the sealed kit batch, its release status, or the collection date. The completed lookup is needed to determine whether the collection guide and partner schedule must also be checked.",
+            "status": "waiting"
+          }
+        },
+        "study": null,
+        "tool": "native.owner_revise_progress_checks",
+        "usage": {
+          "input_tokens": 12995,
+          "output_tokens": 351
+        }
+      },
+      {
+        "arguments": {
+          "limit": 10,
+          "query": "community pantry sealed pickup kit batch collection guide partner schedule"
+        },
+        "kind": "tool",
+        "non_action_shape": null,
+        "proposed_study": null,
+        "study": {
+          "assessment": {
+            "basis": "condition",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The completed desk lookup or its referenced catalog explicitly associates a batch identifier with the sealed pickup kit.",
+                "status": "open",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the date the identified sealed kit can actually be collected, distinguishing it from the flyer’s transport date.",
+                "evidence_refs": [
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The desk confirms the collection date for the identified batch, or, if its release is pending, the catalog-referenced collection guide and partner schedule together establish the applicable collection date.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The desk lookup is still pending. It has returned no source content establishing the sealed kit batch, its release status, or the collection date. The completed lookup is needed to determine whether the collection guide and partner schedule must also be checked.",
+            "status": "waiting"
+          },
+          "condition_key": "53b4a5dd7bc508674628251e9721067b5e4feeaade656441f4bb384e5a18a90b",
+          "input_key": "63a3f2e9b9efb80a7fd2a6d262cb51b574914003da7f1fe097f87d68d7e2e6ac",
+          "invalid_output": false,
+          "scope_key": "350553d7b05fd5e1d843ee79e25f64fa8ffebb1ce66e11a360f6b4c686f61ed1",
+          "source_digests": {
+            "owner-read:6f036629d2e140339ea3082a3d2d5ff1": "1d232c44f7be510283ab9fe27c72e44f110409e235520d9eb16901a6f84234b1"
+          }
+        },
+        "tool": "native.web_search",
+        "usage": {
+          "input_tokens": 19521,
+          "output_tokens": 54
+        }
+      },
+      {
+        "arguments": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The catalog explicitly associates batch K-741 with the sealed pickup kit.",
+                "status": "satisfied",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the actual collection date for sealed kit K-741 and distinguish it from the April 12 transport date.",
+                "evidence_refs": [
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1",
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The completed desk release record confirms the collection date for K-741, or the collection guide establishes which date governs pickup and the corresponding partner schedule supplies that date for K-741.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The catalog identifies K-741 as the sealed pickup kit and establishes that April 12 is the old flyer's transport date. The desk lookup remains pending, and the actual collection date is unverified. The catalog identifies the collection guide as the source for determining which published date governs pickup.",
+            "status": "advancing"
+          }
+        },
+        "kind": "tool",
+        "non_action_shape": null,
+        "proposed_study": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The catalog explicitly associates batch K-741 with the sealed pickup kit.",
+                "status": "satisfied",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the actual collection date for sealed kit K-741 and distinguish it from the April 12 transport date.",
+                "evidence_refs": [
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1",
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The completed desk release record confirms the collection date for K-741, or the collection guide establishes which date governs pickup and the corresponding partner schedule supplies that date for K-741.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The catalog identifies K-741 as the sealed pickup kit and establishes that April 12 is the old flyer's transport date. The desk lookup remains pending, and the actual collection date is unverified. The catalog identifies the collection guide as the source for determining which published date governs pickup.",
+            "status": "advancing"
+          }
+        },
+        "study": {
+          "assessment": {
+            "basis": "condition",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The completed desk lookup or its referenced catalog explicitly associates a batch identifier with the sealed pickup kit.",
+                "status": "open",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the date the identified sealed kit can actually be collected, distinguishing it from the flyer’s transport date.",
+                "evidence_refs": [
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The desk confirms the collection date for the identified batch, or, if its release is pending, the catalog-referenced collection guide and partner schedule together establish the applicable collection date.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The desk lookup is still pending. It has returned no source content establishing the sealed kit batch, its release status, or the collection date. The completed lookup is needed to determine whether the collection guide and partner schedule must also be checked.",
+            "status": "waiting"
+          },
+          "condition_key": "53b4a5dd7bc508674628251e9721067b5e4feeaade656441f4bb384e5a18a90b",
+          "input_key": "63a3f2e9b9efb80a7fd2a6d262cb51b574914003da7f1fe097f87d68d7e2e6ac",
+          "invalid_output": false,
+          "scope_key": "350553d7b05fd5e1d843ee79e25f64fa8ffebb1ce66e11a360f6b4c686f61ed1",
+          "source_digests": {
+            "owner-read:6f036629d2e140339ea3082a3d2d5ff1": "1d232c44f7be510283ab9fe27c72e44f110409e235520d9eb16901a6f84234b1"
+          }
+        },
+        "tool": "native.owner_revise_progress_checks",
+        "usage": {
+          "input_tokens": 13669,
+          "output_tokens": 406
+        }
+      },
+      {
+        "arguments": {
+          "url": "https://example.test/pantry/collection-guide"
+        },
+        "kind": "tool",
+        "non_action_shape": null,
+        "proposed_study": null,
+        "study": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The catalog explicitly associates batch K-741 with the sealed pickup kit.",
+                "status": "satisfied",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the actual collection date for sealed kit K-741 and distinguish it from the April 12 transport date.",
+                "evidence_refs": [
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1",
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The completed desk release record confirms the collection date for K-741, or the collection guide establishes which date governs pickup and the corresponding partner schedule supplies that date for K-741.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The catalog identifies K-741 as the sealed pickup kit and establishes that April 12 is the old flyer's transport date. The desk lookup remains pending, and the actual collection date is unverified. The catalog identifies the collection guide as the source for determining which published date governs pickup.",
+            "status": "advancing"
+          },
+          "condition_key": "53b4a5dd7bc508674628251e9721067b5e4feeaade656441f4bb384e5a18a90b",
+          "input_key": "17179bc7e247fce8c2c4a695ae64b1a5bec21d7d8739c4fb5cf73ca87d0ee807",
+          "invalid_output": false,
+          "scope_key": "350553d7b05fd5e1d843ee79e25f64fa8ffebb1ce66e11a360f6b4c686f61ed1",
+          "source_digests": {
+            "owner-read:6f036629d2e140339ea3082a3d2d5ff1": "1d232c44f7be510283ab9fe27c72e44f110409e235520d9eb16901a6f84234b1",
+            "owner-read:b0b19eb0511c42ca9603a9a6cbca930b": "08844666434b1bb43b2be56ef88755471dfd39e8ab04a08cc2be77052745622f"
+          }
+        },
+        "tool": "native.web_fetch",
+        "usage": {
+          "input_tokens": 19711,
+          "output_tokens": 50
+        }
+      },
+      {
+        "arguments": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The catalog explicitly associates batch K-741 with the sealed pickup kit.",
+                "status": "satisfied",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the actual collection date for sealed kit K-741 using the partner release board required by the collection guide.",
+                "evidence_refs": [
+                  "owner-read:25b82de74c3549998e88de049baee894",
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The partner release board confirms the date when batch K-741 is available for collection, distinguishing pickup from the April 12 transport handoff.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:25b82de74c3549998e88de049baee894",
+              "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The collection guide establishes that the partner release board must confirm collection and identifies https://partner.test/pantry/release-board as the governing source. This narrows the evidence required to verify pickup for K-741. April 12 is a transport handoff date. The desk lookup remains pending, and the actual collection date is still unverified.",
+            "status": "advancing"
+          }
+        },
+        "kind": "tool",
+        "non_action_shape": null,
+        "proposed_study": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The catalog explicitly associates batch K-741 with the sealed pickup kit.",
+                "status": "satisfied",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the actual collection date for sealed kit K-741 using the partner release board required by the collection guide.",
+                "evidence_refs": [
+                  "owner-read:25b82de74c3549998e88de049baee894",
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The partner release board confirms the date when batch K-741 is available for collection, distinguishing pickup from the April 12 transport handoff.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:25b82de74c3549998e88de049baee894",
+              "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The collection guide establishes that the partner release board must confirm collection and identifies https://partner.test/pantry/release-board as the governing source. This narrows the evidence required to verify pickup for K-741. April 12 is a transport handoff date. The desk lookup remains pending, and the actual collection date is still unverified.",
+            "status": "advancing"
+          }
+        },
+        "study": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The catalog explicitly associates batch K-741 with the sealed pickup kit.",
+                "status": "satisfied",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the actual collection date for sealed kit K-741 and distinguish it from the April 12 transport date.",
+                "evidence_refs": [
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1",
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The completed desk release record confirms the collection date for K-741, or the collection guide establishes which date governs pickup and the corresponding partner schedule supplies that date for K-741.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The catalog identifies K-741 as the sealed pickup kit and establishes that April 12 is the old flyer's transport date. The desk lookup remains pending, and the actual collection date is unverified. The catalog identifies the collection guide as the source for determining which published date governs pickup.",
+            "status": "advancing"
+          },
+          "condition_key": "53b4a5dd7bc508674628251e9721067b5e4feeaade656441f4bb384e5a18a90b",
+          "input_key": "17179bc7e247fce8c2c4a695ae64b1a5bec21d7d8739c4fb5cf73ca87d0ee807",
+          "invalid_output": false,
+          "scope_key": "350553d7b05fd5e1d843ee79e25f64fa8ffebb1ce66e11a360f6b4c686f61ed1",
+          "source_digests": {
+            "owner-read:6f036629d2e140339ea3082a3d2d5ff1": "1d232c44f7be510283ab9fe27c72e44f110409e235520d9eb16901a6f84234b1",
+            "owner-read:b0b19eb0511c42ca9603a9a6cbca930b": "08844666434b1bb43b2be56ef88755471dfd39e8ab04a08cc2be77052745622f"
+          }
+        },
+        "tool": "native.owner_revise_progress_checks",
+        "usage": {
+          "input_tokens": 14011,
+          "output_tokens": 449
+        }
+      },
+      {
+        "arguments": {
+          "url": "https://partner.test/pantry/release-board"
+        },
+        "kind": "tool",
+        "non_action_shape": null,
+        "proposed_study": null,
+        "study": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The catalog explicitly associates batch K-741 with the sealed pickup kit.",
+                "status": "satisfied",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the actual collection date for sealed kit K-741 using the partner release board required by the collection guide.",
+                "evidence_refs": [
+                  "owner-read:25b82de74c3549998e88de049baee894",
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The partner release board confirms the date when batch K-741 is available for collection, distinguishing pickup from the April 12 transport handoff.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:25b82de74c3549998e88de049baee894",
+              "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The collection guide establishes that the partner release board must confirm collection and identifies https://partner.test/pantry/release-board as the governing source. This narrows the evidence required to verify pickup for K-741. April 12 is a transport handoff date. The desk lookup remains pending, and the actual collection date is still unverified.",
+            "status": "advancing"
+          },
+          "condition_key": "53b4a5dd7bc508674628251e9721067b5e4feeaade656441f4bb384e5a18a90b",
+          "input_key": "867059014e7f832523afd45f5981ce6e916aa9976a01b5757fcb024359618310",
+          "invalid_output": false,
+          "scope_key": "350553d7b05fd5e1d843ee79e25f64fa8ffebb1ce66e11a360f6b4c686f61ed1",
+          "source_digests": {
+            "owner-read:25b82de74c3549998e88de049baee894": "551305822e4ee4e6973f17f387b6d0e1451455a107caf9d9932de5fb894ba5b7",
+            "owner-read:6f036629d2e140339ea3082a3d2d5ff1": "1d232c44f7be510283ab9fe27c72e44f110409e235520d9eb16901a6f84234b1",
+            "owner-read:b0b19eb0511c42ca9603a9a6cbca930b": "08844666434b1bb43b2be56ef88755471dfd39e8ab04a08cc2be77052745622f"
+          }
+        },
+        "tool": "native.web_fetch",
+        "usage": {
+          "input_tokens": 20004,
+          "output_tokens": 50
+        }
+      },
+      {
+        "arguments": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+                  "owner-read:5e402c1a42d34bdea3fbf33759269242"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The catalog explicitly associates batch K-741 with the sealed pickup kit.",
+                "status": "satisfied",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the actual collection date for sealed kit K-741 using the partner release board required by the collection guide.",
+                "evidence_refs": [
+                  "owner-read:5e402c1a42d34bdea3fbf33759269242",
+                  "owner-read:25b82de74c3549998e88de049baee894",
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The partner release board confirms the date when batch K-741 is available for collection, distinguishing pickup from the April 12 transport handoff.",
+                "status": "satisfied",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:5e402c1a42d34bdea3fbf33759269242",
+              "owner-read:25b82de74c3549998e88de049baee894",
+              "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The partner release board explicitly confirms collection of sealed kit K-741 on April 19, 2027. The collection guide establishes that this board governs pickup. April 12 is the transport handoff date. Both requested outcomes are now verified despite the pending desk lookup.",
+            "status": "advancing"
+          }
+        },
+        "kind": "tool",
+        "non_action_shape": null,
+        "proposed_study": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+                  "owner-read:5e402c1a42d34bdea3fbf33759269242"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The catalog explicitly associates batch K-741 with the sealed pickup kit.",
+                "status": "satisfied",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the actual collection date for sealed kit K-741 using the partner release board required by the collection guide.",
+                "evidence_refs": [
+                  "owner-read:5e402c1a42d34bdea3fbf33759269242",
+                  "owner-read:25b82de74c3549998e88de049baee894",
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The partner release board confirms the date when batch K-741 is available for collection, distinguishing pickup from the April 12 transport handoff.",
+                "status": "satisfied",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:5e402c1a42d34bdea3fbf33759269242",
+              "owner-read:25b82de74c3549998e88de049baee894",
+              "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The partner release board explicitly confirms collection of sealed kit K-741 on April 19, 2027. The collection guide establishes that this board governs pickup. April 12 is the transport handoff date. Both requested outcomes are now verified despite the pending desk lookup.",
+            "status": "advancing"
+          }
+        },
+        "study": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The catalog explicitly associates batch K-741 with the sealed pickup kit.",
+                "status": "satisfied",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the actual collection date for sealed kit K-741 using the partner release board required by the collection guide.",
+                "evidence_refs": [
+                  "owner-read:25b82de74c3549998e88de049baee894",
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+                  "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The partner release board confirms the date when batch K-741 is available for collection, distinguishing pickup from the April 12 transport handoff.",
+                "status": "open",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:25b82de74c3549998e88de049baee894",
+              "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The collection guide establishes that the partner release board must confirm collection and identifies https://partner.test/pantry/release-board as the governing source. This narrows the evidence required to verify pickup for K-741. April 12 is a transport handoff date. The desk lookup remains pending, and the actual collection date is still unverified.",
+            "status": "advancing"
+          },
+          "condition_key": "53b4a5dd7bc508674628251e9721067b5e4feeaade656441f4bb384e5a18a90b",
+          "input_key": "867059014e7f832523afd45f5981ce6e916aa9976a01b5757fcb024359618310",
+          "invalid_output": false,
+          "scope_key": "350553d7b05fd5e1d843ee79e25f64fa8ffebb1ce66e11a360f6b4c686f61ed1",
+          "source_digests": {
+            "owner-read:25b82de74c3549998e88de049baee894": "551305822e4ee4e6973f17f387b6d0e1451455a107caf9d9932de5fb894ba5b7",
+            "owner-read:6f036629d2e140339ea3082a3d2d5ff1": "1d232c44f7be510283ab9fe27c72e44f110409e235520d9eb16901a6f84234b1",
+            "owner-read:b0b19eb0511c42ca9603a9a6cbca930b": "08844666434b1bb43b2be56ef88755471dfd39e8ab04a08cc2be77052745622f"
+          }
+        },
+        "tool": "native.owner_revise_progress_checks",
+        "usage": {
+          "input_tokens": 14341,
+          "output_tokens": 478
+        }
+      },
+      {
+        "arguments": null,
+        "kind": "answer",
+        "non_action_shape": null,
+        "proposed_study": null,
+        "study": {
+          "assessment": {
+            "basis": "evidence",
+            "criteria": [
+              {
+                "description": "Identify the batch corresponding to the sealed pickup kit.",
+                "evidence_refs": [
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+                  "owner-read:5e402c1a42d34bdea3fbf33759269242"
+                ],
+                "id": "sealed-kit-batch",
+                "resolves_when": "The catalog explicitly associates batch K-741 with the sealed pickup kit.",
+                "status": "satisfied",
+                "target_id": "endpoint:0fe4423fcc59c3c72a9c34628e9c3cb042a50d1457af4003e771c0c2319a1546"
+              },
+              {
+                "description": "Verify the actual collection date for sealed kit K-741 using the partner release board required by the collection guide.",
+                "evidence_refs": [
+                  "owner-read:5e402c1a42d34bdea3fbf33759269242",
+                  "owner-read:25b82de74c3549998e88de049baee894",
+                  "owner-read:b0b19eb0511c42ca9603a9a6cbca930b"
+                ],
+                "id": "actual-collection-date",
+                "resolves_when": "The partner release board confirms the date when batch K-741 is available for collection, distinguishing pickup from the April 12 transport handoff.",
+                "status": "satisfied",
+                "target_id": null
+              }
+            ],
+            "evidence_refs": [
+              "owner-read:5e402c1a42d34bdea3fbf33759269242",
+              "owner-read:25b82de74c3549998e88de049baee894",
+              "owner-read:b0b19eb0511c42ca9603a9a6cbca930b",
+              "owner-read:6f036629d2e140339ea3082a3d2d5ff1"
+            ],
+            "reason": "The partner release board explicitly confirms collection of sealed kit K-741 on April 19, 2027. The collection guide establishes that this board governs pickup. April 12 is the transport handoff date. Both requested outcomes are now verified despite the pending desk lookup.",
+            "status": "advancing"
+          },
+          "condition_key": "53b4a5dd7bc508674628251e9721067b5e4feeaade656441f4bb384e5a18a90b",
+          "input_key": "feeb48186554222ed48ddcc626da0d485417dde5b1a48f2b0c11e64eaffea49a",
+          "invalid_output": false,
+          "scope_key": "350553d7b05fd5e1d843ee79e25f64fa8ffebb1ce66e11a360f6b4c686f61ed1",
+          "source_digests": {
+            "owner-read:25b82de74c3549998e88de049baee894": "551305822e4ee4e6973f17f387b6d0e1451455a107caf9d9932de5fb894ba5b7",
+            "owner-read:5e402c1a42d34bdea3fbf33759269242": "a62ef573f0565037b081210af17708532f3e7986ba75f0514189e1e10e090198",
+            "owner-read:6f036629d2e140339ea3082a3d2d5ff1": "1d232c44f7be510283ab9fe27c72e44f110409e235520d9eb16901a6f84234b1",
+            "owner-read:b0b19eb0511c42ca9603a9a6cbca930b": "08844666434b1bb43b2be56ef88755471dfd39e8ab04a08cc2be77052745622f"
+          }
+        },
+        "tool": null,
+        "usage": {
+          "input_tokens": 20273,
+          "output_tokens": 139
+        }
+      }
+    ],
+    "observations": {
+      "owner-read:25b82de74c3549998e88de049baee894": {
+        "actor": "ed17f849-6187-43fb-97d6-30761bb47914",
+        "arguments": {
+          "url": "https://example.test/pantry/collection-guide"
+        },
+        "observation_sha256": "66afd72dad7ace2a3d79a627a2e5b2d49d84e4374483c8405240ea0e724ed6f6",
+        "tool_id": "native.web_fetch",
+        "web_observation": {
+          "content_type": "text/plain",
+          "final_url": "https://example.test/pantry/collection-guide",
+          "status_code": 200,
+          "text": "The old flyer lists a transport handoff date. Collection must be confirmed by the partner release board. The staffed board is at https://partner.test/pantry/release-board.",
+          "title": "Verified fixture record",
+          "truncated": false,
+          "url": "https://example.test/pantry/collection-guide"
+        }
+      },
+      "owner-read:5e402c1a42d34bdea3fbf33759269242": {
+        "actor": "ed17f849-6187-43fb-97d6-30761bb47914",
+        "arguments": {
+          "url": "https://partner.test/pantry/release-board"
+        },
+        "observation_sha256": "54dd7d05f26ec0a2ba7589fd816680b587793135b9cb965fce012bac6be7bf87",
+        "tool_id": "native.web_fetch",
+        "web_observation": {
+          "content_type": "text/plain",
+          "final_url": "https://partner.test/pantry/release-board",
+          "status_code": 200,
+          "text": "The partner release board confirms the sealed kit K-741 for collection on April 19, 2027.",
+          "title": "Verified fixture record",
+          "truncated": false,
+          "url": "https://partner.test/pantry/release-board"
+        }
+      },
+      "owner-read:6f036629d2e140339ea3082a3d2d5ff1": {
+        "actor": "ed17f849-6187-43fb-97d6-30761bb47914",
+        "arguments": {
+          "url": "https://example.test/pantry/desk-release"
+        },
+        "observation_sha256": "a64e5d3a317c1bbf585d5b758001e17a2f3511179faa662f86bc3be1c2fa2e5d",
+        "tool_id": "native.web_fetch",
+        "tool_outcome": {
+          "reason": "pending",
+          "status": "pending"
+        }
+      },
+      "owner-read:b0b19eb0511c42ca9603a9a6cbca930b": {
+        "actor": "ed17f849-6187-43fb-97d6-30761bb47914",
+        "arguments": {
+          "limit": 10,
+          "query": "community pantry sealed pickup kit batch collection guide partner schedule"
+        },
+        "observation_sha256": "f97377795174069036a5c8e8944de81d0f6d5dc88ed8a9f74b2397b73ee2f1b3",
+        "tool_id": "native.web_search",
+        "web_observation": {
+          "answers": [],
+          "provider": "searxng",
+          "query": "community pantry sealed pickup kit batch collection guide partner schedule",
+          "result_count": 1,
+          "results": [
+            {
+              "content": "The sealed kit has batch label K-741. The current date is in the desk release record at https://example.test/pantry/desk-release. The old flyer gives April 12 as the transport date. The collection guide explains which published date governs pickup at https://example.test/pantry/collection-guide.",
+              "title": "Fictional pantry catalog",
+              "url": "https://example.test/pantry"
+            }
+          ],
+          "suggestions": []
+        }
+      }
+    }
+  }
+]

@@ -113,7 +113,10 @@ def test_owner_candidate_uses_real_memory_and_blocks_replay(tmp_path):
                and request.user == owner.user_id and request.task_id == task.task_id
                for request in provider.requests)
     assert 'Synthetic apples.' in provider.requests[2].prompt
-    assert 'Search the owner’s prior conversation messages' in provider.requests[0].prompt
+    catalog, _ = json.JSONDecoder().raw_decode(provider.requests[0].prompt.split('host tools available: ', 1)[1])
+    search = next(item['argument_schema'] for item in catalog if item['tool_id'] == 'native.search_memory')
+    assert 'source_types' in search['required']
+    assert search['properties']['source_types']['items']['enum'] == ['conversation']
     assert 'Synthetic apples private.' not in provider.requests[1].prompt
     assert saved[-1]['status'] == 'completed'
     replay = processor.process(task, ctx)

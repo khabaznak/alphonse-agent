@@ -68,6 +68,13 @@ def projection_receipt(text):
     return ()
 
 
+def preflight_metadata(metadata):
+    """Match the fixed-width ID added by the router inside a manifest scope."""
+    if _active.get() is None:
+        return metadata
+    return {**metadata, "decision_id": "decision:" + "0" * 32}
+
+
 def begin_decision(*, purpose, sections, tools=(), images=(), projections=None, sources=(), omissions=()):
     active = _active.get()
     if active is None:

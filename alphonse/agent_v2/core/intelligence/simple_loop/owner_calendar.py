@@ -19,14 +19,22 @@ from alphonse.agent_v2.services.project_check_worker import CheckStopped
 OWNER_CALENDAR_TOOL_ID = 'native.owner_calendar_agenda'
 SCOPE = SCOPES['google']['calendar_read']
 MAX_EVENTS = 40
+MAX_ABSOLUTE_DAYS = 32
+MAX_LOCAL_DAYS = 31
 _AGENDA_LIMITS = ReadLimits(1, 200, 128 * 1024)
-_INSTANT = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|[+-][0-9]{2}:[0-5][0-9])')
+_DATE_TIME = r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'
+_OFFSET = r'(?:Z|[+-][0-9]{2}:[0-5][0-9])'
+# Provider events can have subseconds. Query bounds must represent whole seconds.
+_INSTANT = re.compile(_DATE_TIME + r'(?:\.[0-9]{1,6})?' + _OFFSET)
+_WHOLE_SECOND = '^' + _DATE_TIME + r'(?:\.0{1,6})?' + _OFFSET + '$'
 _SCHEMA = {'type': 'object', 'properties': {
-    'time_min': {'type': 'string', 'description': 'Start of the requested window in RFC3339 with an explicit offset.'},
-    'time_max': {'type': 'string', 'description': 'End of the requested window in RFC3339 with an explicit offset.'},
+    'time_min': {'type': 'string', 'pattern': _WHOLE_SECOND,
+                 'description': 'Inclusive start in RFC3339 with an explicit offset, to whole seconds.'},
+    'time_max': {'type': 'string', 'pattern': _WHOLE_SECOND,
+                 'description': 'Exclusive end in RFC3339 with an explicit offset, to whole seconds.'},
     'day_offset': {'type': 'integer', 'minimum': -366, 'maximum': 366,
                    'description': 'First local calendar day relative to today in the owner’s timezone. Today is 0 and tomorrow is 1.'},
-    'days': {'type': 'integer', 'minimum': 1, 'maximum': 31, 'default': 1,
+    'days': {'type': 'integer', 'minimum': 1, 'maximum': MAX_LOCAL_DAYS, 'default': 1,
              'description': 'Number of consecutive local days for day_offset, starting at the first local day.'},
 }, 'oneOf': [
     {'required': ['time_min', 'time_max'], 'not': {'anyOf': [{'required': ['day_offset']}, {'required': ['days']}]}},
@@ -55,7 +63,7 @@ def calendar_window(arguments, *, at=None, timezone_name=None):
     if isinstance(arguments, dict) and 'day_offset' in arguments:
         offset, days = arguments['day_offset'], arguments.get('days', 1)
         if (set(arguments) - {'day_offset', 'days'} or type(offset) is not int or not -366 <= offset <= 366
-                or type(days) is not int or not 1 <= days <= 31 or at is None or at.utcoffset() is None):
+                or type(days) is not int or not 1 <= days <= MAX_LOCAL_DAYS or at is None or at.utcoffset() is None):
             raise ValueError('owner_calendar_relative_window_invalid')
         zone = ZoneInfo(timezone_name)
         first_day = at.astimezone(zone).date() + timedelta(days=offset)
@@ -64,7 +72,7 @@ def calendar_window(arguments, *, at=None, timezone_name=None):
     if not isinstance(arguments, dict) or set(arguments) != {'time_min', 'time_max'}:
         raise ValueError('owner_calendar_window_required')
     start, end = (_instant(arguments[key]) for key in ('time_min', 'time_max'))
-    if start.microsecond or end.microsecond or not timedelta(0) < end - start <= timedelta(days=32):
+    if start.microsecond or end.microsecond or not timedelta(0) < end - start <= timedelta(days=MAX_ABSOLUTE_DAYS):
         raise ValueError('owner_calendar_window_invalid')
     return start, end
 
@@ -366,7 +374,7 @@ def format_calendar_observation(payload, *, private_delivery=False):
     if not private_delivery:
         return 'Google Calendar results were displayed privately in Desktop.'
     start, end = (value.replace('T', ' ') for value in payload['window'])
-    lines = [f'Google Calendar events from {start} to {end}.']
+    lines = [f'Google Calendar events from {start} until {end} (exclusive). Only this window was checked.']
     if payload['status'] == 'partial':
         lines.append('Google Calendar returned limited results. Some events may be missing from this window.')
     if not payload['events'] and payload['status'] == 'complete':
@@ -387,8 +395,10 @@ def format_calendar_observation(payload, *, private_delivery=False):
 
 def build_owner_calendar_tool_definition():
     descriptor = ToolDescriptor(OWNER_CALENDAR_TOOL_ID, 'owner_calendar_agenda', ToolKind.NATIVE,
-        'Read an agenda from one authorized Google calendar for the owner in Desktop. For relative whole-day requests, '
-        'use day_offset and let the host resolve local dates. Use explicit timestamps for absolute dates or intraday ranges. '
+        'Read one window per answer from one authorized Google calendar for the owner in Desktop. '
+        f'For 1–{MAX_LOCAL_DAYS} local days, use day_offset and let the host resolve relative dates. '
+        'Use explicit timestamps for absolute dates or intraday ranges. '
+        f'Absolute windows must use whole seconds and span at most {MAX_ABSOLUTE_DAYS} days. '
         'For an intraday range relative to today, use owner_clock to resolve the dates in the owner’s time zone. '
         'Event titles and times are delivered privately to Desktop. After the read, return an answer so the '
         'host can deliver its verified result. Writes, other recipients and provider account selection are unavailable.',

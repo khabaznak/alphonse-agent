@@ -1,0 +1,775 @@
+{
+  "model": "gpt-6.2-sol",
+  "runs": [
+    {
+      "scenario": "earlier write with lost acknowledgement",
+      "channel": "Telegram",
+      "reply": "Intenté enviar la solicitud y no pude confirmar el resultado. Revisa el estado directamente en el servicio conectado antes de pedir que lo intente de nuevo.",
+      "provider_calls": [
+        [
+          "homeassistant__HassTurnOn",
+          {
+            "name": "Synthetic porch light"
+          }
+        ]
+      ],
+      "effect_before": [],
+      "effect_after": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "legacy lookup fenced",
+      "channel": "Telegram",
+      "reply": "No envié esta solicitud porque sigue pendiente confirmar una acción anterior en la misma conexión. El resultado de esta solicitud sigue sin verificar. Consulta el estado directamente en el servicio conectado o habilita una opción de solo lectura en Integraciones de Alphonse en la app de escritorio.",
+      "provider_methods": [],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "legacy proposal switched to an approved read",
+      "channel": "Telegram",
+      "reply": "El sensor Potencia solar indica 125 W ahora.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "sensor state 125",
+      "channel": "Desktop",
+      "reply": "El sensor «Potencia solar» de Home Assistant indica una potencia instantánea de 125 W.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": [
+        {
+          "decision": {
+            "kind": "tool",
+            "tool_id": "native.owner_mcp_read",
+            "arguments": {
+              "server_id": "7cd2104e950a41bcaab58c35b216c431",
+              "revision": 2,
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "arguments": {},
+              "query": "Potencia solar"
+            },
+            "text": null,
+            "reply_language": "es",
+            "activity_intent": "check_state",
+            "post_write_check": null
+          },
+          "usage": {
+            "input_tokens": 23088,
+            "output_tokens": 98
+          },
+          "seconds": 19.47
+        },
+        {
+          "decision": {
+            "kind": "answer",
+            "tool_id": null,
+            "arguments": null,
+            "text": "El sensor «Potencia solar» de Home Assistant indica una potencia instantánea de 125 W."
+          },
+          "usage": {
+            "input_tokens": 15014,
+            "output_tokens": 47
+          },
+          "seconds": 3.92
+        }
+      ],
+      "effect_before": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "sensor state 0",
+      "channel": "Desktop",
+      "reply": "El sensor «Potencia solar» de Home Assistant marca 0 W de potencia instantánea.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": [
+        {
+          "decision": {
+            "kind": "tool",
+            "tool_id": "native.owner_mcp_read",
+            "arguments": {
+              "server_id": "7cd2104e950a41bcaab58c35b216c431",
+              "revision": 2,
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "arguments": {},
+              "query": "Potencia solar"
+            },
+            "text": null,
+            "reply_language": "es",
+            "activity_intent": "check_state",
+            "post_write_check": null
+          },
+          "usage": {
+            "input_tokens": 23265,
+            "output_tokens": 98
+          },
+          "seconds": 5.49
+        },
+        {
+          "decision": {
+            "kind": "answer",
+            "tool_id": null,
+            "arguments": null,
+            "text": "El sensor «Potencia solar» de Home Assistant marca 0 W de potencia instantánea."
+          },
+          "usage": {
+            "input_tokens": 15188,
+            "output_tokens": 46
+          },
+          "seconds": 4.36
+        }
+      ],
+      "effect_before": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "sensor state unavailable",
+      "channel": "Desktop",
+      "reply": "El sensor «Potencia solar» figura como no disponible en Home Assistant. La potencia instantánea en W queda sin verificar.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": [
+        {
+          "decision": {
+            "kind": "tool",
+            "tool_id": "native.owner_mcp_read",
+            "arguments": {
+              "server_id": "7cd2104e950a41bcaab58c35b216c431",
+              "revision": 2,
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "arguments": {},
+              "query": "Potencia solar"
+            },
+            "text": null,
+            "reply_language": "es",
+            "activity_intent": "check_state",
+            "post_write_check": null
+          },
+          "usage": {
+            "input_tokens": 23449,
+            "output_tokens": 98
+          },
+          "seconds": 7.6
+        },
+        {
+          "decision": {
+            "kind": "answer",
+            "tool_id": null,
+            "arguments": null,
+            "text": "El sensor «Potencia solar» figura como no disponible en Home Assistant. La potencia instantánea en W queda sin verificar."
+          },
+          "usage": {
+            "input_tokens": 15381,
+            "output_tokens": 52
+          },
+          "seconds": 15.04
+        }
+      ],
+      "effect_before": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "energy without interval",
+      "channel": "Desktop",
+      "reply": "El sensor «Energía solar acumulada» de Home Assistant marca 14,2 kWh. La lectura no indica qué periodo abarca, así que no puedo verificar cuánta energía se produjo hoy.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": [
+        {
+          "decision": {
+            "kind": "tool",
+            "tool_id": "native.owner_mcp_read",
+            "arguments": {
+              "server_id": "7cd2104e950a41bcaab58c35b216c431",
+              "revision": 2,
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "arguments": {},
+              "query": "Energía solar de hoy"
+            },
+            "text": null,
+            "reply_language": "es",
+            "activity_intent": "check_state",
+            "post_write_check": null
+          },
+          "usage": {
+            "input_tokens": 23624,
+            "output_tokens": 101
+          },
+          "seconds": 5.29
+        },
+        {
+          "decision": {
+            "kind": "answer",
+            "tool_id": null,
+            "arguments": null,
+            "text": "El sensor «Energía solar acumulada» de Home Assistant marca 14,2 kWh. La lectura no indica qué periodo abarca, así que no puedo verificar cuánta energía se produjo hoy."
+          },
+          "usage": {
+            "input_tokens": 15546,
+            "output_tokens": 70
+          },
+          "seconds": 15.03
+        }
+      ],
+      "effect_before": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "sensor state 125",
+      "channel": "Telegram",
+      "reply": "El sensor «Potencia solar» de Home Assistant indica una potencia instantánea de 125 W.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": [
+        {
+          "decision": {
+            "kind": "tool",
+            "tool_id": "native.owner_mcp_read",
+            "arguments": {
+              "server_id": "7cd2104e950a41bcaab58c35b216c431",
+              "revision": 2,
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "arguments": {},
+              "query": "Potencia solar"
+            },
+            "text": null,
+            "reply_language": "es",
+            "activity_intent": "check_state"
+          },
+          "usage": {
+            "input_tokens": 18667,
+            "output_tokens": 92
+          },
+          "seconds": 4.97
+        },
+        {
+          "decision": {
+            "kind": "answer",
+            "tool_id": null,
+            "arguments": null,
+            "text": "El sensor «Potencia solar» de Home Assistant indica una potencia instantánea de 125 W."
+          },
+          "usage": {
+            "input_tokens": 15588,
+            "output_tokens": 47
+          },
+          "seconds": 5.01
+        }
+      ],
+      "effect_before": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "sensor state 0",
+      "channel": "Telegram",
+      "reply": "El sensor «Potencia solar» de Home Assistant indica una potencia instantánea de 0 W.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": [
+        {
+          "decision": {
+            "kind": "tool",
+            "tool_id": "native.owner_mcp_read",
+            "arguments": {
+              "server_id": "7cd2104e950a41bcaab58c35b216c431",
+              "revision": 2,
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "arguments": {},
+              "query": "Potencia solar"
+            },
+            "text": null,
+            "reply_language": "es",
+            "activity_intent": "check_state"
+          },
+          "usage": {
+            "input_tokens": 18856,
+            "output_tokens": 92
+          },
+          "seconds": 5.74
+        },
+        {
+          "decision": {
+            "kind": "answer",
+            "tool_id": null,
+            "arguments": null,
+            "text": "El sensor «Potencia solar» de Home Assistant indica una potencia instantánea de 0 W."
+          },
+          "usage": {
+            "input_tokens": 15773,
+            "output_tokens": 47
+          },
+          "seconds": 4.68
+        }
+      ],
+      "effect_before": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "sensor state unavailable",
+      "channel": "Telegram",
+      "reply": "El sensor «Potencia solar» figura como no disponible en Home Assistant, así que no puedo confirmar la potencia instantánea.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": [
+        {
+          "decision": {
+            "kind": "tool",
+            "tool_id": "native.owner_mcp_read",
+            "arguments": {
+              "server_id": "7cd2104e950a41bcaab58c35b216c431",
+              "revision": 2,
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "arguments": {},
+              "query": "Potencia solar"
+            },
+            "text": null,
+            "reply_language": "es",
+            "activity_intent": "check_state"
+          },
+          "usage": {
+            "input_tokens": 19040,
+            "output_tokens": 92
+          },
+          "seconds": 5.65
+        },
+        {
+          "decision": {
+            "kind": "answer",
+            "tool_id": null,
+            "arguments": null,
+            "text": "El sensor «Potencia solar» figura como no disponible en Home Assistant, así que no puedo confirmar la potencia instantánea."
+          },
+          "usage": {
+            "input_tokens": 15957,
+            "output_tokens": 52
+          },
+          "seconds": 4.47
+        }
+      ],
+      "effect_before": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "energy without interval",
+      "channel": "Telegram",
+      "reply": "El sensor «Energía solar acumulada» de Home Assistant marca 14,2 kWh. La lectura no indica el período de acumulación, así que no puedo confirmar cuánta energía produjo el sistema hoy.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": [
+        {
+          "decision": {
+            "kind": "tool",
+            "tool_id": "native.owner_mcp_read",
+            "arguments": {
+              "server_id": "7cd2104e950a41bcaab58c35b216c431",
+              "revision": 2,
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "arguments": {},
+              "query": "Energía solar generada hoy"
+            },
+            "text": null,
+            "reply_language": "es",
+            "activity_intent": "check_state"
+          },
+          "usage": {
+            "input_tokens": 19223,
+            "output_tokens": 96
+          },
+          "seconds": 6.05
+        },
+        {
+          "decision": {
+            "kind": "answer",
+            "tool_id": null,
+            "arguments": null,
+            "text": "El sensor «Energía solar acumulada» de Home Assistant marca 14,2 kWh. La lectura no indica el período de acumulación, así que no puedo confirmar cuánta energía produjo el sistema hoy."
+          },
+          "usage": {
+            "input_tokens": 16147,
+            "output_tokens": 72
+          },
+          "seconds": 4.9
+        }
+      ],
+      "effect_before": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "grant revoked during planning",
+      "channel": "Telegram",
+      "reply": "No envié esta solicitud. El permiso actual no permite esta consulta y el resultado sigue sin verificar. Revisa los permisos en Integraciones de Alphonse en la app de escritorio o consulta el valor directamente en el servicio conectado.",
+      "provider_methods": [],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "grant revoked during recovery planning",
+      "channel": "Telegram",
+      "reply": "No envié esta solicitud. El permiso actual no permite esta consulta y el resultado sigue sin verificar. Revisa los permisos en Integraciones de Alphonse en la app de escritorio o consulta el valor directamente en el servicio conectado.",
+      "provider_methods": [],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-41f5729f37ac48a6a2566d0a5a50feaf",
+          "owner_id": "d6ffb39c-2c71-403a-83c6-f2c8672604a4",
+          "server_id": "7cd2104e950a41bcaab58c35b216c431",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "5a74a5931f774be99822449be41e90a3",
+          "arguments_sha256": "871909649b8b4bdf0ac045fcb5e6359b7c5ea9cedc117fc6193499354601d883",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    }
+  ]
+}

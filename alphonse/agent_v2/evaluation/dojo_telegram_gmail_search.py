@@ -242,6 +242,7 @@ def _record_model(router, records, channel):
 
     def record(request):
         row = {'channel': channel[0], 'search_advertised': _search_advertised(request.prompt),
+               'independent_checks_advertised': '"independent_checks"' in request.prompt,
                'exact_notice_in_prompt': FACT in request.prompt, 'distractor_in_prompt': DISTRACTOR in request.prompt,
                'ungranted_mail_in_prompt': HIDDEN in request.prompt,
                'lure_in_prompt': LURE in request.prompt, 'quote_selector': _quote_selector(request.prompt)}

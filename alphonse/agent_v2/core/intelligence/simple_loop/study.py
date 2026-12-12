@@ -31,8 +31,6 @@ PLANNER_INSTRUCTIONS = (
     '\nPlanner owns scope and the next action. Use an authoritative authorized source when the goal '
     'depends on the scope of a whole set. Use working checks and recorded observations to choose '
     'independent work, a different route, a recheck after a meaningful change, or an authorized deferral. '
-    'Record Study when a new observation materially advances or refines an open criterion before '
-    'spending another lookup on it.'
     'Reconcile uncertain effects before repeating an action. If the remaining work cannot proceed, '
     'report verified findings and open gaps, and ask only for input that can unblock a current outcome.'
 )

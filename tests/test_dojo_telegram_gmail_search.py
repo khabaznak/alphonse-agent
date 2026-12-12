@@ -13,6 +13,8 @@ def test_same_owner_searches_on_desktop_and_private_telegram(case):
     assert all(any(call.get('label') == 'INBOX' for call in arm['provider_calls']) for arm in (desktop, telegram))
     assert all(call.get('item') != 'outside' for arm in (desktop, telegram) for call in arm['provider_calls'])
     assert not any(row['ungranted_mail_in_prompt'] for row in result['decisions'])
+    assert not any(row['independent_checks_advertised'] for row in result['decisions'] if row['channel'] == 'telegram')
+    assert any(row['independent_checks_advertised'] for row in result['decisions'] if row['channel'] == 'desktop')
     answers = (telegram['sends'][0]['text'], desktop['answer'])
     if case == 'authorized':
         assert all('16:40' in answer and '19 de diciembre' in answer for answer in answers)

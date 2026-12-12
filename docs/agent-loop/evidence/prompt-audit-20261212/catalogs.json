@@ -1,0 +1,39 @@
+{
+  "planner_requests": 765,
+  "distinct_id_sets": 29,
+  "empty_catalog": {
+    "all": 73,
+    "mentions_study_action": 61
+  },
+  "schema_variants": {
+    "native.bash": 1,
+    "native.owner_calendar_agenda": 1,
+    "native.owner_calendar_edit_proposal": 1,
+    "native.owner_clock": 1,
+    "native.owner_defer_work": 1,
+    "native.owner_gmail_search": 1,
+    "native.owner_gmail_unread": 2,
+    "native.owner_integration_inventory": 1,
+    "native.owner_mcp_catalog": 1,
+    "native.owner_mcp_connection_check": 1,
+    "native.owner_mcp_read": 2,
+    "native.owner_mcp_setup": 1,
+    "native.owner_mcp_write": 1,
+    "native.owner_monitor": 1,
+    "native.owner_named_skill": 1,
+    "native.owner_outlook_unread": 2,
+    "native.owner_reminder_create": 1,
+    "native.owner_revise_progress_checks": 1,
+    "native.owner_schedules": 1,
+    "native.read_memory_source": 1,
+    "native.scheduled_task": 2,
+    "native.search_memory": 1,
+    "native.skill_catalog": 1,
+    "native.web_fetch": 1
+  },
+  "maxima": {
+    "tool_count": 19,
+    "catalog_bytes": 37110,
+    "preflight_bytes": 55033
+  }
+}

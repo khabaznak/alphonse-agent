@@ -21,7 +21,8 @@ def _linked_failure_reason(conn, state, binding):
     except ValueError:
         current = None
     if current != binding:
-        if state.blocker == 'candidate_evidence_changed_or_revoked':
+        # A replacement can invalidate the binding before projection can compare its digest.
+        if state.blocker in {'candidate_evidence_changed_or_revoked', 'candidate_evidence_access_unverified'}:
             return 'reply_question_stale'
         return None
     if state.blocker != 'candidate_action_proposal_unchanged':

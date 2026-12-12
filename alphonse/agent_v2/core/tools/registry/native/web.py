@@ -24,12 +24,14 @@ WEB_FETCH_TOOL_NAME = "web_fetch"
 WEB_FETCH_RESULT_MAX_BYTES = 47000
 
 WEB_SEARCH_ARGUMENT_SCHEMA: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": {
-    "query": {"type": "string", "description": "Search query."}, "limit": {"type": "integer", "description": "Maximum results (1-20)."},
+    "query": {"type": "string", "minLength": 1, "description": "Search query for discovering public sources."},
+    "limit": {"type": "integer", "minimum": 1, "maximum": 20, "description": "Maximum results. Defaults to 20."},
     "categories": {"type": "string"}, "engines": {"type": "string"}, "language": {"type": "string"},
     "time_range": {"type": "string", "enum": ["day", "month", "year"]}, "safesearch": {"type": "integer", "enum": [0, 1, 2]},
 }, "required": ["query"]}
 WEB_FETCH_ARGUMENT_SCHEMA: dict[str, Any] = {"type": "object", "additionalProperties": False, "properties": {
-    "url": {"type": "string", "description": "Public http or https URL to read."}, "max_chars": {"type": "integer", "description": "Maximum returned text characters."},
+    "url": {"type": "string", "description": "Known public http or https URL to read."},
+    "max_chars": {"type": "integer", "minimum": 1, "description": "Defaults to the configured maximum. If truncated is true and needed text is missing, increase a smaller request up to that maximum."},
 }, "required": ["url"]}
 
 

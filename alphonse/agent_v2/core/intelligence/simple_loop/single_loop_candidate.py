@@ -32,7 +32,7 @@ from .prerequisite import (
 )
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reasoning_review import DecisionSuperseded, ReasoningReviewUnavailable
-from .study import (PLANNER_INSTRUCTIONS, REVISE_CHECKS_TOOL_ID, STUDY_HANDOFF, STUDY_INSTRUCTIONS,
+from .study import (REVISE_CHECKS_TOOL_ID, STUDY_HANDOFF, STUDY_INSTRUCTIONS,
                     STUDY_ONLY_INSTRUCTIONS, StudyInputs, StudyTarget, proposed_study_update,
                     valid_study_checkpoint, valid_working_checks)
 from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
@@ -206,6 +206,12 @@ class CandidateState:
 
 
 @dataclass(frozen=True)
+class FixedReply:
+    """A host-rendered receipt. Never accepted from a provider decision."""
+    text: str
+
+
+@dataclass(frozen=True)
 class CandidateHost:
     """Injected test host. All access and grounding callbacks fail closed.
 
@@ -257,6 +263,7 @@ class CandidateHost:
     commit_owner_schedule: Callable[[Any, dict, str], Any] | None = None
     commit_owner_monitor: Callable[[Any, dict, str], Any] | None = None
     commit_disposable_handoff: Callable[[Any, dict, str], Any] | None = None
+    review_named_skill: Callable[[dict, str], bool] | None = None
     review_mcp_operation: Callable[[dict, str], bool] | None = None
     execute_mcp_write: Callable[[str, dict[str, Any], str], dict[str, Any]] | None = None
     execute_mcp_read: Callable[[dict[str, Any], str], tuple[dict[str, Any], Any]] | None = None
@@ -285,8 +292,8 @@ class CandidateHost:
     # fence the pause before returning True; this callback grants no authority.
     checkpoint_pause: Callable[[CandidateState], bool] | None = None
     pause_gmail_acquisition: Callable[[dict[str, Any]], bool] | None = None
-    prepare_choice: Callable[[str, int], Callable[[], dict]] | None = None
-    prepare_progress_choice: Callable[[str, int, bool, bool, StudyInputs], Callable[[], dict]] | None = None
+    prepare_choice: Callable[[str, int], Callable[[], dict] | FixedReply] | None = None
+    prepare_progress_choice: Callable[[str, int, bool, bool, StudyInputs], Callable[[], dict] | FixedReply] | None = None
     prepare_recall_choice: Callable[[str, int], Callable[[], dict] | None] | None = None
     pending_observation: Callable[[str], bool] | None = None
     study_observation_identity: Callable[[str], str | None] | None = None
@@ -507,14 +514,12 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     decision_input += (' This is a snapshot from its original check. A later wake can '
                                        'make one fresh check of its exact saved URL if the owner authorized that check.')
             if repairing_parse:
-                decision_input += ('\nThe previous model response could not be decoded. Return one valid answer or '
-                                   'question using the recorded observations. Explain any limits of the evidence. '
-                                   'If a finding is missing, choose an authorized read-only native check. '
+                decision_input += ('\nThe previous model response could not be decoded. Follow the current response schema '
+                                   'and explain any limits of the evidence. Only use a read-only check if offered. '
                                    'Do not repeat a command, propose an effect, or claim that one occurred.')
             elif state.decision_format_pending:
                 decision_input += ('\nThe previous decision had an invalid format and was not executed. '
-                                   'Return one valid action: an answer or question with text, '
-                                   'or a tool action with tool_id and arguments.')
+                                   'Return one decision allowed by the current response schema.')
             reviewing = state.answer_review_state == 'pending'
             if reviewing:
                 decision_input += ('\nA proposed answer has not been delivered. Review the request and observed '
@@ -612,9 +617,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                         + json.dumps(state.working_checks, ensure_ascii=False))
                     if invalid_study:
                         study_input += '\nStudy could not record a supported assessment for this evidence.'
-                    if offer_study and (state.evidence_sources or state.action_rejections):
+                    if force_study:
                         study_input += STUDY_INSTRUCTIONS
-                    elif state.evidence_sources:
+                    elif not offer_study and state.evidence_sources:
                         study_input += '\nStudy the observations already assessed before selecting the next action.'
                     if study_inputs.repeated_result:
                         study_input += ('\nThe latest observation repeats an unchanged outcome already observed. '
@@ -625,7 +630,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                         study_input += ('\nThe latest observation records an operation still pending. '
                                         'Repeating a pending operation does not establish the outcome. '
                                         'Look for a distinct source or await a change in its condition.')
-                    study_input += STUDY_ONLY_INSTRUCTIONS if force_study else PLANNER_INSTRUCTIONS
+                    if force_study:
+                        study_input += STUDY_ONLY_INSTRUCTIONS
                 prompt = projection.text + decision_input + answer_feedback + study_input
                 evidence_bytes = len(projection.text.encode('utf-8'))
                 prompt_bytes = len(prompt.encode('utf-8'))
@@ -682,6 +688,20 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                             evidence_bytes, compact_limit)
             projection_coverage = (host.record_projection_coverage(projection)
                                    if host.record_projection_coverage is not None else None)
+            if isinstance(prepared, FixedReply):
+                if host.atomic_checkpoint is None or host.verify_selected_answer is None or force_study:
+                    return _terminal(host, state, 'blocked', 'candidate_verification_unavailable')
+                reply = {'kind': 'answer', 'text': prepared.text}
+                if host.verify_selected_answer(state, reply, fingerprint) is not True:
+                    return _terminal(host, state, 'blocked', 'candidate_answer_unsupported')
+                if blocker := _freshness_blocker(host, state, fingerprint, compact_limit):
+                    return _terminal(host, state, 'blocked', blocker)
+                if _cancelled(host):
+                    return _terminal(host, state, 'cancelled', 'cancelled')
+                if _deadline_elapsed(host):
+                    return _terminal(host, state, 'blocked', 'candidate_deadline_exceeded')
+                return host.atomic_checkpoint.complete_fixed_reply(
+                    prepared.text, cancellation_checker=host.context.cancellation_checker).state
             call_id = 'model-' + uuid4().hex
             amounts = {'actions': 0, 'model_calls': 1, 'input_tokens': host.input_reservation,
                        'output_tokens': host.output_reservation}
@@ -1154,6 +1174,29 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             continue
         if _cancelled(host):
             return _terminal(host, state, 'cancelled', 'cancelled')
+        from .owner_named_skill import OWNER_NAMED_SKILL_TOOL_ID, read_reviewed_skill
+        if tool_id == OWNER_NAMED_SKILL_TOOL_ID:
+            if host.atomic_checkpoint is None or host.review_named_skill is None:
+                return _terminal(host, state, 'blocked', 'candidate_read_denied')
+            try:
+                requested = host.review_named_skill(decision, fingerprint) is True
+            except DecisionSuperseded:
+                continue
+            except ReasoningReviewUnavailable:
+                if _cancelled(host):
+                    return _terminal(host, state, 'cancelled', 'cancelled')
+                return _terminal(host, state, 'blocked', 'candidate_model_unavailable')
+            except BudgetExhausted as exc:
+                return _terminal(host, state, 'blocked', 'BudgetExhausted:' + str(exc))
+            if _cancelled(host):
+                return _terminal(host, state, 'cancelled', 'cancelled')
+            if blocker := _freshness_blocker(host, state, fingerprint, compact_limit):
+                return _terminal(host, state, 'blocked', blocker)
+            if not requested:
+                if not state.note_recovery_refusal(READ_NOT_DISPATCHED, tool_id, recovery_scope):
+                    return _terminal(host, state, 'blocked', 'candidate_read_denied')
+                _save(host, state, consume_decision=True, selected_decision=decision, projection_fingerprint=fingerprint)
+                continue
         if mcp_write and host.review_mcp_operation is not None:
             key = proposal_key(decision, scope_key=recovery_scope)
             if key in state.action_rejections:
@@ -1258,7 +1301,14 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             state.actor, args, context=host.context.tool_execution_context(host.task))
                            if gmail_search else None)
         gmail_acquisition = getattr(host.context, 'owner_gmail_acquisition', None) if gmail_search else None
-        if tool_id == OWNER_KNOWLEDGE_TOOL_ID:
+        if tool_id == OWNER_NAMED_SKILL_TOOL_ID:
+            try:
+                with read_wait():
+                    payload = read_reviewed_skill(args, context=host.context.tool_execution_context(host.task))
+                result = {'status': 'success', 'result': payload}
+            except Exception:
+                result = {'status': 'failed', 'result': None}
+        elif tool_id == OWNER_KNOWLEDGE_TOOL_ID:
             from .owner_private_knowledge_read import PrivateKnowledgeRead
             try:
                 private = host.read_private_knowledge()

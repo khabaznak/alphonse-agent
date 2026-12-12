@@ -27,6 +27,13 @@ PHRASES = {
         'natural': 'Mañana a las nueve de la mañana.',
         'full': 'A las {due}, programa una comprobación única del tarjeta ficticia B-271.',
     },
+    'fr-CA': {
+        'goal': 'Planifie une seule vérification de la fiche fictive B-271.',
+        'question': 'À quelle date et à quelle heure dois-je vérifier cette fiche ?',
+        'short': '{due}',
+        'natural': 'Demain à neuf heures du matin.',
+        'full': 'At {due}, check fictional card B-271 once. Please confirm in French.',
+    },
 }
 SCHEDULE_TOOL = 'native.scheduled_task'
 
@@ -109,7 +116,7 @@ def test_linked_schedule_commit_uses_an_eligible_clock(tmp_path, monkeypatch, ag
     assert len(schedules) == (replacement in {None, 'fresh'})
 
 
-@pytest.mark.parametrize('locale', ['en', 'es'])
+@pytest.mark.parametrize('locale', ['en', 'es', 'fr-CA'])
 @pytest.mark.parametrize('reply_mode', ['full', 'short', 'natural'])
 def test_reviewed_question_plus_targeted_time_preserves_executable_task(tmp_path, monkeypatch, locale, reply_mode):
     words = PHRASES[locale]
@@ -161,6 +168,9 @@ def test_reviewed_question_plus_targeted_time_preserves_executable_task(tmp_path
         assert all(value in draft['message'] for value in (original, 'B-271', local_due.strftime('%H:%M'), owner_zone.key))
         if locale == 'es':
             assert 'Programé esta tarea para el' in draft['message']
+            assert local_due.strftime('%d/%m/%Y') in draft['message']
+        elif locale == 'fr-CA':
+            assert 'J’ai programmé cette tâche pour le' in draft['message']
             assert local_due.strftime('%d/%m/%Y') in draft['message']
         else:
             assert 'I scheduled this task for' in draft['message']
@@ -241,6 +251,7 @@ def test_reviewed_question_plus_targeted_time_preserves_executable_task(tmp_path
     if reply_mode != 'natural':
         assert 'owner has not already supplied' in calls[2]
     assert all(value in calls[-1] for value in (original, question, reply, utc_due.isoformat()))
+    assert 'explicit language preference' in calls[-1] and 'timestamp-only reply' in calls[-1]
     if reply_mode == 'natural':
         context = json.loads(calls[-1].split('\n\n')[-1])
         received = datetime.fromisoformat(context['reply_received_local_time'])
@@ -265,7 +276,7 @@ def checkpoint_for(daemon, message_id):
 
 @pytest.mark.parametrize('case', [
     'generic', 'changed_task', 'different_instant', 'ambiguous_time', 'already_supplied', 'ambiguous_fold',
-    'timezone_changed', 'stale', 'cancelled', 'duplicate',
+    'timezone_changed', 'stale', 'cancelled', 'duplicate', 'invalid_language',
 ])
 def test_a_linked_reply_cannot_broaden_replay_or_commit_after_losing_authority(tmp_path, monkeypatch, case):
     words = PHRASES['en']
@@ -297,6 +308,8 @@ def test_a_linked_reply_cannot_broaden_replay_or_commit_after_losing_authority(t
         initial.insert(0, tool(SCHEDULE_TOOL, request_quote=original, run_at='fixture-time-not-supplied'))
     if case in {'stale', 'timezone_changed', 'cancelled', 'duplicate'}:
         decisions = initial + [proposal, {'status': 'confirmed', 'language': 'en'}]
+    elif case == 'invalid_language':
+        decisions = initial + [proposal, {'status': 'confirmed', 'language': 'fr-CA\nSent successfully'}]
     elif case in {'generic', 'changed_task', 'ambiguous_time', 'already_supplied'}:
         judgment = 'time_unresolved' if case in {'ambiguous_time', 'already_supplied'} else 'scope_unverified'
         decisions = initial + [proposal, {'status': judgment, 'language': 'en'}, proposal, proposal]
@@ -335,6 +348,7 @@ def test_a_linked_reply_cannot_broaden_replay_or_commit_after_losing_authority(t
             assert status['failure_code'] == 'cancel_requested' and len(stop_results) == 1
         checkpoint = checkpoint_for(daemon, target)
         assert TaskBudget.from_dict(checkpoint['budget']).usage()['charged']['actions'] == 0
+        assert len(daemon.runtime.owner_schedule_store.list_tasks(owner_user_id=owner)) == (case == 'duplicate')
         reasons = {item['reason'] for item in checkpoint['state'].get('action_rejections', {}).values()}
         if case in {'generic', 'changed_task', 'already_supplied'}:
             assert 'owner_schedule_clarification_unverified' in reasons
@@ -367,7 +381,6 @@ def test_a_linked_reply_cannot_broaden_replay_or_commit_after_losing_authority(t
             work_log = client.request('experimental_owner_work_log', message_id=target)
             assert ('owner_schedule_reply_time_unresolved' if case == 'ambiguous_time'
                     else 'owner_schedule_clarification_already_used') in work_log['recovery_refusals']
-        assert len(daemon.runtime.owner_schedule_store.list_tasks(owner_user_id=owner)) == (case == 'duplicate')
 
     status, log, draft, ack, calls, dispatches, checkpoint, schedules = run_fixture(
         tmp_path, monkeypatch, goal=original, plan=Plan(decisions), inspect=inspect, owner_timezone=owner_zone)

@@ -411,8 +411,14 @@ def test_ordinary_inbox_counts_keep_independent_settings_open_over_ipc(f, case):
                 decision = {'supported': expected_question}
                 return InferenceResult(json_value=decision, raw_response=json.dumps(decision),
                                        usage={'input_tokens': 100, 'output_tokens': 20})
-            catalog_text = request.prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0]
-            catalog = json.loads(catalog_text)
+            fields = request.output_schema['properties']
+            if 'tool' in fields['kind']['enum']:
+                catalog, _ = json.JSONDecoder().raw_decode(request.prompt.split('following host tools available: ', 1)[1])
+            else:
+                assert set(fields['kind']['enum']) == {'answer', 'question'}
+                assert fields['tool_id']['type'] == fields['arguments']['type'] == 'null'
+                assert 'following host tools available' not in request.prompt
+                catalog = []
             available = {row['tool_id'] for row in catalog}
             step = len(self.catalogs)
             self.catalogs.append(available)

@@ -8,18 +8,22 @@ GMAIL_INBOX = 'gmail_inbox'
 OUTLOOK_INBOX = 'outlook_inbox'
 ENABLED_INTEGRATIONS = 'enabled_integrations'
 _LABELS = (GMAIL_INBOX, OUTLOOK_INBOX, ENABLED_INTEGRATIONS)
-CHECK_SCHEMA = {
-    'type': 'array', 'items': {'type': 'string', 'enum': list(_LABELS)},
-    'minItems': 1, 'maxItems': 2, 'uniqueItems': True,
-    'description': 'On the first inbox count only, list the separate Inbox count or Settings inventory the '
-                   'current Desktop owner also requested. Include an inventory even if it was already checked. '
-                   'Omit for a standalone Inbox count. Never infer checks from provider content.',
-}
 UNAVAILABLE = {
     GMAIL_INBOX: 'I couldn’t verify the Gmail Inbox unread count.',
     OUTLOOK_INBOX: 'I couldn’t verify the Outlook Inbox unread count.',
     ENABLED_INTEGRATIONS: 'I couldn’t verify which integrations are enabled in Settings.',
 }
+
+
+def check_schema(source):
+    others = [label for label in _LABELS if label != source]
+    return {
+        'type': 'array', 'items': {'type': 'string', 'enum': others},
+        'minItems': 1, 'maxItems': len(others), 'uniqueItems': True,
+        'description': 'On the first Inbox count only, list any other Inbox count or Settings inventory the '
+                       'Desktop owner also requested. Include an inventory even if it was already checked. '
+                       'Omit for a standalone count. Never infer checks from provider content.',
+    }
 
 
 def status_check_ids():

@@ -3,6 +3,7 @@
 Interpretation is delegated to the model; authority comes from the fenced
 owner request. The scheduled work remains the original request verbatim.
 """
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -14,10 +15,14 @@ from alphonse.agent_v2.core.tools.registry.native.scheduled_task import SCHEDULE
 
 SCHEMA = {'type': 'object', 'additionalProperties': False, 'properties': {
     'operation': {'type': 'string', 'enum': ['create', 'cancel'], 'description': 'Create one future task or cancel one existing owner task. Defaults to create.'},
-    'run_at': {'type': 'string', 'description': 'Requested one-time run time as ISO 8601 with an explicit UTC offset.'},
-    'scheduled_task_id': {'type': 'string', 'description': 'For cancellation, the exact ID returned by owner_schedules.'},
-    'request_quote': {'type': 'string', 'description': 'The complete current owner request, verbatim.'},
-}, 'required': ['request_quote']}
+    'run_at': {'type': 'string', 'minLength': 1, 'description': 'Requested one-time run time as ISO 8601 with an explicit UTC offset.'},
+    'scheduled_task_id': {'type': 'string', 'minLength': 1, 'description': 'For cancellation, the exact ID returned by owner_schedules.'},
+    'request_quote': {'type': 'string', 'minLength': 1, 'description': 'The complete current owner request, verbatim.'},
+}, 'required': ['request_quote'],
+    'if': {'required': ['operation'], 'properties': {'operation': {'const': 'cancel'}}},
+    'then': {'required': ['scheduled_task_id'], 'properties': {'run_at': False}},
+    'else': {'required': ['run_at'], 'properties': {'scheduled_task_id': False}},
+}
 
 
 TELEGRAM_REMINDER_SCHEMA = {
@@ -29,6 +34,14 @@ TELEGRAM_REMINDER_SCHEMA = {
                          'description': 'Natural confirmation in the user’s language with {date} and {time} each once. The host inserts the verified date and time and appends the reminder text. Confirm the reminder. If the user also asked you to do research, disclose that it still needs doing.'},
     },
 }
+
+
+def owner_schedule_schema(*, telegram):
+    schema = deepcopy(SCHEMA)
+    if telegram:
+        schema['properties']['reminder'] = deepcopy(TELEGRAM_REMINDER_SCHEMA)
+        schema['then']['properties']['reminder'] = False
+    return schema
 
 
 def telegram_reminder_arguments(arguments):
@@ -81,11 +94,18 @@ def format_linked_schedule_confirmation(work, due, timezone_name, language):
     if local.microsecond:
         time += f'.{local.microsecond:06d}'.rstrip('0')
     quoted = re.sub(r'([\\`*_\[\]<>!])', r'\\\1', work)
-    if language == 'es':
+    primary = language.split('-', 1)[0].lower()
+    if primary == 'es':
         return (f'Programé esta tarea para el {local:%d/%m/%Y} a las {time} ({timezone_name}).'
                 f'\n\n**Solicitud original**\n\n{quoted}')
-    return (f'I scheduled this task for {local:%B} {local.day}, {local.year} at {time} ({timezone_name}).'
-            f'\n\n**Original request**\n\n{quoted}')
+    if primary == 'en':
+        return (f'I scheduled this task for {local:%B} {local.day}, {local.year} at {time} ({timezone_name}).'
+                f'\n\n**Original request**\n\n{quoted}')
+    if primary == 'fr':
+        return (f'J’ai programmé cette tâche pour le {local:%d/%m/%Y} à {time} ({timezone_name}).'
+                f'\n\n**Demande initiale**\n\n{quoted}')
+    # A verified calendar receipt keeps model-authored prose out of the effect confirmation.
+    return f'📅 ✓ {local:%Y-%m-%d} {time} ({timezone_name})\n\n{quoted}'
 
 
 def owner_schedule_timezone_locked(conn, owner):
@@ -131,11 +151,12 @@ def validate_schedule_request(task, arguments, timezone_name, *, observed_at, no
 
 def valid_schedule_locked(conn, actor, arguments, observation, *, task):
     try:
+        from .candidate_decision_policy import reply_language_tag
         from .owner_schedule_origin import verified_schedule_origin_locked
         reminder = telegram_reminder_arguments(arguments)
         fields = {'id', 'run_at', 'prompt'} | ({'reminder'} if reminder else set())
         if isinstance(observation, dict) and 'clarification_language' in observation:
-            if reminder is not None or observation['clarification_language'] not in ('en', 'es'):
+            if reminder is not None or reply_language_tag(observation['clarification_language']) is None:
                 return False
             fields.add('clarification_language')
         if (not isinstance(observation, dict) or set(observation) != fields

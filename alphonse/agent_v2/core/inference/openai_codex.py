@@ -80,23 +80,7 @@ class OpenAICodexProvider:
 
     def generate_json(self, request: InferenceRequest) -> InferenceResult:
         tactical = request.purpose.value == "tactical_action"
-        encoded_arguments = False
-        if request.purpose.value == "simple_loop_action":
-            from alphonse.agent_v2.core.intelligence.simple_loop.candidate_decision_policy import action_schema
-            # Structured output requires closed objects, but host tool arguments
-            # vary by tool. Encode only this wire field; host validation still
-            # checks the decoded object against the selected native tool schema.
-            action_schemas = tuple(action_schema(include_activity_intent=intent, include_reply_language=language,
-                                                  include_mcp_inventory_check=inventory)
-                                   for intent in (False, True) for language in (False, True)
-                                   for inventory in (False, True))
-            if request.output_schema in action_schemas:
-                schema = {**request.output_schema, 'properties': {**request.output_schema['properties'],
-                          'arguments': {'type': ['string', 'null']}}}
-                request = replace(request, output_schema=schema, prompt=request.prompt +
-                    '\nFor kind="tool", encode the arguments object as a JSON string in the arguments field. '
-                    'For other kinds, arguments must be null.')
-                encoded_arguments = True
+        request, encoded_arguments = _codex_json_request(request)
         if tactical:
             from .tactical_wire import SCHEMA, INSTRUCTIONS
             request = replace(request, output_schema=SCHEMA, prompt=request.prompt + "\n" + INSTRUCTIONS)
@@ -104,9 +88,9 @@ class OpenAICodexProvider:
         # the simple-loop path opts in; subclasses may implement a different
         # transport and must not be silently switched to this one.
         if request.purpose.value == "simple_loop_action" and type(self) is OpenAICodexProvider:
-            output, usage = self._run_codex_with_usage(_json_envelope(request), request)
+            output, usage = self._run_codex_with_usage(_wire_json_envelope(request), request)
         else:
-            output = self._run_codex(_json_envelope(request), request)
+            output = self._run_codex(_wire_json_envelope(request), request)
             usage = {}
         if tactical:
             try:
@@ -361,7 +345,36 @@ def _markdown_envelope(request: InferenceRequest) -> str:
     )
 
 
+def _codex_json_request(request: InferenceRequest) -> tuple[InferenceRequest, bool]:
+    """Prepare the simple-loop wire schema and prompt together before measuring or sending."""
+    encoded_arguments = False
+    if request.purpose.value == "simple_loop_action":
+        from alphonse.agent_v2.core.intelligence.simple_loop.candidate_decision_policy import action_schema
+        # Structured output requires closed objects, but host tool arguments
+        # vary by tool. Encode only this wire field; host validation still
+        # checks the decoded object against the selected native tool schema.
+        action_schemas = tuple(action_schema(include_activity_intent=intent, include_reply_language=language,
+                                              include_mcp_inventory_check=inventory)
+                               for intent in (False, True) for language in (False, True)
+                               for inventory in (False, True))
+        if request.output_schema in action_schemas:
+            schema = {**request.output_schema, 'properties': {**request.output_schema['properties'],
+                      'arguments': {'type': ['string', 'null']}}}
+            request = replace(request, output_schema=schema, prompt=request.prompt +
+                '\nFor kind="tool", encode the arguments object as a JSON string in the arguments field. '
+                'For other kinds, arguments must be null.')
+            encoded_arguments = True
+    return request, encoded_arguments
+
+
 def _json_envelope(request: InferenceRequest) -> str:
+    """Render the JSON input as it will appear after routing and wire conversion."""
+    from alphonse.agent_v2.core.context_manifests import preflight_metadata
+    prepared, _ = _codex_json_request(request)
+    return _wire_json_envelope(replace(prepared, metadata=preflight_metadata(prepared.metadata)))
+
+
+def _wire_json_envelope(request: InferenceRequest) -> str:
     return _render_envelope(
         request,
         instructions="Return one valid JSON object only. Do not include commentary or markdown fences.",
