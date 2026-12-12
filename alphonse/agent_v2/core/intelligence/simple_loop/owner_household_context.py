@@ -113,6 +113,10 @@ def read_locked(conn, actor, arguments):
         people = {p.person_id: _person(p, actor) for p in profile.people}
         rows = [{'subject': people[r.subject_person_id], 'relationship': r.label,
                  'object': people[r.object_person_id]} for r in profile.relationships]
+        page = profile.relationships[offset:offset + PAGE_RECORDS]
+        covered = {person_id for link in page for person_id in (link.subject_person_id, link.object_person_id)}
+        return _page(source, section, saved.revision, rows, offset,
+                     includes_all_profile_people_and_pets=covered == people.keys())
     return _page(source, section, saved.revision, rows, offset)
 
 
@@ -131,7 +135,8 @@ def build_household_tool():
     descriptor = ToolDescriptor(
         HOUSEHOLD_TOOL_ID, 'household_context', ToolKind.NATIVE,
         description='Read household Settings. Relationships lists names and how people are related '
-                    '(object is subject’s labeled relation). People lists declared people and pets. '
+                    '(object is subject’s labeled relation) and whether the page includes everyone in the profile. '
+                    'People lists declared people and pets. '
                     'Roster lists active accounts, which do not establish kinship. '
                     'For guidance list notes then read note by note_index. Follow next_offset as offset. '
                     'Use a complete section for what the profile says. Apply newer corrections when present. '

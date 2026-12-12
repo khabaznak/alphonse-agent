@@ -216,3 +216,29 @@ def test_changed_household_sources_block_publication_and_retain_audit(owner_work
         assert binding['tool_id'] == HOUSEHOLD_TOOL_ID and 'River' not in str(binding)
         assert conn.execute("SELECT 1 FROM v2_conversation_events WHERE source_message_id=?",
                             ('outbound:owner:' + task,)).fetchone() is None
+
+
+def test_relationship_coverage_uses_distinct_profile_ids_on_this_page(owner_worker):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_household_context import PAGE_RECORDS
+
+    daemon, queue = owner_worker(Model(), FixtureService(False))
+    users = daemon.runtime.user_store
+    actor = users.admin_user().user_id
+    store = HouseholdContextStore(users)
+    people = (HouseholdPerson('a', 'Lee'), HouseholdPerson('b', 'Lee'),
+              HouseholdPerson('c', 'Nori', kind='pet'))
+    links = tuple(HouseholdRelationship(str(i), 'a', 'sibling', 'b') for i in range(PAGE_RECORDS))
+    pet = HouseholdRelationship('p', 'a', 'pet', 'c')
+    for revision, (relations, expected) in enumerate([
+        ((), False), (links, False), (links + (pet,), False), ((links[0], pet), True),
+    ]):
+        store.save_household(actor_user_id=actor, expected_revision=revision,
+                             profile=HouseholdProfile(people=people, relationships=relations))
+        with queue._connect() as conn:
+            result = read_locked(conn, actor, {'section': 'relationships'})
+            assert result['includes_all_profile_people_and_pets'] is expected
+            if not expected:
+                assert 'Nori' not in str(result)
+            if result['next_offset'] is not None:
+                last = read_locked(conn, actor, {'section': 'relationships', 'offset': result['next_offset']})
+                assert last['includes_all_profile_people_and_pets'] is False
