@@ -48,7 +48,8 @@ from .owner_status_followup import (
     status_batch, status_check_ids, status_plan,
 )
 from .owner_private_read_followup import (
-    SETTINGS_CHECK_SCHEMA, private_gmail_web_plan, private_read_settings_plan, public_web_requested, settings_requested,
+    SETTINGS_CHECK_SCHEMA, private_gmail_web_plan, private_read_settings_plan, public_web_limitation,
+    public_web_requested, settings_requested,
 )
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, calendar_window, valid_owner_calendar
 from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID, calendar_edit_response, valid_calendar_edit_observation
@@ -79,7 +80,10 @@ from .owner_conversation_coverage import (
     compact_conversation_read, compact_conversation_search, conversation_projection_gaps, conversation_search_locators,
     conversation_scope_review_evidence, conversation_study_delta, current_conversation_searches,
 )
-from .owner_web import WEB_TOOL_IDS, authorized_web_action, valid_web_observation, is_web_failure_observation, web_fetch_covers
+from .owner_web import (
+    WEB_TOOL_IDS, authorized_web_action, is_web_failure_observation, public_web_reply_evidence,
+    valid_web_observation, web_fetch_covers,
+)
 from .study import REVISE_CHECKS_DESCRIPTOR, study_action_schema
 from .owner_deferred_work import (DEFER_DESCRIPTOR, DEFER_TOOL_ID, can_park_observations, deferred_web_url,
                                   matches_deferred_web_url, pause_owner_work)
@@ -91,8 +95,8 @@ from .owner_reasoning_review import (
     review_owner_proposal,
 )
 from .prerequisite import (
-    ANSWER_SEARCH_SCOPE_UNREVIEWED, ANSWER_SOURCE_INCOMPLETE, ANSWER_SOURCE_TEXT_MISSING,
-    ActionRejected, QUESTION_AUTHORITY_CHANGED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP,
+    ANSWER_NOT_VERIFIED, ANSWER_SEARCH_SCOPE_UNREVIEWED, ANSWER_SOURCE_INCOMPLETE, ANSWER_SOURCE_TEXT_MISSING,
+    ActionRejected, QUESTION_AUTHORITY_CHANGED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP, recovery_key,
 )
 from datetime import datetime, timezone
 
@@ -612,8 +616,14 @@ class OwnerReadConversationProcessor:
                     tools = tuple(item for item in descriptors if item.tool_id in WEB_TOOL_IDS)
                     evidence = [json.loads(load(actor, ref)) for ref, (tool, _, _) in observations.items()
                                 if tool in WEB_TOOL_IDS]
-                    mail = next(payload for tool, _, payload in observations.values() if tool == OWNER_GMAIL_SEARCH_TOOL_ID)
+                    _, (_, mail_args, mail) = planned_gmail_web_read()
                     receipt = mail.get('status', 'unavailable')
+                    refused = study_inputs is not None and recovery_key(
+                        ANSWER_NOT_VERIFIED, 'proposed answer', study_inputs.recovery_scope
+                    ) in checkpoint.state.action_rejections
+                    usable_evidence = public_web_reply_evidence((tool, payload)
+                        for tool, _, payload in observations.values())
+                    limitation_only = refused or (not usable_evidence and (bool(evidence) or not tools))
                     projection = (
                         'A protected Gmail check has been recorded. Its separate finding is handled privately. '
                         'Complete only the independent public lookup requested by the owner. Use public web tools '
@@ -626,9 +636,20 @@ class OwnerReadConversationProcessor:
                                       'gmail_check': receipt, 'public_observations': evidence}, ensure_ascii=False)
                         + owner_action_guidance
                     )
+                    if refused:
+                        projection += ('\nThe previous public answer failed verification. Try a different authorized '
+                                       'source if useful, or finish with what could not be verified.')
                     if include_study:
                         projection += work_guidance(checkpoint.budget)
-                    return coordinator_chooser(tools).prepare(projection, max_output_tokens)
+                    generate = coordinator_chooser(tools).prepare(projection, max_output_tokens)
+
+                    def finish_public_web():
+                        decision = generate()
+                        if limitation_only and decision.get('kind') == 'answer':
+                            return {**decision, 'text': public_web_limitation(mail_args, known_reply_language)}
+                        return decision
+
+                    return finish_public_web
                 if include_study:
                     projection += work_guidance(checkpoint.budget)
                 compound = mcp_inventory_bindings()
@@ -1255,6 +1276,9 @@ class OwnerReadConversationProcessor:
         def private_web_plan():
             return (not separate and not scheduled_origin and not telegram_origin and atomic is not None
                     and private_gmail_web_plan((tool, args) for tool, args, _ in observations.values()))
+
+        def planned_gmail_web_read():
+            return next((ref, item) for ref, item in observations.items() if item[0] == OWNER_GMAIL_SEARCH_TOOL_ID)
 
         def pending_private_settings():
             return (inventory_descriptor is not None and inventory_descriptor.read_only is True
@@ -2128,17 +2152,36 @@ class OwnerReadConversationProcessor:
                 return False
             if private_web_plan():
                 from .owner_private_read_followup import summarize_private_gmail_check
+                from .owner_reasoning_review import ReasoningReviewUnavailable
 
                 atomic.private_gmail_web_summary = None
-                mail_ref, (_, args, mail) = next(
-                    (ref, item) for ref, item in observations.items() if item[0] == OWNER_GMAIL_SEARCH_TOOL_ID)
+                mail_ref, (_, args, mail) = planned_gmail_web_read()
+                if len(text.encode('utf-8')) > 4096:
+                    return False
+                if text != public_web_limitation(args, known_reply_language):
+                    evidence = public_web_reply_evidence((observations[ref][0], observations[ref][2]) for ref in refs)
+                    if not evidence:
+                        return False
+                    try:
+                        if reason_about(decision, fingerprint, 'public_web_companion',
+                                'Verify every factual claim and citation in the proposed public reply against '
+                                'the recorded public evidence alone. Use the evidence in its original language '
+                                'and allow faithful translations. Search snippets can support only what they '
+                                'actually say and do not establish that a page was fetched. Missing or unrelated '
+                                'text does not establish a positive or negative claim. Accept a truthful '
+                                'statement about a remaining evidence gap. Reject any unsupported assertion, '
+                                'unobserved URL, or claim about private data.',
+                                {'public_evidence': evidence, 'proposed_reply': text}) is not True:
+                            return False
+                    except ReasoningReviewUnavailable:
+                        return False
                 if private_gmail_search_result(mail) or gmail_review_blocked(mail):
                     summary = summarize_private_gmail_check(
                         atomic, mail_summary_chooser, decision, fingerprint, task.goal,
                         mail, args, guarded=lambda: access(actor_id, mail_ref) and context.is_cancelled() is False,
                         now_ms=self.now_ms)
                     atomic.private_gmail_web_summary = (mail_ref, summary)
-                return len(text.encode('utf-8')) <= 4096
+                return True
             if audit_inventory() is not None:
                 current = execute_inventory({'include_health_checks': True}, context=execution_context)
                 offered = {item.tool_id for item in descriptors} & audit_probe_candidates(current)

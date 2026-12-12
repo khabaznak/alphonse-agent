@@ -35,6 +35,12 @@ def public_web_requested(arguments):
     return arguments.get(INDEPENDENT_CHECKS) == [PUBLIC_WEB]
 
 
+def public_web_limitation(arguments, opening_language):
+    language = arguments.get('reply_language') or opening_language or ''
+    return ('No pude verificarlo en una fuente pública.' if language.split('-')[0].lower() == 'es'
+            else 'I couldn’t verify that on the public web.')
+
+
 def private_gmail_web_plan(tool_arguments):
     from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
     from .owner_web import WEB_TOOL_IDS

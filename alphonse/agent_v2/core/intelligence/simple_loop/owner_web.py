@@ -78,6 +78,23 @@ def is_web_failure_observation(tool_id, observation):
             and observation['error_code'] in _WEB_FAILURE_CODES[tool_id])
 
 
+def public_web_reply_evidence(tool_observations):
+    """Project content from already authorized web observations for reply review."""
+    evidence = []
+    for tool, payload in tool_observations:
+        if tool == WEB_FETCH_TOOL_ID and 200 <= payload.get('status_code', 0) < 300:
+            text = payload.get('text', '').strip()
+            if text:
+                evidence.append({'url': payload['final_url'], 'page_text': text, 'truncated': payload['truncated']})
+        elif tool == WEB_SEARCH_TOOL_ID:
+            snippets = [{'url': result['url'], 'snippet': result['snippet']} for result in payload.get('results', ())
+                        if isinstance(result.get('url'), str) and result['url'].strip()
+                        and isinstance(result.get('snippet'), str) and result['snippet'].strip()]
+            if snippets:
+                evidence.append({'search_result_snippets': snippets})
+    return evidence
+
+
 def authorized_web_action(actor, tool_id, arguments, *, context, task):
     try:
         from .owner_authority_bridge import context_authority_active

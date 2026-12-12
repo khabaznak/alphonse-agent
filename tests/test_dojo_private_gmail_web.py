@@ -27,6 +27,7 @@ PRIVATE_EXCERPT = 'The final pottery registration deadline is Friday at 11:30 a.
 PRIVATE_MARKERS = ('PRIVATE_MAIL_X43', 'synthetic-message-73', 'private-sender@example.invalid')
 MAIL_QUERY = 'subject:pottery registration'
 WEB_QUERY = 'Cedar Permit Center public Saturday hours'
+UNSUPPORTED_HOURS = 'The Cedar Permit Center is open Saturday from 3 p.m. to 8 p.m.'
 
 SCENARIOS = {
     'en': {
@@ -57,6 +58,14 @@ class Planner:
 
     def generate_json(self, request):
         prompt = request.prompt
+        if request.metadata.get('owner_reasoning_review') == 'public_web_companion':
+            assert PUBLIC_EXCERPT in prompt and PUBLIC_URL in prompt
+            assert all(marker not in prompt for marker in (*PRIVATE_MARKERS, PRIVATE_EXCERPT, MAIL_QUERY))
+            assert self.scenario['gmail_request'] not in prompt
+            self.steps.append('public evidence review')
+            review = {'supported': self.case != 'unsupported_after_fetch'}
+            return InferenceResult(json_value=review, raw_response=json.dumps(review),
+                                   usage={'input_tokens': 100, 'output_tokens': 20})
         catalog = json.loads(prompt.split('following host tools available: ', 1)[1].split('. To use a tool', 1)[0])
         tools = {item['tool_id'] for item in catalog}
         if not self.steps:
@@ -70,8 +79,15 @@ class Planner:
         elif 'A protected Gmail check has been recorded.' in prompt:
             assert tools == ({WEB_SEARCH_TOOL_ID, WEB_FETCH_TOOL_ID} if self.search_first else {WEB_FETCH_TOOL_ID})
             assert all(marker not in prompt for marker in (*PRIVATE_MARKERS, PRIVATE_EXCERPT, MAIL_QUERY))
-            if PUBLIC_EXCERPT in prompt:
-                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': self.scenario['public_answer']}
+            if self.case == 'early_answer' and self.steps == ['opening']:
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': UNSUPPORTED_HOURS}
+                self.steps.append('early public answer')
+            elif self.case in {'failed_fetch', 'empty_fetch'} and 'public choice' in self.steps:
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': UNSUPPORTED_HOURS}
+                self.steps.append('unsupported public answer')
+            elif PUBLIC_EXCERPT in prompt:
+                text = UNSUPPORTED_HOURS if self.case == 'unsupported_after_fetch' else self.scenario['public_answer']
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': text}
                 self.steps.append('public answer')
             elif self.search_first and 'Permit hours at the official center' not in prompt:
                 action = {'kind': 'tool', 'tool_id': WEB_SEARCH_TOOL_ID, 'arguments': {'query': WEB_QUERY}, 'text': None}
@@ -96,6 +112,7 @@ class Planner:
 @pytest.mark.parametrize(('locale', 'case'), [
     ('en', 'combined'), ('es', 'combined'), ('en', 'standalone'), ('es', 'withhold_before_pickup'),
     ('en', 'withhold_at_ack'), ('es', 'withhold_before_web'), ('en', 'stop'),
+    ('en', 'early_answer'), ('en', 'failed_fetch'), ('es', 'empty_fetch'), ('es', 'unsupported_after_fetch'),
 ])
 def test_owner_continues_public_work_without_protected_gmail_content(f, tmp_path, locale, case):
     seed_mail(f)
@@ -116,8 +133,12 @@ def test_owner_continues_public_work_without_protected_gmail_content(f, tmp_path
         def fetch(args):
             web_calls.append(args)
             assert args == {'url': PUBLIC_URL}
+            if case == 'failed_fetch':
+                return {'output': None, 'exception': {'code': 'web_fetch_http_error', 'message': 'Synthetic HTTP error',
+                                                      'retryable': True, 'status_code': 503}}
             return {'url': PUBLIC_URL, 'final_url': PUBLIC_URL, 'status_code': 200, 'content_type': 'text/plain',
-                    'title': 'Permit center hours', 'text': PUBLIC_EXCERPT, 'truncated': False}
+                    'title': 'Permit center hours', 'text': '' if case == 'empty_fetch' else PUBLIC_EXCERPT,
+                    'truncated': False}
 
         runtime.core.tools.register(replace(definition, callable=fetch))
         if model.search_first:
@@ -182,12 +203,20 @@ def test_owner_continues_public_work_without_protected_gmail_content(f, tmp_path
         if case == 'standalone':
             assert 'private_card_companion' not in pickup
             assert model.steps == ['opening', 'private answer'] and not web_calls
+        elif case in {'failed_fetch', 'empty_fetch', 'unsupported_after_fetch'}:
+            limitation = 'No pude verificarlo en una fuente pública.' if locale == 'es' else (
+                'I couldn’t verify that on the public web.')
+            assert pickup['private_card_companion'] == limitation
+            assert UNSUPPORTED_HOURS not in repr(pickup)
+            assert model.steps.count('public evidence review') == (1 if case == 'unsupported_after_fetch' else 0)
+            assert web_calls == [{'url': PUBLIC_URL}]
         else:
             assert pickup['private_card_companion'] == scenario['public_answer']
             assert scenario['public_answer'] not in repr(pickup['private_a2ui'])
             assert scenario['private_answer'] not in pickup['private_card_companion']
             assert model.steps == ['opening', *(['public search'] if model.search_first else []),
-                                   'public choice', 'public answer', 'private answer']
+                                   *(['early public answer'] if case == 'early_answer' else []),
+                                   'public choice', 'public answer', 'public evidence review', 'private answer']
             assert web_calls == [*([{'query': WEB_QUERY}] if model.search_first else []), {'url': PUBLIC_URL}]
         assert len(mail.calls) == 2
         assert acknowledge(client, task, pickup)['status'] == 'client_acknowledged'
