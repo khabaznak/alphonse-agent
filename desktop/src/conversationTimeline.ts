@@ -2,8 +2,10 @@ import type { ChatMessage } from "./types";
 import { orderConversationMessages } from "./conversationHistory";
 import type { CalendarEditReceipt } from "./CalendarEditReviews";
 
+export type WorkLogPlacement = { kind: "after-reply" } | { kind: "reply"; request: ChatMessage };
+
 export type ConversationTimelineItem =
-  | { kind: "message"; key: string; message: ChatMessage }
+  | { kind: "message"; key: string; message: ChatMessage; workLogPlacement?: WorkLogPlacement }
   | { kind: "progress"; key: string; taskId: string }
   | { kind: "calendar-receipt"; key: string; receipt: CalendarEditReceipt };
 
@@ -15,14 +17,18 @@ export function buildConversationTimeline(
   archivedProgressTaskIds: string[] = [],
   progressMetadata: Record<string, { created_at?: string; sequence?: number }> = {},
   calendarReceipts: CalendarEditReceipt[] = [],
+  ownerWorkLog?: { owner: string; keepBesideRequest: readonly (string | undefined)[] },
 ): ConversationTimelineItem[] {
   const pendingMessageIds = new Set(Object.values(pendingProgressMessages).map((message) => message.id));
   const visibleMessages = messages.filter((message) => !pendingMessageIds.has(message.id));
+  const placements = ownerWorkLog && placeOwnerWorkLogs(visibleMessages, ownerWorkLog.owner, ownerWorkLog.keepBesideRequest);
   const anchored = new Set<string>();
   const items: ConversationTimelineItem[] = [];
   for (const message of visibleMessages) {
     const taskId = morphedMessageTaskIds[message.id];
-    items.push({ kind: "message", key: taskId ? `task:${taskId}` : `message:${message.id}`, message });
+    const workLogPlacement = placements?.get(message.id);
+    items.push({ kind: "message", key: taskId ? `task:${taskId}` : `message:${message.id}`, message,
+      ...(workLogPlacement ? { workLogPlacement } : {}) });
     // Keep a task log beside its initiating request when their IDs match,
     // even after later messages or acknowledgements arrive from another task.
     if (message.role === "user" && activeProgressTaskIds.includes(message.id)) {
@@ -53,4 +59,30 @@ export function buildConversationTimeline(
     const progress = progressByAnchor.get(message.id);
     return progress ? [item, progress] : [item];
   });
+}
+
+export function isDesktopConversationRequest(message: ChatMessage): boolean {
+  return message.role === "user" && (!message.source || message.source === "desktop") && /^[0-9a-f]{32}$/.test(message.id);
+}
+
+function placeOwnerWorkLogs(messages: ChatMessage[], owner: string, keepBesideRequest: readonly (string | undefined)[]) {
+  const placements = new Map<string, WorkLogPlacement>();
+  if (!owner) return placements;
+  const kept = new Set(keepBesideRequest);
+  const requests = new Map<string, ChatMessage>();
+  for (const request of messages) {
+    if (!isDesktopConversationRequest(request) || request.private_reply_owner || kept.has(request.id)
+        || request.failure_code || request.failure_recovery !== undefined || request.schedule_failure !== undefined) continue;
+    requests.set(`owner:${request.id}`, request);
+  }
+  for (const reply of messages) {
+    if (reply.role !== "assistant" || (reply.source && reply.source !== "desktop")
+        || (reply.private_reply_owner && reply.private_reply_owner !== owner)) continue;
+    const request = requests.get(reply.id);
+    if (request) {
+      placements.set(request.id, { kind: "after-reply" });
+      placements.set(reply.id, { kind: "reply", request });
+    }
+  }
+  return placements;
 }

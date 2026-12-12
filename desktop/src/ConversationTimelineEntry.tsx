@@ -12,6 +12,7 @@ import { formatOwnerDeferralTime, ownerDeferralCopy, type OwnerDeferral } from "
 import type { ChatMessage, McpSetupDraft, Question } from "./types";
 import type { McpServer } from "./McpIntegrations";
 import type { OwnerQuestion } from "./ownerQuestions";
+import { isDesktopConversationRequest, type WorkLogPlacement } from "./conversationTimeline";
 import "./mcpConversation.css";
 
 const OUTLOOK_RECOVERY = new Set([
@@ -19,7 +20,7 @@ const OUTLOOK_RECOVERY = new Set([
 ]);
 
 /** Keep a locally observed failure directly after the matching conversation message. */
-export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, workLogHistoryRevision, requestStatus, active, activityStartedAt, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, showFailureRecovery, showPartialReport, checkingAction, waitingForSource, parkedWork, availableOwnerQuestions, onReplyToScheduleQuestion, onReviewSchedules, diagnosticPending, diagnosticUnavailable, onDiagnosticAction, onCancelDiagnostic }: {
+export function ConversationTimelineEntry({ message, questions, user, timezone, onDone, projectName, memoize, renderMarkdown, failures, onFailureDismissedChange, workLogRequest, workLogHistoryRevision, workLogPlacement, requestStatus, active, activityStartedAt, onReviewRecovery, onOpenModelSettings, onOpenOutlookSettings, onOpenGmailSettings, onOpenMcpSetup, mcpConnectionStatus, onManageMcp, onDraftQuestion, showFailureRecovery, showPartialReport, checkingAction, waitingForSource, parkedWork, availableOwnerQuestions, onReplyToScheduleQuestion, onReviewSchedules, diagnosticPending, diagnosticUnavailable, onDiagnosticAction, onCancelDiagnostic }: {
   message: ChatMessage; questions: Question[]; user: string; timezone: string; onDone: () => Promise<void>;
   projectName: string; memoize: boolean; renderMarkdown: boolean; failures: ConversationFailureRecord[];
   onFailureDismissedChange: (messageId: string, dismissed: boolean) => void;
@@ -33,6 +34,7 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   onReplyToScheduleQuestion?: (messageId: string) => void;
   onReviewSchedules?: () => void;
   workLogRequest?: OwnerRequest; workLogHistoryRevision?: number; active?: boolean; activityStartedAt?: number; onReviewRecovery?: (messageId: string) => void; onOpenModelSettings?: () => void; onDraftQuestion?: (messageId: string, content: string, createdAt?: string) => void;
+  workLogPlacement?: WorkLogPlacement;
   onOpenOutlookSettings?: () => void;
   diagnosticPending?: boolean;
   diagnosticUnavailable?: boolean;
@@ -45,7 +47,7 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
 }) {
   const failure = failures.find((entry) => entry.messageId === message.id
     && (!active || entry.failureCode !== "action_unconfirmed"));
-  const isDesktopRequest = message.role === "user" && (!message.source || message.source === "desktop") && /^[0-9a-f]{32}$/.test(message.id);
+  const isDesktopRequest = isDesktopConversationRequest(message);
   const partial = showPartialReport && isDesktopRequest ? decodePartialReport(message.failure_recovery) : undefined;
   const recovery = showFailureRecovery && isDesktopRequest ? decodeFailureRecovery(message.failure_recovery) ?? failure?.recovery : undefined;
   const scheduleNotice = showFailureRecovery && !active && isDesktopRequest && message.source === "desktop"
@@ -58,9 +60,11 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   const display = mcpStatus ? { ...message, content: mcpSetupStatus[mcpStatus] } : message;
   const messageView = <ConversationTimelineMessage message={display} questions={questions} user={user} timezone={timezone} onDone={onDone} projectName={projectName} memoize={memoize} renderMarkdown={renderMarkdown} />;
   const failureCode = message.failure_code ?? failure?.failureCode;
-  const showWorkLog = workLogRequest && isDesktopRequest
+  const requestWithWorkLog = workLogPlacement?.kind === "reply" ? workLogPlacement.request
+    : isDesktopRequest && workLogPlacement?.kind !== "after-reply" ? message : undefined;
+  const showWorkLog = requestWithWorkLog && workLogRequest
     && (partial || !recovery || (failureCode && failureCode !== "source_unavailable"));
-  const workLog = showWorkLog && <ConversationWorkLog request={workLogRequest} messageId={message.id} historyRevision={workLogHistoryRevision} active={Boolean(active)} timezone={timezone} revealFailure={failure?.failureCode === "model_response_invalid" && !failure.dismissed} actionRecovery={showFailureRecovery ? message.action_recovery : undefined} disclosureId={`conversation-work-log-${message.id}`}>
+  const workLog = showWorkLog && <ConversationWorkLog request={workLogRequest} messageId={requestWithWorkLog.id} historyRevision={workLogHistoryRevision} active={Boolean(active)} timezone={timezone} revealFailure={failure?.failureCode === "model_response_invalid" && !failure.dismissed} actionRecovery={showFailureRecovery ? requestWithWorkLog.action_recovery : undefined} disclosureId={`conversation-work-log-${requestWithWorkLog.id}`}>
     {partial && <ConversationRecallCoverage report={partial} />}
   </ConversationWorkLog>;
   const activity = (active || workLog) && <div className={`conversation-request-work${active ? " is-active" : ""}`}>
