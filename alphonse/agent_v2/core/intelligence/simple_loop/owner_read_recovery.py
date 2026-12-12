@@ -18,6 +18,7 @@ from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, observation_digest, 
 from .owner_mcp_reply import delivery_budget_fits, unresolved_delivery_usage
 from .owner_tool_outcome import owner_history_read_binding, withdrawable_read_field, withdrawable_read_receipt
 from .owner_clock import OWNER_CLOCK_TOOL_ID, valid_clock_observation
+from .owner_household_context import HOUSEHOLD_TOOL_ID, execute_household
 from .owner_integration_inventory import INVENTORY_TOOL_ID, valid_inventory
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, valid_reminder_observation
 from .owner_disposable_handoff import DisposableHandoffService, OWNER_DISPOSABLE_HANDOFF_TOOL_ID
@@ -238,6 +239,9 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                 if not valid_clock_observation(state.actor, args, observation, context=execution,
                                                allow_expired=historical_clock):
                     raise OwnerRecoveryUnavailable('owner_recovery_unavailable')
+            elif tool == HOUSEHOLD_TOOL_ID:
+                recheck()
+                observation = execute_household(args, context=execution)
             elif tool == INVENTORY_TOOL_ID:
                 recheck()
                 observation = item['inventory_observation']
@@ -347,6 +351,7 @@ def restore_owner_read_observations(checkpoint: OwnerAtomicCheckpoint, context: 
                             valid_clock_observation(state.actor, args, observation, context=execution,
                                                     allow_expired=historical_clock)
                             if tool == OWNER_CLOCK_TOOL_ID else
+                            execute_household(args, context=execution) == observation if tool == HOUSEHOLD_TOOL_ID else
                             valid_inventory(state.actor, args, observation, context=execution, historical=True)
                             if tool == INVENTORY_TOOL_ID else
                             (reminder_rejected or valid_reminder_observation(state.actor, args, observation, context=execution))

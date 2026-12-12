@@ -30,6 +30,7 @@ from .owner_tool_outcome import (accepts_pending_read, calendar_outcome_scope, d
                                  withdrawable_read_receipt)
 from .owner_conversation_coverage import MODEL_VIEW_KEY, valid_projection_gaps
 from .owner_status_followup import completed_status_checks, outlook_independent_findings, use_task_status_report
+from .owner_household_context import HOUSEHOLD_TOOL_ID, defaults_locked, read_locked
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_arguments, inventory_available, inventory_locked
 from .single_loop_checkpoint import Checkpoint, CheckpointConflict, ExperimentalCheckpointStore, STATE_KEY, SCHEMA_VERSION
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
@@ -259,8 +260,34 @@ class OwnerAtomicCheckpoint:
             if self.scheduled_origin and self.telegram_origin:
                 raise ValueError('owner_atomic_checkpoint_origin_conflict')
         self.version = None
+        self._household_view = None
         self._opening_language_candidate = None
         self.private_gmail_web_summary = None
+
+    def household_defaults(self):
+        """Load only the authenticated speaker's short, routine defaults."""
+        if self.scheduled_origin or self.telegram_origin or self.task.metadata.get('separate_conversation'):
+            raise CheckpointConflict('household_context_access_denied')
+        with self._transaction() as conn:
+            view = defaults_locked(conn, self.task.user)
+        self._household_view = self._defaults_receipt(view)
+        return view
+
+    @staticmethod
+    def _defaults_receipt(view):
+        return {'household_revision': view['household_revision'], 'preference_revision': view['preference_revision'],
+                'sha256': observation_digest(view)}
+
+    @staticmethod
+    def _check_household(conn, actor, metadata):
+        receipt = metadata.get('owner_household_view')
+        if receipt is not None and receipt != OwnerAtomicCheckpoint._defaults_receipt(defaults_locked(conn, actor)):
+            raise CheckpointConflict('household_context_changed')
+        for item in metadata['owner_read_observations'].values():
+            if item.get('tool_id') == HOUSEHOLD_TOOL_ID and 'tool_outcome' not in item:
+                if (item.get('actor') != actor or item.get('observation_sha256')
+                        != observation_digest(read_locked(conn, actor, item['arguments']))):
+                    raise CheckpointConflict('household_context_changed')
 
     def note_opening_reply_language(self, tag):
         self._opening_language_candidate = reply_language_tag(tag)
@@ -660,6 +687,7 @@ class OwnerAtomicCheckpoint:
                 load_bound_owner_followup(conn, self.task.user, self.task.metadata['owner_followup'])
             selected = metadata.get('owner_read_selected_draft')
             observations = metadata.get('owner_read_observations')
+            self._check_household(conn, state.actor, metadata)
             steer_marker = metadata.get('owner_steering_included_projection')
             if (steer_marker is None and conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_steering'").fetchone()
                     and conn.execute('SELECT 1 FROM v2_owner_steering WHERE message_id=? AND owner_id=? LIMIT 1',
@@ -978,6 +1006,7 @@ class OwnerAtomicCheckpoint:
                 return
             from . import owner_mcp
 
+            self._check_household(conn, state.actor, raw['metadata'])
             observations = raw['metadata']['owner_read_observations']
             write = write_followup(observations)
             if write is not None:
@@ -1484,6 +1513,10 @@ class OwnerAtomicCheckpoint:
                     result = self.store._write(conn, row, raw, state, budget)
             else:
                 state.inflight = reservation_id
+                if self._household_view is not None:
+                    if kind == 'model' and not reviewing:
+                        raw['metadata'].setdefault('owner_household_view', self._household_view)
+                    self._check_household(conn, state.actor, raw['metadata'])
                 if conversation_projection_gaps is not None:
                     if (kind != 'model' or reviewing or re.fullmatch(r'[0-9a-f]{64}', projection_fingerprint) is None
                             or not valid_projection_gaps(conversation_projection_gaps,
@@ -1873,6 +1906,10 @@ class OwnerAtomicCheckpoint:
                     or not accepts_pending_read(read_context.tools.get(tool_id))
                     or not valid_pending_correlation(pending_correlation)):
                 raise CheckpointConflict('owner_atomic_pending_correlation_invalid')
+            if (tool_id == HOUSEHOLD_TOOL_ID and not bounded_outcome
+                    and (self.scheduled_origin or self.telegram_origin or self.task.metadata.get('separate_conversation')
+                         or read_locked(conn, state.actor, arguments) != observation)):
+                raise CheckpointConflict('household_context_changed')
             if (tool_id == INVENTORY_TOOL_ID and not bounded_outcome
                     and (self.scheduled_origin or self.telegram_origin or not inventory_arguments(arguments)
                          or not self._active_read_outcome_context(read_context, tool_id)
