@@ -1,6 +1,7 @@
 """Real Desktop worker and IPC, disposable Settings and scripted model decisions."""
 from dataclasses import asdict
 import json
+import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -18,7 +19,7 @@ from alphonse.agent_v2.household_context import (
     HouseholdRelationship, MemberPreferences,
 )
 from alphonse.agent_v2.ipc import V2DaemonClient
-from test_owner_mcp_conversation import FixtureService, owner_worker, _submit  # noqa: F401
+from test_owner_mcp_conversation import FixtureService, owner_worker  # noqa: F401
 
 
 def _tool(arguments, name=HOUSEHOLD_TOOL_ID):
@@ -55,9 +56,20 @@ class Model:
                                usage={'input_tokens': 100, 'output_tokens': 20})
 
 
+def _submit(daemon, queue, prompt):
+    task = queue.enqueue_trusted_local_owner(prompt=prompt, peer_uid=os.getuid())
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        status = daemon.owner_message_status(task)
+        if status not in ('pending', 'processing'):
+            return task, status
+        time.sleep(.01)
+    pytest.fail('Desktop worker timed out')
+
+
 def _turn(client, prompt):
     message = client.request('experimental_owner_ingress', prompt=prompt)['message_id']
-    end = time.monotonic() + 8
+    end = time.monotonic() + 20
     while time.monotonic() < end:
         status = client.request('experimental_owner_status', message_id=message)
         if status['status'] not in ('pending', 'processing'):
@@ -76,7 +88,7 @@ def test_desktop_save_turn_read_and_receipt(owner_worker):
                   _tool({'section': 'note', 'note_index': 0}),
                   _tool({'section': 'note', 'note_index': 0, 'offset': PAGE_CHARS}), 'The key is blue.', 'Hola.')
     with TemporaryDirectory(dir='/tmp') as tmp:
-        daemon, queue = owner_worker(model, FixtureService(False), socket_path=Path(tmp) / 'ipc.sock')
+        daemon, queue = owner_worker(model, lambda runtime: runtime.mcp_management, socket_path=Path(tmp) / 'ipc.sock')
         users = daemon.runtime.user_store
         owner = users.admin_user().user_id
         other = users.create_user(display_name='Registered Ren', user_id='private-member-id')
@@ -93,7 +105,12 @@ def test_desktop_save_turn_read_and_receipt(owner_worker):
                                    profile=asdict(profile), expected_revision=0)
             own = client.request('desktop_household_context', action='save_preferences', user=owner,
                                  preferences=asdict(MemberPreferences(address_name='Pip')), expected_revision=0)
+            def availability():
+                return client.request('desktop_household_context', action='availability',
+                                      user=owner, revision=saved['revision'])['status']
+            assert availability() == 'unverified'
             greeting = _turn(client, 'Buenos días')
+            assert availability() == 'verified'
             assert len(model.prompts) == 1
             assert all(v in model.prompts[0] for v in ('Pip', 'Keep replies short.', HOUSEHOLD_TOOL_ID))
             assert all(v not in model.prompts[0] for v in ('Nori', 'Ren', 'hermana', 'Key guide'))
@@ -104,6 +121,10 @@ def test_desktop_save_turn_read_and_receipt(owner_worker):
             assert 'decisive blue' not in model.prompts[4]
             assert 'decisive blue' in model.prompts[5]
             _turn(client, 'Hola')
+            client.request('desktop_household_context', action='save_profile', user=owner,
+                           profile={**asdict(profile), 'interaction_defaults': 'Use complete sentences.'},
+                           expected_revision=saved['revision'])
+            assert availability() == 'unavailable'
             assert 'decisive blue' not in model.prompts[-1] and 'X' * 30 not in model.prompts[-1]
             assert all(v not in str(model.prompts) for v in ('Foreign preference', other.user_id, 'SECRET'))
             with queue._connect() as conn:
@@ -162,3 +183,36 @@ def test_registered_roster_can_resolve_open_history_scope(owner_worker):
     assert status == 'ready', daemon.owner_message_status_payload(task)
     assert len(model.reviews) == 1 and 'River' in str(model.reviews[0]['completed_alternatives'])
     assert 'River' in daemon.take_owner_desktop_draft(task)['message']
+
+
+@pytest.mark.parametrize('case', ['preference_before_pickup', 'roster_before_pickup', 'roster_after_pickup'])
+def test_changed_household_sources_block_publication_and_retain_audit(owner_worker, case):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable
+    from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_checkpoint import CheckpointConflict
+
+    model = Model(_tool({'section': 'roster'}), 'Account River is registered.')
+    daemon, queue = owner_worker(model, FixtureService(False))
+    users = daemon.runtime.user_store
+    actor = users.admin_user().user_id
+    member = users.create_user(display_name='River')
+    store = HouseholdContextStore(users)
+    task, status = _submit(daemon, queue, 'Who is registered now?')
+    assert status == 'ready', daemon.owner_message_status_payload(task)
+    if case == 'roster_after_pickup':
+        draft = daemon.take_owner_desktop_draft(task)
+    if case == 'preference_before_pickup':
+        store.save_preferences(actor_user_id=actor, expected_revision=0,
+                               preferences=MemberPreferences(address_name='New name'))
+    else:
+        users.update_user(member.user_id, is_active=False)
+    with pytest.raises((CheckpointConflict, OwnerRecoveryUnavailable), match='household_context_changed|owner_recovery_unavailable'):
+        if case == 'roster_after_pickup':
+            daemon.acknowledge_owner_desktop_draft(task, draft['acknowledgement_token'])
+        else:
+            daemon.take_owner_desktop_draft(task)
+    with queue._connect() as conn:
+        raw, = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?', (task,)).fetchone()
+        binding, = json.loads(raw)['metadata']['owner_read_observations'].values()
+        assert binding['tool_id'] == HOUSEHOLD_TOOL_ID and 'River' not in str(binding)
+        assert conn.execute("SELECT 1 FROM v2_conversation_events WHERE source_message_id=?",
+                            ('outbound:owner:' + task,)).fetchone() is None

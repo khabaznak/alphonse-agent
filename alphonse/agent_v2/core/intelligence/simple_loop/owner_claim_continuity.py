@@ -159,7 +159,7 @@ def recover_quiescent_owner_claim(queue, store, *, lease_owner, clock):
                     continue
                 metadata = raw['metadata']
                 from .owner_budget import HOST_ACTION_LIMIT_KEY, HOST_TOKEN_LIMITS_KEY, respects_owner_budget_limits
-                if set(metadata) - {MODEL_VIEW_KEY, HOST_ACTION_LIMIT_KEY, HOST_TOKEN_LIMITS_KEY, OWNER_REPLY_LANGUAGE_KEY} != set(task.metadata) | {STATE_KEY, 'owner_read_observations'}:
+                if set(metadata) - {'owner_household_view', MODEL_VIEW_KEY, HOST_ACTION_LIMIT_KEY, HOST_TOKEN_LIMITS_KEY, OWNER_REPLY_LANGUAGE_KEY} != set(task.metadata) | {STATE_KEY, 'owner_read_observations'}:
                     continue
                 state, budget = store._decode(raw, message_id, task.user)
                 if (not _quiescent(metadata, state, budget) or _has_other_work(conn, message_id)
@@ -198,7 +198,8 @@ def rebind_expired_owner_draft(queue, store, message_id, *, lease_owner, clock):
         prior, row, old, task, raw = current
         metadata = raw['metadata']
         allowed = set(task.metadata) | {STATE_KEY, 'owner_read_observations', 'owner_read_selected_draft',
-                                         'owner_read_ready_handoff', RESUMED_KEY, HOST_ACTION_LIMIT_KEY, HOST_TOKEN_LIMITS_KEY, OWNER_REPLY_LANGUAGE_KEY}
+                                         'owner_read_ready_handoff', 'owner_household_view', RESUMED_KEY,
+                                         HOST_ACTION_LIMIT_KEY, HOST_TOKEN_LIMITS_KEY, OWNER_REPLY_LANGUAGE_KEY}
         if set(metadata) - allowed or _has_other_work(conn, message_id):
             return
         envelope = metadata.get(STATE_KEY)

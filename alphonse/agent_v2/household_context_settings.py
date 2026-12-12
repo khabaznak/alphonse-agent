@@ -92,7 +92,29 @@ def desktop_household_context(users, params):
     revision = params["revision"]
     if type(revision) is not int or revision <= 0:
         raise HouseholdContextError("invalid", "household_context_revision_invalid")
-    record = store.read_interaction_defaults(actor_user_id=actor)
-    # A persisted revision cannot establish that a conversation used it.
-    status = "unverified" if record.status == "available" and record.revision == revision else "unavailable"
-    return {"status": status}
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import (
+        OwnerAtomicCheckpoint, _finalized_owner_reply,
+    )
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_household_context import defaults_locked
+
+    # Only a finalized, acknowledged Desktop exchange with the exact
+    # projected Settings receipt can establish availability in conversation.
+    with store._transaction() as conn:
+        view = defaults_locked(conn, actor)
+        if view["household_revision"] != revision:
+            return {"status": "unavailable"}
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_task_checkpoints'").fetchone():
+            receipt = OwnerAtomicCheckpoint._defaults_receipt(view)
+            rows = conn.execute("""
+                SELECT task_id FROM v2_task_checkpoints WHERE owner_id=? AND json_valid(task_state_json)
+                AND json_extract(task_state_json, '$.metadata.owner_read_selected_draft.household_view.sha256')=?
+                AND json_extract(task_state_json, '$.metadata.owner_read_desktop_pickup_started.status')='client_acknowledged'
+                ORDER BY rowid DESC""", (actor, receipt["sha256"]))
+            for row in rows:
+                try:
+                    reply = _finalized_owner_reply(conn, row["task_id"], owner=actor, include_selected=True)
+                    if reply and reply[2].get("household_view") == receipt:
+                        return {"status": "verified"}
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    continue
+    return {"status": "unverified"}
