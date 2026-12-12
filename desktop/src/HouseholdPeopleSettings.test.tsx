@@ -2,9 +2,12 @@
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { MemberDesktop } from "./MemberDesktop";
 import { HouseholdPeopleSettings, MemberPreferencesSettings } from "./HouseholdPeopleSettings";
 import type { ContextRecord, HouseholdProfile, MemberPreferences } from "./householdContextApi";
 
+const invoke = vi.hoisted(() => vi.fn());
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 const daemonRequest = vi.hoisted(() => vi.fn());
 vi.mock("./api", () => ({ daemonRequest }));
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -59,7 +62,7 @@ beforeAll(() => {
     close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
   });
 });
-afterEach(() => daemonRequest.mockReset());
+afterEach(() => { daemonRequest.mockReset(); invoke.mockReset(); vi.useRealTimers(); });
 afterAll(() => {
   Reflect.deleteProperty(HTMLDialogElement.prototype, "showModal");
   Reflect.deleteProperty(HTMLDialogElement.prototype, "close");
@@ -262,7 +265,7 @@ describe("People and My preferences", () => {
         preferences: { ...initialPreferences, address_name: "Joséphine" },
       }]);
       expect(ui.host.textContent).toContain("Preferences saved");
-      expect(ui.host.textContent).toContain("They have not been verified in a new conversation.");
+      expect(ui.host.querySelector("footer")?.textContent).toContain("They have not been verified in a new conversation.");
     } finally {
       await ui.close();
     }
@@ -316,6 +319,154 @@ describe("People and My preferences", () => {
       }));
       expect(ui.host.querySelector("input")?.value).toBe(initialPreferences.address_name);
       expect(ui.host.textContent).not.toContain("Private owner name");
+    } finally {
+      await ui.close();
+    }
+  });
+});
+
+describe("Household member access", () => {
+  it("reviews the registered member and Mac login before granting, then allows revocation", async () => {
+    daemonRequest.mockImplementation(async (method, params) => {
+      if (method === "users") return { users: [owner, member] };
+      if (method === "desktop_household_context") return { status: "available", revision: 1, value: profile };
+      if (params.action === "grant") return { status: "active", login: params.login, owner_login: "househost",
+        expires_at: new Date(Date.now() + 3600000).toISOString() };
+      return { status: "unavailable" };
+    });
+    const ui = await mount();
+    try {
+      await ui.render(<HouseholdPeopleSettings user="owner" isAdmin onManageAccounts={vi.fn()}/>);
+      await ui.click(/Paz Ramos/);
+      expect(ui.host.textContent).not.toContain("Desktop access on this Mac");
+      await ui.click("All people");
+      await ui.click(/Jo Ramos/);
+      await ui.setValue(ui.host.querySelector("input")!, "jolocal");
+      await ui.click("Review access");
+      expect(ui.host.textContent).toContain("signed in as jolocal");
+      expect(daemonRequest.mock.lastCall).toEqual(["desktop_member_access", { action: "status", user: "owner", member: "member" }]);
+      await ui.click("Grant access");
+      expect(daemonRequest.mock.lastCall).toEqual(["desktop_member_access", {
+        action: "grant", user: "owner", member: "member", login: "jolocal",
+      }]);
+      expect(ui.host.textContent).toContain("househost");
+      await ui.click("Revoke access");
+      expect(daemonRequest.mock.lastCall).toEqual(["desktop_member_access", { action: "revoke", user: "owner", member: "member" }]);
+      expect(ui.host.textContent).toContain("Access is off");
+    } finally {
+      await ui.close();
+    }
+  });
+
+  const connect = async (ui: Awaited<ReturnType<typeof mount>>) => {
+    await ui.setValue(ui.host.querySelector("input")!, "househost");
+    await ui.click("Connect");
+  };
+  const identity = { user: "member", session: "member-session" };
+  const session = () => ({ ...identity, display_name: member.display_name, expires_at: new Date(Date.now() + 3600000).toISOString() });
+  const responder = async (command: string, { method, params }: {method: string; params: Record<string, unknown>}) => {
+    if (command !== "member_request") throw new Error("Wrong entry point");
+    if (method === "member_open") return session();
+    if (method === "member_context") {
+      if (params.action === "read_preferences") return { status: "available", revision: 1, value: initialPreferences };
+      if (params.action === "save_preferences") return { status: "saved", revision: 2, value: params.preferences };
+      if (params.action === "preview_preferences") return { preference_revision: 1, source_revision: "abc", sources: [], conflicts: [] };
+    }
+    if (method === "member_ask") return { answer: "Private answer for Jo" };
+    if (method === "member_status") return { status: "active" };
+    if (method === "member_close") return { status: "closed" };
+    throw new Error("Unexpected method");
+  };
+
+  it("keeps sign-in, own preferences, answers and sign-out on the restricted transport", async () => {
+    const ui = await mount();
+    const local = vi.fn();
+    invoke.mockRejectedValueOnce("member_access_unavailable").mockImplementation(responder);
+    try {
+      await ui.render(<MemberDesktop onLocal={local}/>);
+      await connect(ui);
+      expect(ui.host.textContent).toContain("Member access is unavailable");
+      expect(local).not.toHaveBeenCalled();
+      await ui.click("Connect");
+      expect(ui.host.textContent).toContain(member.display_name);
+      expect(ui.host.textContent).not.toContain("Manage accounts");
+      expect(invoke.mock.lastCall).toEqual(["member_request", { login: "househost", method: "member_context",
+        params: { ...identity, action: "read_preferences" } }]);
+      await ui.click("Review earlier preferences");
+      expect(invoke.mock.lastCall?.[1].params).toEqual({ ...identity, action: "preview_preferences" });
+      await ui.click("Done");
+      await ui.setValue(ui.host.querySelector("input")!, "Josie");
+      invoke.mockRejectedValueOnce("household_context_revision_conflict");
+      await ui.click("Save preferences");
+      expect(ui.host.textContent).toContain("Review the latest version");
+      await ui.click("Reload saved preferences");
+      expect(ui.host.querySelector("input")!.value).toBe("Josie");
+      await ui.click("Save preferences");
+      expect(invoke.mock.lastCall?.[1].params).toEqual({ ...identity, action: "save_preferences",
+        preferences: { ...initialPreferences, address_name: "Josie" }, expected_revision: 1 });
+      await ui.setValue(ui.host.querySelector("textarea")!, "Who lives here?");
+      invoke.mockRejectedValueOnce("member_answer_unavailable");
+      await ui.click("Ask Alphonse");
+      expect(ui.host.textContent).toContain("Your question is still here");
+      await ui.click("Ask Alphonse");
+      expect(invoke.mock.lastCall).toEqual(["member_request", { login: "househost", method: "member_ask",
+        params: { ...identity, prompt: "Who lives here?" } }]);
+      expect(ui.host.textContent).toContain("Private answer for Jo");
+      await ui.click("Sign out");
+      expect(invoke.mock.lastCall?.[1]).toEqual({ login: "househost", method: "member_close", params: identity });
+      expect(ui.host.textContent).not.toContain(member.display_name);
+      expect(ui.host.textContent).not.toContain("Private answer for Jo");
+      expect(ui.host.textContent).toContain("Join a household");
+      expect(local).not.toHaveBeenCalled();
+      expect(daemonRequest).not.toHaveBeenCalled();
+    } finally {
+      await ui.close();
+    }
+  });
+
+  it("discards an earlier session’s late answer even after another member connects", async () => {
+    const ui = await mount();
+    let settle!: (response: {answer: string}) => void;
+    invoke.mockImplementation(responder);
+    try {
+      await ui.render(<MemberDesktop onLocal={vi.fn()}/>);
+      await connect(ui);
+      await ui.setValue(ui.host.querySelector("textarea")!, "My question");
+      invoke.mockImplementationOnce(() => new Promise(resolve => { settle = resolve; }));
+      await ui.click("Ask Alphonse");
+      await ui.click("Sign out");
+      invoke.mockResolvedValueOnce({ ...session(), session: "different-session", user: "new-member", display_name: "New person" })
+        .mockResolvedValueOnce({ status: "missing", revision: 0, value: null });
+      await connect(ui);
+      await act(async () => settle({ answer: "Private answer for Jo" }));
+      expect(ui.host.textContent).toContain("New person");
+      expect(ui.host.textContent).not.toContain("Private answer for Jo");
+      expect(ui.host.querySelector("input")!.value).toBe("");
+      expect(daemonRequest).not.toHaveBeenCalled();
+    } finally {
+      await ui.close();
+    }
+  });
+
+  it.each(["revocation", "expiry"])("clears private state on %s without switching to local access", async reason => {
+    vi.useFakeTimers();
+    const ui = await mount();
+    const local = vi.fn();
+    invoke.mockImplementation(responder);
+    try {
+      await ui.render(<MemberDesktop onLocal={local}/>);
+      if (reason === "expiry") invoke.mockResolvedValueOnce({ ...session(), expires_at: new Date(Date.now() + 1000).toISOString() });
+      await connect(ui);
+      await ui.setValue(ui.host.querySelector("textarea")!, "My question");
+      await ui.click("Ask Alphonse");
+      expect(ui.host.textContent).toContain("Private answer for Jo");
+      if (reason === "revocation") invoke.mockRejectedValueOnce("member_access_unavailable");
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(ui.host.textContent).toContain("Your session ended");
+      expect(ui.host.textContent).not.toContain("Private answer for Jo");
+      expect(ui.host.textContent).not.toContain(member.display_name);
+      expect(local).not.toHaveBeenCalled();
+      expect(daemonRequest).not.toHaveBeenCalled();
     } finally {
       await ui.close();
     }

@@ -18,6 +18,7 @@ import { CalendarApprovalCard, CalendarEditReviews, useCalendarApprovalHistory, 
 import { confirmedScheduleMutation } from "./scheduleMutation";
 import { SkillMascot, SkillAppearanceSettings, SkillAppearancePreview, MascotImage } from "./SkillMascot";
 import { BASE_CONTEXT, type AppearanceContext, type SkillAppearance } from "./skillAppearances";
+import { MemberDesktop } from "./MemberDesktop";
 import { HouseholdWorkspace } from "./HouseholdWorkspace";
 import { HouseholdProfileSettings } from "./HouseholdProfileSettings";
 import { HouseholdPeopleSettings, MemberPreferencesSettings } from "./HouseholdPeopleSettings";
@@ -115,7 +116,22 @@ const killSwitchMessages = new Map([
   ["no_active_task", "Kill switch checked: no conversation task is running."],
 ]);
 
-export default function App({ diagnosticMode = "normal", diagnosticProjectId = "" }: { diagnosticMode?: DesktopDiagnosticMode; diagnosticProjectId?: string }) {
+type DesktopProps = { diagnosticMode?: DesktopDiagnosticMode; diagnosticProjectId?: string };
+
+export default function App(props: DesktopProps) {
+  // Persist only the entry point. Never reopen local tools after a failed member request.
+  const [joining, setJoining] = useState(() => localStorage.getItem("alphonse.joinHousehold") === "true");
+  function chooseMemberMode(enabled: boolean) {
+    if (enabled) localStorage.setItem("alphonse.joinHousehold", "true");
+    else localStorage.removeItem("alphonse.joinHousehold");
+    setJoining(enabled);
+  }
+  return joining
+    ? <MemberDesktop onLocal={() => chooseMemberMode(false)}/>
+    : <LocalDesktop {...props} onJoin={() => chooseMemberMode(true)}/>;
+}
+
+function LocalDesktop({ diagnosticMode = "normal", diagnosticProjectId = "", onJoin }: DesktopProps & { onJoin: () => void }) {
   const diagnosticBehavior = useMemo(() => desktopDiagnosticBehavior(diagnosticMode), [diagnosticMode]);
   const clientId = useRef(crypto.randomUUID()).current;
   const sequence = useRef(0);
@@ -1519,6 +1535,9 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
                 <button type="button" title={label} className={["tools", "automations", "model", "system-one"].includes(id) ? "settings-advanced-link" : undefined} aria-current={settingsTab === id ? "page" : undefined} onClick={() => { setSettingsTab(id); navigate("settings"); }}><Icon /><span>{label}</span></button>
               </div>;
             })}
+            <button type="button" disabled={ownerConversationBusy} onClick={() => {
+              if (window.confirm("Leave this workspace to join another household? Unsaved drafts will be lost.")) onJoin();
+            }}><UsersRound/><span>Join a household</span></button>
           </> : <>
             <p className="sidebar-section-label">Your household</p>
             {([["conversation", "Conversation", MessageCircle, "chat"], ["household", "Household", House, "home"], ["work", "Alphonse’s work", BriefcaseBusiness, "work"]] as const)
@@ -1554,7 +1573,9 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             {conversationDay !== localDay(timezone) && <button type="button" onClick={() => setConversationDay(localDay(timezone))}>Today</button>}
           </div>
         </header>
-        {error && <div className="error" role="alert">{error}</div>}
+        {error && <div className="error" role="alert">{error}
+          {!user && !modal && <button type="button" onClick={onJoin}>Join a household</button>}
+        </div>}
         <div id="conversation-timeline" className="timeline" ref={timelineRef} tabIndex={-1} aria-live="polite" onScroll={rememberPosition}>
           {timelineNodes}
           {calendarHistory.truncated && <p>Showing the latest 100 Calendar approvals for this day.</p>}
@@ -1639,7 +1660,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         onItem={(artifactId, itemId, family) => { setWidgetItem({ member: user, artifactId, itemId, family }); openWork(); }}
         onWork={(id, taskId) => openWork(taskId ? { kind: "task", id: taskId } : id ? { kind: "project", id } : { kind: "tasks" })}
         onRequest={(draft) => { setPrompt((current) => appendWidgetDraft(current, draft)); openWorkConversation(); }} />
-      {modal === "onboarding" && <OnboardingModal onComplete={(next) => { setUser(next); setIsAdmin(true); setWorkspaceRequired(false); setModal(null); void poll(); }} />}
+      {modal === "onboarding" && <OnboardingModal onJoin={onJoin} onComplete={(next) => { setUser(next); setIsAdmin(true); setWorkspaceRequired(false); setModal(null); void poll(); }} />}
     </main>
   );
 }
@@ -1649,11 +1670,13 @@ function ModalFrame({ title, children, tabs, className = "", embedded = false, o
   return <div className="modal-backdrop" role="presentation"><section className={`modal ${className}`} role="dialog" aria-modal="true" aria-label={title}><header><h2>{title}</h2><button onClick={onClose}>Close</button></header>{tabs && <div className="modal-tabs">{tabs}</div>}<div className="modal-content">{children}</div></section></div>;
 }
 
-function OnboardingModal({ onComplete }: { onComplete: (userId: string) => void }) {
+function OnboardingModal({ onComplete, onJoin }: { onJoin: () => void; onComplete: (userId: string) => void }) {
   const [name, setName] = useState(""); const [root, setRoot] = useState(""); const [error, setError] = useState("");
   const save = async () => { try { const result = await daemonRequest<{ admin_user: { user_id: string } }>("onboard", { display_name: name, workspace_root: root }); onComplete(result.admin_user.user_id); } catch (cause) { setError(cause instanceof Error ? cause.message : "Onboarding failed"); } };
   const chooseRoot = async () => { try { const selected = await openFileDialog({ title: "Choose Alphonse Workspace", multiple: false, directory: true }); if (typeof selected === "string") setRoot(selected); } catch (cause) { setError(cause instanceof Error ? cause.message : "Folder picker could not be opened."); } };
-  return <ModalFrame title="Set up Alphonse" onClose={() => undefined}><p>Create the local administrator and choose Alphonse’s Workspace directory. This is the root for users, projects, skills, and agent configuration.</p><label>Workspace directory</label><div className="workspace-picker"><input aria-label="Selected Workspace directory" readOnly value={root} placeholder="Choose a folder in Finder" /><button type="button" onClick={() => void chooseRoot()}>Choose folder…</button></div><label>Your name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Your name" /></label><button disabled={!name.trim() || !root.trim()} onClick={() => void save()}>Create administrator</button><p>{error}</p></ModalFrame>;
+  return <ModalFrame title="Set up Alphonse" onClose={() => undefined}>
+    <p>Already invited on this Mac? <button type="button" className="secondary" onClick={onJoin}>Join a household</button></p>
+    <p>Create the local administrator and choose Alphonse’s Workspace directory. This is the root for users, projects, skills, and agent configuration.</p><label>Workspace directory</label><div className="workspace-picker"><input aria-label="Selected Workspace directory" readOnly value={root} placeholder="Choose a folder in Finder" /><button type="button" onClick={() => void chooseRoot()}>Choose folder…</button></div><label>Your name<input value={name} onChange={(event) => setName(event.target.value)} placeholder="Your name" /></label><button disabled={!name.trim() || !root.trim()} onClick={() => void save()}>Create administrator</button><p>{error}</p></ModalFrame>;
 }
 
 function SettingsWorkspace({ active, isAdmin, canEditHousehold, onRefreshHouseholdEditor, user, initialTab, workspaceRequired, enterToSend, conversationSendMode, onConversationSendModeChange, desktopStyle, desktopNotifications, onDesktopStyleChange, onDesktopNotificationsChange, onEnterToSendChange, onTimezoneChange, onWorkspaceConfigured, onTestDesktopNotification, onNavigate, onWidgets, mascotMotion, onMascotMotionChange, outlookRequested, onOutlookOpened, gmailRequested, onGmailOpened, diagnosticTarget, onCompleteDiagnostic, onReturnDiagnostic, integrationsOverviewRevision, mcpSetupRequest, onCancelMcpSetup, onConversation, onClose }: { active: boolean; isAdmin: boolean; canEditHousehold: boolean; onRefreshHouseholdEditor: () => Promise<void>; user: string; initialTab: SettingsTab; workspaceRequired: boolean; enterToSend: boolean; conversationSendMode: ConversationSendMode; onConversationSendModeChange: (mode: ConversationSendMode) => void; desktopStyle: DesktopStyle; desktopNotifications: DesktopNotificationPreferences; onDesktopStyleChange: (value: DesktopStyle) => void; onDesktopNotificationsChange: (value: DesktopNotificationPreferences) => void; onEnterToSendChange: (value: boolean) => void; onTimezoneChange: (value: string) => void; onWorkspaceConfigured: () => void; onTestDesktopNotification: () => void; onNavigate: (tab: SettingsTab) => void; onWidgets: () => void; mascotMotion: boolean; onMascotMotionChange: (enabled: boolean) => void; outlookRequested: boolean; onOutlookOpened: () => void; gmailRequested: boolean; onGmailOpened: () => void; diagnosticTarget?: DiagnosticSettingsTarget; onCompleteDiagnostic?: (actionId: string) => void; onReturnDiagnostic?: () => void; integrationsOverviewRevision: number; mcpSetupRequest?: McpSetupRequest; onCancelMcpSetup?: () => void; onConversation: () => void; onClose: () => void }) {

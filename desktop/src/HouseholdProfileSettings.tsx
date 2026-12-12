@@ -428,7 +428,7 @@ function HouseholdProfileEditor({ user, active }: { user: string; active: boolea
 
   const statusText = changed || sourceRevision ? "Unsaved changes" :
     record.revision === 0 ? "Nothing saved yet" :
-    savedStatus === "verified" ? "Saved · Use verified in a conversation" :
+    savedStatus === "verified" ? "Saved · Supplied to a conversation" :
     savedStatus === "unverified" ? "Saved · Use in a conversation hasn’t been verified" :
     savedStatus === "unavailable" ? "Saved · Availability check unavailable" : "Saved · Availability not checked";
 
@@ -511,7 +511,7 @@ function HouseholdProfileEditor({ user, active }: { user: string; active: boolea
     </form>
     <footer className="household-profile-footer">
       <div role="status"><span>{savedStatus === "verified" && !changed && !sourceRevision && <Check size={16} aria-hidden="true" />}{statusText}</span>
-        {savedStatus === "unverified" && !changed && !sourceRevision && <p>This build cannot verify whether a conversation used this revision.</p>}</div>
+        {savedStatus === "unverified" && !changed && !sourceRevision && <p>Send a new message, then check again.</p>}</div>
       <div className="household-profile-actions">
         {record.revision > 0 && !changed && !sourceRevision && savedStatus !== "verified" && <button type="button" disabled={busy} onClick={() => void checkAvailability()}>
           {checking ? "Checking…" : "Check availability"}

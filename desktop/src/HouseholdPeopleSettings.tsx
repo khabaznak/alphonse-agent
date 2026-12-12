@@ -3,17 +3,17 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { daemonRequest } from "./api";
 import {
   PREFERENCE_MAX_BYTES,
-  previewMemberPreferences,
+  localPreferences,
+  type MemberPreferencePreview,
   readHouseholdProfile,
-  readMemberPreferences,
   saveHouseholdProfile,
-  saveMemberPreferences,
   type ContextRecord,
   type HouseholdPerson,
   type HouseholdProfile,
   type HouseholdRelationship,
   type MemberPreferences,
 } from "./householdContextApi";
+import { MemberAccessGrant } from "./MemberAccessGrant";
 import "./householdPeopleSettings.css";
 
 const EMPTY_PROFILE: HouseholdProfile = { interaction_defaults: "", notes: [], people: [], relationships: [] };
@@ -30,7 +30,6 @@ type Account = {
 type PersonRow = { key: string; person?: HouseholdPerson; account?: Account; name: string };
 type Status = { title: string; detail?: string; tone?: "success" | "warning" };
 type PeopleEditor = "person" | "account" | "relationship" | null;
-type PreferencePreview = Awaited<ReturnType<typeof previewMemberPreferences>>;
 
 function isConflict(error: unknown): boolean {
   return error instanceof Error && /conflict|revision changed/i.test(error.message);
@@ -357,6 +356,8 @@ function PeopleSettings({ user, isAdmin, accountRevision, active = true, onManag
           </div>}
         </section>
       </div>
+      {active && accountsLoaded && selected.account?.is_active && selected.account.role === "member" && selected.account.user_id !== user &&
+        <MemberAccessGrant key={selected.account.user_id} owner={user} member={selected.account.user_id} name={selected.account.display_name}/>}
     </>}
 
     {editor === "person" && <NameEditor
@@ -446,7 +447,7 @@ export function HouseholdPeopleSettings(props: PeopleSettingsProps) {
   return props.user ? <PeopleSettings key={`${props.user}:${props.isAdmin}`} {...props}/> : null;
 }
 
-function PreferencesSettings({ user }: { user: string }) {
+export function PreferencesSettings({ client }: { client: ReturnType<typeof localPreferences> }) {
   const [record, setRecord] = useState<ContextRecord<MemberPreferences>>();
   const [draft, setDraft] = useState(EMPTY_PREFERENCES);
   const [busy, setBusy] = useState(false);
@@ -455,7 +456,7 @@ function PreferencesSettings({ user }: { user: string }) {
   const [revisionConflict, setRevisionConflict] = useState(false);
   const [saved, setSaved] = useState(false);
   const [sourceRevision, setSourceRevision] = useState<string>();
-  const [preview, setPreview] = useState<PreferencePreview>();
+  const [preview, setPreview] = useState<MemberPreferencePreview>();
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState(false);
   const generation = useRef(0);
@@ -467,7 +468,7 @@ function PreferencesSettings({ user }: { user: string }) {
     setLoadError(false);
     if (preserveDraft) setBusy(true);
     try {
-      const current = await readMemberPreferences(user);
+      const current = await client.read();
       if (request === generation.current) {
         setRecord(current);
         setRevisionConflict(false);
@@ -509,7 +510,7 @@ function PreferencesSettings({ user }: { user: string }) {
     setError("");
     setRevisionConflict(false);
     try {
-      const next = await saveMemberPreferences(user, draft, record.revision, sourceRevision);
+      const next = await client.save(draft, record.revision, sourceRevision);
       if (request === generation.current) {
         setRecord(next);
         setDraft(next.value ?? EMPTY_PREFERENCES);
@@ -532,7 +533,7 @@ function PreferencesSettings({ user }: { user: string }) {
     setPreviewLoading(true);
     setPreviewError(false);
     try {
-      const earlier = await previewMemberPreferences(user);
+      const earlier = await client.preview();
       if (request === generation.current) setPreview(earlier);
     } catch {
       if (request === generation.current) setPreviewError(true);
@@ -570,7 +571,6 @@ function PreferencesSettings({ user }: { user: string }) {
       <button type="button" disabled={busy} onClick={() => void load(true)}>Reload saved preferences</button>
       {sourceRevision && <button type="button" disabled={busy || previewLoading} onClick={() => void loadEarlierPreferences()}>Review source again</button>}
     </>}</Notice>}
-    {saved && <Notice title="Preferences saved" detail="They have not been verified in a new conversation."/>}
     <form className="household-people-card household-preferences-card" id={formId} onSubmit={savePreferences} noValidate>
       <header><div><h2>How Alphonse addresses me</h2><p>Only you can edit these preferences.</p></div><StateLabel value={{ title: "Personal" }}/></header>
       <fieldset disabled={busy}>
@@ -590,7 +590,8 @@ function PreferencesSettings({ user }: { user: string }) {
       </fieldset>
     </form>
     <footer className="household-preferences-footer">
-      <span>{dirty ? "Unsaved changes" : record.status === "missing" ? "No personal preferences saved" : "Saved preferences"}</span>
+      {saved ? <Notice title="Preferences saved" detail="They have not been verified in a new conversation."/>
+        : <span>{dirty ? "Unsaved changes" : record.status === "missing" ? "No personal preferences saved" : "Saved preferences"}</span>}
       <button type="submit" form={formId} className="household-people-primary" disabled={busy || invalid || !dirty}>{busy ? "Saving…" : "Save preferences"}</button>
     </footer>
     {preview && <PersonDialog title="Earlier preferences" detail="Review your earlier notes. The original stays intact." onClose={() => setPreview(undefined)}>
@@ -621,5 +622,5 @@ function PreferencesSettings({ user }: { user: string }) {
 }
 
 export function MemberPreferencesSettings({ user }: { user: string }) {
-  return user ? <PreferencesSettings key={user} user={user}/> : null;
+  return user ? <PreferencesSettings key={user} client={localPreferences(user)}/> : null;
 }
