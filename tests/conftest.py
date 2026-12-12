@@ -2,7 +2,7 @@
 
 import pytest
 
-from alphonse.agent_v2.system_one import SystemOneActJudgments
+from alphonse.agent_v2.evaluation.legacy_system_one import SystemOneActJudgments
 
 
 def act_judgments(*, effect_requested=.01, effect_supported=.99, effect_contradicted=.01,

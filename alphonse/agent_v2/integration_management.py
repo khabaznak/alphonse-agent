@@ -13,6 +13,7 @@ from alphonse.agent_v2.accounts import (
 )
 from alphonse.agent_v2.integrations.calendar_edits import CalendarEditService
 from alphonse.agent_v2.project_checks import _digest
+from alphonse.agent_v2.project_triage import CONTRACT_DIGEST, VERSION as TRIAGE_VERSION
 
 
 class IntegrationManagement:
@@ -155,16 +156,23 @@ class IntegrationManagement:
                     checkpoint = run.pop(key, None)
                     run[key.replace('_checkpoint', '_state')] = 'checkpoint_saved' if checkpoint else 'not_started'
                 run['pending_analysis'] = False
-                if self.findings and run.get('items') and not run.get('coverage', {}).get('triage_no_match'):
+                if self.findings and run.get('items'):
                     with self.dispatcher.store._connect() as conn:
                         row = conn.execute("SELECT definition FROM v2_source_processing WHERE check_run_id=? AND stage='capd'",
                                            (run['check_run_id'],)).fetchone()
                         evidence_ids = {r[0] for r in conn.execute('SELECT evidence_id FROM v2_source_evidence WHERE check_run_id=?', (run['check_run_id'],))}
                         ignored = set()
                         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_project_triage'").fetchone():
-                            ignored = {r[0] for r in conn.execute("SELECT evidence_id FROM v2_project_triage WHERE check_run_id=? AND json_extract(definition,'$.status')='irrelevant'", (run['check_run_id'],))}
+                            ignored = {r[0] for r in conn.execute("""
+                                SELECT evidence_id FROM v2_project_triage WHERE check_run_id=?
+                                AND json_extract(definition,'$.status')='irrelevant'
+                                AND json_extract(definition,'$.telemetry.version')=?
+                                AND json_extract(definition,'$.telemetry.contract_digest')=?
+                            """, (run['check_run_id'], TRIAGE_VERSION, CONTRACT_DIGEST))}
                     completed = set(json.loads(row[0])) if row else set()
                     run['pending_analysis'] = bool(evidence_ids - completed - ignored)
+                    if run['pending_analysis'] and run['coverage'].get('triage_no_match'):
+                        run['coverage'] = dict(run['coverage'], triage_no_match=False)
             next_run = None
             if self.dispatcher:
                 with self.dispatcher.store._connect() as conn:

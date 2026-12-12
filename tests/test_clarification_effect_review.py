@@ -1,6 +1,7 @@
 import pytest
 
-from alphonse.agent_v2.system_one import JevCriterionDecisionProvider, SystemOneSettings
+from alphonse.agent_v2.evaluation.legacy_system_one import LegacyJevProvider
+from alphonse.agent_v2.system_one import SystemOneSettings
 
 
 @pytest.mark.parametrize('answer,accepted', [
@@ -17,7 +18,7 @@ def test_effect_claim_review_uses_probability_and_fails_closed(answer, accepted)
     def transport(url, key, payload, timeout):
         observed.update(payload)
         return {'answers': {'completed_effect_claim': answer}}
-    provider = JevCriterionDecisionProvider(SystemOneSettings(api_key='fixture'), transport=transport)
+    provider = LegacyJevProvider(SystemOneSettings(api_key='fixture'), transport=transport)
     assert provider.review_clarification_effect_claim(
         message='Recuérdame llamar al dentista',
         clarification='¿Cuándo quieres que te recuerde llamar al dentista?',
@@ -31,7 +32,7 @@ def test_unavailable_clarification_review_has_bounded_single_attempt():
     def transport(url, key, payload, timeout):
         attempts.append(timeout)
         raise RuntimeError('system_one_connection_failed')
-    provider = JevCriterionDecisionProvider(SystemOneSettings(api_key='fixture'), transport=transport)
+    provider = LegacyJevProvider(SystemOneSettings(api_key='fixture'), transport=transport)
     with pytest.raises(RuntimeError, match='system_one_connection_failed'):
         provider.review_clarification_effect_claim(message='Please remind me', clarification='When?')
     assert attempts == [3.0]

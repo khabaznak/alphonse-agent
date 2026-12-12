@@ -279,8 +279,10 @@ def test_review_reports_date_scope_and_verified_stops_in_desktop(f, tmp_path, da
 
 def test_blocked_inbox_review_leads_with_guidance_and_followup_uses_verified_history(f, tmp_path):
     seed_mail(f)
+    # Use more digits than any field in the retained ISO timestamps, including microseconds.
+    omitted_count = 7_319_462
     wire = McpWire({'omittedContent': {'omittedReasonCounts': [
-        {'reason': 'DATA_PROTECTION_POLICY', 'omittedCount': 22},
+        {'reason': 'DATA_PROTECTION_POLICY', 'omittedCount': omitted_count},
     ]}})
     guidance = {
         'answer': 'No puedo decirte qué correos requieren tu atención hoy. Gmail no me permitió leerlos.',
@@ -330,7 +332,10 @@ def test_blocked_inbox_review_leads_with_guidance_and_followup_uses_verified_his
         assert 'matching threads' in provider.prompts[2] and GMAIL_INBOX_SEARCH_RECEIPT in provider.prompts[2]
         assert [tool for tool, _ in wire.calls] == ['search_threads']
         history = [row.content for row in conversation.list(owner_user_id='owner') if row.role == 'assistant']
-        assert '22' not in history[0] and guidance['answer'] not in history[0]
+        assert GMAIL_INBOX_SEARCH_RECEIPT in history[0]
+        for private_value in (str(omitted_count), guidance['answer'], guidance['next_step']):
+            assert private_value not in history[0]
+            assert private_value not in provider.prompts[2]
 
 
 def test_failed_gmail_renewal_returns_reconnect_guidance_in_desktop(f, tmp_path):

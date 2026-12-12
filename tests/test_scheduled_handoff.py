@@ -142,13 +142,14 @@ def test_completed_checkpoint_without_delivery_recovers_without_claiming_deliver
 
 
 def test_scheduled_similarity_asks_one_noul_per_prior_message():
-    from alphonse.agent_v2.system_one import JevCriterionDecisionProvider, SystemOneSettings
+    from alphonse.agent_v2.evaluation.legacy_system_one import LegacyJevProvider
+    from alphonse.agent_v2.system_one import SystemOneSettings
 
     seen = []
     def transport(_url, _key, payload, _timeout):
         seen.append(payload)
         return {"answers": {"same_0": {"type": "noul", "noul": 0.9}, "same_1": {"type": "noul", "noul": 0.1}}}
-    provider = JevCriterionDecisionProvider(SystemOneSettings(api_key="fixture"), transport=transport)
+    provider = LegacyJevProvider(SystemOneSettings(api_key="fixture"), transport=transport)
     assert provider.scheduled_delivery_similarity(goal="Synthetic goal", draft="Fixture draft", prior_messages=["A", "B"]) == [0.9, 0.1]
     assert all(question["type"] == "noul" for question in seen[0]["questions"].values())
     assert seen[0]["state"]["prior_messages"] == ["A", "B"]

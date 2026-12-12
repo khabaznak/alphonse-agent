@@ -13,8 +13,9 @@ from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from alphonse.agent_v2.core.tools.registry.native import build_native_tool_registry
 from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
 from alphonse.agent_v2.core.inference import InferenceResult, InferencePurpose
-from alphonse.agent_v2.system_one import (
-    JevCriterionDecisionProvider, SystemOneSettings, SystemOneAdmissionDecision,
+from alphonse.agent_v2.system_one import SystemOneSettings
+from alphonse.agent_v2.evaluation.legacy_system_one import (
+    LegacyJevProvider, SystemOneAdmissionDecision,
     SystemOneToolRegistrySelection, SystemOneTacticalReview,
 )
 
@@ -80,7 +81,7 @@ def test_jev_scores_multiple_core_and_complementary_skills_even_with_existing_co
             else:
                 answers[identity] = {'type': 'noul', 'noul': 0.02}
         return {'answers': answers, 'model': 'fixture-jev'}
-    provider = JevCriterionDecisionProvider(SystemOneSettings(enabled=True, api_key='fixture', validated_at='now'), transport=transport)
+    provider = LegacyJevProvider(SystemOneSettings(enabled=True, api_key='fixture', validated_at='now'), transport=transport)
     decision = provider.classify_task_admission(message='Use combined expertise', selected_context='Already selected context',
                                                 skill_candidates=[skill.candidate() for skill in skills])
     assert decision.selected_skill_ids == tuple(s.skill_id for s in skills[:3])

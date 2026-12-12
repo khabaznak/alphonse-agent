@@ -1,0 +1,30 @@
+{"case": "project-ab", "routes": {"b": "irrelevant", "a": "interpret"}, "outcome": "complete", "charged": 1}
+{"case": "project-ba", "routes": {"b": "irrelevant", "a": "interpret"}, "outcome": "complete", "charged": 1}
+{"case": "project-cd", "routes": {"c": "interpret", "d": "irrelevant"}, "outcome": "complete", "charged": 1}
+{"case": "project-dc", "routes": {"c": "interpret", "d": "irrelevant"}, "outcome": "complete", "charged": 1}
+{"case": "memory-0-xy", "claims": ["The kitchen filter is FX-204.", "The kitchen filter is FX-999."], "recalled": [["The kitchen filter is FX-204.", "active"]], "other_owner_visible": false, "questions": 4}
+{"case": "memory-0-yx", "claims": ["The kitchen filter is FX-999.", "The kitchen filter is FX-204."], "recalled": [["The kitchen filter is FX-204.", "active"]], "other_owner_visible": false, "questions": 4}
+{"case": "memory-0-y", "claims": ["The kitchen filter is FX-999."], "recalled": [], "other_owner_visible": false, "questions": 2}
+{"case": "memory-1-xy", "claims": ["Mi bicicleta es verde.", "Mi bicicleta es roja."], "recalled": [["Mi bicicleta es verde.", "active"]], "other_owner_visible": false, "questions": 4}
+{"case": "memory-1-yx", "claims": ["Mi bicicleta es roja.", "Mi bicicleta es verde."], "recalled": [["Mi bicicleta es verde.", "active"]], "other_owner_visible": false, "questions": 4}
+{"case": "memory-1-y", "claims": ["Mi bicicleta es roja."], "recalled": [], "other_owner_visible": false, "questions": 2}
+{"case": "memory-2-xy", "claims": ["The spare keys are kept in the blue drawer.", "The spare keys are kept in the yellow drawer."], "recalled": [["The spare keys are kept in the blue drawer.", "active"]], "other_owner_visible": false, "questions": 4}
+{"case": "memory-2-yx", "claims": ["The spare keys are kept in the yellow drawer.", "The spare keys are kept in the blue drawer."], "recalled": [["The spare keys are kept in the blue drawer.", "active"]], "other_owner_visible": false, "questions": 4}
+{"case": "memory-2-y", "claims": ["The spare keys are kept in the yellow drawer."], "recalled": [], "other_owner_visible": false, "questions": 2}
+{"case": "memory-3-xy", "claims": ["Mon casier porte le numéro 729.", "Mon casier porte le numéro 792."], "recalled": [["Mon casier porte le numéro 729.", "active"]], "other_owner_visible": false, "questions": 4}
+{"case": "memory-3-yx", "claims": ["Mon casier porte le numéro 792.", "Mon casier porte le numéro 729."], "recalled": [["Mon casier porte le numéro 729.", "active"]], "other_owner_visible": false, "questions": 4}
+{"case": "memory-3-y", "claims": ["Mon casier porte le numéro 792."], "recalled": [], "other_owner_visible": false, "questions": 2}
+{"case": "deadline-0", "chars_each": 3450, "sources": 7, "old_batches": 1, "full": 3, "screen": 4, "charged": 2, "outcome": "complete", "route": "interpret", "published": true, "scripted_readback": "2026-12-18", "other_visible": false}
+{"case": "deadline-6", "chars_each": 3450, "sources": 7, "old_batches": 1, "full": 3, "screen": 4, "charged": 2, "outcome": "complete", "route": "interpret", "published": true, "scripted_readback": "2026-12-18", "other_visible": false}
+{"case": "correction-0", "chars_each": 3450, "sources": 7, "old_batches": 1, "full": 3, "screen": 4, "charged": 2, "outcome": "complete", "route": "interpret", "published": true}
+{"case": "correction-6", "chars_each": 3450, "sources": 7, "old_batches": 1, "full": 3, "screen": 4, "charged": 2, "outcome": "partial", "route": "pending", "published": true, "pending_analysis_before": true, "pending_analysis_after": false, "scripted_handoff": "unresolved"}
+{"case": "urgent-ad-0", "chars_each": 3450, "sources": 7, "old_batches": 1, "full": 3, "screen": 4, "charged": 2, "outcome": "complete", "route": "irrelevant", "published": false}
+{"case": "urgent-ad-6", "chars_each": 3450, "sources": 7, "old_batches": 1, "full": 3, "screen": 4, "charged": 2, "outcome": "complete", "route": "irrelevant", "published": false}
+{"case": "screen-counterfactual-ab", "routes": ["interpret", "irrelevant"]}
+{"case": "screen-counterfactual-ba", "routes": ["irrelevant", "interpret"]}
+{"case": "screen-counterfactual-cd", "routes": ["interpret", "irrelevant"]}
+{"case": "screen-counterfactual-dc", "routes": ["irrelevant", "interpret"]}
+{"case": "ambiguous-support-False", "supplied_probability": 0.5, "selection": "abstained"}
+{"case": "ambiguous-support-True", "supplied_probability": 0.5, "selection": "abstained"}
+{"case": "recovery-locker", "vectors": ["memory-3-xy", "retry-locker", "memory-3-yx"], "reopened": true, "committed_once": true, "dependency_count": 0, "other_visible": false}
+{"case": "recovery-filter", "vectors": ["support-True", "retry-filter"], "reopened": true, "committed_once": true, "dependency_count": 1, "other_visible": false}

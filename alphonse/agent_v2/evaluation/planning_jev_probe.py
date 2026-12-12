@@ -8,7 +8,7 @@ from pathlib import Path
 
 from alphonse.agent_v2.database import default_database_path
 from alphonse.agent_v2.evaluation.gym_budget import BudgetTransport, read_settings
-from alphonse.agent_v2.system_one import JevCriterionDecisionProvider
+from alphonse.agent_v2.evaluation.legacy_system_one import LegacyJevProvider
 
 
 def main():
@@ -20,7 +20,7 @@ def main():
     _, settings = read_settings(args.settings_db)
     provider_settings = replace(settings, model='jev-1.14.0')
     budget = BudgetTransport(args.ledger, limit='0.02')
-    provider = JevCriterionDecisionProvider(provider_settings, transport=budget)
+    provider = LegacyJevProvider(provider_settings, transport=budget)
     phase = {'phase_id': 'synthetic', 'objective': 'Read four requested fragments', 'subgoals': []}
     subgoal = {'subgoal_id': 'read', 'objective': 'Read all four fragments',
                'required_output_type': 'fragments', 'completion': {'kind': 'output_present'}}

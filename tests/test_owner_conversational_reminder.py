@@ -434,7 +434,8 @@ def test_changed_reference_history_cannot_authorize_a_reminder(tmp_path, monkeyp
 
 @pytest.mark.parametrize('rejected_field', [None, 'one_time_request', 'reminder_content', 'reminder_time', 'missing'])
 def test_jev_reviews_scope_content_and_timing_together(rejected_field):
-    from alphonse.agent_v2.system_one import JevCriterionDecisionProvider, SystemOneSettings
+    from alphonse.agent_v2.evaluation.legacy_system_one import LegacyJevProvider
+    from alphonse.agent_v2.system_one import SystemOneSettings
     request = 'Please recuérdame revisar la despensa hoy a las 6pm'
     clock = {'local_time': '2026-12-02T14:22:00-06:00', 'timezone': 'America/Mexico_City'}
     calls = []
@@ -443,7 +444,7 @@ def test_jev_reviews_scope_content_and_timing_together(rejected_field):
         return {'answers': {key: {'type': 'noul', 'noul': .6 if key == rejected_field else .99}
                             for key in payload['questions']
                             if not (rejected_field == 'missing' and key == 'reminder_time')}}
-    reviewer = JevCriterionDecisionProvider(SystemOneSettings(api_key='fixture'), transport=transport)
+    reviewer = LegacyJevProvider(SystemOneSettings(api_key='fixture'), transport=transport)
     verdict = reviewer.review_reminder_request(request=request, message='Revisar la despensa',
                                              clock=clock, due_at='2026-12-02T18:00:00-06:00')
     assert verdict is (rejected_field is None)

@@ -14,7 +14,7 @@ from alphonse.agent_v2.core.messages import InMemoryMessageQueue
 from alphonse.agent_v2.core.tools.registry.native import build_native_tool_registry
 from alphonse.agent_v2.core.tools.registry.native.skill_maintain import execute_skill_maintain
 from alphonse.agent_v2.skills import SkillStore
-from alphonse.agent_v2.system_one import (
+from alphonse.agent_v2.evaluation.legacy_system_one import (
     SystemOneAdmissionDecision, SystemOneActRecommendation, SystemOneReviewResult,
     SystemOneTacticalReview, SystemOneToolRegistrySelection,
 )

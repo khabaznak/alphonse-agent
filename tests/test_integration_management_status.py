@@ -1,5 +1,8 @@
 """Run and finding projections over disposable existing acquisition fixtures."""
 import json
+
+import pytest
+from alphonse.agent_v2.project_triage import VERSION, CONTRACT_DIGEST
 from types import SimpleNamespace
 
 from test_account_grants import f, expiry
@@ -75,10 +78,18 @@ def test_stale_offline_run_and_reconnect_policy_are_visible(findings):
     assert service.catalog(AccountSession('parent'))['connections'][0]['status'] == 'reauth_required'
 
 
-def test_irrelevant_items_do_not_remain_pending_analysis(findings):
+@pytest.mark.parametrize('version,digest,pending', [
+    (VERSION, CONTRACT_DIGEST, False), ('project-check/1', CONTRACT_DIGEST, True),
+    (VERSION, 'obsolete', True), (None, None, True),
+])
+def test_only_current_irrelevant_items_clear_pending_analysis(findings, version, digest, pending):
     f = findings
     with f.schedules._connect() as conn:
         conn.execute('CREATE TABLE IF NOT EXISTS v2_project_triage(check_run_id TEXT,evidence_id TEXT,definition TEXT)')
-        conn.execute('INSERT INTO v2_project_triage VALUES(?,?,?)', (f.run_id, f.eid, json.dumps({'status': 'irrelevant'})))
-    result = management(f).project(AccountSession('child'), f.project.project_id)
-    assert result['checks'][0]['runs'][0]['pending_analysis'] is False
+        conn.execute('INSERT INTO v2_project_triage VALUES(?,?,?)', (f.run_id, f.eid, json.dumps(
+            {'status': 'irrelevant', 'telemetry': {'version': version, 'contract_digest': digest}})))
+        conn.execute("""UPDATE v2_project_check_runs
+            SET receipt=json_set(receipt, '$.coverage.triage_no_match', json('true')) WHERE check_run_id=?""", (f.run_id,))
+    run = management(f).project(AccountSession('child'), f.project.project_id)['checks'][0]['runs'][0]
+    assert run['pending_analysis'] is pending
+    assert run['coverage']['triage_no_match'] is not pending

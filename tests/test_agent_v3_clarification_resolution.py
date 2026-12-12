@@ -10,7 +10,7 @@ from alphonse.agent_v2.core.memory.retry_context import (
     prepare_retry_continuity, retry_continuity_context, retry_source_unresolved,
 )
 from alphonse.agent_v2.core.messages import InMemoryMessageQueue
-from alphonse.agent_v2.system_one import SystemOneToolRegistrySelection
+from alphonse.agent_v2.evaluation.legacy_system_one import SystemOneToolRegistrySelection
 
 
 def receipt(task, number, question, answer):

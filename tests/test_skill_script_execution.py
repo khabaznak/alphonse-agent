@@ -13,7 +13,7 @@ from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from alphonse.agent_v2.core.messages import InMemoryMessageQueue
 from alphonse.agent_v2.core.tools.invocation import ToolInvocationService
 from alphonse.agent_v2.core.tools.registry.native import build_native_tool_registry
-from alphonse.agent_v2.system_one import SystemOneTacticalReview
+from alphonse.agent_v2.evaluation.legacy_system_one import SystemOneTacticalReview
 
 
 @pytest.fixture
