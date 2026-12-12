@@ -7,7 +7,8 @@ import time
 from uuid import uuid4
 
 from alphonse.agent_v2.accounts import (
-    AccountSession, CALENDAR_WRITE_OPERATION, GMAIL_CONTENT_OPERATION, OUTLOOK_INBOX_OPERATION,
+    AccountSession, CALENDAR_WRITE_OPERATION, GMAIL_CONTENT_OPERATION,
+    OUTLOOK_INBOX_OPERATION, account_grant_is_live,
     exact_gmail_label_id, valid_gmail_label_name,
 )
 from alphonse.agent_v2.integrations.calendar_edits import CalendarEditService
@@ -35,7 +36,7 @@ class IntegrationManagement:
         if self.oauth is None and self.oauth_factory:
             self.oauth = self.oauth_factory(session)
 
-    def catalog(self, session):
+    def catalog(self, session, *, include_gmail_telegram_setup=False):
         self._session(session)
         actor = session.actor_user_id
         owned = []
@@ -47,8 +48,25 @@ class IntegrationManagement:
                         ('revision', 'status', 'health_code', 'capabilities')})
                 health.pop('granted_scopes', None)
                 owned.append(health)
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_gmail_telegram_permission import (
+            personal_gmail_content_grant, telegram_gmail_delivery_target_locked,
+        )
+
         with self.accounts.integrations._connect() as conn:
             grants = [json.loads(r[0]) for r in conn.execute('SELECT definition FROM v2_account_grants')]
+            telegram_target = None
+            if include_gmail_telegram_setup:
+                telegram_target = telegram_gmail_delivery_target_locked(conn, actor)
+                now = datetime.now(timezone.utc)
+                for grant in grants:
+                    if not personal_gmail_content_grant(grant, actor):
+                        continue
+                    consent = conn.execute('''SELECT grant_revision, revision, target FROM v2_gmail_telegram_delivery
+                        WHERE grant_id=?''', (grant['grant_id'],)).fetchone()
+                    grant['telegram_delivery_revision'] = consent['revision'] if consent is not None else 0
+                    grant['telegram_delivery_enabled'] = bool(consent is not None
+                        and consent['grant_revision'] == grant['revision'] and telegram_target is not None
+                        and consent['target'] == telegram_target and account_grant_is_live(grant, now))
         grants = [g for g in grants if actor in (g['grantor_user_id'], g['beneficiary_user_id'])]
         # A household directory is needed for explicit recipients; no addresses or profiles.
         members = [dict(user_id=u.user_id, display_name=u.display_name) for u in
@@ -57,11 +75,14 @@ class IntegrationManagement:
         if self.oauth:
             from alphonse.agent_v2.integrations.oauth import SCOPES
             providers = [dict(provider=p, capabilities=list(SCOPES[p])) for p in self.oauth.clients]
-        return dict(actor_user_id=actor, connections=owned, grants=grants, members=members,
-                    providers=providers, sources=self.sources(session), skills=[dict(skill_id=s.skill_id, name=s.name)
-                        for s in self.runtime.skill_store.list_skills() if self.runtime.skill_store.can_use(s.skill_id, actor)],
-                    bindings=self.binding_options(session), projects=[dict(project_id=p.project_id, name=p.name)
-                        for p in self.policies.projects.list_visible_projects(actor) if p.status == 'active'])
+        result = dict(actor_user_id=actor, connections=owned, grants=grants, members=members,
+                      providers=providers, sources=self.sources(session), skills=[dict(skill_id=s.skill_id, name=s.name)
+                          for s in self.runtime.skill_store.list_skills() if self.runtime.skill_store.can_use(s.skill_id, actor)],
+                      bindings=self.binding_options(session), projects=[dict(project_id=p.project_id, name=p.name)
+                          for p in self.policies.projects.list_visible_projects(actor) if p.status == 'active'])
+        if include_gmail_telegram_setup:
+            result['gmail_telegram_delivery_target'] = telegram_target
+        return result
 
     def binding_options(self, session):
         result = []
@@ -230,7 +251,14 @@ class IntegrationManagement:
         if action == 'findings':
             return {'findings': self.finding_views(session)}
         if action == 'catalog':
-            return self.catalog(session)
+            return self.catalog(session, include_gmail_telegram_setup=channel == 'owner_desktop')
+        if action == 'set_gmail_telegram_delivery':
+            if channel != 'owner_desktop':
+                raise PermissionError('gmail_telegram_delivery_requires_desktop')
+            required = {'grant_id', 'expected_revision', 'target'}
+            if not required <= values.keys() <= required | {'expected_delivery_revision'}:
+                raise ValueError('management_values_invalid')
+            return self.accounts.set_gmail_telegram_delivery(session, **values)
         if action == 'list_gmail_labels':
             if channel != 'owner_desktop':
                 raise PermissionError('gmail_label_list_requires_desktop')

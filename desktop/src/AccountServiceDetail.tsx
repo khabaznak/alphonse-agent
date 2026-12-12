@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { diagnosticCopy } from "./integrationDiagnostic";
 import { isGrantCurrent, isOwnerCalendarEditGrant, isOwnerReadGrant, type Catalog, type Connection, type Grant } from "./integrationManagement";
 
 export type AccountServiceDetailProps = {
@@ -14,10 +15,31 @@ export type AccountServiceDetailProps = {
   onGrantContent?: (connection: Connection) => void;
   onAddGmailLabel?: (connection: Connection) => void;
   onEditGmailLabel?: (connection: Connection, grant: Grant) => void;
+  onSetGmailTelegramDelivery?: (grant: Grant, target: string | null) => void;
   onPause: (connection: Connection) => void;
   onDisconnect: (connection: Connection) => void;
   onRetryDeletion: (connection: Connection) => void;
 };
+
+function GmailTelegramDelivery({ grants, target, busy, onChange }: {
+  grants: Grant[]; target: string | null; busy: boolean;
+  onChange: (grant: Grant, target: string | null) => void;
+}) {
+  const { language, gmailTelegram: copy } = diagnosticCopy();
+  return <section className="project-detail" aria-label={copy.heading} lang={language}>
+    <h4>{copy.heading}</h4>
+    <p>{copy.description}</p>
+    {target ? <ul>{grants.map(grant => {
+      const label = grant.resources[0] === "INBOX" ? copy.inbox : grant.gmail_label_name || grant.resources[0];
+      const action = grant.telegram_delivery_enabled ? copy.stop : copy.allow;
+      return <li key={grant.grant_id}>
+        <p>{label} · {grant.telegram_delivery_enabled ? copy.enabled : copy.disabled}</p>
+        <button type="button" disabled={busy} aria-label={`${action} · ${label}`}
+          onClick={() => onChange(grant, grant.telegram_delivery_enabled ? null : target)}>{action}</button>
+      </li>;
+    })}</ul> : <p>{copy.needsLink}</p>}
+  </section>;
+}
 
 function accountStatus(account: Connection, needsCurrentToken: boolean, capability: string): string {
   if (account.credential_deletion_pending || account.revocation_pending) return "Removal needs attention";
@@ -82,6 +104,10 @@ export function AccountServiceDetail(props: AccountServiceDetailProps) {
             {combined && <p>This connection includes other services; reconnecting it here is unavailable to preserve its existing permissions.</p>}
             {account.credential_deletion_pending && <p>Local credential deletion is pending.</p>}
             {account.revocation_pending && <p>Provider revocation is pending; local access is stopped.</p>}
+            {ownerGmail && catalog.gmail_telegram_delivery_target !== undefined && props.onSetGmailTelegramDelivery
+              && contentGrants.some(isGrantCurrent) && <GmailTelegramDelivery
+                grants={contentGrants.filter(isGrantCurrent)} target={catalog.gmail_telegram_delivery_target}
+                busy={busy} onChange={props.onSetGmailTelegramDelivery} />}
           </div>
           <div>
             {reconnect && <button type="button" disabled={busy || !reconnectable} onClick={() => props.onReconnect(account, desired)}>{status === "Finish connecting" ? "Finish connecting" : "Reconnect"}</button>}

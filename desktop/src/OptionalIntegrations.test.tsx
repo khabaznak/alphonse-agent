@@ -97,6 +97,54 @@ describe("Google account permissions in Desktop settings", () => {
     }
   });
 
+  it("requires explicit permission for Gmail results in a linked private Telegram chat and can remove it", async () => {
+    let grant = inbox;
+    let target: string | null = null;
+    const save = vi.fn((values: { grant_id: string; expected_revision: number; expected_delivery_revision: number; target: string | null }) => {
+      grant = { ...grant, telegram_delivery_revision: values.expected_delivery_revision + 1, telegram_delivery_enabled: values.target !== null };
+    });
+    invoke.mockImplementation(async (_command, { params }) => {
+      if (params.action === "catalog") return { ...catalog, grants: [grant], gmail_telegram_delivery_target: target };
+      if (params.action === "set_gmail_telegram_delivery") return save(params.values);
+    });
+    const ui = await mountAccounts();
+    try {
+      await ui.click("Manage Gmail");
+      expect(ui.element.textContent).toContain("Link one private Telegram chat");
+      expect(ui.element.textContent).not.toContain("Allow private Telegram results");
+      target = "opaque-target";
+      await ui.click("Refresh account status");
+      expect(ui.element.textContent).toContain("Inbox · Off");
+      expect(save).not.toHaveBeenCalled();
+      await ui.click("Allow private Telegram results · Inbox");
+      expect(save).toHaveBeenCalledWith({ grant_id: "inbox", expected_revision: 1, expected_delivery_revision: 0, target });
+      expect(ui.element.textContent).toContain("Inbox · Allowed");
+      await ui.click("Stop private Telegram results · Inbox");
+      expect(save).toHaveBeenLastCalledWith({ grant_id: "inbox", expected_revision: 1, expected_delivery_revision: 1, target: null });
+      expect(ui.element.textContent).toContain("Inbox · Off");
+    } finally {
+      await ui.close();
+    }
+  });
+
+  it("shows the private Telegram setup in Spanish for Spanish Desktop clients", async () => {
+    const language = vi.spyOn(navigator, "language", "get").mockReturnValue("es-MX");
+    invoke.mockImplementation(async (_command, { params }) => {
+      if (params.action === "catalog") return { ...catalog, gmail_telegram_delivery_target: "opaque-target" };
+    });
+    const ui = await mountAccounts();
+    try {
+      await ui.click("Manage Gmail");
+      const settings = ui.element.querySelector('[aria-label="Resultados de Gmail en Telegram"]');
+      expect(settings?.getAttribute("lang")).toBe("es");
+      expect(settings?.textContent).toContain("Recibidos · Desactivado");
+      expect(ui.button("Permitir resultados en Telegram privado · Recibidos").disabled).toBe(false);
+    } finally {
+      await ui.close();
+      language.mockRestore();
+    }
+  });
+
   it("leaves unread-count access time-limited and directs expired Google consent back to Gmail settings", async () => {
     invoke.mockImplementation(async (_command, { params }) => {
       if (params.action === "catalog") return catalog;
