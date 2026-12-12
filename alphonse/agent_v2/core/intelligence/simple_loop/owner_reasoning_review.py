@@ -51,6 +51,8 @@ MCP_OPERATION_SCOPE_INSTRUCTIONS = (
 CONVERSATION_SCOPE_INSTRUCTIONS = (
     'Decide whether the proposed reply answers the owner’s request using the completed alternatives shown. '
     'For every open search, identify eligible evidence that resolves the outstanding requirement. '
+    'A complete household Settings section can establish a current configured fact in its own scope. '
+    'It cannot establish a historical assertion, the latest correction, or kinship from a roster. '
     'Use the dates and speakers of the recorded messages. The order they were retrieved does not establish '
     'their chronology. A narrower search or an original message can resolve a broad search when it directly '
     'supports the requested fact or correction. An unrelated result, a locator, and no matches in a different '

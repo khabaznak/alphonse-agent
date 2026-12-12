@@ -17,6 +17,7 @@ from .owner_failure_diagnostics import public_failure_code
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, owner_gmail_failure_message
 from .owner_outlook import OWNER_OUTLOOK_TOOL_ID, owner_outlook_failure_message
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID
+from .owner_household_context import HOUSEHOLD_TOOL_ID
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_arguments
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION
@@ -36,6 +37,7 @@ _LABELS = {
     'native.bash': 'Local command',
     'native.owner_clock': 'Checked the clock',
     'native.owner_schedules': 'Checked schedules',
+    HOUSEHOLD_TOOL_ID: 'Checked household settings',
     INVENTORY_TOOL_ID: 'Read enabled integration settings',
     'native.owner_gmail_unread': 'Checked unread mail',
     OWNER_OUTLOOK_TOOL_ID: 'Checked Outlook Inbox',
@@ -57,6 +59,7 @@ _TOOL_KINDS = {
     'native.bash': 'local_command',
     'native.owner_clock': 'clock',
     'native.owner_schedules': 'schedules',
+    HOUSEHOLD_TOOL_ID: 'household_context',
     INVENTORY_TOOL_ID: 'integration_settings',
     'native.owner_gmail_unread': 'mail',
     OWNER_OUTLOOK_TOOL_ID: 'mail',

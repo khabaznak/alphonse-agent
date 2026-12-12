@@ -1248,6 +1248,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         # dispatch checks above bind this attempt to the authorized claim.
         read_wait = getattr(host.context, 'owner_read_wait', nullcontext) if ordinary_read else nullcontext
         from .owner_calendar import OWNER_CALENDAR_TOOL_ID
+        from .owner_household_context import HOUSEHOLD_TOOL_ID
         from .owner_integration_inventory import INVENTORY_TOOL_ID
         from .owner_calendar_edit import OWNER_CALENDAR_EDIT_TOOL_ID
         from .owner_gmail_search import (OWNER_GMAIL_SEARCH_TOOL_ID, gmail_search_credential_advanced,
@@ -1288,7 +1289,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 if not scoped_mcp_write:
                     return _terminal(host, state, 'blocked', 'candidate_mcp_effect_unconfirmed')
                 result = {'status': 'failed', 'result': {'status': 'unconfirmed', 'reason': 'effect_unconfirmed'}}
-        elif (tool_id in MCP_TOOLS | {INVENTORY_TOOL_ID, OWNER_CALENDAR_TOOL_ID, OWNER_CALENDAR_EDIT_TOOL_ID,
+        elif (tool_id in MCP_TOOLS | {HOUSEHOLD_TOOL_ID, INVENTORY_TOOL_ID, OWNER_CALENDAR_TOOL_ID, OWNER_CALENDAR_EDIT_TOOL_ID,
                                      OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_OUTLOOK_TOOL_ID}
               or ordinary_read and accepts_pending_read(descriptor)):
             # Keep provider details outside generic result events, memory and telemetry.
