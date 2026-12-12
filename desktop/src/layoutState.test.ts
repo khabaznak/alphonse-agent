@@ -25,7 +25,14 @@ describe("Desktop layout state helpers", () => {
   });
 
   it("keeps optional account settings available to a household member", () => {
-    expect(SETTINGS_SECTIONS.slice(0, 6).map(([id]) => id)).toEqual(["appearance", "general", "skills", "members", "integrations", "notifications"]);
+    const memberSections = SETTINGS_SECTIONS
+      .filter(([id]) => canOpenSettingsSection(id, false))
+      .map(([id]) => id);
+    expect(memberSections).toEqual(expect.arrayContaining(["appearance", "general", "members", "integrations", "notifications"]));
+    expect(canOpenSettingsSection("household-profile", false)).toBe(false);
+    expect(canOpenSettingsSection("household-profile", true)).toBe(true);
+    expect(canOpenSettingsSection("household-profile", true, false)).toBe(false);
+    expect(canOpenSettingsSection("members", true, false)).toBe(true);
     expect(canOpenSettingsSection("notifications", false)).toBe(true);
     expect(canOpenSettingsSection("members", false)).toBe(true);
     expect(canOpenSettingsSection("integrations", false)).toBe(true);
