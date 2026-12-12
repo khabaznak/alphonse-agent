@@ -259,10 +259,10 @@ def private_cards_for_desktop_history(queue, *, owner, events, timezone_name):
                     (event.event_id, owner, event.source_message_id)).fetchone()
                 if row is None:
                     continue
-                finalized = _finalized_owner_reply(conn, message_id, owner=owner)
+                finalized = _finalized_owner_reply(conn, message_id, owner=owner, include_selected=True)
                 if finalized is None:
                     continue
-                state, observations = finalized
+                state, observations, selected = finalized
                 if state.status != 'completed':
                     continue
                 observations = {ref: item for ref, item in observations.items() if 'tool_outcome' not in item}
@@ -289,7 +289,8 @@ def private_cards_for_desktop_history(queue, *, owner, events, timezone_name):
                     count = _gmail_count_binding(observations)
                     count_withdrawn = count is not None and not valid_gmail_count_history(
                         conn, owner, count['arguments'], count['gmail_observation'], presented_at=presented_at)
-                    guidance = '' if source_unavailable or count_withdrawn else state.response
+                    guidance = '' if source_unavailable or count_withdrawn else selected.get(
+                        'private_gmail_summary', state.response)
                     rendered = render_private_card(message_id, guidance, observations, timezone_name)
                     if rendered is not None:
                         provider, envelopes = rendered

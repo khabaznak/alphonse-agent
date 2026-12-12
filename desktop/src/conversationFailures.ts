@@ -161,8 +161,11 @@ export function decodePartialReport(value: unknown): PartialReport | undefined {
         ? next_action : null };
   }
   const tokenStop = scope_unverified === true && ["input_budget_limit", "output_budget_limit", "model_provider_quota"].includes(interruption);
-  const verifiedRows = rows.map(decodePartialReportRow).filter((row): row is PartialReportRow =>
-    row !== undefined && (row.source !== "web" || tokenStop));
+  const decodedRows = rows.map(decodePartialReportRow).filter((row): row is PartialReportRow => row !== undefined);
+  const gmailWithheld = interruption === "source_changed"
+    && decodedRows.some(row => row.source === "gmail" && row.status === "withheld");
+  const verifiedRows = decodedRows.filter(row =>
+    row.source !== "web" || tokenStop || (gmailWithheld && row.status === "confirmed"));
   const accountProblems = verifiedRows.filter(row => row.status === "failed"
     && (row.reason === "renewal_required" || row.reason === "reconnect_required"));
   const action = next_action === "open_gmail_settings" && accountProblems.some(row => row.source === "gmail")

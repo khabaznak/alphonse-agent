@@ -181,7 +181,7 @@ def _recorded_reply_language(metadata):
     return reply_language_tag(marker.get('tag')) if isinstance(marker, dict) else None
 
 
-def _finalized_owner_reply(conn, message_id: str, *, supplied=None, owner=None):
+def _finalized_owner_reply(conn, message_id: str, *, supplied=None, owner=None, include_selected=False):
     """Read the bound finalized reply. Caller authenticates the local owner."""
     if supplied is None and not owner:
         return None
@@ -233,7 +233,7 @@ def _finalized_owner_reply(conn, message_id: str, *, supplied=None, owner=None):
     if entries != {f'inbound:{message_id}': ('user', raw['goal'], row['owner_id']),
                        f'outbound:owner:{message_id}': ('assistant', display, row['owner_id'])}:
         return None
-    return state, observations
+    return (state, observations, selected) if include_selected else (state, observations)
 
 
 class OwnerAtomicCheckpoint:
@@ -260,6 +260,7 @@ class OwnerAtomicCheckpoint:
                 raise ValueError('owner_atomic_checkpoint_origin_conflict')
         self.version = None
         self._opening_language_candidate = None
+        self.private_gmail_web_summary = None
 
     def note_opening_reply_language(self, tag):
         self._opening_language_candidate = reply_language_tag(tag)
@@ -810,8 +811,10 @@ class OwnerAtomicCheckpoint:
                     if callable(timezone_provider) and any(binding.get('tool_id') in {
                         OWNER_OUTLOOK_TOOL_ID, OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_CALENDAR_TOOL_ID,
                     } for binding in source_bindings.values()) else None)
+                gmail_summary = selected.get('private_gmail_summary')
                 response = {'message_id': self.task.message_id,
                             'message': display_response(state.response, report_sources, private_desktop=True,
+                                                        gmail_summary=gmail_summary,
                                                         timezone_name=timezone_name,
                                                         reply_language=_recorded_reply_language(raw['metadata']),
                                                         preserve_mixed_report=selected.get('preserve_mixed_report') is True,
@@ -825,12 +828,14 @@ class OwnerAtomicCheckpoint:
                     guidance = device_state_guidance(conn, state.actor, observations, getattr(context, 'owner_mcp_service', None))
                     if guidance:
                         response['action_recovery'] = guidance
-                card = render_private_card(self.task.message_id, state.response, source_bindings, timezone_name)
+                card = render_private_card(self.task.message_id,
+                    state.response if gmail_summary is None else gmail_summary, source_bindings, timezone_name)
                 if card is not None:
                     provider, envelopes = card
                     response['private_' + provider] = True
                     response['private_a2ui'] = envelopes
-                    report = state.response if selected.get('continued_status') is True else None
+                    report = state.response if (
+                        selected.get('continued_status') is True or gmail_summary is not None) else None
                     companion = private_card_companion(report_sources, report=report)
                     if companion is not None:
                         response['private_card_companion'] = companion
@@ -1287,6 +1292,16 @@ class OwnerAtomicCheckpoint:
                 }
                 if not self.scheduled_origin and not self.telegram_origin and expected_kind == 'answer':
                     from .owner_integration_audit import AUDIT_REPLY
+                    from .owner_private_read_followup import private_gmail_web_plan
+
+                    if private_gmail_web_plan((item['tool_id'], item['arguments']) for item in observations.values()):
+                        summary = self.private_gmail_web_summary
+                        if summary is not None and (
+                                summary[0] not in observations
+                                or 'gmail_search_observation' not in observations[summary[0]]
+                                or not isinstance(summary[1], str) or len(summary[1].encode('utf-8')) > 4096):
+                            raise CheckpointConflict('owner_gmail_web_summary_unavailable')
+                        raw['metadata']['owner_read_selected_draft']['private_gmail_summary'] = summary[1] if summary else ''
                     if (state.response == AUDIT_REPLY and any(item.get('tool_id') == INVENTORY_TOOL_ID
                             and item.get('arguments') == {'include_health_checks': True}
                             and 'inventory_observation' in item for item in observations.values())):

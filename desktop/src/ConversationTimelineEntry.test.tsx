@@ -434,6 +434,27 @@ it("shows only an independently checked Outlook count beside a withheld Gmail ch
   expect(html).toContain("1 enabled connection in settings");
 });
 
+it("keeps the independently verified public excerpt visible when Gmail access changes in Spanish", () => {
+  const rows = [
+    { source: "gmail", status: "withheld" },
+    { source: "web", status: "confirmed", hostname: "permits.example.test",
+      excerpt: "The Cedar Permit Center is open on Saturday from 9 a.m. to 1 p.m." },
+    { source: "web", status: "incomplete", hostname: "permits.example.test", excerpt: "Incomplete excerpt" },
+    { source: "web", status: "confirmed", hostname: "permits.example.test/private", excerpt: "Invalid excerpt" },
+  ];
+  const payload = { kind: "partial", interruption: "source_changed", rows, language: "es",
+    open_checks: 1, open_criteria: [], unresolved_action: false, next_action: null };
+  const report = decodePartialReport(payload)!;
+  const html = renderToStaticMarkup(<ConversationPartialReport report={report} />);
+  expect(html).toContain("Gmail");
+  expect(html).toContain("De una página web consultada");
+  expect(html).toContain("<strong>permits.example.test</strong>");
+  expect(html).toContain("<q dir=\"auto\">The Cedar Permit Center is open on Saturday from 9 a.m. to 1 p.m.</q>");
+  expect(html).not.toContain("Incomplete excerpt");
+  expect(html).not.toContain("Invalid excerpt");
+  expect(decodePartialReport({ ...payload, rows: rows.slice(1) })?.rows).toEqual([]);
+});
+
 it.each([
   ["gmail_review_access_changed", "en", "Gmail access changed before I could finish the review.", "The remaining Gmail results are unverified."],
   ["gmail_review_stopped", "en", "I stopped the Gmail review as requested.", "The remaining Gmail results are unverified."],
