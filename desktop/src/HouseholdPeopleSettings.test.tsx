@@ -66,6 +66,40 @@ afterAll(() => {
 });
 
 describe("People and My preferences", () => {
+
+  it("refreshes clean People views after a profile edit in another Settings tab", async () => {
+    let saved: ContextRecord<HouseholdProfile> = { status: "available", revision: 4, value: profile };
+    daemonRequest.mockImplementation(async (method, parameters) => {
+      if (method === "users") return { users: [owner] };
+      if (parameters.action === "read_profile") return saved;
+      throw new Error(method);
+    });
+    const ui = await mount();
+    const render = (active: boolean) => ui.render(
+      <HouseholdPeopleSettings user="owner" isAdmin active={active} onManageAccounts={() => {}} />,
+    );
+    try {
+      await render(true);
+      expect(ui.host.textContent).toContain(owner.display_name);
+      await render(false);
+      saved = { ...saved, revision: 5, value: {
+        ...profile, people: [...profile.people, { person_id: "jo", kind: "person", name: member.display_name, user_id: null }],
+      } };
+      await render(true);
+      expect(ui.host.textContent).toContain(member.display_name);
+
+      await ui.click("Add person");
+      const name = ui.dialog().querySelector("input")!;
+      await ui.setValue(name, "Draft name");
+      await render(false);
+      await render(true);
+      expect(name.value).toBe("Draft name");
+      expect(daemonRequest.mock.calls.filter(([, params]) => params?.action === "read_profile")).toHaveLength(2);
+    } finally {
+      await ui.close();
+    }
+  });
+
   it("saves a person without an account, resumes setup, links an active account, and reports an unverified route", async () => {
     let saved: ContextRecord<HouseholdProfile> = { status: "available", revision: 4, value: profile };
     let accounts: (typeof owner | typeof member)[] = [owner];

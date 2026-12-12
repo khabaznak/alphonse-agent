@@ -119,10 +119,11 @@ type PeopleSettingsProps = {
   user: string;
   isAdmin: boolean;
   accountRevision?: number;
+  active?: boolean;
   onManageAccounts: (accountId?: string) => void;
 };
 
-function PeopleSettings({ user, isAdmin, accountRevision, onManageAccounts }: PeopleSettingsProps) {
+function PeopleSettings({ user, isAdmin, accountRevision, active = true, onManageAccounts }: PeopleSettingsProps) {
   const [profileRecord, setProfileRecord] = useState<ContextRecord<HouseholdProfile>>();
   const [profileError, setProfileError] = useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -140,6 +141,7 @@ function PeopleSettings({ user, isAdmin, accountRevision, onManageAccounts }: Pe
   const generation = useRef(0);
   const accountGeneration = useRef(0);
   const profileGeneration = useRef(0);
+  const wasActive = useRef(active);
   const loadProfile = async (request: number) => {
     const profileRequest = ++profileGeneration.current;
     try {
@@ -176,6 +178,11 @@ function PeopleSettings({ user, isAdmin, accountRevision, onManageAccounts }: Pe
   }, []);
   useEffect(() => { void loadAccounts(generation.current); }, [accountRevision]);
   useEffect(() => {
+    const returned = active && !wasActive.current;
+    wasActive.current = active;
+    if (returned && isAdmin && !editor && !busy) void loadProfile(generation.current);
+  }, [active, isAdmin, editor, busy]);
+  useEffect(() => {
     if (selectedKey) heading.current?.focus();
     else if (lastSelected.current) {
       [...(section.current?.querySelectorAll<HTMLButtonElement>("[data-person-key]") ?? [])]
@@ -194,6 +201,7 @@ function PeopleSettings({ user, isAdmin, accountRevision, onManageAccounts }: Pe
   const people = profile.people.filter(person => person.kind === "person");
   const accountsLoaded = accountState === "loaded";
   const openEditor = (kind: PeopleEditor) => {
+    ++profileGeneration.current;
     setEditError("");
     setRevisionConflict(false);
     setEditor(kind);
@@ -276,10 +284,9 @@ function PeopleSettings({ user, isAdmin, accountRevision, onManageAccounts }: Pe
       <button type="button" onClick={() => void loadAccounts(generation.current)}>Retry accounts</button>
     </Notice>}
     {(!isAdmin || !selected) ? <>
-      <div className="household-people-toolbar">
-        <p>Manage who is known to the household, who has an account, and who Alphonse can contact.</p>
-        {isAdmin && <button type="button" className="household-people-primary" onClick={() => openEditor("person")}><Plus aria-hidden="true" size={17}/> Add person</button>}
-      </div>
+      {isAdmin && <div className="household-people-toolbar household-people-list-actions">
+        <button type="button" className="household-people-primary" onClick={() => openEditor("person")}><Plus aria-hidden="true" size={17}/> Add person</button>
+      </div>}
       {notice && <Notice title={notice}/>}
       <section aria-label="Household people" className="household-people-card household-people-table">
         <div className="household-people-table-head" aria-hidden="true">

@@ -30,7 +30,7 @@ import { TaskProgressBubble } from "./TaskProgressBubble";
 import { AtHandDrawer, useAtHand } from "./AtHandDrawer";
 import { WIDGET_CATALOG, type DrawerState, type DrawerAction } from "./atHandState";
 import { FormEvent, KeyboardEvent, memo, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Plus, Search, X, CalendarClock, Bell, ChevronLeft, ChevronRight, FolderKanban, FolderOpen, Settings, UsersRound, Sparkles, MessageCircle, House, BriefcaseBusiness, PanelRightClose, PanelRightOpen, Palette, Wrench, Plug, Brain, Gauge, FileText } from "lucide-react";
+import { ArrowUp, Plus, Search, X, CalendarClock, Bell, ChevronLeft, ChevronRight, FolderKanban, FolderOpen, Settings, UsersRound, Sparkles, MessageCircle, House, BriefcaseBusiness, PanelRightClose, PanelRightOpen, Palette, Wrench, Plug, Brain, Gauge, FileText, SlidersHorizontal } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { onAction } from "@tauri-apps/plugin-notification";
@@ -92,7 +92,7 @@ type PollResponse = {
   active_owner_waiting_message_id?: unknown;
   status: { active_work: Record<string, string>; activity: { state?: string }; queue?: { ready?: number; processing?: number; retry_wait?: number } };
 };
-const SETTINGS_ICONS = { general: Settings, appearance: Palette, tools: Wrench, integrations: Plug, notifications: Bell, automations: CalendarClock, model: Brain, "system-one": Gauge, "agent-config": FileText, skills: Sparkles, "household-profile": House, members: UsersRound, "member-preferences": Settings };
+const SETTINGS_ICONS = { general: Settings, appearance: Palette, tools: Wrench, integrations: Plug, notifications: Bell, automations: CalendarClock, model: Brain, "system-one": Gauge, "agent-config": FileText, skills: Sparkles, "household-profile": House, members: UsersRound, "member-preferences": SlidersHorizontal };
 const localDay = (timezone: string) => {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
@@ -1732,7 +1732,7 @@ function SettingsWorkspace({ active, isAdmin, user, initialTab, workspaceRequire
     {visitedSections.has("agent-config") && isAdmin && <div hidden={tab !== "agent-config"} className="mockup-settings-content"><section className="mockup-settings-card"><h3>Household guidance</h3><p>Use Household profile to edit shared guidance or review the previous documents.</p><button type="button" onClick={() => onNavigate("household-profile")}>Open Household profile</button></section><p className="mockup-warning">Detailed diagnostic information is available deliberately. Everyday conversation shows useful actions, outcomes, and blockers.</p></div>}
     {visitedSections.has("skills") && isAdmin && <div className={skillsEditor === null ? "mockup-settings-content" : "settings-skills-screen"} hidden={tab !== "skills"}>{skillsEditor === null ? <SettingsSkillsOverview user={user} onSelect={setSkillsEditor} /> : <SkillsWorkspace user={user} initialSkillId={skillsEditor} onClose={() => setSkillsEditor(null)} />}</div>}
     {visitedSections.has("members") && <div hidden={tab !== "members"} className="mockup-settings-content">
-      <section hidden={managingAccounts}><HouseholdPeopleSettings key={user} user={user} isAdmin={isAdmin} onManageAccounts={manageAccounts} accountRevision={overviewRevision} /></section>
+      <section hidden={managingAccounts}><HouseholdPeopleSettings key={user} user={user} isAdmin={isAdmin} onManageAccounts={manageAccounts} accountRevision={overviewRevision} active={active && tab === "members" && !managingAccounts} /></section>
       {isAdmin && managingAccounts && (selectedMember
         ? <section className="member-details-screen" aria-label="Member details"><UsersModal key={selectedMember.id || "new"} embedded initialUserId={selectedMember.id} createOnly={!selectedMember.id} onCreated={member => setSelectedMember({ id: member.user_id, name: member.display_name })} onClose={returnToMembers} /></section>
         : <><SettingsMembersOverview key={overviewRevision} user={user} isAdmin onSelect={setSelectedMember} /><button className="member-add" type="button" onClick={() => setSelectedMember({ id: "", name: "Add account" })}><Plus size={15} /> Add account</button></>)}

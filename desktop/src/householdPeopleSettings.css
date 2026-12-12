@@ -32,8 +32,8 @@
   gap: 12px 24px;
 }
 
-.household-people-toolbar > p {
-  max-width: 560px;
+.household-people-list-actions {
+  justify-content: flex-end;
 }
 
 .household-people-settings button,
@@ -355,6 +355,7 @@
 
 .household-people-dialog :is(input, select),
 .household-preferences-card :is(input, textarea) {
+  box-sizing: border-box;
   min-width: 0;
   width: 100%;
   border: 1px solid var(--input-border);
