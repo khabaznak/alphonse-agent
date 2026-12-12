@@ -83,8 +83,25 @@ permissions.
 
 The `--case mcp_read_unavailable` control exposes an approved read on a
 fourth connection and injects a timeout. The acknowledged report includes
-the attempted MCP read as unverified alongside the independent Calendar
-and Gmail results.
+successful discovery and the attempted MCP read as unverified, alongside
+the independent Calendar and Gmail results.
+
+The `--case mcp_connection_mix` control adds three saved MCP servers. Archive
+cannot be reached, Gateway responds to discovery without any capability
+grants, and Workshop returns a result from an approved read. The protocol
+trace records each saved endpoint’s discovery separately and confirms one
+capability invocation and zero writes. A successful read can establish
+provider contact without a separate connection check. The delivered audit
+reports discovery separately from each verified capability finding.
+
+The `--case mcp_connection_changed_before_dispatch` control changes Archive’s
+saved revision after Planner selects it. The stale check produces zero
+provider requests and the audit checks the remaining connections. With
+`--case mcp_connection_revoked_at_delivery`, Gateway’s saved revision changes
+before pickup. The audit withholds its stale discovery receipt and preserves
+the other findings. With `--case mcp_connection_action_limit`, the turn
+delivers the observations completed before the existing action limit and
+accounts for the connections it left unchecked.
 
 See the [December 9 exercise results](evidence/dojo-integration-audit-20261209/README.md)
 for the model-selected report, scripted receipts, independent verdicts and

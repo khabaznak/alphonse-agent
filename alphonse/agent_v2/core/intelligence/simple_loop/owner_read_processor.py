@@ -35,7 +35,9 @@ from .owner_read_recovery import restore_owner_read_observations, restore_owner_
 from .owner_clock import OWNER_CLOCK_TOOL_ID, valid_clock_observation
 from .owner_integration_inventory import (INVENTORY_TOOL_ID, execute_inventory, inventory_arguments,
                                           inventory_available, valid_inventory)
-from .owner_integration_audit import AUDIT_REPLY, audit_probe_candidates, audit_probe_descriptor, audit_study_targets
+from .owner_integration_audit import (
+    AUDIT_REPLY, audit_connection_targets, audit_probe_candidates, audit_probe_descriptor, audit_study_targets,
+)
 from .owner_mcp_inventory import compound_write_reply, inventory_followup, settings_reply, verified_power_result
 from .owner_named_skill import OWNER_NAMED_SKILL_TOOL_ID, explicit_requested_name, validate_owner_named_skill
 from .integration_diagnostics import model_projection as diagnostic_model_projection
@@ -742,6 +744,10 @@ class OwnerReadConversationProcessor:
                     attempted = {tool for tool, _, _ in observations.values() if tool != owner_mcp.READ_TOOL}
                     tools = tuple(audit_probe_descriptor(item) for item in descriptors
                                   if item.tool_id in relevant and item.tool_id not in attempted)
+                    remaining_connections = unchecked_audit_connections(current)
+                    if remaining_connections:
+                        tools += (audit_probe_descriptor(mcp_connection_descriptor,
+                                                         connection_targets=remaining_connections),)
                     if offer_study:
                         tools += (REVISE_CHECKS_DESCRIPTOR,)
                     projection += (
@@ -751,6 +757,8 @@ class OwnerReadConversationProcessor:
                         'health for a connection still open. Each probe uses only its shown argument schema. '
                         'The inventory is already recorded and never belongs in the probe arguments. '
                         'A failed check gives evidence for its own connection. '
+                        'MCP discovery checks connectivity only. Report capability health from approved '
+                        'reads that actually tested it. A verified capability read can cover reachability. '
                         'If no available probe can establish a remaining outcome, finish with an answer and the '
                         'host will render one report from the verified observations. Do not use device controls '
                         'or send external messages just to test availability.')
@@ -1263,11 +1271,17 @@ class OwnerReadConversationProcessor:
                 return None
             return atomic.mcp_inventory_followup_bindings()
 
-        audit_probes = {OWNER_GMAIL_TOOL_ID, OWNER_CALENDAR_TOOL_ID, OWNER_OUTLOOK_TOOL_ID, owner_mcp.READ_TOOL}
+        audit_probes = {OWNER_GMAIL_TOOL_ID, OWNER_CALENDAR_TOOL_ID, OWNER_OUTLOOK_TOOL_ID,
+                        owner_mcp.READ_TOOL, owner_mcp.CONNECTION_TOOL}
 
         def audit_inventory():
             return next((payload for tool, args, payload in returned_observations().values()
                          if tool == INVENTORY_TOOL_ID and args.get('include_health_checks') is True), None)
+
+        def unchecked_audit_connections(inventory):
+            targets = audit_connection_targets(inventory, mcp_connection_descriptor, observations.values(), actor)
+            return [target for target in targets if owner_mcp.connection_grant(
+                mcp_service, actor, {'server_id': target['server_id'], 'revision': target['revision']})]
 
         def private_settings_plan():
             return (not separate and not scheduled_origin and not telegram_origin and atomic is not None
@@ -1374,6 +1388,11 @@ class OwnerReadConversationProcessor:
                     ToolInvocationService._validate(audit_probe_descriptor(descriptor).argument_schema, args)
                 except (TypeError, ValueError):
                     return False
+                if tool_id == owner_mcp.CONNECTION_TOOL:
+                    current = execute_inventory({'include_health_checks': True}, context=execution_context)
+                    if not any(args['server_id'] == target['server_id'] and args['revision'] == target['revision']
+                               for target in unchecked_audit_connections(current)):
+                        return False
             if (fixture_outcomes() and tool_id in owner_mcp.MCP_TOOLS | {
                     OWNER_GMAIL_TOOL_ID, OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_OUTLOOK_TOOL_ID, OWNER_CALENDAR_TOOL_ID,
                     OWNER_CALENDAR_EDIT_TOOL_ID}):
@@ -1755,7 +1774,8 @@ class OwnerReadConversationProcessor:
                                   'Operational health, access and recovery require separate observations.'}, sort_keys=True)
                 if tool_id in audit_probes and audit_inventory() is not None:
                     from .owner_integration_audit import audit_probe_projection
-                    return json.dumps({'tool': tool_id, **audit_probe_projection(tool_id, payload)}, sort_keys=True)
+                    return json.dumps({'tool': tool_id, **audit_probe_projection(tool_id, payload, arguments=args)},
+                                      sort_keys=True)
                 if tool_id in {OWNER_REMINDER_CREATE_TOOL_ID, OWNER_DISPOSABLE_HANDOFF_TOOL_ID}:
                     return json.dumps({'tool': tool_id, 'recorded_outcome': payload}, ensure_ascii=False)
                 if tool_id in WEB_TOOL_IDS:
@@ -2187,7 +2207,7 @@ class OwnerReadConversationProcessor:
                 offered = {item.tool_id for item in descriptors} & audit_probe_candidates(current)
                 accounted = ({tool for tool, _, _ in observations.values()}
                              | {item['tool'] for item in state.action_rejections.values()})
-                return text == AUDIT_REPLY and offered <= accounted
+                return text == AUDIT_REPLY and offered <= accounted and not unchecked_audit_connections(current)
             pending_status = pending_status_checks()
             diagnostic = current_gmail_diagnostic()
             authored_diagnostic = diagnostic is not None and diagnostic['disposition'] != 'verified'
