@@ -18,6 +18,7 @@ import pytest
 
 from alphonse.agent_v2.database import connect_database
 from alphonse.agent_v2.integrations.credentials import CredentialError
+from alphonse.agent_v2.integrations.home_assistant_context import ASSIST_SNAPSHOT_MIME, ASSIST_SNAPSHOT_URI
 from alphonse.agent_v2.integrations.mcp_client import MODERN_VERSION, HttpResult, McpClient, McpError, canonical_url
 from alphonse.agent_v2.integrations.mcp_management import McpManagement
 from alphonse.agent_v2.integrations.store import SQLiteIntegrationStore
@@ -50,6 +51,8 @@ class HomeFixture:
         self.empty_catalog = False
         self.sensor = "Porch light sensor: clear"
         self.context_tool_name = READ
+        self.snapshot = None
+        self.conflicting_context_hints = False
         self.lamp_on = False
         self.write_schema_changed = False
         self.lose_write_response = False
@@ -107,7 +110,9 @@ class HomeFixture:
                 assert "MCP-Protocol-Version" not in headers
                 result = {
                     "protocolVersion": "2025-03-26",
-                    "capabilities": {"experimental": {}, "prompts": {"listChanged": False}, "tools": {"listChanged": False}},
+                    "capabilities": {"experimental": {}, "prompts": {"listChanged": False},
+                                     "tools": {"listChanged": False},
+                                     **({"resources": {}} if self.snapshot is not None else {})},
                     "serverInfo": {"name": "home-assistant", "version": "1.14.1"},
                 }
                 return HttpResult(200, {}, {"jsonrpc": "2.0", "id": request["id"], "result": result})
@@ -129,17 +134,31 @@ class HomeFixture:
                 return HttpResult(200, {}, {
                     "jsonrpc": "2.0", "id": request["id"], "error": {"code": -32601, "message": "Method not found"},
                 })
-            result = {"serverInfo": {"name": "home-assistant", "title": "Home Assistant"}, "capabilities": {"tools": {}}}
+            result = {"_meta": {"io.modelcontextprotocol/serverInfo": {
+                          "name": "home-assistant", "title": "Home Assistant"}},
+                      "capabilities": {"tools": {}, **({"resources": {}} if self.snapshot is not None else {})}}
         elif request["method"] == "tools/list":
             result = {"tools": [
                 {"name": self.context_tool_name, "title": "Get live context", "description": "Read exposed entities.",
                  "inputSchema": {"type": "object", "properties": {}},
-                 "annotations": {"readOnlyHint": not self.changed}},
+                 "annotations": {"readOnlyHint": not self.changed,
+                                 **({"destructiveHint": True} if self.conflicting_context_hints else {})}},
                 {"name": WRITE, "title": "Turn on light", "inputSchema": {"type": "object",
                  "properties": {"name": {"type": "string", "minLength": 2 if self.write_schema_changed else 1}},
                  "required": ["name"], "additionalProperties": False}},
                 {"name": UNSUPPORTED, "inputSchema": {"type": "object", "$ref": "https://fixture.test/schema"}},
             ] if not self.empty_catalog else []}
+        elif request["method"] == "resources/list":
+            assert self.snapshot is not None
+            result = {"resources": [{"uri": ASSIST_SNAPSHOT_URI, "name": "assist_context_snapshot",
+                                     "mimeType": ASSIST_SNAPSHOT_MIME}]}
+        elif request["method"] == "resources/read":
+            assert self.snapshot is not None and request["params"]["uri"] == ASSIST_SNAPSHOT_URI
+            if not self.legacy:
+                assert headers["Mcp-Name"] == ASSIST_SNAPSHOT_URI
+            self.calls.append(("resources/read", ASSIST_SNAPSHOT_URI))
+            result = {"contents": [{"uri": ASSIST_SNAPSHOT_URI, "mimeType": ASSIST_SNAPSHOT_MIME,
+                                    "text": self.snapshot}]}
         elif request["method"] == "tools/call":
             self.calls.append((request["params"]["name"], request["params"]["arguments"]))
             if request["params"]["name"] == WRITE:
@@ -194,6 +213,33 @@ def _connect(mcp):
         assert service._callback.complete(state, "disposable-auth-code") is True
         assert service._callback.complete(state, "disposable-auth-code") is False
     return service.commit("owner", draft_id=draft["id"], tool_names=[READ])
+
+
+def test_home_assistant_resource_uses_a_distinct_current_read_grant(mcp):
+    service, home = mcp.service, mcp.home
+    home.conflicting_context_hints = True
+    home.snapshot = "Live Context:\n- names: Demo sensor\n  domain: sensor\n  state: 0"
+    draft = service.prepare("owner", endpoint=ENDPOINT, bearer_token=home.access_token)
+    catalog = {item["name"]: item for item in draft["tools"]}
+    assert catalog[ASSIST_SNAPSHOT_URI]["read_only"] and not catalog[READ]["read_only"]
+    server = service.commit("owner", draft_id=draft["id"], tool_names=[READ])
+    params = dict(server_id=server["id"], revision=server["revision"], tool_name=ASSIST_SNAPSHOT_URI)
+    home.rpc_methods.clear()
+    with pytest.raises(PermissionError, match="mcp_tool_not_allowed"):
+        service.call_read("owner", **params, arguments={})
+    changed = service.change("owner", "update_tools", server_id=server["id"], revision=server["revision"],
+                             tool_names=[READ, ASSIST_SNAPSHOT_URI])
+    params["revision"] = changed["revision"]
+    with pytest.raises(PermissionError, match="mcp_admin_required"):
+        service.call_read("member", **params, arguments={})
+    with pytest.raises(PermissionError, match="mcp_tool_not_allowed"):
+        service.call_write("owner", **params, arguments={}, guard=lambda: None)
+    with pytest.raises(McpError, match="mcp_tool_arguments_invalid"):
+        service.call_read("owner", **params, arguments={"uri": "file:///other"})
+    assert not home.rpc_methods and not home.calls
+    assert service.call_read("owner", **params, arguments={}) == {"structuredContent": {"result": home.snapshot}}
+    assert home.rpc_methods == ["server/discover", "tools/list", "resources/list", "resources/read"]
+    assert home.calls == [("resources/read", ASSIST_SNAPSHOT_URI)]
 
 
 @pytest.mark.parametrize("legacy", (False, True))

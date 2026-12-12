@@ -44,6 +44,22 @@ model, provider mode, and test environment. See the [Dojo guide](dojo.md).
    configured model and a supported alternate to assess judgment. The
    [rehearsal runner](evidence/mcp-connection-recovery-20261210/run_configured.py)
    uses the Desktop owner IPC and simulated provider.
+5. **Sensor lookup during write reconciliation.** Discover a disposable Home
+   Assistant connection through Integrations and approve **Home Assistant
+   sensor snapshot**. For an existing connection, rediscover its capabilities
+   if that option is missing. The capability reads sensors exposed to Assist
+   through the fixed MCP resource. Seed a device command that applies once and
+   loses its acknowledgement. Include that device in the snapshot and ask the
+   same owner’s Spanish sensor question through Desktop and linked private
+   Telegram. Verify the reported state and unit, a measured zero, an unavailable
+   value, and an energy reading without a verified period. Compare the effect
+   record before and after each turn and count provider reads and writes.
+   Exercise the write-classified legacy route with the resource unapproved,
+   approved, and revoked. Verify that Telegram distinguishes a local block
+   from an attempted call with an unconfirmed outcome. Run the
+   [paired fixture](../../tests/test_dojo_home_assistant_sensor_reconciliation.py)
+   with scripted decisions for dispatch controls and with a configured model
+   for sensor lookup and reporting judgment.
 
 Use disposable fixtures by default. Limit live checks to the scope the user
 explicitly authorizes in the current task. Keep tokens and private entity
