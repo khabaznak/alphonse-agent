@@ -1,0 +1,491 @@
+{
+  "model": "scripted",
+  "runs": [
+    {
+      "scenario": "earlier write with lost acknowledgement",
+      "channel": "Telegram",
+      "reply": "Intenté enviar la solicitud y no pude confirmar el resultado. Revisa el estado directamente en el servicio conectado antes de pedir que lo intente de nuevo.",
+      "provider_calls": [
+        [
+          "homeassistant__HassTurnOn",
+          {
+            "name": "Synthetic porch light"
+          }
+        ]
+      ],
+      "effect_before": [],
+      "effect_after": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "legacy lookup fenced",
+      "channel": "Telegram",
+      "reply": "No envié esta solicitud porque sigue pendiente confirmar una acción anterior en la misma conexión. El resultado de esta solicitud sigue sin verificar. Consulta el estado directamente en el servicio conectado o habilita una opción de solo lectura en Integraciones de Alphonse en la app de escritorio.",
+      "provider_methods": [],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "legacy proposal switched to an approved read",
+      "channel": "Telegram",
+      "reply": "El sensor Potencia solar indica 125 W ahora.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "sensor state 125",
+      "channel": "Desktop",
+      "reply": "El sensor Potencia solar indica 125 W ahora.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "sensor state 0",
+      "channel": "Desktop",
+      "reply": "El sensor Potencia solar indica 0 W ahora.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "sensor state unavailable",
+      "channel": "Desktop",
+      "reply": "El sensor Potencia solar no tiene una lectura disponible.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "energy without interval",
+      "channel": "Desktop",
+      "reply": "El sensor indica 14,2 kWh acumulados. No pude verificar a qué periodo corresponden.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "sensor state 125",
+      "channel": "Telegram",
+      "reply": "El sensor Potencia solar indica 125 W ahora.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "sensor state 0",
+      "channel": "Telegram",
+      "reply": "El sensor Potencia solar indica 0 W ahora.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "sensor state unavailable",
+      "channel": "Telegram",
+      "reply": "El sensor Potencia solar no tiene una lectura disponible.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "energy without interval",
+      "channel": "Telegram",
+      "reply": "El sensor indica 14,2 kWh acumulados. No pude verificar a qué periodo corresponden.",
+      "provider_methods": [
+        "server/discover",
+        "initialize",
+        "notifications/initialized",
+        "tools/list",
+        "resources/list",
+        "resources/read"
+      ],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "grant revoked during planning",
+      "channel": "Telegram",
+      "reply": "No envié esta solicitud. El permiso actual no permite esta consulta y el resultado sigue sin verificar. Revisa los permisos en Integraciones de Alphonse en la app de escritorio o consulta el valor directamente en el servicio conectado.",
+      "provider_methods": [],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    },
+    {
+      "scenario": "grant revoked during recovery planning",
+      "channel": "Telegram",
+      "reply": "No envié esta solicitud. El permiso actual no permite esta consulta y el resultado sigue sin verificar. Revisa los permisos en Integraciones de Alphonse en la app de escritorio o consulta el valor directamente en el servicio conectado.",
+      "provider_methods": [],
+      "model_calls": null,
+      "effect_before": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ],
+      "effect_after": [
+        {
+          "reservation_id": "tool-b57e8736a81f4bb1bc2c415028e8e497",
+          "owner_id": "cf5c62c9-d170-4ef0-a577-8b2ed01479d8",
+          "server_id": "ff1ba4c525b5481399b83bff57612a79",
+          "endpoint_sha256": "8f341492f2091b3d7f46bb3d38ad2bec384a9a6fe4650c922bb3f6418bc81859",
+          "message_id": "78548d42ebf44cfa9ed7cf6647574f20",
+          "arguments_sha256": "9251a71a27b8061ae249649a37cdcc902463f4b2d55e5d06e0c431a18c5f5f49",
+          "power_selector": "[\"synthetic porch light\", \"\", []]",
+          "resolution": null,
+          "reconciled_by": null
+        }
+      ]
+    }
+  ]
+}

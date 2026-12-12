@@ -15,7 +15,9 @@ from urllib.parse import urlsplit, urlunsplit
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
-from .home_assistant_context import control_error, expected_power_state, is_live_context
+from .home_assistant_context import (
+    ASSIST_SNAPSHOT_MIME, ASSIST_SNAPSHOT_URI, control_error, expected_power_state, is_live_context,
+)
 
 
 MODERN_VERSION = "2026-07-28"
@@ -358,6 +360,8 @@ class McpClient:
             headers["Mcp-Method"] = method
             if method == "tools/call":
                 headers["Mcp-Name"] = params["name"]
+            elif method == "resources/read":
+                headers["Mcp-Name"] = params["uri"]
             params["_meta"] = {
                 "io.modelcontextprotocol/protocolVersion": self.version,
                 "io.modelcontextprotocol/clientInfo": {"name": "Alphonse", "version": "2"},
@@ -409,7 +413,7 @@ class McpClient:
             self.session_id = session
         return wire["result"]
 
-    def discover(self) -> list[dict]:
+    def discover(self, *, include_assist_snapshot=False) -> list[dict]:
         first = None
         try:
             info = self._rpc("server/discover")
@@ -428,7 +432,10 @@ class McpClient:
                     if probe.status not in (400, 405) and probe.rpc_code not in (-32601, -32600, -32000):
                         raise
             info = {} if first is not None else self._initialize()
-        identity = info.get("serverInfo")
+        metadata = info.get("_meta")
+        identity = metadata.get("io.modelcontextprotocol/serverInfo") if isinstance(metadata, dict) else None
+        if identity is None:
+            identity = info.get("serverInfo")
         if isinstance(identity, dict):
             name = identity.get("title") or identity.get("name")
             if isinstance(name, str) and name.strip():
@@ -449,11 +456,41 @@ class McpClient:
                 tools[tool["name"]] = tool
             cursor = page.get("nextCursor")
             if cursor in (None, ""):
+                capabilities = info.get("capabilities")
+                if (include_assist_snapshot and isinstance(identity, dict) and identity.get("name") == "home-assistant"
+                        and isinstance(capabilities, dict) and isinstance(capabilities.get("resources"), dict)
+                        and self._has_assist_snapshot()):
+                    tools[ASSIST_SNAPSHOT_URI] = {
+                        "name": ASSIST_SNAPSHOT_URI,
+                        "title": "Home Assistant sensor snapshot",
+                        "description": "Read current values and units from sensors exposed to Home Assistant Assist.",
+                        "read_only": True,
+                        "input_schema": {"type": "object", "properties": {}, "additionalProperties": False},
+                    }
                 return list(tools.values())
             if not isinstance(cursor, str) or len(cursor) > 1024 or cursor in seen:
                 break
             seen.add(cursor)
         raise McpError("mcp_tools_unavailable")
+
+    def _has_assist_snapshot(self):
+        page = self._rpc("resources/list")
+        resources = page.get("resources")
+        if (page.get("resultType") not in (None, "complete") or not isinstance(resources, list)
+                or page.get("nextCursor") not in (None, "")):
+            return False
+        matches = [item for item in resources if isinstance(item, dict) and item.get("uri") == ASSIST_SNAPSHOT_URI]
+        return len(matches) == 1 and matches[0].get("mimeType") == ASSIST_SNAPSHOT_MIME
+
+    def read_assist_snapshot(self):
+        result = self._rpc("resources/read", {"uri": ASSIST_SNAPSHOT_URI})
+        contents = result.get("contents")
+        if (result.get("resultType") not in (None, "complete") or not isinstance(contents, list)
+                or len(contents) != 1 or not isinstance(contents[0], dict)
+                or contents[0].get("uri") != ASSIST_SNAPSHOT_URI or contents[0].get("mimeType") != ASSIST_SNAPSHOT_MIME
+                or "blob" in contents[0] or not isinstance(contents[0].get("text"), str)):
+            raise McpError("mcp_tool_result_unavailable", status=200)
+        return {"structuredContent": {"result": contents[0]["text"]}}
 
     def _initialize(self) -> dict:
         self.version = "2025-11-25"

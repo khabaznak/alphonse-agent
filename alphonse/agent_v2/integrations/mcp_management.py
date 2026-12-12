@@ -19,7 +19,7 @@ from jsonschema.exceptions import ValidationError
 from alphonse.agent_v2.database import configure_connection, connect_database
 
 from .credentials import CredentialError
-from .home_assistant_context import is_live_context
+from .home_assistant_context import ASSIST_SNAPSHOT_URI, is_live_context
 from .mcp_client import McpClient, McpError, McpHttp, canonical_url
 from .mcp_oauth import McpBrowserCallback, OAuthAttempt, OAuthEndpoints, discover_oauth, open_browser, refresh
 
@@ -182,9 +182,9 @@ class McpManagement:
 
         return check
 
-    def _discover(self, endpoint, *, token=None, deadline, guard):
+    def _discover(self, endpoint, *, token=None, deadline, guard, include_assist_snapshot=True):
         with McpClient(endpoint, http=self._http, token=token, deadline=deadline, guard=guard) as client:
-            tools = client.discover()
+            tools = client.discover(include_assist_snapshot=include_assist_snapshot)
             return client.server_name, tools
 
     def list(self, actor):
@@ -672,7 +672,8 @@ class McpManagement:
         try:
             token = self._access_token(actor, snapshot, deadline=deadline, guard=check)
             phase = "discovery"
-            self._discover(snapshot["endpoint"], token=token, deadline=deadline, guard=check)
+            self._discover(snapshot["endpoint"], token=token, deadline=deadline, guard=check,
+                           include_assist_snapshot=False)
         except McpError as exc:
             check()
             exc.phase = phase
@@ -726,18 +727,21 @@ class McpManagement:
 
         deadline = monotonic() + timeout
         phase = "authorization"
+        assist_snapshot = tool_name == ASSIST_SNAPSHOT_URI
         try:
             token = self._access_token(actor, snapshot, deadline=deadline, guard=check)
             phase = "discovery"
             with McpClient(snapshot["endpoint"], http=self._http, token=token, deadline=deadline, guard=check) as client:
-                current = next((entry for entry in client.discover() if entry["name"] == tool_name), None)
+                catalog = client.discover(include_assist_snapshot=assist_snapshot)
+                current = next((entry for entry in catalog if entry["name"] == tool_name), None)
                 if current != tool:
-                    raise McpError("mcp_tool_changed")
+                    raise McpError("mcp_tool_result_unavailable" if assist_snapshot else "mcp_tool_changed")
                 phase = "invocation"
                 if before_dispatch is not None:
                     check()
                     before_dispatch()
-                result = client.call(tool_name, arguments, allow_empty=not read_only)
+                result = (client.read_assist_snapshot() if assist_snapshot
+                          else client.call(tool_name, arguments, allow_empty=not read_only))
             check()
             return result
         except McpError as exc:

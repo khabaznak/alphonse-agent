@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from alphonse.agent_v2.core.messages.claim_fence import _read_claim, _time
 from alphonse.agent_v2.core.messages.experimental_claim_checkpoint import _claim_digest
-from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, _decision_digest
+from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, _decision_digest, valid_tool_outcome_binding
 from .owner_authority_bridge import context_authority_active
 from .owner_clock import display_response
 from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, format_telegram_gmail_search, valid_owner_gmail_search_locked
@@ -24,6 +24,45 @@ from .owner_telegram_ingress import telegram_owner_claim_transaction, verified_t
 
 _FAILURE_REPLY = 'I couldn’t finish this request or confirm the outcome.'
 _RECIPIENT = ('message_id', 'owner_id', 'integration_id', 'provider_user_id', 'chat_id', 'provider_message_id')
+
+
+def _mcp_failure_text(conn, raw, actor, message_id):
+    from .owner_failure_recovery import _opening_reply_language
+    from .owner_mcp import MCP_NOT_DISPATCHED, MCP_RECONCILIATION_REQUIRED
+    from .owner_mcp_effect_fence import unresolved_write_for_turn
+    from .single_loop_checkpoint import STATE_KEY
+    from .task_budget import TaskBudget
+
+    envelope = raw['metadata'].get(STATE_KEY, {})
+    state = envelope.get('state', {})
+    if state.get('status') != 'blocked':
+        return None
+    blocker = state.get('blocker')
+    if blocker not in {MCP_NOT_DISPATCHED, MCP_RECONCILIATION_REQUIRED, 'candidate_mcp_effect_unconfirmed'}:
+        return None
+    language = _opening_reply_language(raw, TaskBudget.from_dict(envelope['budget']))
+    spanish = language is not None and language.split('-')[0] == 'es'
+    if unresolved_write_for_turn(conn, actor, message_id):
+        return ('Intenté enviar la solicitud y no pude confirmar el resultado. '
+                'Revisa el estado directamente en el servicio conectado antes de pedir que lo intente de nuevo.' if spanish else
+                'I attempted the request and couldn’t confirm its outcome. '
+                'Check the state directly in the connected service before asking me to try again.')
+    if blocker == MCP_RECONCILIATION_REQUIRED:
+        return ('No envié esta solicitud porque sigue pendiente confirmar una acción anterior '
+                'en la misma conexión. El resultado de esta solicitud sigue sin verificar. '
+                'Consulta el estado directamente en el servicio conectado o habilita una opción de solo lectura '
+                'en Integraciones de Alphonse en la app de escritorio.' if spanish else
+                'I didn’t send this request because an earlier action on the same connection still needs verification. '
+                'This request’s result is unverified. Check the state directly in the connected service '
+                'or enable a read-only option in Alphonse’s Desktop Integrations settings.')
+    if blocker == MCP_NOT_DISPATCHED:
+        return ('No envié esta solicitud. El permiso actual no permite esta consulta y '
+                'el resultado sigue sin verificar. Revisa los permisos en Integraciones de Alphonse '
+                'en la app de escritorio o consulta el valor directamente en el servicio conectado.' if spanish else
+                'I didn’t send this request. The current permission doesn’t allow this '
+                'request and the result is unverified. Check Alphonse’s Desktop Integrations settings '
+                'or check the value directly in the connected service.')
+    return None
 
 
 def _telegram_text(response, observations):
@@ -97,6 +136,13 @@ def _reply_locked(conn, checkpoint, context):
         if not isinstance(binding, dict):
             raise TelegramReplyUnavailable('telegram_handoff_unavailable')
         tool, args = binding.get('tool_id'), binding.get('arguments')
+        if 'tool_outcome' in binding:
+            if (tool != owner_mcp.WRITE_TOOL or binding['tool_outcome'] != owner_mcp.RECONCILIATION_DENIAL
+                    or not isinstance(args, dict) or not isinstance(args.get('tool_name'), str)
+                    or not owner_mcp.is_live_context(args['tool_name'])
+                    or not valid_tool_outcome_binding(binding, task.user, context)):
+                raise TelegramReplyUnavailable('telegram_handoff_source_unavailable')
+            continue
         if tool in owner_mcp.MCP_TOOLS:
             observation = binding.get('mcp_observation')
             if (not owner_mcp.valid_binding_locked(conn, tool, args, observation, task, context, telegram=True)
@@ -290,7 +336,8 @@ def previous_telegram_turn(queue, receipt, task, context):
         metadata = json.loads(row['task_state_json'])['metadata']
         observations = metadata['owner_read_observations']
         from . import owner_mcp
-        tools = [item for item in observations.values() if item['tool_id'] in owner_mcp.MCP_TOOLS]
+        tools = [item for item in observations.values()
+                 if item['tool_id'] in owner_mcp.MCP_TOOLS and 'mcp_observation' in item]
         if any(not owner_mcp.valid_binding_locked(conn, item['tool_id'], item['arguments'],
                 item['mcp_observation'], task, context, telegram=True) for item in tools):
             return None
@@ -308,7 +355,10 @@ def send_failure_reply(queue, receipt, task, *, cancelled, send):
                            (receipt.message_id, receipt.user_id)).fetchone()
         if row is not None:
             try:
-                observations = json.loads(row[0])['metadata'].get('owner_read_observations', {})
+                raw = json.loads(row[0])
+                if reply := _mcp_failure_text(conn, raw, receipt.user_id, receipt.message_id):
+                    return reply
+                observations = raw['metadata'].get('owner_read_observations', {})
                 if any(item.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID
                        and item['arguments'].get('reply_language', '').split('-')[0].lower() == 'es'
                        for item in observations.values()):

@@ -793,6 +793,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             # decision; re-project the current goal before any action.
             continue
         kind = decision.get('kind')
+        from .owner_mcp import (CONNECTION_TOOL, MCP_NOT_DISPATCHED, MCP_RECONCILIATION_REQUIRED, MCP_TOOLS,
+                                READ_TOOL, RECONCILIATION_DENIAL, WRITE_TOOL, is_live_context,
+                                is_reconnect_receipt, snapshot_granted, unsupported_wrapper_query)
+
         is_tool = (kind == 'tool' and isinstance(decision.get('tool_id'), str)
                    and isinstance(decision.get('arguments'), dict))
         live_scope = bool(is_tool and host.reads_live_scope is not None
@@ -800,6 +804,12 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         # A still-authorized source may nevertheless have changed during inference.
         blocker = '' if live_scope else _freshness_blocker(host, state, fingerprint, compact_limit)
         if blocker:
+            if (is_tool and host.atomic_checkpoint is not None and host.atomic_checkpoint.telegram_origin
+                    and blocker == 'candidate_evidence_changed_or_revoked'
+                    and decision['tool_id'] in {READ_TOOL, WRITE_TOOL}
+                    and host.authorize_read(state.actor, decision['tool_id'], decision['arguments']) is False
+                    and (not state.evidence_sources or host.atomic_checkpoint.mcp_lookup_denial_only(host.context))):
+                return _terminal(host, state, 'blocked', MCP_NOT_DISPATCHED)
             if (is_tool and host.observe_tool_outcomes and not _deadline_elapsed(host)
                     and host.authorize_source(state.actor, state.goal_source) is True):
                 # One reconsideration for this proposal and evidence view. The
@@ -1082,7 +1092,6 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         host_bash = (tool_id == 'native.bash' and not disposable and descriptor is not None
                      and descriptor.read_only is False and host.atomic_checkpoint is not None
                      and callable(host.authorize_host_bash) and callable(host.execute_host_bash))
-        from .owner_mcp import CONNECTION_TOOL, MCP_TOOLS, READ_TOOL, WRITE_TOOL, is_reconnect_receipt, unsupported_wrapper_query
         from .owner_mcp_effect_fence import UnreconciledMcpEffect
         mcp_write = (tool_id == WRITE_TOOL and descriptor is not None and descriptor.read_only is False
                      and descriptor.metadata.get('sensitive_content') is True
@@ -1091,12 +1100,14 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                                          is_tool_outcome)
         ordinary_read = host.observe_tool_outcomes and can_record_tool_outcome(descriptor)
         scoped_mcp_write = host.observe_tool_outcomes and mcp_write
+        telegram_legacy_lookup = (mcp_write and host.atomic_checkpoint.telegram_origin
+                                  and isinstance(args.get('tool_name'), str) and is_live_context(args['tool_name']))
         scoped_disposition = ordinary_read or scoped_mcp_write
         if (descriptor is None or getattr(getattr(descriptor, 'kind', None), 'value', '') != 'native'
                 or (descriptor.read_only is not True and not (disposable or host_bash or mcp_write))):
             return _terminal(host, state, 'blocked', 'candidate_requires_read_only_native_tool')
         refusal = (host.atomic_checkpoint.execution_refusal(tool_id, args, context=host.context)
-                   if state.evidence_sources and (scoped_disposition or
+                   if state.evidence_sources and (scoped_disposition or telegram_legacy_lookup or
                       (host.observe_tool_outcomes and (host_bash or disposable))) else None)
         if refusal is not None:
             if _cancelled(host):
@@ -1130,7 +1141,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             if _cancelled(host):
                 return _terminal(host, state, 'cancelled', 'cancelled')
             if not scoped_disposition or _deadline_elapsed(host):
-                return _terminal(host, state, 'blocked', 'candidate_read_denied')
+                reason = (MCP_NOT_DISPATCHED if tool_id in {READ_TOOL, WRITE_TOOL} and not scoped_disposition
+                          else 'candidate_read_denied')
+                return _terminal(host, state, 'blocked', reason)
             if not live_scope and (blocker := _freshness_blocker(host, state, fingerprint, compact_limit)):
                 return _terminal(host, state, 'blocked', blocker)
             reason = (MCP_QUERY_REQUIRES_LIVE_CONTEXT if tool_id == READ_TOOL and unsupported_wrapper_query(args)
@@ -1263,10 +1276,11 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             except UnreconciledMcpEffect:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
-                if not scoped_mcp_write:
-                    return _terminal(host, state, 'blocked', 'candidate_mcp_effect_unconfirmed')
+                if not scoped_mcp_write and not (telegram_legacy_lookup and snapshot_granted(
+                        host.context.owner_mcp_service, state.actor, args)):
+                    return _terminal(host, state, 'blocked', MCP_RECONCILIATION_REQUIRED)
                 _settle_scoped_outcome(host, state, tool_id=tool_id, arguments=args, undispatched=True,
-                    observation={'status': 'denied', 'reason': 'effect_reconciliation_required'})
+                    observation=RECONCILIATION_DENIAL)
                 continue
             except Exception:
                 if _cancelled(host):

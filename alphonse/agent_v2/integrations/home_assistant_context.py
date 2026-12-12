@@ -7,7 +7,10 @@ import unicodedata
 import yaml
 
 _EVIDENCE_BYTES = 20_000
-_FIELDS = ('names', 'entity_id', 'domain', 'areas', 'state')
+ASSIST_SNAPSHOT_URI = 'homeassistant://assist/context-snapshot'
+ASSIST_SNAPSHOT_MIME = 'text/plain'
+_FIELDS = ('names', 'entity_id', 'domain', 'areas', 'state', 'unit_of_measurement', 'device_class')
+_SENSOR_DOMAINS = ('sensor', 'binary_sensor')
 _POWER_INTENTS = {'HassTurnOn': 'on', 'HassTurnOff': 'off'}
 INTENT_ERROR_CODES = frozenset({'no_valid_targets', 'failed_to_handle', 'no_intent_match', 'unknown'})
 
@@ -93,7 +96,7 @@ def _byte_size(value):
     return len(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode())
 
 
-def valid_entity_evidence(observation):
+def valid_entity_evidence(observation, *, sensors_only=False):
     if (not isinstance(observation, dict) or observation.keys() != {'status', 'coverage', 'entities'}
             or observation['status'] != 'entity_lookup' or observation['coverage'] not in ('complete', 'partial', 'unavailable')
             or not isinstance(observation['entities'], list)):
@@ -101,12 +104,13 @@ def valid_entity_evidence(observation):
     entities = observation['entities']
     return ((observation['coverage'] != 'unavailable' or not entities)
             and all(isinstance(row, dict) and (row.get('names') or row.get('entity_id'))
+                    and (not sensors_only or row.get('domain') in _SENSOR_DOMAINS)
                     and all(key in _FIELDS and isinstance(value, str) and 0 < len(value) <= 400
                             for key, value in row.items()) for row in entities)
             and _byte_size(entities) <= _EVIDENCE_BYTES)
 
 
-def entity_evidence(result, *, query=''):
+def entity_evidence(result, *, query='', sensors_only=False):
     """Search the whole snapshot before applying a bound to model-visible evidence."""
     source = _decode(result)
     if isinstance(source, dict) or source is None:
@@ -117,7 +121,14 @@ def entity_evidence(result, *, query=''):
         if not isinstance(item, dict):
             coverage = 'partial'
             continue
+        if sensors_only and item.get('domain') not in _SENSOR_DOMAINS:
+            continue
         row = {key: value for key in _FIELDS if (value := _field(item.get(key)))}
+        attributes = item.get('attributes')
+        if item.get('domain') in _SENSOR_DOMAINS and isinstance(attributes, dict):
+            for key in ('unit_of_measurement', 'device_class'):
+                if value := _field(attributes.get(key)):
+                    row[key] = value
         if not row.get('names') and not row.get('entity_id'):
             coverage = 'partial'
             continue

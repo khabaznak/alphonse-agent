@@ -155,6 +155,12 @@ def recorded_unconfirmed_write(conn, actor, task_id, arguments, budget):
     return False
 
 
+def unresolved_write_for_turn(conn, actor, task_id):
+    return _exists(conn) and conn.execute("""SELECT 1 FROM v2_owner_mcp_effect_fences
+        WHERE owner_id=? AND message_id=? AND resolution IS NULL LIMIT 1
+        """, (actor, task_id)).fetchone() is not None
+
+
 def before_write(conn, service, actor, task_id, reservation_id, arguments):
     """Insert once before wire dispatch; claim and exact reservation belong to the caller."""
     endpoint = _endpoint(conn, service, actor, arguments, read_only=False)

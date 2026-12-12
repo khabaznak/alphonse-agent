@@ -1682,6 +1682,17 @@ class OwnerAtomicCheckpoint:
                     return PENDING_RESULT_OUTSTANDING
         return None
 
+    def mcp_lookup_denial_only(self, context):
+        """Distinguish a blocked proposal from a lookup with provider evidence."""
+        from .owner_mcp import RECONCILIATION_DENIAL, WRITE_TOOL
+
+        with self._transaction() as conn:
+            _, raw, state, _ = self._load(conn, self.version)
+            bindings = raw['metadata']['owner_read_observations']
+            return (self.telegram_origin and set(bindings) == set(state.evidence_sources)
+                    and all(item.get('tool_id') == WRITE_TOOL and item.get('tool_outcome') == RECONCILIATION_DENIAL
+                            and valid_tool_outcome_binding(item, state.actor, context) for item in bindings.values()))
+
     def settle_scoped_outcome(self, *, reservation_id, tool_id, arguments, evidence_ref, observation,
                               context, undispatched=False, pending_correlation=None):
         """Settle one action without attributing provider content or a side effect."""
@@ -1759,10 +1770,15 @@ class OwnerAtomicCheckpoint:
             elif knowledge_snapshot_digest is not None:
                 raise CheckpointConflict('owner_knowledge_binding_unavailable')
             from .owner_web import WEB_TOOL_IDS, is_web_failure_observation
+            from . import owner_mcp
+
             failed_web_read = is_web_failure_observation(tool_id, observation)
             bounded_outcome = is_tool_outcome(observation) and not failed_web_read
+            telegram_lookup_denial = (tool_id == owner_mcp.WRITE_TOOL and observation == owner_mcp.RECONCILIATION_DENIAL
+                                      and isinstance(arguments.get('tool_name'), str)
+                                      and owner_mcp.is_live_context(arguments['tool_name']))
             if bounded_outcome and (observation['status'] == 'withheld' or self.scheduled_origin
-                    or self.telegram_origin
+                    or self.telegram_origin and not telegram_lookup_denial
                     or not self._active_read_outcome_context(read_context, tool_id, observation['status'])):
                 raise CheckpointConflict('owner_atomic_tool_outcome_invalid')
             if undispatched != (bounded_outcome and observation['status'] == 'denied'):
@@ -1791,7 +1807,6 @@ class OwnerAtomicCheckpoint:
                     raise CheckpointConflict('gmail_acquisition_grant_changed')
             if observation.get('status') in ('failed', 'pending', 'withheld') and not (failed_web_read or bounded_outcome):
                 raise CheckpointConflict('owner_atomic_failed_observation_invalid')
-            from . import owner_mcp
             if (tool_id == owner_mcp.CONNECTION_TOOL and not bounded_outcome
                     and (self.scheduled_origin or self.telegram_origin
                          or not self._active_read_outcome_context(read_context, tool_id)

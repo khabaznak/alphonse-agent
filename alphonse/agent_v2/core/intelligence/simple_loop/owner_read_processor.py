@@ -885,6 +885,9 @@ class OwnerReadConversationProcessor:
                     excluded = set(handled) | owner_mcp.MCP_TOOLS | {OWNER_GMAIL_TOOL_ID, OWNER_GMAIL_SEARCH_TOOL_ID,
                                                OWNER_OUTLOOK_TOOL_ID, OWNER_CALENDAR_TOOL_ID, OWNER_CALENDAR_EDIT_TOOL_ID}
                     selected = coordinator_chooser(tuple(item for item in descriptors if item.tool_id not in excluded))
+                elif telegram_legacy_lookup_denial() is not None:
+                    selected = coordinator_chooser(tuple(item for item in descriptors
+                        if item.tool_id in {owner_mcp.READ_TOOL, owner_mcp.CATALOG_TOOL}))
                 else:
                     additions = (REVISE_CHECKS_DESCRIPTOR,) if offer_study else ()
                     if allow_defer():
@@ -893,7 +896,7 @@ class OwnerReadConversationProcessor:
                         selected = coordinator_chooser(descriptors + additions)
                 language_sink = (note_reply_language if atomic is not None
                                  and known_reply_language is None and not observations
-                                 and not scheduled_origin and not telegram_origin else None)
+                                 and not scheduled_origin and (not telegram_origin or mcp_channel == 'telegram') else None)
                 generate = selected.prepare(projection, max_output_tokens, reply_language_sink=language_sink)
                 return lambda: finish_decision(generate())
 
@@ -1065,6 +1068,12 @@ class OwnerReadConversationProcessor:
 
         def returned_observations():
             return {ref: item for ref, item in observations.items() if not is_tool_outcome(item[2])}
+
+        def telegram_legacy_lookup_denial():
+            if mcp_channel != 'telegram':
+                return None
+            return next((args for tool, args, payload in observations.values()
+                         if tool == owner_mcp.WRITE_TOOL and payload == owner_mcp.RECONCILIATION_DENIAL), None)
 
         def fixture_outcomes():
             return {tool: payload for tool, _, payload in observations.values()
@@ -1290,6 +1299,12 @@ class OwnerReadConversationProcessor:
         def allowed(actor_id: str, tool_id: str, args: dict[str, Any]) -> bool:
             if actor_id != actor or not self._authorized(task, context) or not isinstance(args, dict):
                 return False
+            denied_lookup = telegram_legacy_lookup_denial()
+            if denied_lookup is not None and tool_id != owner_mcp.CATALOG_TOOL:
+                if (tool_id != owner_mcp.READ_TOOL or args.get('tool_name') != owner_mcp.ASSIST_SNAPSHOT_URI
+                        or args.get('server_id') != denied_lookup['server_id']
+                        or args.get('revision') != denied_lookup['revision']):
+                    return False
             if separate and tool_id not in {SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID, OWNER_CLOCK_TOOL_ID}:
                 return False
             auditing = audit_inventory() is not None
@@ -1465,7 +1480,9 @@ class OwnerReadConversationProcessor:
         def valid(actor_id: str, tool_id: str, args: dict[str, Any], payload: dict[str, Any],
                   *, historical=False) -> bool:
             if is_tool_outcome(payload):
-                return (observe_tool_outcomes and actor_id == actor and self._authorized(task, context)
+                return ((observe_tool_outcomes or mcp_channel == 'telegram' and tool_id == owner_mcp.WRITE_TOOL
+                         and payload == owner_mcp.RECONCILIATION_DENIAL)
+                        and actor_id == actor and self._authorized(task, context)
                         and supports_execution_outcome(tool_id, payload['status'], context))
             if tool_id == OWNER_REMINDER_CREATE_TOOL_ID:
                 if payload == REMINDER_REJECTION:
@@ -1658,6 +1675,10 @@ class OwnerReadConversationProcessor:
                         notice = ('The proposed action was not run. Use an approved read to verify a device if '
                                   'needed, or the MCP connection check for an independent access question. Continue '
                                   'authorized work and report what each check verified. A new change needs a later owner request.')
+                        if mcp_channel == 'telegram':
+                            notice = ('The proposed action was blocked locally before sending. Use the approved '
+                                      'Home Assistant sensor snapshot for a sensor reading. If no usable read '
+                                      'remains, report the block, what is unverified, and how the owner can check it.')
                     return json.dumps({'tool': tool_id, **payload, 'notice': notice}, sort_keys=True)
                 if tool_id == INVENTORY_TOOL_ID:
                     if args.get('include_health_checks') is True:
