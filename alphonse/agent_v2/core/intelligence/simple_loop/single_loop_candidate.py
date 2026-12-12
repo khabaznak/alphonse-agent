@@ -1489,13 +1489,15 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     return state
                 continue
             else:
-                if (tool_id in {INVENTORY_TOOL_ID, CONNECTION_TOOL} or mcp_readback is not None
+                if (tool_id in {INVENTORY_TOOL_ID, CONNECTION_TOOL, OWNER_CALENDAR_EDIT_TOOL_ID} or mcp_readback is not None
                         or gmail_acquisition is not None or gmail_search_renewed):
                     extra['read_context'] = host.context
                 if mcp_readback is not None:
                     extra['mcp_readback'] = mcp_readback
-                host.atomic_checkpoint.settle_read(expected_version=host.atomic_checkpoint.version,
+                saved = host.atomic_checkpoint.settle_read(expected_version=host.atomic_checkpoint.version,
                     reservation_id=action_id, tool_id=tool_id, arguments=args, evidence_ref=ref, observation=payload, **extra)
+                if saved.state.status != 'running':
+                    return saved.state
         state.evidence_sources.append(ref)
         if (state.prerequisite_feedback in {'owner_clock', 'owner_schedule_time'} and tool_id == 'native.owner_clock'
                 or state.prerequisite_feedback == 'owner_schedules' and tool_id == 'native.owner_schedules'):

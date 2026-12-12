@@ -879,7 +879,7 @@ class OwnerReadConversationProcessor:
                                         'usage': generate()['usage']}
                     return generate
                 calendar_edit = calendar_edit_observation()
-                if calendar_edit is not None:
+                if calendar_edit is not None and calendar_edit['status'] == 'unavailable':
                     generate = web_summary_chooser.prepare(projection, min(4096, max_output_tokens))
                     return lambda: {'kind': 'answer', 'text': calendar_edit_response(calendar_edit),
                                     'usage': generate()['usage']}
@@ -2233,8 +2233,9 @@ class OwnerReadConversationProcessor:
                 return len(text.encode('utf-8')) <= 4096
             if outlook_observation() is not None and not continued_status and not authored_diagnostic:
                 return text == 'Outlook Inbox check recorded.' or outlook_display_locale(text) is not None
-            if calendar_edit_observation() is not None:
-                return text == calendar_edit_response(calendar_edit_observation())
+            calendar_edit = calendar_edit_observation()
+            if calendar_edit is not None:
+                return calendar_edit['status'] == 'unavailable' and text == calendar_edit_response(calendar_edit)
             if mcp_observation(owner_mcp.SETUP_TOOL) is not None:
                 return text == owner_mcp.SETUP_MESSAGE
             mcp_write = mcp_observation(owner_mcp.WRITE_TOOL)

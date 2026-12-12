@@ -2,8 +2,9 @@
 from __future__ import annotations
 
 import base64
+from contextlib import nullcontext
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from email.errors import HeaderParseError
 from email.headerregistry import Address
@@ -37,6 +38,10 @@ _READ_LIMIT = 128 * 1024
 _OMITTED_FIELDS = ('omittedContent', 'omittedEvents', 'incomplete')
 _DEFAULT_REVIEW_MINUTES = 5
 _MAX_REVIEW_MINUTES = 30
+
+
+def _review_reference(token):
+    return hashlib.sha256(token.encode('ascii')).hexdigest()
 
 
 def _identifier(value):
@@ -254,6 +259,59 @@ class CalendarEditService:
         self._reviews = {token: review for token, review in self._reviews.items()
                          if review.state != 'pending' or review.expires > now}
 
+    def _review_timestamp(self, value):
+        return value.astimezone(timezone.utc).isoformat(timespec='microseconds')
+
+    def _stored_reviews(self, actor, *, origin=None, token=None, connection=None):
+        with (self.accounts.integrations._connect() if connection is None else nullcontext(connection)) as conn:
+            rows = conn.execute("""SELECT expires_at, review_json FROM v2_calendar_conversation_reviews
+                WHERE owner_user_id=? AND expires_at>?
+                  AND (? IS NULL OR origin_message_id=?) AND (? IS NULL OR review_token=?)""",
+                (actor, self._review_timestamp(self.clock()), origin, origin, token, token)).fetchall()
+        return [_Review(**json.loads(row['review_json']), expires=datetime.fromisoformat(row['expires_at']))
+                for row in rows]
+
+    def _store_conversation_review(self, review, token):
+        data = asdict(review)
+        expires = self._review_timestamp(data.pop('expires'))
+        with self.accounts.integrations._connect() as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            conn.execute('DELETE FROM v2_calendar_conversation_reviews WHERE expires_at<=?',
+                         (self._review_timestamp(self.clock()),))
+            count = conn.execute('SELECT count(*) FROM v2_calendar_conversation_reviews').fetchone()[0]
+            if count + len(self._reviews) >= 64:
+                raise ValueError('calendar_edit_reviews_busy')
+            saved = conn.execute("""INSERT INTO v2_calendar_conversation_reviews
+                (owner_user_id, origin_message_id, review_token, expires_at, review_json) VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT (owner_user_id, origin_message_id) DO NOTHING""",
+                (review.actor, review.origin, token, expires, json.dumps(data)))
+            if saved.rowcount != 1:
+                raise ValueError('calendar_edit_review_already_pending')
+
+    def _consume_conversation_review(self, review, token):
+        with self.accounts.integrations._connect() as conn:
+            result = conn.execute("""DELETE FROM v2_calendar_conversation_reviews
+                WHERE owner_user_id=? AND origin_message_id=? AND review_token=? AND expires_at>?""",
+                (review.actor, review.origin, token, self._review_timestamp(self.clock())))
+            if result.rowcount != 1:
+                raise PermissionError('calendar_edit_review_expired_or_denied')
+
+    def conversation_review_is_current(self, actor, origin, reference, *, connection):
+        """Check the still-pending review and current authority without disclosing its token."""
+        reviews = self._stored_reviews(actor, origin=origin, connection=connection)
+        if len(reviews) != 1:
+            return False
+        review, = reviews
+        if (review.actor != actor or review.origin != origin or review.state != 'pending'
+                or _review_reference(review.public['review_token']) != reference):
+            return False
+        try:
+            self._authority(AccountSession(actor), review.connection_id, review.grant_id,
+                            review.calendar_id, review=review)
+        except (PermissionError, ValueError):
+            return False
+        return review.expires > self.clock()
+
     def propose(self, session, *, connection_id, grant_id, calendar_id, event_id, fields,
                 recurrence_scope=None, guard=lambda: None, origin=None, expected_summary=None,
                 review_minutes=_DEFAULT_REVIEW_MINUTES):
@@ -323,11 +381,14 @@ class CalendarEditService:
             self._prune()
             if len(self._reviews) >= 64:
                 raise ValueError('calendar_edit_reviews_busy')
-            if origin and any(r.actor == session.actor_user_id and r.origin == origin
-                              for r in self._reviews.values()):
-                raise ValueError('calendar_edit_review_already_pending')
-            self._reviews[review_token] = _Review(session.actor_user_id, revision, grant_revision, calendar_id,
+            review = _Review(session.actor_user_id, revision, grant_revision, calendar_id,
                 event_id, connection_id, grant_id, _digest(event), patch, public, expires, origin)
+            if origin:
+                self._store_conversation_review(review, review_token)
+            else:
+                if len(self._reviews) + len(self._stored_reviews(session.actor_user_id)) >= 64:
+                    raise ValueError('calendar_edit_reviews_busy')
+                self._reviews[review_token] = review
         return deepcopy(public)
 
     def propose_for_conversation(self, session, *, target, fields, recurrence_scope=None, origin, guard):
@@ -370,7 +431,7 @@ class CalendarEditService:
         if result['status'] == 'review_required':
             # The model sees an outcome. Only the authenticated local review
             # surface can retrieve the token or calendar details.
-            return {'status': 'review_required'}
+            return {'status': 'review_required', 'review_ref': _review_reference(result['review_token'])}
         return result
 
     def _find_event(self, session, target, scope, guard):
@@ -419,8 +480,12 @@ class CalendarEditService:
             raise PermissionError('calendar_edit_owner_required')
         with self._lock:
             self._prune()
+            with self.accounts.integrations._connect() as conn:
+                conn.execute('DELETE FROM v2_calendar_conversation_reviews WHERE expires_at<=?',
+                             (self._review_timestamp(self.clock()),))
             pending = [review for review in self._reviews.values()
                        if review.actor == session.actor_user_id and review.state == 'pending']
+            pending.extend(self._stored_reviews(session.actor_user_id))
         result = []
         for review in pending:
             try:
@@ -429,7 +494,9 @@ class CalendarEditService:
                 continue
             with self._lock:
                 if review.state == 'pending' and self.clock() < review.expires:
-                    result.append(deepcopy(review.public))
+                    if not review.origin or self._stored_reviews(
+                            review.actor, token=review.public['review_token']):
+                        result.append(deepcopy(review.public))
         return {'reviews': result}
 
     def receipts(self, session, *, local_date):
@@ -454,15 +521,18 @@ class CalendarEditService:
     def discard_pending_conversation_review(self, actor, origin):
         if not origin:
             return
-        with self._lock:
-            self._reviews = {token: review for token, review in self._reviews.items()
-                             if (review.actor, review.origin, review.state) != (actor, origin, 'pending')}
+        with self.accounts.integrations._connect() as conn:
+            conn.execute("""DELETE FROM v2_calendar_conversation_reviews
+                WHERE owner_user_id=? AND origin_message_id=?""", (actor, origin))
 
     def _lookup(self, session, token):
         if not isinstance(session, AccountSession) or not isinstance(token, str) or not _REVIEW_TOKEN.fullmatch(token):
             raise PermissionError('calendar_edit_review_denied')
         self._prune()
         review = self._reviews.get(token)
+        if review is None:
+            reviews = self._stored_reviews(session.actor_user_id, token=token)
+            review = reviews[0] if reviews else None
         if review is None or review.actor != session.actor_user_id or review.expires <= self.clock():
             raise PermissionError('calendar_edit_review_expired_or_denied')
         return review
@@ -475,7 +545,10 @@ class CalendarEditService:
             if review.state not in {'pending', 'checking'}:
                 raise PermissionError('calendar_edit_review_expired_or_denied')
             if review.state == 'pending':
-                del self._reviews[review_token]
+                if review.origin:
+                    self._consume_conversation_review(review, review_token)
+                else:
+                    del self._reviews[review_token]
             review.state = 'cancelled'
         return {'status': 'cancelled'}
 
@@ -498,6 +571,11 @@ class CalendarEditService:
             if key in self._busy_events:
                 return {'status': 'unavailable', 'reason': 'calendar_edit_busy'}
             approved_at = self.clock()
+            if review.origin:
+                # Consume the durable proposal before approval I/O. After a
+                # restart an interrupted approval can never dispatch again.
+                self._consume_conversation_review(review, review_token)
+                self._reviews[review_token] = review
             review.state = 'checking'
             self._busy_events.add(key)
         try:
