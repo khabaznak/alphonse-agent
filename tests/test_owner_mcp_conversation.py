@@ -569,12 +569,12 @@ def test_settings_approval_reaches_conversation_and_delivers_legacy_context(owne
         try_revoked = False
 
         def generate_json(self, request):
-            if not self.requests and overflow and not self.try_revoked:
+            if not self.requests and not self.try_revoked:
                 action = {'kind': 'tool', 'tool_id': owner_mcp.CATALOG_TOOL,
                           'arguments': {'query': 'Get Live Context'}, 'text': None}
             else:
                 if not self.try_revoked:
-                    assert 'GetLiveContext' in request.prompt
+                    assert 'Returns live entity names' in request.prompt
                 action = {'kind': 'tool', 'tool_id': self.tool_id, 'arguments': self.arguments, 'text': None}
             self.requests.append(request)
             return InferenceResult(json_value=action, raw_response=json.dumps(action),
@@ -607,12 +607,21 @@ def test_settings_approval_reaches_conversation_and_delivers_legacy_context(owne
 
     message_id, status = _submit(daemon, queue, 'Usa Get Live Context para encontrar la lámpara del escritorio.')
     assert status == 'ready', daemon.owner_message_status_payload(message_id)
-    assert len(provider.requests) == (2 if overflow else 1)
-    assert (owner_mcp.CATALOG_TOOL in provider.requests[0].prompt) is overflow
-    first_prompt = provider.requests[0].prompt.replace('\\"', '"')
-    assert ('"tool_name":"GetLiveContext"' in first_prompt) is not overflow
-    if not overflow:
-        assert all(f'"tool_name":"{name}"' in first_prompt for name in approved)
+    assert len(provider.requests) == 2
+    first_prompt = provider.requests[0].prompt
+    assert owner_mcp.CATALOG_TOOL in first_prompt
+    assert 'Returns live entity names' not in first_prompt
+    assert 'Set the operating mode' not in first_prompt
+    assert 'Set the operating mode' not in provider.requests[1].prompt
+    assert 'Control00' not in first_prompt
+    tools = daemon.runtime.mcp_management.available_writes(daemon.runtime.user_store.admin_user().user_id)
+    seen = []
+    offset = 0
+    while offset is not None:
+        page = owner_mcp._catalog_page(tools, {'offset': offset})
+        seen.extend(item['tool_name'] for item in page['tools'])
+        offset = page['next_offset']
+    assert seen == sorted(approved)
     assert home.calls == [('GetLiveContext', {})]
     pickup = daemon.take_owner_desktop_draft(message_id)
     assert pickup['private_mcp_read'] is True and 'light.desk_lamp' in pickup['message']
@@ -701,15 +710,18 @@ def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, m
 
     lookup = 'El Aire Taller Ficticio está apagado.'
     steps.extend([
+        ('tool', owner_mcp.CATALOG_TOOL, {'query': 'GetLiveContext'}, None),
         ('tool', owner_mcp.READ_TOOL,
          {'server_id': server['id'], 'revision': server['revision'], 'tool_name': HOME_CONTEXT_TOOL,
           'arguments': {}, 'query': 'aire del taller'}, None),
         ('answer', None, None, lookup),
     ])
     assert turn('Hola Alphonse, ¿sabes si está encendido el aire del taller?') == lookup
-    assert HOME_CONTEXT_TOOL in provider.prompts[0]
+    assert owner_mcp.CATALOG_TOOL in provider.prompts[0]
+    assert HOME_CONTEXT_TOOL not in provider.prompts[0]
+    assert HOME_CONTEXT_TOOL in provider.prompts[1]
     assert '"independent_checks"' not in provider.prompts[0]
-    assert 'Aire Taller Ficticio' in provider.prompts[1]
+    assert 'Aire Taller Ficticio' in provider.prompts[2]
     assert not home.lamp_on and home.calls == [(HOME_CONTEXT_TOOL, {})]
 
     request = 'Alphonse, please prende la luz del estudio.'
@@ -745,8 +757,8 @@ def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, m
     else:
         assert 'Home Assistant reports the device is on.' in reply
         revoke_access()
-    assert 'previous_assistant_question' in provider.prompts[4]
-    assert question in provider.prompts[4]
+    assert 'previous_assistant_question' in provider.prompts[5]
+    assert question in provider.prompts[5]
     expected_calls = [(HOME_CONTEXT_TOOL, {}), (WRITE, WRITE_ARGUMENTS), (HOME_CONTEXT_TOOL, {})]
     assert home.lamp_on and home.calls == expected_calls
 

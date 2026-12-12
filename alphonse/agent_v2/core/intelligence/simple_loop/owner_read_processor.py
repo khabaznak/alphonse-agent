@@ -452,9 +452,8 @@ class OwnerReadConversationProcessor:
             mcp_connection_descriptor = (owner_mcp.connection_descriptor(
                 context.tools.get(owner_mcp.CONNECTION_TOOL), mcp_service, actor)
                 if mcp_channel == 'desktop' else None)
-            mcp_catalog_descriptor = (context.tools.get(owner_mcp.CATALOG_TOOL) if any(
-                item is not None and item.metadata.get('partial_catalog') for item in (mcp_read_descriptor, mcp_write_descriptor)
-            ) else None)
+            mcp_catalog_descriptor = (context.tools.get(owner_mcp.CATALOG_TOOL)
+                                      if mcp_read_descriptor or mcp_write_descriptor else None)
             descriptors += tuple(item for item in (mcp_setup_descriptor, mcp_read_descriptor, mcp_write_descriptor,
                                                    mcp_catalog_descriptor, mcp_connection_descriptor)
                                  if item is not None)
