@@ -517,6 +517,7 @@ def build_runtime_host(
 
 
 def _register_owner_tools(tools: ToolRegistry) -> None:
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_household_context import build_household_tool
     from alphonse.agent_v2.core.intelligence.simple_loop.owner_integration_inventory import build_inventory_tool
     from alphonse.agent_v2.core.intelligence.simple_loop.owner_clock import OWNER_CLOCK_TOOL_ID, build_owner_clock_tool_definition
     from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedules import OWNER_SCHEDULES_TOOL_ID, build_owner_schedules_tool_definition
@@ -528,6 +529,7 @@ def _register_owner_tools(tools: ToolRegistry) -> None:
         raise ValueError('owner_clock_tool_conflict')
     tools.register(build_owner_clock_tool_definition())
     tools.register(build_inventory_tool())
+    tools.register(build_household_tool())
     if tools.get(OWNER_SCHEDULES_TOOL_ID) is not None:
         raise ValueError('owner_schedules_tool_conflict')
     tools.register(build_owner_schedules_tool_definition())

@@ -11,6 +11,8 @@ from alphonse.agent_v2.core.tools.registry.native.memory import (
     conversation_search_scope,
 )
 
+from .owner_household_context import HOUSEHOLD_TOOL_ID
+
 MODEL_VIEW_KEY = 'owner_conversation_model_view'
 
 _WINDOW_TOOLS = {SEARCH_MEMORY_TOOL_ID: 'search_matches', READ_MEMORY_SOURCE_TOOL_ID: 'message'}
@@ -44,6 +46,12 @@ def conversation_scope_review_evidence(projection, current_searches, read_sequen
         if ref not in observations or record['status'] != 'included':
             continue
         tool, arguments, _ = observations[ref]
+        if tool == HOUSEHOLD_TOOL_ID:
+            bounds = record['input_range']
+            page = json.loads(projection.text[bounds['start_char']:bounds['end_char']].partition('\n')[2])
+            if page.get('status') == 'complete':
+                alternatives[ref] = page
+            continue
         if ref not in complete_searches and (tool != READ_MEMORY_SOURCE_TOOL_ID
                                             or arguments['source_id'] not in complete_reads):
             continue

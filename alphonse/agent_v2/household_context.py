@@ -264,16 +264,7 @@ class HouseholdContextStore:
     def read_interaction_defaults(self, *, actor_user_id: str) -> ContextRecord[str]:
         """Read only the small shared field suitable for the routine context."""
         with self._transaction() as conn:
-            _require_actor(conn, actor_user_id)
-            row = conn.execute("""SELECT revision, json_extract(payload, '$.interaction_defaults') AS defaults
-                FROM v2_household_context WHERE singleton = 1""").fetchone()
-            if row is None:
-                return ContextRecord("missing", 0)
-            try:
-                _text(row["defaults"], "interaction_defaults", max_bytes=INTERACTION_DEFAULTS_MAX_BYTES)
-            except HouseholdContextError as error:
-                raise HouseholdContextError("unavailable", "household_context_defaults_unavailable") from error
-            return ContextRecord("available", row["revision"], row["defaults"])
+            return interaction_defaults_locked(conn, actor_user_id)
 
     def save_household(
         self, *, actor_user_id: str, profile: HouseholdProfile, expected_revision: int,
@@ -284,16 +275,7 @@ class HouseholdContextStore:
 
     def read_preferences(self, *, actor_user_id: str) -> ContextRecord[MemberPreferences]:
         with self._transaction() as conn:
-            _require_actor(conn, actor_user_id)
-            row = _preference_row(conn, actor_user_id)
-            if row is None:
-                return ContextRecord("missing", 0)
-            try:
-                preferences = MemberPreferences(**json.loads(row["payload"]))
-                _preference_payload(preferences)
-            except (ValueError, TypeError) as error:
-                raise HouseholdContextError("unavailable", "household_context_preferences_unavailable") from error
-            return ContextRecord("available", row["revision"], preferences)
+            return preferences_locked(conn, actor_user_id)
 
     def save_preferences(
         self, *, actor_user_id: str, preferences: MemberPreferences, expected_revision: int,
@@ -392,6 +374,30 @@ class HouseholdContextStore:
             *_sources(current, legacy, (USER_CONTEXT_FILENAME,), {}, actor=actor),
         )
 
+
+def interaction_defaults_locked(conn: sqlite3.Connection, actor_user_id: str) -> ContextRecord[str]:
+    _require_actor(conn, actor_user_id)
+    row = conn.execute("""SELECT revision, json_extract(payload, '$.interaction_defaults') AS defaults
+        FROM v2_household_context WHERE singleton = 1""").fetchone()
+    if row is None:
+        return ContextRecord("missing", 0)
+    try:
+        _text(row["defaults"], "interaction_defaults", max_bytes=INTERACTION_DEFAULTS_MAX_BYTES)
+    except HouseholdContextError as error:
+        raise HouseholdContextError("unavailable", "household_context_defaults_unavailable") from error
+    return ContextRecord("available", row["revision"], row["defaults"])
+
+def preferences_locked(conn: sqlite3.Connection, actor_user_id: str) -> ContextRecord[MemberPreferences]:
+    _require_actor(conn, actor_user_id)
+    row = _preference_row(conn, actor_user_id)
+    if row is None:
+        return ContextRecord("missing", 0)
+    try:
+        preferences = MemberPreferences(**json.loads(row["payload"]))
+        _preference_payload(preferences)
+    except (ValueError, TypeError) as error:
+        raise HouseholdContextError("unavailable", "household_context_preferences_unavailable") from error
+    return ContextRecord("available", row["revision"], preferences)
 
 def _require_actor(conn: sqlite3.Connection, actor: str, *, admin: bool = False) -> None:
     if not isinstance(actor, str) or not actor:
