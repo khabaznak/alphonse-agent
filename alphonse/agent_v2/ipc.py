@@ -456,6 +456,8 @@ class V2DaemonServer:
                     result = self._mcp_management(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'experimental_owner_ingress':
                     result = self._owner_ingress(connection, request)
+                elif isinstance(request, dict) and request.get('method') == 'desktop_household_context':
+                    result = self._desktop_household_context(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
                         'experimental_owner_followup_add', 'experimental_owner_followup_list',
                         'experimental_owner_followup_remove', 'experimental_owner_composer_save',
@@ -955,6 +957,15 @@ class V2DaemonServer:
         self._local_peer_uid(connection)
         return self.daemon.triage_owner_recovery(params['message_ids'], params['dismissed'],
                                                 expected_statuses=params.get('expected_statuses'))
+
+    def _desktop_household_context(self, connection, request):
+        if (not self.experimental_owner_ingress or not self.daemon.experimental_owner_only
+                or request.get('version') != PROTOCOL_VERSION or not self._accepting_handlers):
+            raise PermissionError('household_context_access_denied')
+        self._local_peer_uid(connection)
+        from .household_context_settings import desktop_household_context
+
+        return desktop_household_context(self.daemon.runtime.user_store, request.get('params'))
 
     def _owner_work_log(self, connection, request):
         if not self.experimental_owner_ingress:
