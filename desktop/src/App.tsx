@@ -20,6 +20,7 @@ import { SkillMascot, SkillAppearanceSettings, SkillAppearancePreview, MascotIma
 import { BASE_CONTEXT, type AppearanceContext, type SkillAppearance } from "./skillAppearances";
 import { HouseholdWorkspace } from "./HouseholdWorkspace";
 import { HouseholdProfileSettings } from "./HouseholdProfileSettings";
+import { HouseholdPeopleSettings, MemberPreferencesSettings } from "./HouseholdPeopleSettings";
 import { ConversationTimelineEntry } from "./ConversationTimelineEntry";
 import { decodePartialReport, decodeScheduleNotice, readConversationFailures, saveConversationFailures, type ConversationFailureRecord } from "./conversationFailures";
 import { ConversationActivity } from "./ConversationActivity";
@@ -29,7 +30,7 @@ import { TaskProgressBubble } from "./TaskProgressBubble";
 import { AtHandDrawer, useAtHand } from "./AtHandDrawer";
 import { WIDGET_CATALOG, type DrawerState, type DrawerAction } from "./atHandState";
 import { FormEvent, KeyboardEvent, memo, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUp, Plus, Search, X, CalendarClock, Bell, ChevronLeft, ChevronRight, FolderKanban, FolderOpen, Settings, UsersRound, Sparkles, MessageCircle, House, BriefcaseBusiness, PanelRightClose, PanelRightOpen, Palette, Wrench, Plug, Brain, Gauge, FileText } from "lucide-react";
+import { ArrowUp, Plus, Search, X, CalendarClock, Bell, ChevronLeft, ChevronRight, FolderKanban, FolderOpen, Settings, UsersRound, Sparkles, MessageCircle, House, BriefcaseBusiness, PanelRightClose, PanelRightOpen, Palette, Wrench, Plug, Brain, Gauge, FileText, SlidersHorizontal } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { onAction } from "@tauri-apps/plugin-notification";
@@ -93,7 +94,7 @@ type PollResponse = {
   active_owner_waiting_message_id?: unknown;
   status: { active_work: Record<string, string>; activity: { state?: string }; queue?: { ready?: number; processing?: number; retry_wait?: number } };
 };
-const SETTINGS_ICONS = { dreaming: MoonStar, general: Settings, appearance: Palette, tools: Wrench, integrations: Plug, notifications: Bell, automations: CalendarClock, model: Brain, "system-one": Gauge, "agent-config": FileText, skills: Sparkles, "household-profile": House, members: UsersRound };
+const SETTINGS_ICONS = { dreaming: MoonStar, general: Settings, appearance: Palette, tools: Wrench, integrations: Plug, notifications: Bell, automations: CalendarClock, model: Brain, "system-one": Gauge, "agent-config": FileText, skills: Sparkles, "household-profile": House, members: UsersRound, "member-preferences": SlidersHorizontal };
 const localDay = (timezone: string) => {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: timezone || "UTC", year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(new Date());
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
@@ -1500,7 +1501,15 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           {workspace === "settings" ? <>
             <button disabled={workspaceRequired} title="Back to Alphonse" onClick={closeSettings}><ChevronLeft /><span>Back to Alphonse</span></button>
             <p className="sidebar-section-label">Settings</p>
-            {SETTINGS_SECTIONS.filter(([id]) => (!workspaceRequired || id === "general") && canOpenSettingsSection(id, isAdmin, canEditHousehold)).map(([id, label]) => { const Icon = SETTINGS_ICONS[id]; return <button key={id} title={label} className={["tools", "automations", "model", "system-one"].includes(id) ? "settings-advanced-link" : undefined} aria-current={workspace === "settings" && settingsTab === id ? "page" : undefined} onClick={() => { setSettingsTab(id); navigate("settings"); }}><Icon /><span>{label}</span></button>; })}
+            {SETTINGS_SECTIONS.filter(([id]) => (!workspaceRequired || id === "general") && canOpenSettingsSection(id, isAdmin, canEditHousehold)).map(([id, label]) => {
+              const Icon = SETTINGS_ICONS[id];
+              const group = id === (canEditHousehold ? "household-profile" : "members") ? "Household"
+                : id === "member-preferences" ? "Personal" : id === "integrations" ? "Connections and tools" : undefined;
+              return <div key={id}>
+                {group && <p className="sidebar-section-label">{group}</p>}
+                <button type="button" title={label} className={["tools", "automations", "model", "system-one"].includes(id) ? "settings-advanced-link" : undefined} aria-current={settingsTab === id ? "page" : undefined} onClick={() => { setSettingsTab(id); navigate("settings"); }}><Icon /><span>{label}</span></button>
+              </div>;
+            })}
           </> : <>
             <p className="sidebar-section-label">Your household</p>
             {([["conversation", "Conversation", MessageCircle, "chat"], ["household", "Household", House, "home"], ["work", "Alphonse’s work", BriefcaseBusiness, "work"]] as const)
@@ -1611,7 +1620,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
               onQuestions={() => openWork({ kind: "attention" })} />}
             widgetDetail={widgetItem?.member === user && <section className="card widget-item-detail" aria-label="Widget item details"><button type="button" onClick={() => setWidgetItem(undefined)}>Close item</button><h2>Selected item</h2>{selectedWidgetData && selectedWidgetItem ? <CoordinationList data={{ ...selectedWidgetData, items: [selectedWidgetItem] }} timezone={timezone} onAgenda={() => setWidgetItem(undefined)} onWork={() => { setWidgetItem(undefined); openWork({ kind: "tasks" }); }} onRequest={(draft) => { setPrompt((current) => appendWidgetDraft(current, draft)); openWorkConversation(); }} /> : <p role="status">Item unavailable. Refresh the source or check access.</p>}</section>} />
         </section>}
-      {visited.has("settings") && <section className="workspace-panel" tabIndex={-1} aria-label="Settings workspace" hidden={workspace !== "settings"}><SettingsWorkspace active={workspace === "settings"} isAdmin={isAdmin} canEditHousehold={canEditHousehold} onRefreshHouseholdEditor={refreshHouseholdEditor} user={user} initialTab={settingsTab} workspaceRequired={workspaceRequired} enterToSend={enterToSend} conversationSendMode={conversationSendMode} onConversationSendModeChange={changeConversationSendMode} desktopStyle={desktopStyle} desktopNotifications={desktopNotifications} onDesktopStyleChange={changeDesktopStyle} onDesktopNotificationsChange={setDesktopNotifications} onEnterToSendChange={setEnterToSend} onTimezoneChange={setTimezone} onWorkspaceConfigured={() => setWorkspaceRequired(false)} onTestDesktopNotification={() => void desktopNotifierRef.current.notify({ id: `test:${Date.now()}`, title: "Alphonse test alert", body: "Desktop notifications are ready." }, { ...desktopNotifications, onlyWhenUnfocused: false })} mascotMotion={mascotMotion} onMascotMotionChange={setMascotMotion} onNavigate={setSettingsTab} onWidgets={() => setWidgetCatalogOpen(true)} outlookRequested={outlookSettingsRequested} onOutlookOpened={onOutlookOpened} gmailRequested={gmailSettingsOwner === user && Boolean(user)} onGmailOpened={onGmailOpened} diagnosticTarget={connected && isAdmin && gmailDiagnosticTarget?.owner === user ? gmailDiagnosticTarget : undefined} onCompleteDiagnostic={checkDiagnosticMaintenance} onReturnDiagnostic={returnFromDiagnosticSettings} integrationsOverviewRevision={integrationsOverviewRevision} mcpSetupRequest={isAdmin && mcpSetupRequest?.owner === user ? mcpSetupRequest : undefined} onCancelMcpSetup={() => { setMcpSetupRequest(undefined); navigate("conversation", "mcp-setup-review"); }} onConversation={() => navigate("conversation", "composer")} onClose={closeSettings} /></section>}
+      {visited.has("settings") && <section className="workspace-panel" tabIndex={-1} aria-label="Settings workspace" hidden={workspace !== "settings"}><SettingsWorkspace key={user} active={workspace === "settings"} isAdmin={isAdmin} canEditHousehold={canEditHousehold} onRefreshHouseholdEditor={refreshHouseholdEditor} user={user} initialTab={settingsTab} workspaceRequired={workspaceRequired} enterToSend={enterToSend} conversationSendMode={conversationSendMode} onConversationSendModeChange={changeConversationSendMode} desktopStyle={desktopStyle} desktopNotifications={desktopNotifications} onDesktopStyleChange={changeDesktopStyle} onDesktopNotificationsChange={setDesktopNotifications} onEnterToSendChange={setEnterToSend} onTimezoneChange={setTimezone} onWorkspaceConfigured={() => setWorkspaceRequired(false)} onTestDesktopNotification={() => void desktopNotifierRef.current.notify({ id: `test:${Date.now()}`, title: "Alphonse test alert", body: "Desktop notifications are ready." }, { ...desktopNotifications, onlyWhenUnfocused: false })} mascotMotion={mascotMotion} onMascotMotionChange={setMascotMotion} onNavigate={setSettingsTab} onWidgets={() => setWidgetCatalogOpen(true)} outlookRequested={outlookSettingsRequested} onOutlookOpened={onOutlookOpened} gmailRequested={gmailSettingsOwner === user && Boolean(user)} onGmailOpened={onGmailOpened} diagnosticTarget={connected && isAdmin && gmailDiagnosticTarget?.owner === user ? gmailDiagnosticTarget : undefined} onCompleteDiagnostic={checkDiagnosticMaintenance} onReturnDiagnostic={returnFromDiagnosticSettings} integrationsOverviewRevision={integrationsOverviewRevision} mcpSetupRequest={isAdmin && mcpSetupRequest?.owner === user ? mcpSetupRequest : undefined} onCancelMcpSetup={() => { setMcpSetupRequest(undefined); navigate("conversation", "mcp-setup-review"); }} onConversation={() => navigate("conversation", "composer")} onClose={closeSettings} /></section>}
       </div>
       {widgetCatalogOpen && <WidgetCatalogDialog state={drawer} act={changeDrawer} member={user} onClose={() => setWidgetCatalogOpen(false)} />}
       <AtHandDrawer activityMember={activityMember} queueSamples={queueHistory} state={{ ...drawer, open: atHandOpen && workspace !== "work" }} act={changeDrawer}
@@ -1643,15 +1652,29 @@ function SettingsWorkspace({ active, isAdmin, canEditHousehold, onRefreshHouseho
   const [overviewRevision, setSettingsOverviewRevision] = useState(0);
   const [skillsEditor, setSkillsEditor] = useState<string | null>(null);
   const [selectedMember, setSelectedMember] = useState<{ id: string; name: string } | null>(null);
+  const [managingAccounts, setManagingAccounts] = useState(false);
   const returnToMembers = () => {
     setSelectedMember(null);
     setSettingsOverviewRevision(value => value + 1);
     void onRefreshHouseholdEditor();
   };
-  useEffect(() => { if (tab !== "members") setSelectedMember(null); }, [tab]);
+  const returnToPeople = () => {
+    returnToMembers();
+    setManagingAccounts(false);
+  };
+  const manageAccounts = (accountId?: string) => {
+    setSelectedMember(accountId ? { id: accountId, name: "Member account" } : null);
+    setManagingAccounts(true);
+  };
+  useEffect(() => {
+    if (tab !== "members" || !isAdmin) {
+      setSelectedMember(null);
+      setManagingAccounts(false);
+    }
+  }, [tab, isAdmin]);
   const [visitedSections, setVisitedSections] = useState<Set<SettingsTab>>(() => new Set([tab]));
   const headingRef = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { if (tab === "members") headingRef.current?.focus({ preventScroll: true }); }, [selectedMember, tab]);
+  useEffect(() => { if (tab === "members") headingRef.current?.focus({ preventScroll: true }); }, [selectedMember, managingAccounts, tab]);
   useEffect(() => {
     setVisitedSections((value) => new Set([...value, tab]));
     headingRef.current?.focus({ preventScroll: true });
@@ -1693,7 +1716,7 @@ function SettingsWorkspace({ active, isAdmin, canEditHousehold, onRefreshHouseho
   const saveMemory = async () => { if (!memory) return; try { const current = await daemonRequest<{ user: { user_id: string } | null }>("current_user"); if (!current.user) return; const result = await daemonRequest<{ settings: MemorySettings }>("save_memory_settings", { actor_user_id: current.user.user_id, values: memory }); setMemory(result.settings); setMemoryNotice("Saved. New tasks use these limits."); } catch (cause) { setMemoryNotice(cause instanceof Error ? cause.message : "Memory settings could not be saved"); } };
   const allowed = canOpenSettingsSection(tab, isAdmin, canEditHousehold);
   return <section className="settings-workspace">
-    {tab !== "integrations" && <header className={`settings-workspace-header${tab === "model" ? " model-settings-header" : ""}`}><div>{tab === "members" && selectedMember ? <><nav className="settings-breadcrumb" aria-label="Breadcrumb"><span>Settings</span><ChevronRight aria-hidden="true" /><button onClick={returnToMembers}>Household members</button><ChevronRight aria-hidden="true" /><span aria-current="page">{selectedMember.name}</span></nav><h1 ref={headingRef} tabIndex={-1}>{selectedMember.name}</h1><p>Manage this member’s details and communication preferences.</p></> : <><p className="eyebrow">Settings / {tab === "household-profile" ? "Household" : SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</p><h1 ref={headingRef} tabIndex={-1}>{workspaceRequired ? "Set up Alphonse Workspace" : tab === "appearance" ? "Make yourself at home." : SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</h1><p>{tab === "appearance" ? "A familiar Alphonse, with a quieter canvas." : tab === "dreaming" ? "Alphonse can revisit conversations to spot chores he could take on. He’ll ask before taking responsibility." : tab === "model" ? "Choose the model Alphonse uses for new tasks." : tab === "household-profile" ? "Edit the shared guidance and facts Alphonse can use around the household." : "Manage Alphonse from a dedicated workspace."}</p></>}</div></header>}
+    {tab !== "integrations" && <header className={`settings-workspace-header${tab === "model" ? " model-settings-header" : ""}`}><div>{tab === "members" && managingAccounts ? <><nav className="settings-breadcrumb" aria-label="Breadcrumb"><span>Settings</span><ChevronRight aria-hidden="true" /><button type="button" onClick={returnToPeople}>People</button>{selectedMember && <><ChevronRight aria-hidden="true" /><button type="button" onClick={returnToMembers}>Registered accounts</button></>}</nav><h1 ref={headingRef} tabIndex={-1}>{selectedMember?.name || "Registered accounts"}</h1><p>Manage Alphonse accounts and communication channels.</p></> : <><p className="eyebrow">Settings / {(tab === "household-profile" || tab === "members") ? "Household" : tab === "member-preferences" ? "Personal" : SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</p><h1 ref={headingRef} tabIndex={-1}>{workspaceRequired ? "Set up Alphonse Workspace" : tab === "appearance" ? "Make yourself at home." : SETTINGS_SECTIONS.find(([id]) => id === tab)?.[1]}</h1><p>{tab === "appearance" ? "A familiar Alphonse, with a quieter canvas." : tab === "dreaming" ? "Alphonse can revisit conversations to spot chores he could take on. He’ll ask before taking responsibility." : tab === "model" ? "Choose the model Alphonse uses for new tasks." : tab === "household-profile" ? "Edit the shared guidance and facts Alphonse can use around the household." : tab === "members" ? "Manage people, registered accounts, and contact setup." : tab === "member-preferences" ? "Choose how Alphonse addresses and communicates with you." : "Manage Alphonse from a dedicated workspace."}</p></>}</div></header>}
     {!allowed && <p role="alert">This section requires an administrator.</p>}
     {workspaceRequired && <p className="settings-setup-notice" role="alert">{isAdmin ? "Choose and save a Workspace directory to continue." : "Ask the administrator to configure the Workspace directory."}</p>}
     {visitedSections.has("general") && <div hidden={tab !== "general"} className="general-settings">
@@ -1769,7 +1792,15 @@ function SettingsWorkspace({ active, isAdmin, canEditHousehold, onRefreshHouseho
     {visitedSections.has("household-profile") && canEditHousehold && <div hidden={tab !== "household-profile"} className="mockup-settings-content"><HouseholdProfileSettings key={user} user={user} active={active && tab === "household-profile"} /></div>}
     {visitedSections.has("agent-config") && isAdmin && <div hidden={tab !== "agent-config"} className="mockup-settings-content"><section className="mockup-settings-card"><h3>Household guidance</h3><p>Use Household profile to edit shared guidance or review the previous documents.</p>{canEditHousehold && <button type="button" onClick={() => onNavigate("household-profile")}>Open Household profile</button>}</section><p className="mockup-warning">Detailed diagnostic information is available deliberately. Everyday conversation shows useful actions, outcomes, and blockers.</p></div>}
     {visitedSections.has("skills") && isAdmin && <div className={skillsEditor === null ? "mockup-settings-content" : "settings-skills-screen"} hidden={tab !== "skills"}>{skillsEditor === null ? <SettingsSkillsOverview user={user} onSelect={setSkillsEditor} /> : <SkillsWorkspace user={user} initialSkillId={skillsEditor} onClose={() => setSkillsEditor(null)} />}</div>}
-    {visitedSections.has("members") && <div hidden={tab !== "members"} className="mockup-settings-content">{isAdmin && selectedMember ? <section className="member-details-screen" aria-label="Member details"><UsersModal key={selectedMember.id || "new"} embedded initialUserId={selectedMember.id} createOnly={!selectedMember.id} onCreated={member => setSelectedMember({ id: member.user_id, name: member.display_name })} onClose={returnToMembers} /></section> : <><SettingsMembersOverview key={`members:${overviewRevision}`} user={user} isAdmin={isAdmin} onSelect={setSelectedMember} />{isAdmin && <button className="member-add" onClick={() => setSelectedMember({ id: "", name: "Add household member" })}><Plus size={15} /> Add member</button>}</>}</div>}
+    {visitedSections.has("members") && <div hidden={tab !== "members"} className="mockup-settings-content">
+      <section hidden={managingAccounts}><HouseholdPeopleSettings key={user} user={user} isAdmin={canEditHousehold} onManageAccounts={manageAccounts} accountRevision={overviewRevision} active={active && tab === "members" && !managingAccounts} />
+        {isAdmin && !canEditHousehold && <button type="button" onClick={() => manageAccounts()}>Manage accounts</button>}
+      </section>
+      {isAdmin && managingAccounts && (selectedMember
+        ? <section className="member-details-screen" aria-label="Member details"><UsersModal key={selectedMember.id || "new"} embedded initialUserId={selectedMember.id} createOnly={!selectedMember.id} onCreated={member => setSelectedMember({ id: member.user_id, name: member.display_name })} onClose={returnToMembers} /></section>
+        : <><SettingsMembersOverview key={overviewRevision} user={user} isAdmin onSelect={setSelectedMember} /><button className="member-add" type="button" onClick={() => setSelectedMember({ id: "", name: "Add account" })}><Plus size={15} /> Add account</button></>)}
+    </div>}
+    {visitedSections.has("member-preferences") && <div hidden={tab !== "member-preferences"} className="mockup-settings-content"><MemberPreferencesSettings key={user} user={user} /></div>}
   </section>;
 }
 
@@ -2089,30 +2120,74 @@ function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", on
 function UsersModal({ embedded = false, initialUserId = "", createOnly = false, onCreated, onClose }: { embedded?: boolean; initialUserId?: string; createOnly?: boolean; onCreated?: (member: ManagedUser) => void; onClose: () => void }) {
   const [users, setUsers] = useState<ManagedUser[]>([]); const [selectedId, setSelectedId] = useState("");
   const initialSelectionApplied = useRef(false);
-  const contextRequest = useRef(0);
-  const [contextReady, setContextReady] = useState(false);
-  const [name, setName] = useState(""); const [role, setRole] = useState("member"); const [active, setActive] = useState(true); const [context, setContext] = useState(""); const [notice, setNotice] = useState(""); const [addresses, setAddresses] = useState<ManagedAddress[]>([]); const [communicationOptions, setCommunicationOptions] = useState<Array<{ integration_id: string; provider_key: string; label: string }>>([]); const [showCommunicationForm, setShowCommunicationForm] = useState(false); const [integrationId, setIntegrationId] = useState(""); const [providerUserId, setProviderUserId] = useState(""); const [channelTarget, setChannelTarget] = useState(""); const [confirmation, setConfirmation] = useState("");
+  const [accountsLoaded, setAccountsLoaded] = useState(false);
+  const [accountsError, setAccountsError] = useState("");
+  const [communicationError, setCommunicationError] = useState("");
+  const [name, setName] = useState(""); const [role, setRole] = useState("member"); const [active, setActive] = useState(true); const [notice, setNotice] = useState(""); const [addresses, setAddresses] = useState<ManagedAddress[]>([]); const [communicationOptions, setCommunicationOptions] = useState<Array<{ integration_id: string; provider_key: string; label: string }>>([]); const [showCommunicationForm, setShowCommunicationForm] = useState(false); const [integrationId, setIntegrationId] = useState(""); const [providerUserId, setProviderUserId] = useState(""); const [channelTarget, setChannelTarget] = useState(""); const [confirmation, setConfirmation] = useState("");
   const load = useCallback(async () => { const result = await daemonRequest<{ users: ManagedUser[] }>("users"); setUsers(result.users); return result.users; }, []);
-  useEffect(() => { void load(); void daemonRequest<{ integrations: Array<{ provider_key: string; display_name: string; integration: Record<string, unknown> | null }> }>("integrations").then((result) => setCommunicationOptions(result.integrations.map((item) => ({ integration_id: String(item.integration?.integration_id || `${item.provider_key}-home`), provider_key: item.provider_key, label: String(item.integration?.display_name || item.display_name) })))); }, [load]);
-  const select = async (item: ManagedUser) => { const requestId = ++contextRequest.current; setSelectedId(item.user_id); setName(item.display_name); setRole(item.role); setActive(item.is_active); setAddresses(item.addresses || []); setNotice(""); setConfirmation(""); setContext(""); setContextReady(false); try { const result = await daemonRequest<{ content: string }>("user_context", { user_id: item.user_id }); if (contextRequest.current === requestId) { setContext(result.content); setContextReady(true); } } catch (cause) { if (contextRequest.current === requestId) setNotice(cause instanceof Error ? cause.message : "Member context could not be loaded."); } };
-  useEffect(() => { if (initialSelectionApplied.current || !initialUserId) return; const member = users.find(item => item.user_id === initialUserId); if (member) { initialSelectionApplied.current = true; void select(member).catch(cause => setNotice(cause instanceof Error ? cause.message : "Member details could not be loaded.")); } }, [initialUserId, users]);
-  const create = async () => { const result = await daemonRequest<{ user: ManagedUser }>("create_user", { display_name: name, role }); await load(); await select(result.user); setNotice("User created."); onCreated?.(result.user); };
-  const save = async () => { if (!selectedId) return create(); await daemonRequest("update_user", { user_id: selectedId, display_name: name, role, is_active: active }); await daemonRequest("save_user_context", { user_id: selectedId, content: context }); await load(); setNotice("User saved."); };
+  const loadAccounts = useCallback(async () => {
+    setAccountsError("");
+    try { await load(); setAccountsLoaded(true); }
+    catch (cause) { setAccountsError(errorNotice(cause, "Member accounts could not be loaded.")); }
+  }, [load]);
+  const loadCommunication = useCallback(async () => {
+    setCommunicationError("");
+    try {
+      const result = await daemonRequest<{ integrations: Array<{ provider_key: string; display_name: string; integration: Record<string, unknown> | null }> }>("integrations");
+      setCommunicationOptions(result.integrations.flatMap(({ integration, provider_key, display_name }) =>
+        typeof integration?.integration_id === "string"
+          ? [{ integration_id: integration.integration_id, provider_key, label: String(integration.display_name || display_name) }]
+          : []));
+    } catch (cause) {
+      setCommunicationError(errorNotice(cause, "Communication options could not be loaded."));
+    }
+  }, []);
+  useEffect(() => { void loadAccounts(); void loadCommunication(); }, [loadAccounts, loadCommunication]);
+  const select = (item: ManagedUser) => {
+    setSelectedId(item.user_id);
+    setName(item.display_name);
+    setRole(item.role);
+    setActive(item.is_active);
+    setAddresses(item.addresses || []);
+    setNotice("");
+    setConfirmation("");
+  };
+  useEffect(() => { if (initialSelectionApplied.current || !initialUserId) return; const member = users.find(item => item.user_id === initialUserId); if (member) { initialSelectionApplied.current = true; select(member); } }, [initialUserId, users]);
+  const create = async () => { const result = await daemonRequest<{ user: ManagedUser }>("create_user", { display_name: name, role }); await load(); select(result.user); setNotice("Account created."); onCreated?.(result.user); };
+  const save = async () => { if (!selectedId) return create(); await daemonRequest("update_user", { user_id: selectedId, display_name: name, role, is_active: active }); await load(); setNotice("User saved."); };
   const deactivate = async () => { if (!selectedId) return; await daemonRequest("update_user", { user_id: selectedId, is_active: !active }); setActive(!active); await load(); setNotice(active ? "User deactivated. Existing data is preserved." : "User reactivated."); };
   const selectCommunication = (nextIntegrationId: string) => { setIntegrationId(nextIntegrationId); const existing = addresses.find((address) => address.integration_id === nextIntegrationId); setProviderUserId(existing?.provider_user_id || ""); setChannelTarget(existing?.channel_target || ""); };
-  const bind = async () => { if (!selectedId || !integrationId || !providerUserId) return; const option = communicationOptions.find((item) => item.integration_id === integrationId); if (!option) return; await daemonRequest("bind_user_address", { user_id: selectedId, integration_id: option.integration_id, provider_key: option.provider_key, provider_user_id: providerUserId, channel_target: channelTarget || providerUserId, is_preferred: true }); setShowCommunicationForm(false); await load(); setAddresses((current) => [{ address_id: `pending-${integrationId}`, integration_id: option.integration_id, provider_key: option.provider_key, provider_user_id: providerUserId, channel_target: channelTarget || providerUserId, is_preferred: true }, ...current.filter((address) => address.integration_id !== option.integration_id)]); setNotice("Preferred communication address saved."); };
-  const makePreferred = async (address: ManagedAddress) => { await daemonRequest("bind_user_address", { user_id: selectedId, integration_id: address.integration_id, provider_key: address.provider_key, provider_user_id: address.provider_user_id, channel_target: address.channel_target, is_preferred: true }); setAddresses((current) => current.map((item) => ({ ...item, is_preferred: item.address_id === address.address_id }))); };
+  const bind = async () => {
+    const option = communicationOptions.find((item) => item.integration_id === integrationId);
+    if (!selectedId || !option || !providerUserId) return;
+    const { address } = await daemonRequest<{ address: ManagedAddress }>("bind_user_address", {
+      user_id: selectedId, integration_id: option.integration_id, provider_key: option.provider_key,
+      provider_user_id: providerUserId, channel_target: channelTarget || providerUserId, is_preferred: true,
+    });
+    setShowCommunicationForm(false);
+    setAddresses((current) => [address, ...current.filter((item) => item.integration_id !== address.integration_id)
+      .map((item) => ({ ...item, is_preferred: false }))]);
+    setNotice("Preferred communication address saved.");
+  };
+  const makePreferred = async (address: ManagedAddress) => {
+    const result = await daemonRequest<{ address: ManagedAddress }>("bind_user_address", {
+      user_id: selectedId, integration_id: address.integration_id, provider_key: address.provider_key,
+      provider_user_id: address.provider_user_id, channel_target: address.channel_target, is_preferred: true,
+    });
+    setAddresses((current) => current.map((item) => item.address_id === address.address_id
+      ? result.address : { ...item, is_preferred: false }));
+  };
   const removeAddress = async (addressId: string) => { await daemonRequest("remove_user_address", { address_id: addressId }); await load(); setAddresses((current) => current.filter((item) => item.address_id !== addressId)); };
   const remove = async () => { if (!selectedId) return; try { const result = await daemonRequest<{ deleted: number }>("delete_user", { user_id: selectedId, confirmation }); if (result.deleted) { beginCreate(); await load(); setNotice("User and all owned data permanently deleted."); } } catch (cause) { setNotice(cause instanceof Error ? cause.message : "User could not be deleted."); } };
-  const beginCreate = () => { contextRequest.current++; setContextReady(false); setSelectedId(""); setName(""); setRole("member"); setActive(true); setContext("# User Context\n"); setAddresses([]); setShowCommunicationForm(false); setNotice(""); setConfirmation(""); };
-  if (initialUserId && !selectedId) return <p role="status">{notice || "Loading member details…"}</p>;
+  const beginCreate = () => { setSelectedId(""); setName(""); setRole("member"); setActive(true); setAddresses([]); setShowCommunicationForm(false); setNotice(""); setConfirmation(""); };
+  if (accountsError && initialUserId && !selectedId) return <div role="alert"><p>{accountsError}</p><button type="button" onClick={() => void loadAccounts()}>Retry member details</button></div>;
+  if (initialUserId && !selectedId) return <p role="status">{notice || (accountsLoaded && !users.some(member => member.user_id === initialUserId) ? "This member account is unavailable." : "Loading member details…")}</p>;
   return <ModalFrame embedded={embedded} title={embedded ? "Household" : "Users"} onClose={onClose}>
     {!initialUserId && !createOnly && <div className="stack">{users.map((item) => <button className={item.user_id === selectedId ? "selected user-card" : "user-card"} key={item.user_id} onClick={() => void select(item)}><span className="user-card-icon" aria-hidden="true">👤</span><span>{item.display_name}<small>{item.is_active ? item.role : "inactive"}</small></span></button>)}<button onClick={beginCreate}>New user</button></div>}
     <div className="form-field"><label htmlFor="user-name">Name</label><input id="user-name" value={name} onChange={(event) => setName(event.target.value)} placeholder="Name" /></div>
     <div className="form-field"><label htmlFor="user-role">Role</label><select id="user-role" value={role} onChange={(event) => setRole(event.target.value)}>{role === "owner" && <option value="owner">Owner</option>}<option value="member">Member</option><option value="caregiver">Caregiver</option><option value="admin">Admin</option></select></div>
-    <div className="form-field"><label htmlFor="user-context">User context and address preferences</label><small>Stored in this member’s user_context.md. Include how Alphonse should address them, language, and other personal preferences.</small><textarea id="user-context" disabled={Boolean(selectedId) && !contextReady} value={context} onChange={(event) => setContext(event.target.value)} rows={6} /></div>
-    {selectedId && <><div className="form-field"><label>Canonical user ID</label><output>{selectedId}</output></div><h3>Preferred communication channel</h3>{!addresses.length && <p>No communication channel is configured.</p>}{addresses.map((address) => <div className="form-field" key={address.address_id}><label>{address.provider_key}: {address.provider_user_id}{address.is_preferred ? " (preferred)" : ""}</label><small>Delivery address: {address.channel_target || address.provider_user_id}</small><div className="dialog-actions">{!address.is_preferred && <button onClick={() => void makePreferred(address)}>Set preferred</button>}<button onClick={() => void removeAddress(address.address_id)}>Remove address</button></div></div>)}<button onClick={() => { setShowCommunicationForm(true); selectCommunication(communicationOptions[0]?.integration_id || ""); }}>Add communication</button>{showCommunicationForm && <div className="form-field"><label htmlFor="address-integration">Integration</label><select id="address-integration" value={integrationId} onChange={(event) => selectCommunication(event.target.value)}>{communicationOptions.map((option) => <option key={option.integration_id} value={option.integration_id}>{option.label}</option>)}</select><label htmlFor="address-user-id">Provider user ID</label><input id="address-user-id" value={providerUserId} onChange={(event) => setProviderUserId(event.target.value)} /><label htmlFor="address-target">Channel target</label><input id="address-target" value={channelTarget} onChange={(event) => setChannelTarget(event.target.value)} placeholder="Optional; provider user ID by default" /><button onClick={() => void bind()}>Save and set preferred</button></div>}</>}
-    <div className="dialog-actions"><button disabled={Boolean(selectedId) && !contextReady} onClick={() => void save()}>{selectedId ? "Save user" : "Create user"}</button>{selectedId && <button onClick={() => void deactivate()}>{active ? "Deactivate user" : "Reactivate user"}</button>}</div>
+    {selectedId && <><div className="form-field"><label>Canonical user ID</label><output>{selectedId}</output></div><h3>Preferred communication channel</h3>{communicationError && <div role="alert"><p>{communicationError}</p><button type="button" onClick={() => void loadCommunication()}>Retry communication options</button></div>}{!addresses.length && <p>No communication channel is configured.</p>}{addresses.map((address) => <div className="form-field" key={address.address_id}><label>{address.provider_key}: {address.provider_user_id}{address.is_preferred ? " (preferred)" : ""}</label><small>Delivery address: {address.channel_target || address.provider_user_id}</small><div className="dialog-actions">{!address.is_preferred && <button onClick={() => void makePreferred(address)}>Set preferred</button>}<button onClick={() => void removeAddress(address.address_id)}>Remove address</button></div></div>)}<button onClick={() => { setShowCommunicationForm(true); selectCommunication(communicationOptions[0]?.integration_id || ""); }}>Add communication</button>{showCommunicationForm && <div className="form-field"><label htmlFor="address-integration">Integration</label><select id="address-integration" value={integrationId} onChange={(event) => selectCommunication(event.target.value)}>{communicationOptions.map((option) => <option key={option.integration_id} value={option.integration_id}>{option.label}</option>)}</select><label htmlFor="address-user-id">Provider user ID</label><input id="address-user-id" value={providerUserId} onChange={(event) => setProviderUserId(event.target.value)} /><label htmlFor="address-target">Channel target</label><input id="address-target" value={channelTarget} onChange={(event) => setChannelTarget(event.target.value)} placeholder="Optional; provider user ID by default" /><button onClick={() => void bind()}>Save and set preferred</button></div>}</>}
+    <div className="dialog-actions"><button disabled={!name.trim()} onClick={() => void save().catch(cause => setNotice(errorNotice(cause, "Account could not be saved.")))}>{selectedId ? "Save account" : "Create account"}</button>{selectedId && <button onClick={() => void deactivate()}>{active ? "Deactivate user" : "Reactivate user"}</button>}</div>
     {selectedId && <><h3>Permanent deletion</h3><div className="form-field"><p>This permanently deletes the user, profile, managed projects, schedules, pending questions, and channel mappings.</p><label htmlFor="delete-confirmation">Type this canonical user ID to confirm deletion</label><input id="delete-confirmation" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} placeholder={selectedId} /><button disabled={confirmation !== selectedId} onClick={() => void remove()}>Delete permanently</button></div></>}
     <p>{notice}</p>
   </ModalFrame>;
