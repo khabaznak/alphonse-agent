@@ -457,7 +457,7 @@ class SQLiteMessageQueue:
                     allowed_keys = set(expected_metadata) | {STATE_KEY, 'owner_read_observations',
                         'owner_read_pending_action', 'owner_read_pending_decision',
                         'owner_read_selected_draft', 'owner_read_desktop_pickup_started',
-                        'owner_read_ready_handoff', DEFERRED_KEY, RESUMED_KEY}
+                        'owner_read_ready_handoff', 'owner_household_view', DEFERRED_KEY, RESUMED_KEY}
                     if (set(metadata) - allowed_keys or type(metadata.get('intelligence_schema_version')) is not int
                             or any(metadata.get(key) != value for key, value in expected_metadata.items())):
                         raise ValueError

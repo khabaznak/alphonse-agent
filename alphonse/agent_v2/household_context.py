@@ -391,6 +391,7 @@ def interaction_defaults_locked(conn: sqlite3.Connection, actor_user_id: str) ->
         raise HouseholdContextError("unavailable", "household_context_defaults_unavailable") from error
     return ContextRecord("available", row["revision"], row["defaults"])
 
+
 def preferences_locked(conn: sqlite3.Connection, actor_user_id: str) -> ContextRecord[MemberPreferences]:
     _require_actor(conn, actor_user_id)
     row = _preference_row(conn, actor_user_id)
@@ -402,6 +403,7 @@ def preferences_locked(conn: sqlite3.Connection, actor_user_id: str) -> ContextR
     except (ValueError, TypeError) as error:
         raise HouseholdContextError("unavailable", "household_context_preferences_unavailable") from error
     return ContextRecord("available", row["revision"], preferences)
+
 
 def _require_actor(conn: sqlite3.Connection, actor: str, *, admin: bool = False) -> None:
     if not isinstance(actor, str) or not actor:

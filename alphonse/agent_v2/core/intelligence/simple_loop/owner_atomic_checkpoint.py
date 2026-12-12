@@ -281,7 +281,9 @@ class OwnerAtomicCheckpoint:
     @staticmethod
     def _check_household(conn, actor, metadata):
         receipt = metadata.get('owner_household_view')
-        if receipt is not None and receipt != OwnerAtomicCheckpoint._defaults_receipt(defaults_locked(conn, actor)):
+        selected = metadata.get('owner_read_selected_draft', {})
+        if ('household_view' in selected and selected['household_view'] != receipt
+                or receipt is not None and receipt != OwnerAtomicCheckpoint._defaults_receipt(defaults_locked(conn, actor))):
             raise CheckpointConflict('household_context_changed')
         for item in metadata['owner_read_observations'].values():
             if item.get('tool_id') == HOUSEHOLD_TOOL_ID and 'tool_outcome' not in item:
@@ -1325,6 +1327,9 @@ class OwnerAtomicCheckpoint:
                     'evidence_refs': list(state.evidence_sources),
                     'evidence_bindings_sha256': _decision_digest(observations),
                 }
+                if self._household_view is not None and 'owner_household_view' in raw['metadata']:
+                    self._check_household(conn, state.actor, raw['metadata'])
+                    raw['metadata']['owner_read_selected_draft']['household_view'] = raw['metadata']['owner_household_view']
                 if not self.scheduled_origin and not self.telegram_origin and expected_kind == 'answer':
                     from .owner_integration_audit import AUDIT_REPLY
                     from .owner_private_read_followup import private_gmail_web_plan

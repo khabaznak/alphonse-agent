@@ -1462,7 +1462,8 @@ class V2Daemon:
                     allowed = set(task.metadata) | {STATE_KEY, 'owner_read_observations',
                                                     'owner_read_selected_draft', 'owner_read_ready_handoff',
                                                     'owner_steering_included_projection', 'owner_deferred_resume',
-                                                    'owner_host_action_limit', HOST_TOKEN_LIMITS_KEY, OWNER_REPLY_LANGUAGE_KEY}
+                                                    'owner_host_action_limit', HOST_TOKEN_LIMITS_KEY, OWNER_REPLY_LANGUAGE_KEY,
+                                                    'owner_household_view'}
                     outbox_exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_outbox'").fetchone()
                     if (state.status not in {'completed', 'waiting_user'} or state.inflight
                             or budget.usage()['in_flight'] or unresolved_delivery_usage(budget)
