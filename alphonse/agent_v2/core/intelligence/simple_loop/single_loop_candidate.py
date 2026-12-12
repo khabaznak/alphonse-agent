@@ -303,6 +303,9 @@ class CandidateHost:
     # Host-owned opt-in for narrowly scoped, current reads. Their dispatch
     # authority is checked independently of unrelated decision context.
     reads_live_scope: Callable[[str, dict], bool] | None = None
+    # Isolated Desktop member host only. Session authority is rechecked
+    # under the member grant, never borrowed from an owner claim.
+    execute_member_household_read: Callable[[dict], dict] | None = None
 
 
 def _save(host: CandidateHost, state: CandidateState, *, consume_decision: bool = False,
@@ -1289,6 +1292,15 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 if not scoped_mcp_write:
                     return _terminal(host, state, 'blocked', 'candidate_mcp_effect_unconfirmed')
                 result = {'status': 'failed', 'result': {'status': 'unconfirmed', 'reason': 'effect_unconfirmed'}}
+        elif (tool_id == HOUSEHOLD_TOOL_ID and host.atomic_checkpoint is None
+              and host.execute_member_household_read is not None
+              and descriptor.metadata.get('sensitive_content') is True):
+            # Keep private evidence outside generic tool events and memory.
+            try:
+                payload = host.execute_member_household_read(deepcopy(args))
+            except Exception:
+                return _terminal(host, state, 'blocked', 'candidate_private_read_unavailable')
+            result = {'status': 'success', 'result': payload}
         elif (tool_id in MCP_TOOLS | {HOUSEHOLD_TOOL_ID, INVENTORY_TOOL_ID, OWNER_CALENDAR_TOOL_ID, OWNER_CALENDAR_EDIT_TOOL_ID,
                                      OWNER_GMAIL_SEARCH_TOOL_ID, OWNER_OUTLOOK_TOOL_ID}
               or ordinary_read and accepts_pending_read(descriptor)):

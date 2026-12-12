@@ -329,6 +329,8 @@ class V2DaemonServer:
         self._accepting_handlers = False
         self._listener_running = False
         self._handlers: set[threading.Thread] = set()
+        from .desktop_members import DesktopMembers
+        self.members = DesktopMembers(self)
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -362,6 +364,7 @@ class V2DaemonServer:
         with self._quiescence:
             self._accepting_handlers = False
             self._quiescence.notify_all()
+        self.members.stop()
         if hasattr(self, '_oauth_loopback'):
             self._oauth_loopback.stop()
         mcp = getattr(getattr(self.daemon, 'runtime', None), 'mcp_management', None)
@@ -399,7 +402,7 @@ class V2DaemonServer:
         if not done:
             return False
         mcp = getattr(getattr(self.daemon, 'runtime', None), 'mcp_management', None)
-        for service in (oauth, mcp):
+        for service in (oauth, mcp, self.members):
             if service is not None and (not callable(getattr(service, 'wait_quiescent', None))
                     or not service.wait_quiescent(None if deadline is None else max(0, deadline - time.monotonic()))):
                 return False
@@ -449,6 +452,8 @@ class V2DaemonServer:
         with connection:
             request: Any = {}
             try:
+                # The owner socket is never a fallback for a member client.
+                self._local_peer_uid(connection)
                 request = json.loads(_read_line(connection))
                 if isinstance(request, dict) and request.get('method') == 'optional_management':
                     result = self._optional_management(connection, request)
@@ -456,6 +461,10 @@ class V2DaemonServer:
                     result = self._mcp_management(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'experimental_owner_ingress':
                     result = self._owner_ingress(connection, request)
+                elif isinstance(request, dict) and request.get('method') == 'desktop_member_access':
+                    if request.get('version') != PROTOCOL_VERSION:
+                        raise PermissionError('member_access_unavailable')
+                    result = self.members.manage(request.get('params'))
                 elif isinstance(request, dict) and request.get('method') == 'desktop_household_context':
                     result = self._desktop_household_context(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
@@ -1127,6 +1136,13 @@ class V2DaemonServer:
     def _local_peer_uid(connection):
         # The owner-only Unix socket and kernel peer identity authenticate the
         # local OS principal. Payload user/actor fields are never credentials.
+        uid = V2DaemonServer._peer_uid(connection)
+        if uid != os.getuid():
+            raise PermissionError('management_peer_denied')
+        return uid
+
+    @staticmethod
+    def _peer_uid(connection):
         import struct
         if hasattr(connection, 'getpeereid'):
             uid, _ = connection.getpeereid()
@@ -1146,8 +1162,6 @@ class V2DaemonServer:
             _, uid, _ = struct.unpack('3i', connection.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
         else:
             raise PermissionError('management_peer_auth_unavailable')
-        if uid != os.getuid():
-            raise PermissionError('management_peer_denied')
         return uid
 
     def _mcp_management(self, connection, request):
