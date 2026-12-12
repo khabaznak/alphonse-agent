@@ -449,12 +449,12 @@ function HouseholdProfileEditor({ user, active }: { user: string; active: boolea
       <div><strong>Earlier profiles changed since review</strong><p>Review the current copies before saving. Your draft is still here.</p></div>
       <button type="button" onClick={() => void reviewRecovery()} disabled={recoveryLoading}>Review earlier profile</button>
     </div>}
-    <p className="household-profile-status-message" role="status">{status || (notice === "saved" ? "Profile saved. Check availability to verify conversational use." : "")}</p>
+    <p className="household-profile-status-message" role="status">{status || (notice === "saved" ? "Profile saved. Conversational use is unverified." : "")}</p>
     <form id={formId} className="household-profile-form" onSubmit={save} noValidate>
       <section className="household-profile-card" aria-labelledby={`${formId}-guidance-title`}>
         <div className="household-profile-card-heading">
           <div><h2 id={`${formId}-guidance-title`}>How Alphonse helps</h2><p>Sharing preferences, everyday tone, and what to ask before doing.</p></div>
-          <span className="household-profile-tag">Loaded each turn</span>
+          <span className="household-profile-tag">Shared guidance</span>
         </div>
         <label className="household-profile-hidden-label" htmlFor={`${formId}-guidance`}>Shared guidance</label>
         <textarea ref={guidance} id={`${formId}-guidance`} value={draft.interaction_defaults}
@@ -469,7 +469,7 @@ function HouseholdProfileEditor({ user, active }: { user: string; active: boolea
       <section className="household-profile-card" aria-labelledby={notesId}>
         <div className="household-profile-card-heading">
           <div><h2 id={notesId}>Household notes</h2><p>Routines, family facts, and details that are useful when a request calls for them.</p></div>
-          <span className="household-profile-tag household-profile-tag-neutral">Available for lookup</span>
+          <span className="household-profile-tag household-profile-tag-neutral">Reference notes</span>
         </div>
         {(draft.notes.length ? draft.notes : [{ title: "Household notes", content: "" }]).map((note, index) => <div className="household-profile-note" key={index}>
           <div className="household-profile-note-heading">
@@ -487,7 +487,7 @@ function HouseholdProfileEditor({ user, active }: { user: string; active: boolea
       </section>
       <section className="household-profile-card" aria-labelledby={relationshipsId}>
         <div className="household-profile-card-heading">
-          <div><h2 id={relationshipsId}>Relationships</h2><p>Record how people are related so Alphonse can resolve references like “my sister.”</p></div>
+          <div><h2 id={relationshipsId}>Relationships</h2><p>Record how people are related for household lookup.</p></div>
           <button type="button" disabled={busy || draft.people.length < 2} onClick={() => setModal({ kind: "relationship" })}><Plus size={16} aria-hidden="true" /> Add relationship</button>
         </div>
         {draft.relationships.length > 0 ? <ul className="household-profile-relationships">
