@@ -32,18 +32,18 @@ PLANNER_INSTRUCTIONS = (
     'depends on the scope of a whole set. Use working checks and recorded observations to choose '
     'independent work, a different route, a recheck after a meaningful change, or an authorized deferral. '
     'Record Study when a new observation materially advances or refines an open criterion before '
-    'spending another lookup on it.'
+    'spending another lookup on it. '
     'Reconcile uncertain effects before repeating an action. If the remaining work cannot proceed, '
     'report verified findings and open gaps, and ask only for input that can unblock a current outcome.'
 )
 
 STUDY_HANDOFF = (
-    '\nBefore another lookup, identify the material gap it could resolve. Choose a distinct source, '
-    'a useful unread range, or a recheck justified by an observed change. Rephrasing a '
-    'query that reached the same sources does not open a new route. Keep an already pending target out '
-    'of new dispatch until its condition changes. If no available lookup could resolve a material gap, give '
-    'the verified findings and what remains open on this turn, or use an available owner-authorized wait. '
-    'An honest partial report completes this step. You do not need to try every tool or fill the allowance.'
+    '\nBefore another lookup, identify the material gap it could resolve. A stalled route leaves the '
+    'original goal open. Unless the user restricted sources, check for a stronger authorized source '
+    'before asking them for facts or reporting a gap. Use a distinct source, a useful unread range '
+    'or an observed change. Rewording the same search adds no support. Leave pending work alone until '
+    'its condition changes. If no useful route remains, report verified findings and gaps now or use '
+    'an available owner-authorized wait. You need not exhaust the tools or allowance.'
 )
 
 STUDY_ONLY_INSTRUCTIONS = (
@@ -52,8 +52,9 @@ STUDY_ONLY_INSTRUCTIONS = (
     'waiting and basis condition, cite the exact '
     'pending observation ID and name what result would resolve the gap. For unchanged outcomes, '
     'use stagnant and unchanged when you can establish there was no advance. For advancing, use '
-    'evidence, condition or criterion and explain the observed basis. Use the exact field names '
-    'from the tool schema. Leave the next action and communication to Planner.'
+    'evidence, condition or criterion and explain the observed basis. Describe what would settle the '
+    'user’s question without limiting it to the source tried unless the user required that source. '
+    'Leave the next action and communication to Planner.'
 )
 
 _TEXT = {'type': 'string'}
