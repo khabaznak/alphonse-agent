@@ -49,6 +49,7 @@ def desktop_household_context(users, params):
     """Accept a request only after the IPC server has authenticated the local owner peer.
 
     The user field guards against stale UI identity. It cannot select an account.
+    The designated Desktop actor's roster role governs household administration.
     """
     if not isinstance(params, dict) or not isinstance(action := params.get("action"), str) or action not in _FIELDS:
         raise ValueError("household_context_payload_invalid")
@@ -60,12 +61,23 @@ def desktop_household_context(users, params):
         raise ValueError("household_context_source_revision_invalid")
 
     owner = users.admin_user()
-    if (owner is None or not owner.is_active or owner.role not in {"admin", "owner"}
-            or params["user"] != owner.user_id):
+    if owner is None or not owner.is_active or params["user"] != owner.user_id:
         raise PermissionError("household_context_access_denied")
     actor = owner.user_id
     store = HouseholdContextStore(users)
 
+    if action == "read_preferences":
+        return asdict(store.read_preferences(actor_user_id=actor))
+    if action == "preview_preferences":
+        return asdict(store.preview_legacy_preferences(actor_user_id=actor))
+    if action == "save_preferences":
+        return asdict(store.save_preferences(
+            actor_user_id=actor, preferences=_preferences(params["preferences"]),
+            expected_revision=params["expected_revision"], source_revision=params.get("source_revision"),
+        ))
+
+    if owner.role not in {"admin", "owner"}:
+        raise PermissionError("household_context_access_denied")
     if action == "read_profile":
         return asdict(store.read_household_for_edit(actor_user_id=actor))
     if action == "preview_recovery":
@@ -76,15 +88,6 @@ def desktop_household_context(users, params):
         if "source_revision" in params:
             return asdict(store.apply_recovery(**values, source_revision=params["source_revision"]))
         return asdict(store.save_household(**values))
-    if action == "read_preferences":
-        return asdict(store.read_preferences(actor_user_id=actor))
-    if action == "preview_preferences":
-        return asdict(store.preview_legacy_preferences(actor_user_id=actor))
-    if action == "save_preferences":
-        return asdict(store.save_preferences(
-            actor_user_id=actor, preferences=_preferences(params["preferences"]),
-            expected_revision=params["expected_revision"], source_revision=params.get("source_revision"),
-        ))
 
     revision = params["revision"]
     if type(revision) is not int or revision <= 0:

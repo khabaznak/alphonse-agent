@@ -159,6 +159,30 @@ describe("People and My preferences", () => {
     }
   });
 
+
+  it("offers a retry when registered-account loading fails without inventing contact availability", async () => {
+    let attempt = 0;
+    daemonRequest.mockImplementation(async (method, parameters) => {
+      if (method === "users") {
+        if (++attempt === 1) throw new Error("fixtures are temporarily unavailable");
+        return { users: [owner] };
+      }
+      if (parameters.action === "read_profile") return { status: "available", revision: 4, value: profile };
+      throw new Error(method);
+    });
+    const ui = await mount();
+    try {
+      await ui.render(<HouseholdPeopleSettings user="owner" isAdmin onManageAccounts={() => {}} />);
+      expect(ui.host.querySelector('[role="alert"]')?.textContent).toContain("Account directory could not be loaded");
+      expect(ui.host.textContent).toContain("Contact status is unavailable");
+      await ui.click("Retry accounts");
+      expect(ui.host.querySelector('[role="alert"]')).toBeNull();
+      expect(ui.host.textContent).toContain("No route");
+    } finally {
+      await ui.close();
+    }
+  });
+
   it("retains a relationship draft on failure and saves it with its explicit direction", async () => {
     const other = { person_id: "jo", name: member.display_name, kind: "person" as const, user_id: member.user_id };
     const current = { ...profile, people: [...profile.people, other] };

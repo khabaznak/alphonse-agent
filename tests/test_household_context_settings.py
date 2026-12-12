@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from alphonse.agent_v2 import household_context_settings
-from alphonse.agent_v2.household_context import HouseholdContextStore
+from alphonse.agent_v2.household_context import HouseholdContextStore, HouseholdProfile, MemberPreferences
 from alphonse.agent_v2.ipc import PROTOCOL_VERSION, V2DaemonClient, V2DaemonServer
 from alphonse.agent_v2.users import V2UserStore
 
@@ -81,6 +81,70 @@ def test_desktop_context_persists_and_never_infers_conversation_use(tmp_path, mo
             users.update_user(owner.user_id, is_active=False)
             with pytest.raises(RuntimeError, match="household_context_access_denied"):
                 request("read_preferences")
+        finally:
+            server.stop()
+
+
+def test_desktop_designated_member_can_manage_only_their_preferences(tmp_path):
+    users = V2UserStore(tmp_path / "state.sqlite")
+    designated_user = users.onboard(display_name="Synthetic Desktop actor", users_root=tmp_path / "users")
+    other = users.create_user(display_name="Synthetic other", user_id="other", role="admin")
+    users.profile_path(designated_user.user_id).write_text("Earlier own preference.\n", encoding="utf-8")
+    users.profile_path(other.user_id).write_text("Earlier other preference.\n", encoding="utf-8")
+
+    store = HouseholdContextStore(users, legacy_config_dir=tmp_path / "legacy")
+    shared = store.save_household(
+        actor_user_id=designated_user.user_id, profile=HouseholdProfile(interaction_defaults="Shared sentinel"),
+        expected_revision=0,
+    )
+    other_preferences = MemberPreferences(address_name="Private other sentinel")
+    store.save_preferences(actor_user_id=other.user_id, preferences=other_preferences, expected_revision=0)
+    users.update_user(designated_user.user_id, role="member")
+    assert users.admin_user().user_id == designated_user.user_id
+
+    daemon = SimpleNamespace(runtime=SimpleNamespace(user_store=users), experimental_owner_only=True)
+    with TemporaryDirectory(prefix="alph-context-", dir="/tmp") as socket_dir:
+        server = V2DaemonServer(daemon, f"{socket_dir}/test.sock", experimental_owner_ingress=True)
+        server.start()
+        client = V2DaemonClient(server.socket_path)
+
+        def request(action, **params):
+            params.setdefault("user", designated_user.user_id)
+            return client.request("desktop_household_context", action=action, **params)
+
+        try:
+            assert request("read_preferences") == {"status": "missing", "revision": 0, "value": None}
+            preview = request("preview_preferences")
+            assert any(source["content"] == "Earlier own preference.\n" for source in preview["sources"])
+            assert "Earlier other preference" not in str(preview)
+            preferences = {"address_name": "My preferred name", "language": "es", "communication": "", "accessibility": ""}
+            saved = request("save_preferences", preferences=preferences, expected_revision=0,
+                            source_revision=preview["source_revision"])
+            assert saved == {"status": "saved", "revision": 1, "value": preferences}
+            assert request("read_preferences") == {**saved, "status": "available"}
+            assert users.profile_path(designated_user.user_id).read_text(encoding="utf-8") == "Earlier own preference.\n"
+
+            for action, params in (
+                ("read_profile", {}),
+                ("preview_recovery", {}),
+                ("availability", {"revision": shared.revision}),
+                ("save_profile", {"profile": {"interaction_defaults": "", "notes": [], "people": [], "relationships": []},
+                                  "expected_revision": shared.revision}),
+            ):
+                with pytest.raises(RuntimeError, match="household_context_access_denied"):
+                    request(action, **params)
+
+            for action, params in (
+                ("read_preferences", {}),
+                ("preview_preferences", {}),
+                ("save_preferences", {"preferences": preferences, "expected_revision": 1}),
+                ("read_profile", {}),
+            ):
+                with pytest.raises(RuntimeError, match="household_context_access_denied"):
+                    request(action, user=other.user_id, **params)
+
+            assert store.read_preferences(actor_user_id=other.user_id).value == other_preferences
+            assert store.read_household(actor_user_id=designated_user.user_id).value == shared.value
         finally:
             server.stop()
 
