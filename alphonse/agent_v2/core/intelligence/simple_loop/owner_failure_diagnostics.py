@@ -48,7 +48,7 @@ _DESCRIPTIONS = {
 }
 
 
-def _resolve_failed_request(conn, actor: str, message_id: str) -> tuple[dict, str]:
+def _resolve_failed_request(conn, actor: str, message_id: str) -> tuple[dict, str, dict]:
     """Resolve an exact blocked Desktop request under its current owner.
 
     The binding is historical context only, never authorization for an action.
@@ -88,24 +88,39 @@ def _resolve_failed_request(conn, actor: str, message_id: str) -> tuple[dict, st
                       'effects': 'not established by this diagnostic'}
         digest = hashlib.sha256(json.dumps([actor, message_id, row['history_event_id'], row['task_state_json']],
             ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
-        return diagnostic, digest
+        return diagnostic, digest, raw
     except (sqlite3.Error, ValueError, TypeError, KeyError, IndexError, AttributeError):
         raise ValueError('owner_failure_reference_unavailable') from None
 
 
 def bind_failed_request(conn, actor: str, message_id: str) -> dict:
-    _, digest = _resolve_failed_request(conn, actor, message_id)
+    _, digest, _ = _resolve_failed_request(conn, actor, message_id)
     return {'message_id': message_id, 'sha256': digest}
 
 
-def load_bound_failed_request(conn, actor: str, binding: object) -> dict:
+def load_bound_failed_request(conn, actor: str, binding: object, *, include_activity: bool = True) -> dict:
     if (not isinstance(binding, dict) or set(binding) != {'message_id', 'sha256'}
             or not isinstance(binding['sha256'], str) or re.fullmatch(r'[0-9a-f]{64}', binding['sha256']) is None):
         raise ValueError('owner_failure_reference_unavailable')
-    diagnostic, digest = _resolve_failed_request(conn, actor, binding['message_id'])
+    diagnostic, digest, raw = _resolve_failed_request(conn, actor, binding['message_id'])
     if not hmac.compare_digest(binding['sha256'], digest):
         raise ValueError('owner_failure_reference_unavailable')
+    if include_activity:
+        diagnostic.update(_failure_evidence(conn, actor, binding['message_id'], raw))
     return diagnostic
+
+
+def _failure_evidence(conn, actor: str, message_id: str, raw: dict) -> dict:
+    from .owner_failure_recovery import checkpoint_failure_recovery
+    from .owner_work_log import failure_activity_locked
+
+    metadata = raw['metadata']
+    state = metadata['single_loop_checkpoint']['state']
+    evidence = failure_activity_locked(conn, actor, message_id, state, metadata)
+    recovery = checkpoint_failure_recovery(raw)
+    if recovery is not None:
+        evidence['suggested_followup'] = recovery['reply']
+    return evidence
 
 def public_failure_code(error: object, *, cancelled: bool = False) -> str:
     if cancelled:
@@ -152,7 +167,8 @@ def public_failure_code(error: object, *, cancelled: bool = False) -> str:
     }.get(error, 'needs_attention') if isinstance(error, str) else 'needs_attention'
 
 
-def recent_owner_failures(queue, events, *, actor: str, project_id: str, current_message_id: str) -> list[dict]:
+def recent_owner_failures(queue, events, *, actor: str, project_id: str, current_message_id: str,
+                          exclude_message_id: str | None = None) -> list[dict]:
     """Return at most three allowlisted blockers for preceding trusted owner turns.
 
     Source IDs and checkpoints are independently actor/project matched. A
@@ -162,15 +178,19 @@ def recent_owner_failures(queue, events, *, actor: str, project_id: str, current
     if not isinstance(actor, str) or not actor or not isinstance(project_id, str):
         return []
     result = []
+    limit = 3 if exclude_message_id is None else 2
     with queue._connect() as conn:
+        conn.execute('BEGIN')
         # A same-user Telegram or other-channel turn is not authorized to
         # inspect a trusted Desktop ingress merely by sharing an actor ID.
         current = conn.execute('''SELECT 1 FROM v2_trusted_owner_ingress o
             JOIN v2_conversation_events e ON e.event_id=o.history_event_id
-            WHERE o.message_id=? AND o.owner_id=? AND o.history_version=1
+            JOIN v2_users u ON u.user_id=o.owner_id AND u.is_active=1 AND u.role IN ('admin','owner')
+            JOIN v2_user_settings s ON s.key='admin_user_id' AND s.value=o.owner_id
+            WHERE o.message_id=? AND o.owner_id=? AND o.history_version=1 AND o.peer_uid=?
               AND e.owner_user_id=? AND e.project_id=? AND e.role='user'
               AND e.source='desktop' AND e.source_message_id=?''',
-            (current_message_id, actor, actor, project_id, 'inbound:' + current_message_id)).fetchone()
+            (current_message_id, actor, os.getuid(), actor, project_id, 'inbound:' + current_message_id)).fetchone()
         if current is None:
             return []
         for event in reversed(events):
@@ -179,12 +199,13 @@ def recent_owner_failures(queue, events, *, actor: str, project_id: str, current
                     or not re.fullmatch(r'inbound:[0-9a-f]{32}', source)):
                 continue
             message_id = source[8:]
-            if message_id == current_message_id:
+            if message_id in (current_message_id, exclude_message_id):
                 continue
             row = conn.execute('''SELECT c.task_state_json, o.history_event_id, o.history_version FROM v2_task_checkpoints c
                 JOIN v2_trusted_owner_ingress o ON o.message_id=c.task_id
-                WHERE c.task_id=? AND c.owner_id=? AND o.owner_id=? AND coalesce(c.project_id,'')=?''',
-                (message_id, actor, actor, project_id)).fetchone()
+                WHERE c.task_id=? AND c.owner_id=? AND o.owner_id=? AND o.peer_uid=?
+                  AND coalesce(c.project_id,'')=?''',
+                (message_id, actor, actor, os.getuid(), project_id)).fetchone()
             if (row is None or row['history_version'] != 1
                     or row['history_event_id'] != getattr(event, 'event_id', None)
                     or getattr(event, 'source', None) != 'desktop'
@@ -221,21 +242,9 @@ def recent_owner_failures(queue, events, *, actor: str, project_id: str, current
                           'observed_at': getattr(event, 'observed_at', None) or None,
                           'description': _DESCRIPTIONS[code],
                           'effects': 'not established by this diagnostic'}
-            from .owner_failure_recovery import checkpoint_failure_recovery
-            recovery = checkpoint_failure_recovery(task)
-            if recovery is not None:
-                diagnostic['suggested_followup'] = recovery['reply']
-            try:
-                # Reuse the same sanitized, actor-bound activity available to
-                # Desktop. Never copy raw arguments, outputs or provider text.
-                from .owner_work_log import owner_work_log
-                activity = owner_work_log(queue, message_id)['events']
-                diagnostic['recorded_activity'] = activity[-10:]
-                diagnostic['earlier_activity_omitted'] = len(activity) > 10
-            except Exception:
-                diagnostic['recorded_activity'] = 'unavailable'
+            diagnostic.update(_failure_evidence(conn, actor, message_id, task))
             result.append(diagnostic)
-            if len(result) == 3:
+            if len(result) == limit:
                 break
     result.reverse()
     return result
