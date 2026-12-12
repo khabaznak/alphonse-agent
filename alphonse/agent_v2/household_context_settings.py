@@ -1,0 +1,95 @@
+"""Trusted Desktop settings adapter for household context and own preferences."""
+
+from dataclasses import asdict
+
+from alphonse.agent_v2.household_context import (
+    HouseholdContextError,
+    HouseholdContextStore,
+    HouseholdNote,
+    HouseholdPerson,
+    HouseholdProfile,
+    HouseholdRelationship,
+    MemberPreferences,
+)
+
+_FIELDS = {
+    "read_profile": set(),
+    "save_profile": {"profile", "expected_revision"},
+    "preview_recovery": set(),
+    "availability": {"revision"},
+    "read_preferences": set(),
+    "save_preferences": {"preferences", "expected_revision"},
+    "preview_preferences": set(),
+}
+
+
+def _profile(value):
+    if not isinstance(value, dict) or set(value) != {"interaction_defaults", "notes", "people", "relationships"}:
+        raise ValueError("household_context_profile_invalid")
+    if any(not isinstance(value[key], list) for key in ("notes", "people", "relationships")):
+        raise ValueError("household_context_profile_invalid")
+    try:
+        return HouseholdProfile(
+            interaction_defaults=value["interaction_defaults"],
+            notes=tuple(HouseholdNote(**item) for item in value["notes"]),
+            people=tuple(HouseholdPerson(**item) for item in value["people"]),
+            relationships=tuple(HouseholdRelationship(**item) for item in value["relationships"]),
+        )
+    except TypeError:
+        raise ValueError("household_context_profile_invalid") from None
+
+
+def _preferences(value):
+    if not isinstance(value, dict) or set(value) != {"address_name", "language", "communication", "accessibility"}:
+        raise ValueError("household_context_preferences_invalid")
+    return MemberPreferences(**value)
+
+
+def desktop_household_context(users, params):
+    """Accept a request only after the IPC server has authenticated the local owner peer.
+
+    The user field guards against stale UI identity. It cannot select an account.
+    """
+    if not isinstance(params, dict) or not isinstance(action := params.get("action"), str) or action not in _FIELDS:
+        raise ValueError("household_context_payload_invalid")
+    required = {"action", "user"} | _FIELDS[action]
+    optional = {"source_revision"} if action in {"save_profile", "save_preferences"} else set()
+    if not required <= params.keys() <= required | optional:
+        raise ValueError("household_context_payload_invalid")
+    if "source_revision" in params and not isinstance(params["source_revision"], str):
+        raise ValueError("household_context_source_revision_invalid")
+
+    owner = users.admin_user()
+    if (owner is None or not owner.is_active or owner.role not in {"admin", "owner"}
+            or params["user"] != owner.user_id):
+        raise PermissionError("household_context_access_denied")
+    actor = owner.user_id
+    store = HouseholdContextStore(users)
+
+    if action == "read_profile":
+        return asdict(store.read_household_for_edit(actor_user_id=actor))
+    if action == "preview_recovery":
+        return asdict(store.preview_recovery(actor_user_id=actor))
+    if action == "save_profile":
+        values = {"actor_user_id": actor, "profile": _profile(params["profile"]),
+                  "expected_revision": params["expected_revision"]}
+        if "source_revision" in params:
+            return asdict(store.apply_recovery(**values, source_revision=params["source_revision"]))
+        return asdict(store.save_household(**values))
+    if action == "read_preferences":
+        return asdict(store.read_preferences(actor_user_id=actor))
+    if action == "preview_preferences":
+        return asdict(store.preview_legacy_preferences(actor_user_id=actor))
+    if action == "save_preferences":
+        return asdict(store.save_preferences(
+            actor_user_id=actor, preferences=_preferences(params["preferences"]),
+            expected_revision=params["expected_revision"], source_revision=params.get("source_revision"),
+        ))
+
+    revision = params["revision"]
+    if type(revision) is not int or revision <= 0:
+        raise HouseholdContextError("invalid", "household_context_revision_invalid")
+    record = store.read_interaction_defaults(actor_user_id=actor)
+    # A persisted revision cannot establish that a conversation used it.
+    status = "unverified" if record.status == "available" and record.revision == revision else "unavailable"
+    return {"status": status}
