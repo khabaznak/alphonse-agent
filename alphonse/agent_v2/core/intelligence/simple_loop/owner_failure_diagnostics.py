@@ -106,12 +106,21 @@ def load_bound_failed_request(conn, actor: str, binding: object, *, include_acti
     if not hmac.compare_digest(binding['sha256'], digest):
         raise ValueError('owner_failure_reference_unavailable')
     if include_activity:
-        from .owner_work_log import failure_activity_locked
-
-        metadata = raw['metadata']
-        state = metadata['single_loop_checkpoint']['state']
-        diagnostic.update(failure_activity_locked(conn, actor, binding['message_id'], state, metadata))
+        diagnostic.update(_failure_evidence(conn, actor, binding['message_id'], raw))
     return diagnostic
+
+
+def _failure_evidence(conn, actor: str, message_id: str, raw: dict) -> dict:
+    from .owner_failure_recovery import checkpoint_failure_recovery
+    from .owner_work_log import failure_activity_locked
+
+    metadata = raw['metadata']
+    state = metadata['single_loop_checkpoint']['state']
+    evidence = failure_activity_locked(conn, actor, message_id, state, metadata)
+    recovery = checkpoint_failure_recovery(raw)
+    if recovery is not None:
+        evidence['suggested_followup'] = recovery['reply']
+    return evidence
 
 def public_failure_code(error: object, *, cancelled: bool = False) -> str:
     if cancelled:
@@ -168,8 +177,6 @@ def recent_owner_failures(queue, events, *, actor: str, project_id: str, current
     """
     if not isinstance(actor, str) or not actor or not isinstance(project_id, str):
         return []
-    from .owner_work_log import failure_activity_locked
-
     result = []
     limit = 3 if exclude_message_id is None else 2
     with queue._connect() as conn:
@@ -235,11 +242,7 @@ def recent_owner_failures(queue, events, *, actor: str, project_id: str, current
                           'observed_at': getattr(event, 'observed_at', None) or None,
                           'description': _DESCRIPTIONS[code],
                           'effects': 'not established by this diagnostic'}
-            from .owner_failure_recovery import checkpoint_failure_recovery
-            recovery = checkpoint_failure_recovery(task)
-            if recovery is not None:
-                diagnostic['suggested_followup'] = recovery['reply']
-            diagnostic.update(failure_activity_locked(conn, actor, message_id, state, task['metadata']))
+            diagnostic.update(_failure_evidence(conn, actor, message_id, task))
             result.append(diagnostic)
             if len(result) == limit:
                 break

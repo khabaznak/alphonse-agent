@@ -76,6 +76,12 @@ def test_owner_followup_sees_prior_safe_failure_without_private_provider_text(
         assert first_status['status'] == 'failed'
         assert first_status['failure_code'] == code
         assert ('failure_recovery' in first_status) is read_settings
+        if read_settings:
+            from alphonse.agent_v2.core.intelligence.simple_loop import owner_failure_recovery
+
+            # Simulate a recovery suggestion already validated by its own receipt contract.
+            monkeypatch.setattr(owner_failure_recovery, 'checkpoint_failure_recovery',
+                                lambda raw: {'reply': 'Synthetic recovery hint.'} if raw['task_id'] == first else None)
         second = queue.enqueue_trusted_local_owner(prompt='What happened to the previous request?', peer_uid=os.getuid(),
                                                    failed_request_message_id=first)
         deadline = time.monotonic() + 8
@@ -89,6 +95,8 @@ def test_owner_followup_sees_prior_safe_failure_without_private_provider_text(
         if read_settings:
             assert provider.prompts[-1].count('Read enabled integration settings') == 1
             assert 'Provider health requires a separate check' in provider.prompts[-1]
+            assert '"suggested_followup": "Synthetic recovery hint."' in provider.prompts[-1]
+            assert provider.prompts[-1].count('Synthetic recovery hint.') == 1
         assert 'not established by this diagnostic' in provider.prompts[-1]
         assert failure not in provider.prompts[-1]
         assert '"failure_code"' not in provider.prompts[-1]
