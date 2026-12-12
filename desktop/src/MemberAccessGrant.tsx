@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { daemonRequest } from "./api";
 import "./memberAccess.css";
 
 type Access = { status: "unavailable" } | { status: "active"; login: string; expires_at: string; owner_login: string };
 
 export function MemberAccessGrant({ owner, member, name }: { owner: string; member: string; name: string }) {
+  const reviewId = useId();
   const [access, setAccess] = useState<Access>();
   const [login, setLogin] = useState("");
   const [review, setReview] = useState(false);
@@ -42,9 +43,13 @@ export function MemberAccessGrant({ owner, member, name }: { owner: string; memb
       setAccess(result);
       setReview(false);
       setLogin("");
-    } catch {
-      setError(action === "grant" ? "Could not confirm access. Check the Mac account name and try again."
-        : "Could not confirm revocation. Check the connection and retry.");
+    } catch (cause) {
+      if (String(cause).includes("member_private_storage_required")) {
+        setError("Member access requires a private database folder. Keep the Alphonse data folder accessible only to your Mac account before granting access.");
+      } else {
+        setError(action === "grant" ? "Could not confirm access. Check the Mac account name and try again."
+          : "Could not confirm revocation. Check the connection and retry.");
+      }
       setReview(false);
     } finally {
       setBusy(false);
@@ -65,13 +70,13 @@ export function MemberAccessGrant({ owner, member, name }: { owner: string; memb
       <p role="status">Access is off. Only use a separate, private Mac account. Keep the household workspace private.</p>
       <p>This lets {name} edit their own preferences and ask about shared household information using your configured model for up to eight hours.</p>
       {review ? <>
-        <p>Allow anyone signed in as <strong>{login.trim()}</strong> on this Mac to use the Alphonse account <strong>{name}</strong>?</p>
+        <p id={reviewId}>Allow anyone signed in as <strong>{login.trim()}</strong> on this Mac to use the Alphonse account <strong>{name}</strong>?</p>
         <div className="household-people-actions">
-          <button type="button" disabled={busy} onClick={() => setReview(false)}>Go back</button>
+          <button type="button" autoFocus aria-describedby={reviewId} disabled={busy} onClick={() => setReview(false)}>Go back</button>
           <button type="button" disabled={busy} className="household-people-primary" onClick={() => void change("grant")}>Grant access</button>
         </div>
       </> : <form onSubmit={event => { event.preventDefault(); if (login.trim()) setReview(true); }}>
-        <label>Member’s Mac account name<input autoComplete="off" required value={login} onChange={event => setLogin(event.target.value)}/></label>
+        <label>Member’s Mac account name<input autoFocus={Boolean(login)} autoComplete="off" required value={login} onChange={event => setLogin(event.target.value)}/></label>
         <button type="submit" disabled={busy || !login.trim()}>Review access</button>
       </form>}
     </>}

@@ -357,7 +357,7 @@ function PeopleSettings({ user, isAdmin, accountRevision, active = true, onManag
         </section>
       </div>
       {active && accountsLoaded && selected.account?.is_active && selected.account.role === "member" && selected.account.user_id !== user &&
-        <MemberAccessGrant key={selected.account.user_id} owner={user} member={selected.account.user_id} name={selected.account.display_name}/>}
+        <MemberAccessGrant key={JSON.stringify([user, selected.account.user_id])} owner={user} member={selected.account.user_id} name={selected.account.display_name}/>}
     </>}
 
     {editor === "person" && <NameEditor
@@ -590,7 +590,7 @@ export function PreferencesSettings({ client }: { client: ReturnType<typeof loca
       </fieldset>
     </form>
     <footer className="household-preferences-footer">
-      {saved ? <Notice title="Preferences saved" detail="They have not been verified in a new conversation."/>
+      {saved ? <Notice title="Preferences saved" detail="Use in chat is unverified."/>
         : <span>{dirty ? "Unsaved changes" : record.status === "missing" ? "No personal preferences saved" : "Saved preferences"}</span>}
       <button type="submit" form={formId} className="household-people-primary" disabled={busy || invalid || !dirty}>{busy ? "Saving…" : "Save preferences"}</button>
     </footer>

@@ -265,7 +265,7 @@ describe("People and My preferences", () => {
         preferences: { ...initialPreferences, address_name: "Joséphine" },
       }]);
       expect(ui.host.textContent).toContain("Preferences saved");
-      expect(ui.host.querySelector("footer")?.textContent).toContain("They have not been verified in a new conversation.");
+      expect(ui.host.querySelector("footer")?.textContent).toContain("Use in chat is unverified.");
     } finally {
       await ui.close();
     }
@@ -344,6 +344,12 @@ describe("Household member access", () => {
       await ui.setValue(ui.host.querySelector("input")!, "jolocal");
       await ui.click("Review access");
       expect(ui.host.textContent).toContain("signed in as jolocal");
+      expect(document.activeElement).toBe(ui.button("Go back"));
+      await ui.click("Go back");
+      expect(document.activeElement).toBe(ui.host.querySelector("input"));
+      expect(ui.host.querySelector("input")?.value).toBe("jolocal");
+      await ui.click("Review access");
+      expect(document.activeElement).toBe(ui.button("Go back"));
       expect(daemonRequest.mock.lastCall).toEqual(["desktop_member_access", { action: "status", user: "owner", member: "member" }]);
       await ui.click("Grant access");
       expect(daemonRequest.mock.lastCall).toEqual(["desktop_member_access", {
@@ -353,6 +359,28 @@ describe("Household member access", () => {
       await ui.click("Revoke access");
       expect(daemonRequest.mock.lastCall).toEqual(["desktop_member_access", { action: "revoke", user: "owner", member: "member" }]);
       expect(ui.host.textContent).toContain("Access is off");
+    } finally {
+      await ui.close();
+    }
+  });
+
+  it("explains why a public database folder prevents a grant", async () => {
+    daemonRequest.mockImplementation(async (method, params) => {
+      if (method === "users") return { users: [owner, member] };
+      if (method === "desktop_household_context") return { status: "available", revision: 1, value: profile };
+      if (params.action === "grant") throw new Error("PermissionError: member_private_storage_required");
+      return { status: "unavailable" };
+    });
+    const ui = await mount();
+    try {
+      await ui.render(<HouseholdPeopleSettings user="owner" isAdmin onManageAccounts={vi.fn()}/>);
+      await ui.click(/Jo Ramos/);
+      await ui.setValue(ui.host.querySelector("input")!, "jolocal");
+      await ui.click("Review access");
+      await ui.click("Grant access");
+      expect(ui.host.textContent).toContain("requires a private database folder");
+      expect(ui.host.textContent).toContain("Access is off");
+      expect(ui.host.querySelector("input")?.value).toBe("jolocal");
     } finally {
       await ui.close();
     }

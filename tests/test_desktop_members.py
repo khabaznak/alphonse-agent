@@ -295,3 +295,19 @@ def test_noninteractive_service_login_rejected(monkeypatch):
     monkeypatch.setattr(pwd, "getpwuid", lambda uid: account)
     with pytest.raises(PermissionError):
         desktop_members._uid("bot")
+
+
+def test_public_database_directory_blocks_grant_and_invalidates_reads(active, monkeypatch):
+    f = active
+    assert desktop_members._private_database(f.users.db_path)
+    # Use a temporary tree under /tmp, independent of a private home folder.
+    with TemporaryDirectory(dir="/tmp") as directory:
+        db = Path(directory) / "synthetic.db"
+        db.touch(mode=0o600)
+        os.chmod(directory, 0o755)
+        assert not desktop_members._private_database(db)
+    monkeypatch.setattr(desktop_members, "_private_database", lambda path: False)
+    with pytest.raises(RuntimeError, match="member_access_unavailable"):
+        f.client.request("member_context", action="read_preferences", **f.identity)
+    with pytest.raises(RuntimeError, match="member_private_storage_required"):
+        f.manage("grant", login="fixture")

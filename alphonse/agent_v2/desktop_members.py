@@ -30,6 +30,23 @@ def _require(ok):
         raise PermissionError(_DENIED)
 
 
+def _private_database(path):
+    # An untraversable owner directory also covers SQLite WAL, SHM and
+    # replacement files. Do not change the permissions of user-owned paths.
+    try:
+        db = Path(path).expanduser().resolve(strict=True)
+        info = db.stat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            return False
+        for parent in db.parents:
+            info = parent.stat()
+            if info.st_uid == os.getuid() and not info.st_mode & 0o011:
+                return True
+    except (OSError, RuntimeError):
+        pass
+    return False
+
+
 def _uid(login):
     _require(isinstance(login, str) and login and "\0" not in login)
     try:
@@ -84,7 +101,8 @@ class DesktopMembers:
         return owner
 
     def _validate(self, grant):
-        _require(self._grants.get(grant.uid) is grant and self._owner() == grant.owner
+        _require(self._grants.get(grant.uid) is grant and _private_database(self.users.db_path)
+                 and self._owner() == grant.owner
                  and time.time() < grant.expires and time.monotonic() < grant.deadline
                  and _uid(grant.login) == grant.uid
                  and self.users.get_user(grant.member.user_id) == grant.member)
@@ -103,6 +121,8 @@ class DesktopMembers:
                      and "/" not in member and member not in {".", ".."})
             prior = next((g for g in self._grants.values() if g.member.user_id == member), None)
             if action == "grant":
+                if not _private_database(self.users.db_path):
+                    raise PermissionError("member_private_storage_required")
                 actor = self.users.get_user(member)
                 _require(actor and actor.is_active and actor.role == "member")
                 uid = _uid(params["login"])
