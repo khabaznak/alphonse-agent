@@ -70,16 +70,19 @@ export function readHouseholdAvailability(user: string, revision: number) {
   return householdRequest<{ status: "verified" | "unverified" | "unavailable" }>(user, "availability", { revision });
 }
 
-export function readMemberPreferences(user: string) {
-  return householdRequest<ContextRecord<MemberPreferences>>(user, "read_preferences");
+type PreferenceRequest = <T>(action: "read_preferences" | "save_preferences" | "preview_preferences", values?: Record<string, unknown>) => Promise<T>;
+
+export function preferenceClient(request: PreferenceRequest) {
+  return {
+    read: () => request<ContextRecord<MemberPreferences>>("read_preferences"),
+    preview: () => request<MemberPreferencePreview>("preview_preferences"),
+    save: (preferences: MemberPreferences, expectedRevision: number, sourceRevision?: string) =>
+      request<ContextRecord<MemberPreferences>>("save_preferences", {
+        preferences, expected_revision: expectedRevision, ...(sourceRevision === undefined ? {} : { source_revision: sourceRevision }),
+      }),
+  };
 }
 
-export function saveMemberPreferences(user: string, preferences: MemberPreferences, expectedRevision: number, sourceRevision?: string) {
-  return householdRequest<ContextRecord<MemberPreferences>>(user, "save_preferences", {
-    preferences, expected_revision: expectedRevision, ...(sourceRevision === undefined ? {} : { source_revision: sourceRevision }),
-  });
-}
-
-export function previewMemberPreferences(user: string) {
-  return householdRequest<MemberPreferencePreview>(user, "preview_preferences");
+export function localPreferences(user: string) {
+  return preferenceClient((action, values) => householdRequest(user, action, values));
 }

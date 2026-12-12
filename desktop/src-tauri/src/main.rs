@@ -22,6 +22,8 @@ mod owner_bash_settings;
 #[cfg(target_os = "macos")]
 mod protected_owner_ingress;
 
+mod member_access;
+
 const PROTOCOL_VERSION: u8 = 1;
 const DAEMON_PING_TIMEOUT: Duration = Duration::from_secs(2);
 const DESKTOP_POLL_TIMEOUT: Duration = Duration::from_secs(5);
@@ -244,6 +246,10 @@ async fn ipc_request_at(
 
 async fn ipc_exchange(path: &Path, method: &str, params: Value) -> Result<Value, IpcError> {
     let mut stream = UnixStream::connect(path).await.map_err(IpcError::Connect)?;
+    ipc_stream(&mut stream, method, params).await
+}
+
+async fn ipc_stream(stream: &mut UnixStream, method: &str, params: Value) -> Result<Value, IpcError> {
     let request = json!({
         "version": PROTOCOL_VERSION,
         "request_id": format!("desktop-{}", method),
@@ -334,6 +340,7 @@ fn main() {
             desktop_diagnostic_project_id,
             ensure_daemon,
             daemon_request,
+            member_access::member_request,
             open_account_consent,
             stop_daemon,
             show_in_finder,

@@ -1,0 +1,42 @@
+.member-desktop {
+  height: 100%;
+  overflow: auto;
+  padding: clamp(20px, 4vw, 44px);
+  background: var(--canvas);
+  overflow-wrap: anywhere;
+}
+.member-join, .member-workspace {
+  width: min(100%, 800px);
+  margin: 0 auto;
+}
+.member-join {
+  max-width: 490px;
+  margin-top: max(0px, (100vh - 640px) / 2);
+}
+.member-join form { padding: 28px; }
+.member-desktop h1, .member-desktop h2 {
+  margin: 0;
+  font-family: var(--font-display);
+}
+.member-workspace > h2 { margin-top: 12px; }
+.member-access {
+  display: grid;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.member-access form {
+  display: flex;
+  align-items: end;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.member-access form label { flex: 1 1 200px; }
+.member-access [role="alert"] { color: var(--danger); }
+.member-answer:not(:empty) {
+  padding: 14px;
+  background: var(--surface-subtle);
+  border-radius: var(--radius-control);
+  white-space: pre-wrap;
+}
+.member-answer:empty { display: none; }
+.household-preferences-footer .household-people-notice { flex: 1 1 170px; }

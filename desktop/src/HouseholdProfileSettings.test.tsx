@@ -116,8 +116,9 @@ describe("Household profile settings", () => {
     availability.mockResolvedValueOnce({ status: "unverified" }).mockResolvedValueOnce({ status: "verified" });
     await click("Check availability");
     expect(element.textContent).toContain("Use in a conversation hasn’t been verified");
+    expect(element.textContent).toContain("Send a new message, then check again.");
     await click("Check availability");
-    expect(element.textContent).toContain("Use verified in a conversation");
+    expect(element.textContent).toContain("Supplied to a conversation");
     expect(availability.mock.calls).toEqual([["owner", 4], ["owner", 4]]);
   });
 

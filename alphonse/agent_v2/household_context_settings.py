@@ -51,6 +51,15 @@ def desktop_household_context(users, params):
     The user field guards against stale UI identity. It cannot select an account.
     The designated Desktop actor's roster role governs household administration.
     """
+    return _context_for_actor(users, params, users.admin_user(), allow_household=True)
+
+
+def member_preferences(users, params, actor, authorize):
+    """Caller holds the member session fence and supplies its authenticated user."""
+    return _context_for_actor(users, params, actor, allow_household=False, authorize=authorize)
+
+
+def _context_for_actor(users, params, actor_record, *, allow_household, authorize=None):
     if not isinstance(params, dict) or not isinstance(action := params.get("action"), str) or action not in _FIELDS:
         raise ValueError("household_context_payload_invalid")
     required = {"action", "user"} | _FIELDS[action]
@@ -60,10 +69,9 @@ def desktop_household_context(users, params):
     if "source_revision" in params and not isinstance(params["source_revision"], str):
         raise ValueError("household_context_source_revision_invalid")
 
-    owner = users.admin_user()
-    if owner is None or not owner.is_active or params["user"] != owner.user_id:
+    if actor_record is None or not actor_record.is_active or params["user"] != actor_record.user_id:
         raise PermissionError("household_context_access_denied")
-    actor = owner.user_id
+    actor = actor_record.user_id
     store = HouseholdContextStore(users)
 
     if action == "read_preferences":
@@ -72,11 +80,11 @@ def desktop_household_context(users, params):
         return asdict(store.preview_legacy_preferences(actor_user_id=actor))
     if action == "save_preferences":
         return asdict(store.save_preferences(
-            actor_user_id=actor, preferences=_preferences(params["preferences"]),
+            actor_user_id=actor, preferences=_preferences(params["preferences"]), authorize=authorize,
             expected_revision=params["expected_revision"], source_revision=params.get("source_revision"),
         ))
 
-    if owner.role not in {"admin", "owner"}:
+    if not allow_household or actor_record.role not in {"admin", "owner"}:
         raise PermissionError("household_context_access_denied")
     if action == "read_profile":
         return asdict(store.read_household_for_edit(actor_user_id=actor))

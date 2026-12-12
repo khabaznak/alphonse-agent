@@ -16,7 +16,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, replace
 from hashlib import sha256
 from pathlib import Path
-from typing import Generic, Iterator, Literal, TypeVar
+from typing import Callable, Generic, Iterator, Literal, TypeVar
 
 from alphonse.agent_v2.agent_config import (
     GLOBAL_CONTEXT_FILE,
@@ -279,7 +279,7 @@ class HouseholdContextStore:
 
     def save_preferences(
         self, *, actor_user_id: str, preferences: MemberPreferences, expected_revision: int,
-        source_revision: str | None = None,
+        source_revision: str | None = None, authorize: Callable[[], None] | None = None,
     ) -> ContextRecord[MemberPreferences]:
         """Save structured choices. Supply the source revision when adopting a legacy preview."""
         with self._transaction(write=True) as conn:
@@ -297,6 +297,10 @@ class HouseholdContextStore:
             if source_revision is not None:
                 preview = self._preview_preferences(conn, actor_user_id)
                 _require_reviewed_sources(source_revision, preview)
+            # Revalidate the grant after acquiring the write lock and any
+            # recovery reads. The active actor row cannot change before commit.
+            if authorize is not None:
+                authorize()
             conn.execute("""INSERT INTO v2_member_context_preferences (user_id, revision, payload, recovery_revision)
                 VALUES (?, ?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET
                 revision=excluded.revision, payload=excluded.payload, recovery_revision=excluded.recovery_revision""",
