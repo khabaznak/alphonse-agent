@@ -5,7 +5,8 @@ import json
 import pytest
 
 from alphonse.agent_v2.jev_context import PER_QUESTION_BYTES, PER_REQUEST_BYTES, encoded_size, tactical_review_state
-from alphonse.agent_v2.system_one import JevCriterionDecisionProvider, SystemOneSettings, TypeSafeSystemOneClient
+from alphonse.agent_v2.evaluation.legacy_system_one import LegacyJevProvider
+from alphonse.agent_v2.system_one import SystemOneSettings, TypeSafeSystemOneClient
 
 
 def large_search():
@@ -27,7 +28,7 @@ def provider_with_positive_transport():
             assert encoded_size({'state': payload['state'], 'questions': {name: question}}) <= PER_QUESTION_BYTES
         return {'model': 'fixture', 'answers': {name: {'type': 'noul', 'noul': .99} for name in payload['questions']},
                 'usage': {'input_tokens': 100}}
-    return JevCriterionDecisionProvider(SystemOneSettings(api_key='fixture'), transport=transport), calls
+    return LegacyJevProvider(SystemOneSettings(api_key='fixture'), transport=transport), calls
 
 
 def test_oversized_memory_search_is_canonical_bounded_and_cannot_complete_or_approve_retry():
@@ -77,7 +78,7 @@ def test_large_opaque_result_requires_a_targeted_observation_instead_of_silent_s
 @pytest.mark.parametrize('purpose', ['admission', 'admission_curation', 'completion_review', 'act_judgments',
                                    'evaluate_tactical_progress', 'recall_selection', 'review_memory_candidates'])
 def test_shared_boundary_blocks_oversized_states_before_network_for_any_decision(purpose):
-    provider = JevCriterionDecisionProvider(SystemOneSettings(api_key='fixture'),
+    provider = LegacyJevProvider(SystemOneSettings(api_key='fixture'),
         transport=lambda *args: pytest.fail('Oversized input must not be sent'))
     with pytest.raises(ValueError, match='system_one_context_budget_exceeded'):
         provider._evaluate(purpose=purpose, state={'required': '漢' * 12000},

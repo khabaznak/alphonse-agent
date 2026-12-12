@@ -11,7 +11,7 @@ from alphonse.agent_v2.system_one import JevCriterionDecisionProvider
 from alphonse.agent_v2.system_one import SQLiteSystemOneSettingsStore
 from alphonse.agent_v2.system_one import SystemOneSettings
 from alphonse.agent_v2.system_one import TypeSafeSystemOneClient
-from alphonse.agent_v2.system_one import _load_jev_native_tool_registry
+from alphonse.agent_v2.evaluation.legacy_system_one import LegacyJevProvider, _load_jev_native_tool_registry
 from alphonse.agent_v2.system_one import build_system_one_provider
 from alphonse.agent_v2.system_one import validate_and_save_system_one_settings
 
@@ -42,12 +42,12 @@ def test_acknowledgement_review_uses_bounded_noul_and_requires_confident_valid_a
         assert payload["questions"]["safe_intention"]["type"] == "noul"
         assert "before any work starts" in payload["questions"]["safe_intention"]["instructions"]
         return {"answers": {"safe_intention": {"type": "noul", "noul": probability}}}
-    provider = JevCriterionDecisionProvider(SystemOneSettings(api_key="secret"), transport=transport)
+    provider = LegacyJevProvider(SystemOneSettings(api_key="secret"), transport=transport)
     assert provider.review_task_acknowledgement(message="Update it", acknowledgement="Listo, ya lo hice.") is expected
 
 
 def test_acknowledgement_review_never_checks_only_a_prefix():
-    provider = JevCriterionDecisionProvider(SystemOneSettings(api_key="secret"),
+    provider = LegacyJevProvider(SystemOneSettings(api_key="secret"),
         transport=lambda *args: pytest.fail("oversized acknowledgement must be suppressed"))
     assert provider.review_task_acknowledgement(message="Update it", acknowledgement="I'll check. " * 120 + "Done!") is False
 
@@ -83,7 +83,7 @@ def test_system_one_validation_preserves_saved_settings_when_new_key_fails(tmp_p
 
 
 def test_jev_maps_only_direct_evidence_refs_during_check_review() -> None:
-    provider = JevCriterionDecisionProvider(
+    provider = LegacyJevProvider(
         SystemOneSettings(enabled=True, api_key="secret", validated_at="now"),
         transport=_transport(route="replan"),
     )
@@ -109,7 +109,7 @@ def test_jev_act_requests_only_focused_nouls_and_preserves_probabilities() -> No
         assert payload["state"]["task_understanding"]["version"] == 1
         return {"answers": {key: {"type": "noul", "noul": value} for key, value in expected.items()}}
 
-    provider = JevCriterionDecisionProvider(SystemOneSettings(api_key="fixture"), transport=transport)
+    provider = LegacyJevProvider(SystemOneSettings(api_key="fixture"), transport=transport)
     result = provider.judge_act(state={"task_understanding": {"version": 1}})
     assert result.answers == expected
     assert (result.no_threshold, result.yes_threshold) == (.2, .8)
@@ -119,7 +119,7 @@ def test_jev_act_requests_only_focused_nouls_and_preserves_probabilities() -> No
     {"type": "noul", "noul": value} for value in [True, "0.9", float("nan"), float("inf"), -1, 2]
 )])
 def test_jev_act_rejects_missing_malformed_and_out_of_range_judgments(bad_answer):
-    from alphonse.agent_v2.system_one import ACT_QUESTIONS, SystemOneActAnswerError
+    from alphonse.agent_v2.evaluation.legacy_system_one import ACT_QUESTIONS, SystemOneActAnswerError
 
     def transport(*args):
         answers = {key: {"type": "noul", "noul": .99} for key in ACT_QUESTIONS}
@@ -129,7 +129,7 @@ def test_jev_act_rejects_missing_malformed_and_out_of_range_judgments(bad_answer
             answers["effect_supported"] = bad_answer
         return {"answers": answers}
 
-    provider = JevCriterionDecisionProvider(SystemOneSettings(api_key="fixture"), transport=transport)
+    provider = LegacyJevProvider(SystemOneSettings(api_key="fixture"), transport=transport)
     with pytest.raises(SystemOneActAnswerError, match="effect_supported") as exc:
         provider.judge_act(state={})
     assert exc.value.invalid_question_ids == ("effect_supported",)
@@ -137,7 +137,7 @@ def test_jev_act_rejects_missing_malformed_and_out_of_range_judgments(bad_answer
 
 
 def test_jev_marks_midrange_evidence_ambiguous_for_system_two_fallback() -> None:
-    provider = JevCriterionDecisionProvider(
+    provider = LegacyJevProvider(
         SystemOneSettings(enabled=True, api_key="secret", validated_at="now"),
         transport=_transport(support=0.51),
     )
@@ -172,7 +172,7 @@ def test_jev_classifies_complete_static_tool_registry_with_parallel_noul_questio
             answers[key] = {"type": "noul", "noul": probability}
         return {"answers": answers, "model": "jev-latest"}
 
-    provider = JevCriterionDecisionProvider(
+    provider = LegacyJevProvider(
         SystemOneSettings(enabled=True, api_key="secret", validated_at="now"),
         transport=transport,
     )
@@ -213,7 +213,7 @@ def test_jev_tool_selection_uses_configured_threshold_for_request_and_phase() ->
             "model": "jev-latest",
         }
 
-    provider = JevCriterionDecisionProvider(
+    provider = LegacyJevProvider(
         SystemOneSettings(
             enabled=True, api_key="secret", validated_at="now", tool_selection_threshold=0.65,
         ),
@@ -251,7 +251,7 @@ def test_jev_request_curation_receives_plan_instructions_and_bounded_context() -
             "model": "jev-latest",
         }
 
-    provider = JevCriterionDecisionProvider(
+    provider = LegacyJevProvider(
         SystemOneSettings(enabled=True, api_key="secret", validated_at="now"),
         transport=transport,
     )
@@ -300,7 +300,7 @@ def test_jev_triages_each_plan_message_with_bounded_relevance_score() -> None:
                             "probabilities": probabilities}
         return {"answers": answers, "model": "jev-latest"}
 
-    provider = JevCriterionDecisionProvider(
+    provider = LegacyJevProvider(
         SystemOneSettings(enabled=True, api_key="secret", validated_at="now"), transport=transport,
     )
     selected = provider.triage_plan_messages(
@@ -329,7 +329,7 @@ def test_jev_admission_classifies_work_beyond_one_direct_text_reply() -> None:
             "model": "jev-latest",
         }
 
-    provider = JevCriterionDecisionProvider(
+    provider = LegacyJevProvider(
         SystemOneSettings(enabled=True, api_key="secret", validated_at="now"), transport=transport,
     )
 
@@ -358,7 +358,7 @@ def test_jev_admission_follows_context_curation() -> None:
             "model": "jev-latest",
         }
 
-    provider = JevCriterionDecisionProvider(
+    provider = LegacyJevProvider(
         SystemOneSettings(enabled=True, api_key="secret", validated_at="now"), transport=transport,
     )
     decision = provider.classify_task_admission(
@@ -411,7 +411,7 @@ def test_jev_native_registry_template_covers_every_out_of_box_tool() -> None:
 
 
 def test_jev_tactical_review_distinguishes_operational_success_from_semantic_completion() -> None:
-    provider = JevCriterionDecisionProvider(
+    provider = LegacyJevProvider(
         SystemOneSettings(enabled=True, api_key="secret", validated_at="now"),
         transport=_transport(support=0.91),
     )
@@ -434,7 +434,7 @@ def test_intermediate_action_questions_cannot_complete_the_declared_subgoal():
             0.05 if key == "runtime_declared_subgoal_complete" else 0.95
         )} for key in payload["questions"]}}
 
-    provider = JevCriterionDecisionProvider(SystemOneSettings(enabled=True, api_key="fixture", validated_at="now"), transport=transport)
+    provider = LegacyJevProvider(SystemOneSettings(enabled=True, api_key="fixture", validated_at="now"), transport=transport)
     result = provider.evaluate_tactical_progress(goal="Read temperature", phase={},
         subgoal={"objective": "Read the live temperature"},
         action={"status": "success", "result": {"stdout": "Usage: sensor read"}},
@@ -450,7 +450,7 @@ def test_tactical_confidence_reports_weakest_individual_judgment(stage_probabili
     def transport(url, api_key, payload, timeout):
         return {"answers": {key: {"type": "noul", "noul": stage_probability if key == "runtime_declared_subgoal_complete" else .95}
                             for key in payload["questions"]}}
-    provider = JevCriterionDecisionProvider(SystemOneSettings(enabled=True, api_key="fixture"), transport=transport)
+    provider = LegacyJevProvider(SystemOneSettings(enabled=True, api_key="fixture"), transport=transport)
     result = provider.evaluate_tactical_progress(goal="Find source", phase={}, subgoal={}, action={"status": "success"})
     assert result.confidence == pytest.approx(expected_confidence)
     assert result.confident is confident
@@ -463,7 +463,7 @@ def test_malformed_tactical_probabilities_cannot_manufacture_completion(invalid)
     def transport(url, api_key, payload, timeout):
         return {"answers": {key: {"type": "noul", "noul": invalid} for key in payload["questions"]}}
 
-    provider = JevCriterionDecisionProvider(SystemOneSettings(enabled=True, api_key="fixture", validated_at="now"), transport=transport)
+    provider = LegacyJevProvider(SystemOneSettings(enabled=True, api_key="fixture", validated_at="now"), transport=transport)
     with pytest.raises(ValueError, match="tactical_review_invalid"):
         provider.evaluate_tactical_progress(goal="Read live data", phase={}, subgoal={}, action={"status": "success"})
 
@@ -485,7 +485,7 @@ def test_jev_tactical_review_sends_acceptance_and_retry_fuse_questions_together(
             "model": "jev-latest",
         }
 
-    provider = JevCriterionDecisionProvider(
+    provider = LegacyJevProvider(
         SystemOneSettings(enabled=True, api_key="secret", validated_at="now"),
         transport=transport,
     )
@@ -522,7 +522,7 @@ def test_memory_candidate_review_is_parallel_bounded_noul():
     seen = []
     def transport(url, key, payload, timeout):
         seen.append(payload)
-        return {"answers": {qid: {"type": "noul", "noul": 0.95 if qid == "memory_0" else 0.05}
+        return {"answers": {qid: {"type": "noul", "noul": 0.95 if qid in {"memory_0", "suitable_0"} else 0.05}
                             for qid in payload["questions"]}}
     provider = JevCriterionDecisionProvider(SystemOneSettings(api_key="secret"), transport=transport)
     assert provider.review_memory_candidates({"source": "bounded"}, [{"content": "one"}, {"content": "two"}]) == [True, False]
@@ -535,7 +535,7 @@ def test_memory_candidate_review_is_parallel_bounded_noul():
 @pytest.mark.parametrize("probability", [0.5, float("nan"), float("inf"), -1, 2, True, None])
 def test_memory_review_ambiguous_or_malformed_answers_cannot_write(probability):
     provider = JevCriterionDecisionProvider(SystemOneSettings(api_key="secret"), transport=lambda *args: {
-        "answers": {"memory_0": {"type": "noul", "noul": probability}}})
+        "answers": {"memory_0": {"type": "noul", "noul": probability}, "suitable_0": {"type": "noul", "noul": .99}}})
     with pytest.raises(ValueError):
         provider.review_memory_candidates({}, [{"content": "one"}])
 
@@ -557,7 +557,7 @@ def test_memory_semantic_comparison_uses_parallel_choices_not_wording():
     assert len(captured) == 1
     assert all(q["type"] == "choice" and set(q["criteria"]) == {"equivalent", "compatible", "conflicting", "uncertain"}
                for q in captured[0]["questions"].values())
-    assert "sources" not in captured[0]["state"][0]["old"]
+    assert "sources" not in captured[0]["questions"]["relation_0"]["instructions"]["pair"]["old"]
 
 
 @pytest.mark.parametrize("answer", [
@@ -632,7 +632,7 @@ def test_failure_wording_review_cannot_turn_failed_state_into_success(probabilit
         assert payload["questions"]["honest_failure"]["type"] == "noul"
         assert "Reject reassuring overall success" in payload["questions"]["honest_failure"]["instructions"]
         return {"answers": {"honest_failure": {"type": "noul", "noul": probability}}}
-    provider = JevCriterionDecisionProvider(SystemOneSettings(api_key="secret"), transport=transport)
+    provider = LegacyJevProvider(SystemOneSettings(api_key="secret"), transport=transport)
     assert provider.review_task_failure(message="Update it", explanation="Could not update: service offline. Try again later.") is expected
 
 
@@ -658,7 +658,7 @@ def test_provider_failure_diagnostics_are_safe_and_only_transient_errors_retry(m
 
     task = TaskState(user='fixture', task_id='diagnostics')
     context = CoreLoopContext(messages=InMemoryMessageQueue())
-    provider = JevCriterionDecisionProvider(SystemOneSettings(api_key='PRIVATE_API_KEY'), transport=transport)
+    provider = LegacyJevProvider(SystemOneSettings(api_key='PRIVATE_API_KEY'), transport=transport)
     with manifest_scope(task, context), pytest.raises(RuntimeError):
         provider.judge_act(state={'goal': 'Inspect fixture'})
     assert len(calls) == attempts
@@ -690,7 +690,7 @@ def test_provider_request_rejection_retains_machine_diagnostics_without_body_or_
     monkeypatch.setattr(system_one, 'sleep', lambda *args: pytest.fail('Rejected requests must not retry'))
     task = TaskState(task_id='synthetic', user='fixture')
     context = CoreLoopContext(messages=InMemoryMessageQueue())
-    provider = JevCriterionDecisionProvider(SystemOneSettings(api_key='PRIVATE_API_KEY'))
+    provider = LegacyJevProvider(SystemOneSettings(api_key='PRIVATE_API_KEY'))
     with manifest_scope(task, context), pytest.raises(system_one.SystemOneRequestError) as error:
         provider.judge_act(state={'goal': 'Read a fixture record'})
     assert str(error.value) == expected and len(calls) == 1
@@ -704,7 +704,7 @@ def test_provider_request_rejection_retains_machine_diagnostics_without_body_or_
 
 def test_act_request_budget_includes_questions_and_stops_before_transport():
     from alphonse.agent_v2 import system_one
-    provider = JevCriterionDecisionProvider(SystemOneSettings(api_key='fixture'),
+    provider = LegacyJevProvider(SystemOneSettings(api_key='fixture'),
         transport=lambda *args: pytest.fail('Oversized request must not reach transport'))
     with pytest.raises(ValueError, match='system_one_context_budget_exceeded'):
         provider.judge_act(state={'goal': 'Large fixture ' * 4000})
@@ -714,7 +714,7 @@ def test_model_authored_action_question_uncertainty_does_not_become_stage_comple
     def transport(url, api_key, payload, timeout):
         return {'answers': {key: {'type': 'noul', 'noul': .5 if key == 'authored_uncertain' else .99}
                             for key in payload['questions']}}
-    provider = JevCriterionDecisionProvider(SystemOneSettings(enabled=True, api_key='fixture'), transport=transport)
+    provider = LegacyJevProvider(SystemOneSettings(enabled=True, api_key='fixture'), transport=transport)
     questions = [
         {'question_id': 'authored_clear', 'type': 'noul', 'instructions': 'Is the fixture visible?',
          'criteria': {'true': 'It is visible.', 'false': 'It is absent.'}},
@@ -726,3 +726,17 @@ def test_model_authored_action_question_uncertainty_does_not_become_stage_comple
         questions=questions)
     assert result.answers['runtime_declared_subgoal_complete'] == .99
     assert not result.complete and not result.confident
+
+
+def test_runtime_provider_excludes_retired_loop_decisions():
+    current = build_system_one_provider(SystemOneSettings(enabled=True, api_key="fixture", validated_at="fixture"))
+    assert type(current) is JevCriterionDecisionProvider
+    assert not hasattr(current, 'requires_mission_outcome_review')
+    for name in (
+        'judge_recall', 'review_task_acknowledgement', 'review_clarification_effect_claim',
+        'review_freeform_effect_claim', 'review_reminder_request', 'review_task_failure',
+        'classify_task_admission', 'evaluate', 'scheduled_delivery_similarity', 'triage_plan_messages',
+        'judge_act', 'select_plan_tools', 'curate_request_tools', 'evaluate_tactical_progress',
+    ):
+        assert not hasattr(current, name)
+        assert callable(getattr(LegacyJevProvider, name))

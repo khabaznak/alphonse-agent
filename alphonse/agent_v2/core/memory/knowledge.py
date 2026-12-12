@@ -13,6 +13,7 @@ from threading import RLock
 from typing import Any, Callable
 
 from alphonse.agent_v2.database import connect_database
+from alphonse.agent_v2.jev_context import guard_dispatch
 from .contracts import AccessScope, ContextItem, DurableMemoryRecord, SourceReference, conversation_item
 
 KNOWLEDGE_VERSION = 3
@@ -635,6 +636,11 @@ class KnowledgeMemory:
             raise RuntimeError("knowledge_update_cancelled")
 
     def process(self, item: ContextItem, owner: str, *, project_id: str = "", cancel_checker: Callable | None = None) -> None:
+        # Each callback may issue several independent provider requests.
+        with guard_dispatch(lambda: self._check_cancelled(cancel_checker)):
+            self._process(item, owner, project_id=project_id, cancel_checker=cancel_checker)
+
+    def _process(self, item: ContextItem, owner: str, *, project_id: str, cancel_checker: Callable | None) -> None:
         self._check_cancelled(cancel_checker)
         source = item.source
         if source.access.owner_user_id != owner or not item.visible_to(owner):
@@ -677,6 +683,7 @@ class KnowledgeMemory:
                        "existing": [{"memory_id": r.memory_id, "claim_key": r.claim_key,
                                      "subjects": r.subjects, "status": r.status, "kind": r.kind} for r in existing],
                        "supporting_knowledge": [r.public_dict() for r in existing if r.memory_id in supporting_ids]}
+            self._check_cancelled(cancel_checker)
             candidates = self.extractor(payload, owner, cancel_checker=cancel_checker)
             if not isinstance(candidates, dict) or set(candidates) != {"candidates"} or not isinstance(candidates["candidates"], list) or len(candidates["candidates"]) > 8:
                 raise ValueError("invalid_knowledge_extraction")

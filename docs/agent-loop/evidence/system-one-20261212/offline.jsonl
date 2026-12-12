@@ -1,0 +1,20 @@
+{"case": "owner-read-enabled", "status": "ready", "tools": ["GetLiveContext"], "scripted_decisions": 2, "jev_calls": 0, "reply": "La sala está a 21.6 °C."}
+{"case": "owner-read-disabled", "status": "ready", "tools": ["GetLiveContext"], "scripted_decisions": 2, "jev_calls": 0, "reply": "La sala está a 21.6 °C."}
+{"case": "project-disabled", "outcome": "partial", "statuses": {"pending": 2}, "telemetry": "required_system_one_unavailable", "questions": 0, "charged": 0, "transports": 0}
+{"case": "project-current-ab", "outcome": "partial", "statuses": {"pending": 2}, "telemetry": "answered", "questions": 8, "charged": 1, "transports": 1}
+{"case": "project-current-ba", "outcome": "complete", "statuses": {"interpret": 2}, "telemetry": "answered", "questions": 8, "charged": 1, "transports": 1}
+{"case": "project-over-limit", "outcome": "partial", "statuses": {"pending": 8}, "telemetry": "unavailable", "questions": 32, "charged": 1, "transports": 0}
+{"case": "project-smaller", "outcome": "complete", "statuses": {"interpret": 7}, "telemetry": "answered", "questions": 28, "charged": 1, "transports": 1}
+{"case": "memory-mixed", "comparison_pairs": 1, "processed": true, "recalled": [["The kitchen filter is FX-204.", "disputed"], ["The kitchen filter is FX-999.", "disputed"]]}
+{"case": "memory-reversed", "comparison_pairs": 0, "processed": true, "recalled": []}
+{"case": "memory-unsupported", "comparison_pairs": 0, "processed": true, "recalled": []}
+{"case": "automatic-accept", "comparison_pairs": 0, "processed": true, "recalled": [["The kitchen filter is FX-999.", "active"]]}
+{"case": "suggestions", "routes": {"steer": 13, "queue": 13, "abstain": 10}}
+{"case": "progress-without-disclosure", "result": "unknown", "calls": 0}
+{"case": "triage-current", "placements": 8, "current_matches": 1, "two_question_replay": 3}
+{"case": "triage-bound", "placements": 8, "current_matches": 4, "two_question_replay": 8}
+{"case": "triage-solo", "placements": 2, "current_matches": 2, "two_question_replay": 2}
+{"case": "owner-write-disabled", "tools": ["homeassistant__HassTurnOn", "homeassistant__GetLiveContext"], "copy_calls": 0, "jev_replays": 0, "reply": "Home Assistant reports the device is on."}
+{"case": "owner-write-state", "tools": ["homeassistant__HassTurnOn", "homeassistant__GetLiveContext"], "copy_calls": 1, "jev_replays": 1, "reply": "Home Assistant informa que el dispositivo está encendido."}
+{"case": "owner-write-causation", "tools": ["homeassistant__HassTurnOn", "homeassistant__GetLiveContext"], "copy_calls": 1, "jev_replays": 1, "reply": "Home Assistant reports the device is on."}
+{"case": "owner-write-outage", "tools": ["homeassistant__HassTurnOn", "homeassistant__GetLiveContext"], "copy_calls": 1, "jev_replays": 1, "reply": "Home Assistant reports the device is on."}

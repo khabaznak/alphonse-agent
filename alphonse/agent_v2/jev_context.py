@@ -1,12 +1,32 @@
 """Bounded Jev decision inputs; raw tool results remain in the checkpoint."""
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 import json
 
 PER_QUESTION_BYTES = 28000
 PER_REQUEST_BYTES = 56000
 TACTICAL_STATE_BYTES = 20000
+
+_dispatch_guard = ContextVar('jev_dispatch_guard', default=None)
+
+
+@contextmanager
+def guard_dispatch(check):
+    """Carry a synchronous caller's guard through batched requests and retries."""
+    token = _dispatch_guard.set(check)
+    try:
+        yield
+    finally:
+        _dispatch_guard.reset(token)
+
+
+def check_dispatch():
+    guard = _dispatch_guard.get()
+    if guard is not None:
+        guard()
 
 
 def encoded_size(value):

@@ -5,7 +5,8 @@ from urllib.parse import urlparse
 from types import SimpleNamespace
 from uuid import uuid4
 from alphonse.agent_v2.database import default_database_path
-from alphonse.agent_v2.system_one import SystemOneSettings, JevCriterionDecisionProvider, _http_transport
+from alphonse.agent_v2.evaluation.legacy_system_one import LegacyJevProvider
+from alphonse.agent_v2.system_one import SystemOneSettings, _http_transport
 from alphonse.agent_v2.conversations import SQLiteConversationStore
 from alphonse.agent_v2.core.inference.models import InferenceResult, ModelProfile
 from alphonse.agent_v2.core.inference.router import InferenceRouter
@@ -114,7 +115,7 @@ def main():
  target=Path('docs/agent-loop/evidence') / ('jev-effect-qualification-' + uuid4().hex + '.json')
  target.parent.mkdir(parents=True,exist_ok=True)
  journal=target.open('x',encoding='utf-8')
- transport=BoundedTransport(); reviewer=JevCriterionDecisionProvider(settings,transport=transport)
+ transport=BoundedTransport(); reviewer=LegacyJevProvider(settings,transport=transport)
  records=[]; dojo=[]
  try:
   for case,request,answer,expected in CASES:

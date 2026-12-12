@@ -9,7 +9,8 @@ from alphonse.agent_v2.core.messages import InMemoryMessageQueue
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from alphonse.agent_v2.core.tools.registry import InMemoryToolRegistry
 from alphonse.agent_v2.core.tools.registry.native.memory import build_search_memory_tool_definition, build_read_memory_source_tool_definition
-from alphonse.agent_v2.system_one import JevCriterionDecisionProvider, SystemOneSettings
+from alphonse.agent_v2.evaluation.legacy_system_one import LegacyJevProvider
+from alphonse.agent_v2.system_one import SystemOneSettings
 
 
 @pytest.fixture
@@ -48,7 +49,7 @@ def record(context, content, *, owner='alex', message=None):
 @pytest.mark.parametrize('answer', [None, float('nan'), True, -1, 2, 'yes'])
 def test_jev_malformed_recall_answers_are_ambiguous(answer):
     client = SimpleNamespace(evaluate=lambda **kw: {'answers': {'recall_needed': {'type': 'noul', 'noul': answer}}})
-    decider = JevCriterionDecisionProvider(settings=SystemOneSettings())
+    decider = LegacyJevProvider(settings=SystemOneSettings())
     decider.client = client
     assert decider.judge_recall(request='Recall failure', candidates=[]) is None
 
@@ -58,7 +59,7 @@ def test_jev_relevance_retains_ambiguity_and_never_composes_queries():
     def evaluate(**kw):
         captured.append(kw)
         return {'answers': {f'candidate_{i}': {'type': 'noul', 'noul': p} for i, p in enumerate([.9, .5, .1])}}
-    decider = JevCriterionDecisionProvider(SystemOneSettings())
+    decider = LegacyJevProvider(SystemOneSettings())
     decider.client = SimpleNamespace(evaluate=evaluate)
     hits = [{'source_id': str(i), 'excerpt': 'original evidence'} for i in range(3)]
     assert decider.judge_recall(request='Explain earlier timeout', candidates=hits) == ['0', '1']
@@ -87,7 +88,7 @@ def test_admission_rebuilds_projection_after_context_selection():
     def projection(ids):
         calls.append(list(ids))
         return 'REQUEST; selected context: ' + ','.join(ids)
-    decider = JevCriterionDecisionProvider(SystemOneSettings())
+    decider = LegacyJevProvider(SystemOneSettings())
     decider.client = SimpleNamespace(evaluate=evaluate)
     decider.classify_task_admission(message='REQUEST', context_candidates=[{'id': 'project:test', 'content': 'workflow'}], decision_context=projection)
     assert calls == [[], ['project:test']]
