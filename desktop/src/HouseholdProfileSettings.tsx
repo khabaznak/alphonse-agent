@@ -500,7 +500,7 @@ function HouseholdProfileEditor({ user, active }: { user: string; active: boolea
     </form>
     <footer className="household-profile-footer">
       <div role="status"><span>{savedStatus === "verified" && !changed && !sourceRevision && <Check size={16} aria-hidden="true" />}{statusText}</span>
-        {savedStatus === "unverified" && !changed && !sourceRevision && <p>Start a new conversation, then check again.</p>}</div>
+        {savedStatus === "unverified" && !changed && !sourceRevision && <p>This build cannot verify whether a conversation used this revision.</p>}</div>
       <div className="household-profile-actions">
         {record.revision > 0 && !changed && !sourceRevision && savedStatus !== "verified" && <button type="button" disabled={busy} onClick={() => void checkAvailability()}>
           {checking ? "Checking…" : "Check availability"}
