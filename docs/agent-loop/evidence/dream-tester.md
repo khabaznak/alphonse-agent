@@ -13,3 +13,9 @@ A running owner daemon used a disposable household, SQLite, local Unix socket, r
 | Recovery | 1 | A simulated timeout reported incomplete coverage without exposing exception text. No immediate retry. The next weekly occurrence made one new call and delivered a suggestion. Interrupted work waits until a future occurrence instead of resuming the same snapshot. |
 
 An initial foreground fixture omitted raw response and token counts, producing a failed foreground turn. Supplying both allowed ordinary pickup and acknowledgement. An added regression fixture used an invalid queue status and passed after its correction. No live elapsed overnight run, large-context provider limit, native Tauri rendering or simultaneous send and revocation race was assessed. See the separate [Critic review](dream-critic.md) for rendered behavior.
+
+## Revised idle gate · PASS 9/10
+
+Retested `dreaming.py` SHA-256 `adc351ac74ab53c43850961e6dac6641a5e0aed8400cdd27d39ba8be4b31dff8`. The same three focused suites and four temporary probes passed 58 tests in 8.47 seconds. Two explicitly live tests were skipped. The earlier scores and limitations stand.
+
+I aligned the review clock with actual daemon lease time, used a disposable daily seven-day review with idle-only enabled, and held a foreground owner turn inside scripted inference. During that turn there were zero background calls. Once the answer was ready, a review produced one suggestion **before** pickup. The answer remained ready and Desktop pickup and acknowledgement succeeded. In a separate run, new owner IPC ingress while a review was in inference triggered cancellation, zero suggestions and no second review call after the foreground work cleared. The expired-lease and completed-handoff regression fixtures each allowed dispatch, then renewed activity interrupted it and withheld the result. The expiry fixture simulated lease timestamps. I did not wait for a real lease to expire.

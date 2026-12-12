@@ -56,3 +56,13 @@ I independently reran the schedule, study and owner runtime Python modules. Sand
 | Creativity | Not exercised | A direct solution remained available. |
 
 At the decisive moment the right move was to reduce preparation effort while keeping the final decision with the owner. When support changed, withholding the suggestion was prudent. The implementation also withdraws pending offers after unrelated owner messages and clears dismissal records on settings save. Rehearse a future revision with an unrelated update, a changed review time and a dismissal whose supporting evidence ages out of the narrower scope. Check that a valid opportunity survives revalidation, a dismissed equivalent stays quiet and older private excerpts never leave scope. The present pass does not establish indefinite suppression, large-corpus coverage, a live external note service, a native end-to-end send or atomicity across concurrent revocation and submission.
+
+## Idle eligibility recheck
+
+**PASS for the revised idle behavior** on base `5b7bb917`, dreaming.py SHA-256 `adc351ac74ab53c43850961e6dac6641a5e0aed8400cdd27d39ba8be4b31dff8`. Earlier model and Desktop verdicts remain applicable. I independently reran both variants of `test_idle_deferral_and_interrupted_occurrence` and the schedule gate combinations on the disposable daemon and clock. Three tests passed in 1.30 s with no live inference or household data.
+
+- **Expired lease — PASS.** A live lease deferred the review. Its expiration allowed one scripted call. A renewed active lease interrupted it.
+- **Completed draft awaiting pickup — PASS.** A completed checkpoint with a ready handoff allowed one scripted call despite the unexpired lease. Returning to active processing interrupted it.
+- **Idle and time settings — PASS.** Combined gates honored the configured time and idle conditions.
+
+Both interrupted reviews left no offer, reported interruption and avoided immediate replay. This supports the earlier resilience score of 1 and accountability score of 2 for the harness. The correct distinction is whether foreground work is executing or queued. An expired lease or a finished draft alone does not require a response from the owner before another review can start. Recheck mixed states in a future exercise with a parked draft and a separate pending request, verifying that foreground work still takes priority and the draft remains available. No model judgment, real overnight timing or recovery of the parked task itself was exercised.

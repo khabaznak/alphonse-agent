@@ -180,11 +180,18 @@ class Dreaming:
         row = conn.execute('SELECT config FROM v2_dream_policy WHERE owner=?', (owner,)).fetchone()
         if not row or json.loads(row[0]) != policy or dream_study.provider(self.runtime) != policy['provider']:
             return False
-        # Legacy requests are parked indefinitely by the exclusive owner daemon.
+        # A parked lease or completed draft awaiting pickup isn't foreground
+        # execution. Never reclaim or acknowledge either from this worker.
         busy = conn.execute("""SELECT 1 FROM sqlite_master WHERE type='table'
             AND name='v2_trusted_owner_ingress'""").fetchone() and conn.execute("""
             SELECT 1 FROM v2_inbound_messages q JOIN v2_trusted_owner_ingress o USING(message_id)
-            WHERE q.status IN ('pending','processing') LIMIT 1""").fetchone()
+            LEFT JOIN v2_task_checkpoints c ON c.task_id=q.message_id AND c.owner_id=q.user_id
+            WHERE q.status='pending' OR (q.status='processing'
+                AND COALESCE(julianday(q.lease_expires_at) > julianday(?), 1)
+                AND NOT COALESCE(CASE WHEN json_valid(c.task_state_json) THEN
+                    json_type(c.task_state_json,'$.metadata.owner_read_ready_handoff')='object'
+                    AND json_extract(c.task_state_json,'$.metadata.single_loop_checkpoint.state.status')='completed'
+                END, 0)) LIMIT 1""", (self.clock().isoformat(),)).fetchone()
         return dream_schedule.eligible(policy, self.clock(), not busy)
 
     def tick(self):

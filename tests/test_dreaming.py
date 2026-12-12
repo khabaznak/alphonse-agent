@@ -200,7 +200,8 @@ def test_changed_evidence_no_repeated_billing(rehearsal):
     assert 'History changed' in status and '100 tokens' in status
 
 
-def test_idle_deferral_and_interrupted_occurrence(rehearsal):
+@pytest.mark.parametrize('parked', ['expired', 'ready'])
+def test_idle_deferral_and_interrupted_occurrence(rehearsal, parked):
     r = rehearsal
     r.policy['scopes'] = [r.policy['scopes'][1]]
     enable(r)
@@ -214,13 +215,25 @@ def test_idle_deferral_and_interrupted_occurrence(rehearsal):
             VALUES('busy',1,'now','fixture','owner','','','','','{}','now','processing')""")
     with r.queue._connect() as conn:
         foreground(conn)
+        conn.execute("UPDATE v2_inbound_messages SET lease_expires_at=? WHERE message_id='busy'",
+                     ((r.now + timedelta(minutes=3)).isoformat(),))
     r.dream.tick()
     assert not r.model.inputs
     with r.queue._connect() as conn:
-        conn.execute("UPDATE v2_inbound_messages SET status='failed' WHERE message_id='busy'")
+        if parked == 'expired':
+            conn.execute("UPDATE v2_inbound_messages SET lease_expires_at=? WHERE message_id='busy'",
+                         ((r.now - timedelta(minutes=3)).isoformat(),))
+        else:
+            state = {'metadata': {'owner_read_ready_handoff': {},
+                                  'single_loop_checkpoint': {'state': {'status': 'completed'}}}}
+            conn.execute("""INSERT INTO v2_task_checkpoints
+                (task_id,task_state_json,status,owner_id,created_at,updated_at)
+                VALUES('busy',?,'running','owner','now','now')""", (json.dumps(state),))
     def interrupt(request):
         with r.queue._connect() as conn:
-            conn.execute("UPDATE v2_inbound_messages SET status='processing' WHERE message_id='busy'")
+            conn.execute("DELETE FROM v2_task_checkpoints WHERE task_id='busy'")
+            conn.execute("UPDATE v2_inbound_messages SET lease_expires_at=? WHERE message_id='busy'",
+                         ((r.now + timedelta(minutes=3)).isoformat(),))
         assert request.cancel_checker()
     r.model.hook = interrupt
     r.dream.tick()
