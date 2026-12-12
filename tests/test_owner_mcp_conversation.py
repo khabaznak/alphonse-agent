@@ -777,7 +777,7 @@ def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, m
     assert home.calls == expected_calls
 
 
-@pytest.mark.parametrize('condition', ['authorized', 'discovered', 'eligible_later', 'missing_dispatch', 'unapproved_readback',
+@pytest.mark.parametrize('condition', ['authorized', 'discovered', 'household', 'eligible_later', 'missing_dispatch', 'unapproved_readback',
                                        'revoked_before_readback', 'revoked_during_readback',
                                        'stopped', 'stop_foreground', 'superseded',
                                        'revoked_before_pickup', 'revoked_before_ack'])
@@ -822,21 +822,20 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
                 assert release_readback.wait(timeout=10)
             return result
 
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_household_context import HOUSEHOLD_TOOL_ID
+
+    prior_reads = [(OWNER_CLOCK_TOOL_ID, {})]
+    if condition == 'household':
+        prior_reads.append((HOUSEHOLD_TOOL_ID, {'section': 'relationships'}))
+    if condition in {'discovered', 'household'}:
+        prior_reads.append((owner_mcp.CATALOG_TOOL, {'query': WRITE}))
+
     class OriginalProvider(ScriptedProvider):
         def generate_json(self, request):
-            if not self.requests:
-                self.requests.append(request)
-                value = {'kind': 'tool', 'tool_id': OWNER_CLOCK_TOOL_ID, 'arguments': {}, 'text': None}
-                return InferenceResult(json_value=value, raw_response=json.dumps(value),
-                                       usage={'input_tokens': 100, 'output_tokens': 20})
-            if condition == 'discovered' and len(self.requests) == 1:
-                self.requests.append(request)
-                value = {'kind': 'tool', 'tool_id': owner_mcp.CATALOG_TOOL, 'arguments': {'query': WRITE}, 'text': None}
-                return InferenceResult(json_value=value, raw_response=json.dumps(value),
-                                       usage={'input_tokens': 100, 'output_tokens': 20})
-            assert len(self.requests) == (2 if condition == 'discovered' else 1)
+            index = len(self.requests)
+            tool, args = (prior_reads + [(self.tool_id, self.arguments)])[index]
             self.requests.append(request)
-            value = {'kind': 'tool', 'tool_id': self.tool_id, 'arguments': self.arguments, 'text': None}
+            value = {'kind': 'tool', 'tool_id': tool, 'arguments': args, 'text': None}
             return InferenceResult(json_value=value, raw_response=json.dumps(value),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
 
@@ -933,15 +932,23 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
         provider.arguments = {'server_id': server['id'], 'revision': server['revision'],
                               'tool_name': WRITE, 'arguments': WRITE_ARGUMENTS}
         prompt = 'Check the current time and turn on the synthetic porch light.'
+        if condition == 'household':
+            profile = {'interaction_defaults': '', 'notes': [], 'people': [
+                {'person_id': 'a', 'name': 'Jo', 'user_id': owner_id, 'kind': 'person'},
+                {'person_id': 'b', 'name': 'Sam', 'user_id': None, 'kind': 'person'}],
+                'relationships': [{'relationship_id': 'ab', 'subject_person_id': 'a', 'label': 'sibling',
+                                   'object_person_id': 'b'}]}
+            saved_profile = old_client.request('desktop_household_context', action='save_profile',
+                                               user=owner_id, expected_revision=0, profile=profile)
+            assert saved_profile['status'] == 'saved'
+            prompt = 'Check the household relationships. ' + prompt
         message_id = old_client.request('experimental_owner_ingress', prompt=prompt)['message_id']
         assert mutation.wait(timeout=5)
         assert poll_readback(old_client)['active_owner_readback_message_id'] is None
         assert 'failure_code' not in history_entry(old_client)
         before = checkpoint()
         saved = json.loads(before['task_state_json'])['metadata']
-        expected_tools = [OWNER_CLOCK_TOOL_ID]
-        if condition == 'discovered':
-            expected_tools.append(owner_mcp.CATALOG_TOOL)
+        expected_tools = [tool for tool, _ in prior_reads]
         assert sorted(item['tool_id'] for item in saved['owner_read_observations'].values()) == sorted(expected_tools)
         assert 'owner_household_view' in saved
         assert saved['owner_read_pending_action']['tool_id'] == owner_mcp.WRITE_TOOL
@@ -1081,7 +1088,7 @@ def test_successor_reconciles_mcp_mutation_without_repeating_it(owner_worker, tm
             pause(client)
             with pytest.raises(RuntimeError, match='owner_recovery_unavailable'):
                 client.request('experimental_owner_take_draft', message_id=message_id)
-        elif condition in {'authorized', 'discovered', 'eligible_later', 'stop_foreground', 'revoked_before_ack'}:
+        elif condition in {'authorized', 'discovered', 'household', 'eligible_later', 'stop_foreground', 'revoked_before_ack'}:
             wait_for_status(client, message_id, 'ready')
             answer = client.request('experimental_owner_take_draft', message_id=message_id)
             assert answer['message_id'] == message_id and 'Home Assistant reported the device was on.' in answer['message']

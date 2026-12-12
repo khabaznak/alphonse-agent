@@ -16,6 +16,7 @@ from . import owner_mcp
 from .owner_atomic_checkpoint import OwnerAtomicCheckpoint, _decision_digest, observation_digest
 from .owner_claim_continuity import _expired_checkpoint, _has_other_work, _rebind
 from .owner_deferred_work import _restorable_binding
+from .owner_household_context import HOUSEHOLD_TOOL_ID, household_arguments
 from .single_loop_candidate import CandidateState
 from .single_loop_checkpoint import CheckpointConflict, SCHEMA_VERSION, STATE_KEY
 from .task_budget import TaskBudget
@@ -117,6 +118,9 @@ def _matches_attempt(attempt, pending, arguments):
 
 
 def _restorable_read(connection, service, actor, item):
+    if isinstance(item, dict) and item.get('tool_id') == HOUSEHOLD_TOOL_ID and 'tool_outcome' not in item:
+        # _decode rechecks the saved page and defaults in this same transaction.
+        return item.get('actor') == actor and household_arguments(item.get('arguments'))
     if not isinstance(item, dict) or item.get('tool_id') != owner_mcp.CATALOG_TOOL:
         return _restorable_binding(item)
     # Discovery is a Settings read. A previous page grants no authority for readback.
