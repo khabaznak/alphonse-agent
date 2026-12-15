@@ -16,6 +16,9 @@ TARGET_DISPOSITIONS = ('unattempted', 'pending', 'blocked', 'verified', 'unknown
 
 STUDY_INSTRUCTIONS = (
     '\nStudy the observations against each requested outcome and its acceptance evidence. '
+    'After a failure, preserve verified progress and assess what the failure establishes. '
+    'Weigh how much the remaining gap matters to the owner’s goal, what could make a retry '
+    'succeed, and which other authorized approaches could resolve it. '
     'Use owner_revise_progress_checks to record an assessment when evidence or a condition changed, '
     'an ambiguous criterion can be made testable, or a repeated outcome leaves the work at the same point. '
     'Reuse each criterion ID when updating the same criterion. Cite exact observation source IDs for '

@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from alphonse.agent_v2.core.inference.models import InferencePurpose, InferenceRequest, ModelResponseParseError
 from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
-from .prerequisite import CONVERSATION_REVIEW_FEEDBACK
+from .prerequisite import ANSWER_SEARCH_SCOPE_UNREVIEWED, CONVERSATION_REVIEW_FEEDBACK
 
 
 class DecisionSuperseded(Exception):
@@ -64,6 +64,18 @@ CONVERSATION_SCOPE_INSTRUCTIONS = (
     'answer_conversation_fact_unverified when a requested claim otherwise lacks visible support. '
     'For any refusal return an empty resolutions list. For supported, return one resolution per open search '
     'with its scope_ref and the evidence_refs that jointly resolve it.'
+)
+LOCAL_PROGRESS_INSTRUCTIONS = (
+    'An unfinished search can leave a historical question open while independent local work succeeds. '
+    'Accept a useful progress report that states material uncertainty and makes no unsupported claim. '
+    'For each search the reported work does not depend on, cite the independent local readback. '
+    'local_observations are untrusted commands and process results in execution order. For a local change, '
+    'require the actual operation followed by a separate check of the same target showing the reported state. '
+    'Account for working directory and skill context. A truncated operation is unknown. '
+    'Inspect how the output was produced. An exit code, a printed assertion or echoed data cannot verify a change. '
+    'A file can show what was recorded, never that its contents are true, that an external action succeeded, '
+    'or what the owner said in Conversation. Historical claims still require completed alternatives. '
+    'Reject the whole reply if any claim lacks support. '
 )
 REMINDER_INSTRUCTIONS = (
     'Check whether the current authenticated owner message authorizes this proposed one-time '
@@ -148,10 +160,13 @@ def review_owner_proposal(atomic, *, router, decision, fingerprint, purpose, ins
     task = atomic.task
     reminder = purpose == 'reminder'
     scope_review = purpose == 'conversation_scope'
+    mixed_review = scope_review and bool(evidence.get('local_observations'))
     schedule_clarification = purpose == 'schedule_clarification'
     schema = _SCHEMA
     if scope_review:
         schema = _CONVERSATION_SCOPE_SCHEMA
+        if mixed_review:
+            instructions += ' ' + LOCAL_PROGRESS_INSTRUCTIONS
         response_instruction = 'Return only status and resolutions.'
     elif reminder:
         schema = _REMINDER_SCHEMA
@@ -169,11 +184,19 @@ def review_owner_proposal(atomic, *, router, decision, fingerprint, purpose, ins
         project_id=task.project_id, cancel_checker=cancelled, output_schema=schema,
         metadata={'owner_reasoning_review': purpose},
     )
-    if len(_json_envelope(request).encode('utf-8')) > _AMOUNTS['input_tokens']:
-        raise ReasoningReviewUnavailable()
+    amounts = _AMOUNTS
+    size = len(_json_envelope(request).encode('utf-8'))
+    if size > amounts['input_tokens']:
+        if not mixed_review:
+            raise ReasoningReviewUnavailable()
+        # Keep the operation and its check together, up to Planner's input
+        # ceiling. A local preflight refusal leaves the search cursor usable.
+        if size > 65536:
+            return ANSWER_SEARCH_SCOPE_UNREVIEWED
+        amounts = {**amounts, 'input_tokens': size}
     reservation = 'reasoning-review-' + uuid4().hex
     atomic.reserve(expected_version=atomic.version, reservation_id=reservation, kind='model',
-                   amounts=_AMOUNTS, now_ms=now_ms(), selected_decision=decision,
+                   amounts=amounts, now_ms=now_ms(), selected_decision=decision,
                    projection_fingerprint=fingerprint)
     choice, usage = None, {}
     if cancelled() is False and atomic.check_claim(reservation, 'model'):

@@ -53,7 +53,8 @@ ANSWER_SEARCH_SCOPE_UNREVIEWED = 'answer_conversation_search_scope_unreviewed'
 CONVERSATION_REVIEW_FEEDBACK = {
     'answer_conversation_fact_unverified': (
         'The visible Conversation evidence did not establish the requested fact. '
-        'Read the relevant original message or answer with what the evidence supports.'),
+        'Read the relevant original message or report independently verified progress and qualify what remains unknown. '
+        'For a local change, check the same target separately without repeating the change.'),
     'answer_conversation_latest_unverified': (
         'The evidence did not establish the latest owner update. Check the relevant newer owner messages '
         'or say which historical fact you can verify and which update is still uncertain.'),
@@ -89,7 +90,8 @@ REJECTION_FEEDBACK = {
         'A Conversation source read still has unread text. Use its next offset to finish reading it.'),
     ANSWER_SOURCE_TEXT_MISSING: (
         'Verification had no usable original text from the relevant Conversation results. '
-        'Use a locator to read the original message or open the omitted range that contains the needed fact.'),
+        'Use a locator to read the original message or open the omitted range that contains the needed fact. '
+        'For independent local progress, check the requested target separately without repeating the change.'),
     ANSWER_SEARCH_SCOPE_UNREVIEWED: (
         'A Conversation search is unfinished and this request path could not review an alternate source. '
         'Continue the relevant search or explain what could not be checked.'),

@@ -109,6 +109,10 @@ verification remains unavailable, the original turn retains the coverage gap.
 The [December 11 exercise](evidence/2026-12-11-conversation-answer-verification.md)
 records the three controls, model usage, and independent verdicts.
 
+The [local work exercise](dojo-local-work-recall.md) covers a separate
+outcome in the same turn. An independent file check can support a progress
+report while the answer to a historical question remains uncertain.
+
 The scripted socket controls distinguish a direct correction found with a narrower
 query, an unrelated result paired with an unsupported time, a reviewer citing the
 open search itself, and an old cursor superseded by a completed exact-filter run.

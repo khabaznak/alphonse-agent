@@ -11,6 +11,7 @@ import pytest
 from alphonse.agent_v2.core.inference.models import InferenceResult
 from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
 from alphonse.agent_v2.core.intelligence.simple_loop import owner_read_processor, router_candidate_chooser
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_household_context import HOUSEHOLD_TOOL_ID
 from alphonse.agent_v2.core.intelligence.simple_loop.study import REVISE_CHECKS_TOOL_ID
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import TaskBudget
 from alphonse.agent_v2.core.tools.registry.native.memory import (
@@ -23,7 +24,9 @@ from test_owner_gmail import f  # noqa: F401
 
 
 CEILING = 65536
-RECALL_TOOLS = {SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID}
+# The default Desktop registry also offers the owner's read-only Settings
+# context during recall. Do not inflate that recovery catalog by mistake.
+RECALL_TOOLS = {SEARCH_MEMORY_TOOL_ID, READ_MEMORY_SOURCE_TOOL_ID, HOUSEHOLD_TOOL_ID}
 PREFIX = 'Alphonse has the following host tools available: '
 ORIGINAL = 'The archive log records 192.0.2.41 for the workshop boiler.'
 CORRECTION = 'I reassigned the boiler to 198.51.100.77 this week.'

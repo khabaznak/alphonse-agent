@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 
+from alphonse.agent_v2.core.tools.registry.native.bash import BASH_TOOL_ID
 from alphonse.agent_v2.core.tools.registry.native.memory import (
     READ_MEMORY_SOURCE_TOOL_ID,
     SEARCH_MEMORY_TOOL_ID,
@@ -34,6 +35,24 @@ def current_conversation_searches(groups):
     return {conversation_search_scope(pages[0][1]): pages for pages in groups}
 
 
+def _local_readback_refs(local):
+    """Identify possible checks. The reviewer judges independence and target."""
+    refs = []
+    prior_command = False
+    for ref, item in local.items():
+        if item.get('truncated'):
+            # An omitted operation may have changed an earlier observed state.
+            refs.clear()
+            continue
+        result = item['process_result']
+        if (prior_command and result['exit_code'] == 0 and not result.get('timed_out')
+                and not result.get('cancelled') and not result.get('truncated')
+                and result['stdout'].strip() and not result['stdout'].endswith('... [truncated]')):
+            refs.append(ref)
+        prior_command = True
+    return refs
+
+
 def conversation_scope_review_evidence(projection, current_searches, read_sequences, observations):
     """Pair each independent gap with model-visible evidence eligible for review."""
     if projection is None:
@@ -41,22 +60,28 @@ def conversation_scope_review_evidence(projection, current_searches, read_sequen
     complete_searches = {pages[-1][0] for pages in current_searches if pages[-1][2]['next_offset'] is None}
     complete_reads = {source for source, pages in read_sequences.items() if pages[-1][2]['next_offset'] is None}
     alternatives = {}
+    local = {}
     for record in projection.manifest['records']:
         ref = record['source_id']
         if ref not in observations or record['status'] != 'included':
             continue
         tool, arguments, _ = observations[ref]
-        if tool == HOUSEHOLD_TOOL_ID:
-            bounds = record['input_range']
-            page = json.loads(projection.text[bounds['start_char']:bounds['end_char']].partition('\n')[2])
-            if page.get('status') == 'complete':
-                alternatives[ref] = page
+        if tool == BASH_TOOL_ID and record.get('truncated'):
+            # A compacted excerpt may omit the target and is no longer JSON.
+            local[ref] = {'truncated': True}
             continue
-        if ref not in complete_searches and (tool != READ_MEMORY_SOURCE_TOOL_ID
-                                            or arguments['source_id'] not in complete_reads):
+        if (tool not in {HOUSEHOLD_TOOL_ID, BASH_TOOL_ID} and ref not in complete_searches
+                and (tool != READ_MEMORY_SOURCE_TOOL_ID or arguments['source_id'] not in complete_reads)):
             continue
         bounds = record['input_range']
         content = json.loads(projection.text[bounds['start_char']:bounds['end_char']].partition('\n')[2])
+        if tool == BASH_TOOL_ID:
+            local[ref] = content
+            continue
+        if tool == HOUSEHOLD_TOOL_ID:
+            if content.get('status') == 'complete':
+                alternatives[ref] = content
+            continue
         if 'results' in content:
             # Recent context mixed into a search projection is not part of its completed scope.
             content['results'] = [result for result in content['results'] if result.get('origin') != 'recent_context'
@@ -64,18 +89,22 @@ def conversation_scope_review_evidence(projection, current_searches, read_sequen
         # A locator or a context-clipped body without text cannot ground an answer.
         if content.get('results') or content.get('status') == 'empty' or content.get('content'):
             alternatives[ref] = content
+    eligible = [*alternatives, *_local_readback_refs(local)]
     open_scopes = []
     for pages in current_searches:
         _, arguments, _ = pages[0]
         ref, _, last = pages[-1]
         if last['next_offset'] is None:
             continue
-        if not alternatives:
+        if not eligible:
             return None
         open_scopes.append({'ref': ref, 'filters': {key: value for key, value in arguments.items() if key != 'offset'},
                             'checked_matches': last['next_offset'], 'total_matches': last['total_matches'],
-                            'eligible_evidence_refs': list(alternatives)})
-    return {'open_searches': open_scopes, 'completed_alternatives': alternatives}
+                            'eligible_evidence_refs': eligible})
+    evidence = {'open_searches': open_scopes, 'completed_alternatives': alternatives}
+    if open_scopes and local:
+        evidence['local_observations'] = local
+    return evidence
 
 
 def compact_conversation_search(content, limit):
