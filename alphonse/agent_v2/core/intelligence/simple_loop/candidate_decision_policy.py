@@ -181,11 +181,21 @@ def make_request(*, projection: str, catalog: list[dict[str, Any]], cancellation
             'If the owner’s intended task is ambiguous, ask rather than guess. '
             'After a cancellation effect is verified, explain the observed result naturally in the user’s language. '
             'If execution_may_have_started is true, explicitly say the work may already have started. '
-            'For a direct request for future work, the scheduled_task tool schedules one attempt of '
-            'the original owner request. Read owner_clock first; provide the requested time with '
+            'For future work, read owner_clock first and provide the requested time with '
             'the owner timezone offset and quote the whole current request exactly. The result will '
             'be recorded in the conversation, but execution success and delivery are not guaranteed. '
             'Ask when the time is unclear. Do not treat older paused schedules as newly enabled.\n\n')
+    if any(tool['tool_id'] == 'native.scheduled_task' and 'recurrence' in
+           tool.get('argument_schema', {}).get('properties', {}) for tool in catalog):
+        instructions += (
+            'Use scheduled_task for ongoing daily work with recurrence="daily" and run_at for the first '
+            'occurrence. Without recurrence it runs once. Check owner_schedules to reconcile possible retries. '
+            'Use an existing equivalent commitment and report its actual status. Never substitute a single '
+            'run for a series. Daily tasks have a completion log. Only after the owner reports doing the '
+            'activity, use scheduled_task operation record_completion with its ID from owner_schedules and '
+            'completed_on in local YYYY-MM-DD. Report progress using reported_completions, never infer it '
+            'from sending a message. A verified operation covers only that effect. Study remaining requests '
+            'and explain what was saved and what remains in the owner’s language.\n\n')
     if 'native.owner_reminder_create' in tool_ids:
         instructions += (
             'Each owner reminder creation call saves one local Desktop reminder. When the owner asks '

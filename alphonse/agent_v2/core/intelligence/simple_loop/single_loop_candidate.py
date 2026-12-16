@@ -17,7 +17,8 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 from uuid import uuid4
 
-from alphonse.agent_v2.core.inference.models import ModelResponseParseError
+from alphonse.agent_v2.core.inference.model_context import ModelContext
+from alphonse.agent_v2.core.inference.models import ModelContextRejected, ModelResponseParseError
 from alphonse.agent_v2.core.intelligence.context_projection import ContextBudgetExceeded
 from .evidence_projection import EvidenceAccessError, EvidenceSource, project_evidence
 from .task_budget import BudgetExhausted, SQLiteTaskBudgetStore, SyntheticEvaluationBudgetStore
@@ -31,7 +32,7 @@ from .prerequisite import (
     REJECTION_FEEDBACK, STUDY_READ_REFUSALS, proposal_key, recovery_key,
 )
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
-from .owner_reasoning_review import DecisionSuperseded, ReasoningReviewUnavailable
+from .owner_reasoning_review import DecisionSuperseded, ReasoningReviewUnavailable, ReviewContextExceeded
 from .study import (REVISE_CHECKS_TOOL_ID, STUDY_HANDOFF, STUDY_INSTRUCTIONS,
                     STUDY_ONLY_INSTRUCTIONS, StudyInputs, StudyTarget, proposed_study_update,
                     valid_study_checkpoint, valid_working_checks)
@@ -235,7 +236,8 @@ class CandidateHost:
     now_ms: Callable[[], int]
     input_reservation: int = 512
     output_reservation: int = 128
-    projection_budget: int = 4096
+    projection_budget: int | None = 4096
+    model_context: ModelContext | None = None
     deadline_checker: Callable[[], bool] | None = None
     # Only the dedicated synthetic comparison store may opt in. Provider usage
     # remains unknown and full reservations are charged; never enable for users.
@@ -301,9 +303,11 @@ class CandidateHost:
     study_targets: Callable[[tuple[str, ...]], tuple[StudyTarget, ...]] | None = None
     study_read_refusal: Callable[[str, str, dict, StudyInputs, dict], str | None] | None = None
     may_run_study_phase: Callable[[], bool] | None = None
+    study_after_effect: Callable[[str], bool] | None = None
     defer_work: Callable[[dict, str], None] | None = None
     resumed_work: dict[str, str] | None = None
     compact_source: Callable[[str, str, int], str] | None = None
+    coalesce_observations: Callable[[dict[str, str]], dict[str, str]] | None = None
     record_projection_coverage: Callable[[Any], dict] | None = None
     observe_tool_outcomes: bool = False
     refresh_observations: Callable[[], None] | None = None
@@ -386,7 +390,7 @@ def _project(host: CandidateHost, state: CandidateState, compact_limit: int = 0)
         return host.compact_source(ref, content, compact_limit)
     return project_evidence(sources, actor=state.actor, budget=host.projection_budget,
                             authorize=host.authorize_source, load=host.load_source,
-                            compact=compact if compact_limit else None)
+                            compact=compact if compact_limit else None, coalesce=host.coalesce_observations)
 
 
 def _projection_fingerprint(projection) -> str:
@@ -442,6 +446,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
     if _cancelled(host):
         return _terminal(host, state, 'cancelled', 'cancelled')
     failed_before_model = ''
+    retry_after = 0
+    rejected_size = None
     while state.status == 'running':
         # A prior step's checkpoint or an external actor may have cancelled
         # before this iteration. Do not load sources or reserve another model
@@ -533,7 +539,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             attempts = [(limit, False) for limit in limits]
             if host.prepare_recall_choice is not None and state.evidence_sources:
                 attempts.extend((limit, True) for limit in limits)
-            for compact_limit, recall_only in attempts:
+            # After an accounted provider refusal, advance through the existing
+            # smaller views. Never retry an equal/larger request or a tool action.
+            for attempt_index, (compact_limit, recall_only) in enumerate(attempts[retry_after:], retry_after):
                 try:
                     projection = _project(host, state, compact_limit)
                 except ContextBudgetExceeded as exc:
@@ -583,6 +591,11 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     new_pending = latest_pending and latest not in state.study_assessment.get('source_digests', {})
                     force_study = (offer_study and host.may_run_study_phase is not None and host.may_run_study_phase()
                                    and (new_evidence_for_open_criterion or new_pending
+                                        # Changing the size of a history excerpt can change the
+                                        # projection key without changing a settled effect. Once
+                                        # Study has cited its receipt, return control to Planner.
+                                        or (latest and host.study_after_effect and host.study_after_effect(latest)
+                                            and latest not in state.study_assessment.get('source_digests', {}))
                                         or (not scope_changed and (study_inputs.repeated_result or latest_pending))))
                     delta, overlap = (host.study_evidence_delta(projection, latest)
                                       if host.study_evidence_delta is not None else ('', False))
@@ -636,7 +649,9 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 evidence_bytes = len(projection.text.encode('utf-8'))
                 prompt_bytes = len(prompt.encode('utf-8'))
                 phase = 'conversation_recovery' if recall_only else 'study' if force_study else 'planner'
-                if prompt_bytes > host.input_reservation:
+                # The owner chooser measures the complete request, including tools,
+                # instructions and schema. Byte limits remain for explicit legacy hosts.
+                if host.model_context is None and prompt_bytes > host.input_reservation:
                     logger.info('candidate_input_preflight phase=%s stage=projection_and_instructions '
                                 'evidence_bytes=%d loop_instructions_bytes=%d compact_bytes=%d ceiling_bytes=%d',
                                 phase, evidence_bytes, prompt_bytes - evidence_bytes, compact_limit,
@@ -664,8 +679,14 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     if category == 'cancelled' and _cancelled(host):
                         return _terminal(host, state, 'cancelled', 'cancelled')
                     raise
+                if (rejected_size is not None and host.model_context is not None
+                        and host.model_context.request_tokens >= rejected_size):
+                    prepared = None
+                    continue
                 break
             if prepared is None:
+                if rejected_size is not None:
+                    return _terminal(host, state, 'blocked', 'candidate_provider_context_exceeded')
                 omissions = (host.record_projection_coverage(None)
                              if not repair_failure and host.record_projection_coverage is not None else None)
                 return _terminal(host, state, 'blocked', repair_failure or 'candidate_input_reservation_too_small',
@@ -703,7 +724,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 return host.atomic_checkpoint.complete_fixed_reply(
                     prepared.text, cancellation_checker=host.context.cancellation_checker).state
             call_id = 'model-' + uuid4().hex
-            amounts = {'actions': 0, 'model_calls': 1, 'input_tokens': host.input_reservation,
+            forecast = host.model_context.request_tokens if host.model_context else host.input_reservation
+            if host.model_context:
+                host.model_context.decision_tokens = forecast
+            amounts = {'actions': 0, 'model_calls': 1, 'input_tokens': forecast,
                        'output_tokens': host.output_reservation}
             if host.atomic_checkpoint is None:
                 budget = host.budgets.load(state.task_id)
@@ -733,8 +757,12 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             return _terminal(host, state, 'blocked', 'candidate_claim_unavailable')
         chooser_failure = ''
         parse_error = None
+        refusal = None
         try:
             decision = prepared()
+        except ModelContextRejected as exc:
+            refusal = exc
+            decision = None
         except ModelResponseParseError as exc:
             parse_error = exc
             decision = None
@@ -743,6 +771,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
             logger.warning('simple_loop_decision_failed category=%s', chooser_failure)
             decision = None
         usage = decision.get('usage', {}) if isinstance(decision, dict) else {}
+        if refusal is not None:
+            usage = refusal.usage
         if parse_error is not None:
             usage = parse_error.usage
         parse_stage = parse_error.response_stage if parse_error is not None else None
@@ -779,6 +809,14 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         if _cancelled(host):
             return _terminal(host, state, 'cancelled', 'cancelled')
         stale = host.atomic_checkpoint is not None and getattr(host.atomic_checkpoint, 'steering_decision_stale', False)
+        if refusal is not None:
+            if (host.model_context is None or budget.usage()['unknown_usage']
+                    or not budget.within_work_limits() or reviewing or repairing_parse):
+                return _terminal(host, state, 'blocked', 'candidate_provider_context_exceeded')
+            retry_after = attempt_index + 1
+            rejected_size = forecast
+            continue
+        retry_after, rejected_size = 0, None
         if parse_error is not None:
             if retry_parse or (stale and not budget.usage()['unknown_usage'] and budget.within_work_limits()):
                 continue
@@ -916,10 +954,11 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                     verification = host.verify_response(state.actor, text, tuple(state.evidence_sources))
             except DecisionSuperseded:
                 continue
-            except ReasoningReviewUnavailable:
+            except ReasoningReviewUnavailable as exc:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
-                return _terminal(host, state, 'blocked', 'candidate_model_unavailable')
+                return _terminal(host, state, 'blocked', 'candidate_provider_context_exceeded'
+                                 if isinstance(exc, ReviewContextExceeded) else 'candidate_model_unavailable')
             except BudgetExhausted as exc:
                 return _terminal(host, state, 'blocked', 'BudgetExhausted:' + str(exc))
             except Exception:
@@ -1096,10 +1135,11 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 continue
             except DecisionSuperseded:
                 continue
-            except ReasoningReviewUnavailable:
+            except ReasoningReviewUnavailable as exc:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
-                return _terminal(host, state, 'blocked', 'candidate_model_unavailable')
+                return _terminal(host, state, 'blocked', 'candidate_provider_context_exceeded'
+                                 if isinstance(exc, ReviewContextExceeded) else 'candidate_model_unavailable')
             except BudgetExhausted as exc:
                 return _terminal(host, state, 'blocked', 'BudgetExhausted:' + str(exc))
             except Exception:
@@ -1182,10 +1222,11 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 requested = host.review_named_skill(decision, fingerprint) is True
             except DecisionSuperseded:
                 continue
-            except ReasoningReviewUnavailable:
+            except ReasoningReviewUnavailable as exc:
                 if _cancelled(host):
                     return _terminal(host, state, 'cancelled', 'cancelled')
-                return _terminal(host, state, 'blocked', 'candidate_model_unavailable')
+                return _terminal(host, state, 'blocked', 'candidate_provider_context_exceeded'
+                                 if isinstance(exc, ReviewContextExceeded) else 'candidate_model_unavailable')
             except BudgetExhausted as exc:
                 return _terminal(host, state, 'blocked', 'BudgetExhausted:' + str(exc))
             if _cancelled(host):

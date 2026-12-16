@@ -1023,13 +1023,11 @@ class V2Daemon:
                     has_schedules = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_schedule_origins'").fetchone()
                     if has_schedules:
                         conn.execute('BEGIN IMMEDIATE')
+                        now = queue._owner_schedule_clock()
                         candidates = conn.execute('''SELECT o.scheduled_task_id FROM v2_owner_schedule_origins o
                             JOIN v2_scheduled_tasks t ON t.scheduled_task_id=o.scheduled_task_id
-                            WHERE t.status='active' AND t.job_kind='prompt' AND t.next_run_at IS NOT NULL
-                              AND NOT EXISTS (SELECT 1 FROM v2_owner_schedule_occurrences x
-                                              WHERE x.schedule_id=o.scheduled_task_id)
-                            ORDER BY t.next_run_at LIMIT 50''').fetchall()
-                        now = queue._owner_schedule_clock()
+                            WHERE t.status='active' AND t.job_kind='prompt' AND julianday(t.next_run_at)<=julianday(?)
+                            ORDER BY t.next_run_at''', (now.astimezone(timezone.utc).isoformat(),)).fetchall()
                         for candidate in candidates:
                             try:
                                 stage_due_occurrence_locked(conn, candidate['scheduled_task_id'], now=now)
@@ -1459,7 +1457,7 @@ class V2Daemon:
                     from .core.intelligence.simple_loop.owner_budget import HOST_TOKEN_LIMITS_KEY
                     from .core.intelligence.simple_loop.owner_mcp_reply import unresolved_delivery_usage
                     selected, marker = md.get('owner_read_selected_draft'), md.get('owner_read_ready_handoff')
-                    allowed = set(task.metadata) | {STATE_KEY, 'owner_read_observations',
+                    allowed = set(task.metadata) | {STATE_KEY, 'owner_read_observations', 'owner_schedule_prior_reads',
                                                     'owner_read_selected_draft', 'owner_read_ready_handoff',
                                                     'owner_steering_included_projection', 'owner_deferred_resume',
                                                     'owner_host_action_limit', HOST_TOKEN_LIMITS_KEY, OWNER_REPLY_LANGUAGE_KEY,
@@ -2425,7 +2423,7 @@ class V2Daemon:
                 raise ValueError('owner_schedule_cancel_unavailable')
             occurrence = conn.execute('''SELECT x.message_id,q.status AS queue_status
                 FROM v2_owner_schedule_occurrences x LEFT JOIN v2_inbound_messages q ON q.message_id=x.message_id
-                WHERE x.schedule_id=?''', (scheduled_task_id,)).fetchone()
+                WHERE x.schedule_id=? AND x.state='queued' ''', (scheduled_task_id,)).fetchone()
             running = occurrence is not None and occurrence['queue_status'] != 'pending'
             changed = conn.execute("UPDATE v2_scheduled_tasks SET status='cancelled', next_run_at=NULL WHERE scheduled_task_id=? AND owner_user_id=? AND status IN ('active','paused')",
                                    (scheduled_task_id, actor_user_id))

@@ -54,7 +54,8 @@ def build_owner_clock_tool_definition():
 
 
 def display_response(response, bindings, *, private_desktop=False, timezone_name=None, preserve_mixed_report=False,
-                     status_question=False, continued_status=False, reply_language=None, gmail_summary=None):
+                     status_question=False, continued_status=False, reply_language=None, gmail_summary=None,
+                     legacy_schedule=False):
     from .integration_diagnostics import model_projection
     from .owner_calendar import OWNER_CALENDAR_TOOL_ID, format_calendar_observation
     from .owner_schedules import OWNER_SCHEDULES_TOOL_ID
@@ -81,7 +82,8 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         connection_notes = [connection_summary(observation, language=reply_language) for observation in connections.values()]
         if connection_notes:
             response = '\n\n'.join([*connection_notes, response])
-    if any(binding.get('tool_id') == OWNER_SCHEDULES_TOOL_ID for binding in bindings.values()):
+    if ((legacy_schedule or not reply_language) and
+            any(binding.get('tool_id') == OWNER_SCHEDULES_TOOL_ID for binding in bindings.values())):
         response += '\n\nEarlier scheduled work is paused. New Desktop reminders appear only while Desktop is open.'
     gmail = [binding['gmail_observation'] for binding in bindings.values()
              if binding.get('tool_id') == OWNER_GMAIL_TOOL_ID]
@@ -167,7 +169,8 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         return response
     clocks = [binding['clock_observation'] for binding in bindings.values()
               if binding.get('tool_id') == OWNER_CLOCK_TOOL_ID]
-    if not clocks:
+    if not clocks or (reply_language and not legacy_schedule
+                      and observed_tools.intersection({'native.scheduled_task', OWNER_SCHEDULES_TOOL_ID})):
         return response
     notes = [f"{item['local_time']} ({item['timezone']}; UTC {item['observed_at_utc']})" for item in clocks]
     return response + '\n\nHost clock observed as of: ' + '; '.join(notes)

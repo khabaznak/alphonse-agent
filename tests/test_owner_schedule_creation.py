@@ -100,8 +100,11 @@ def test_owner_runtime_retains_injected_legacy_schedule_store(tmp_path):
     assert runtime.core.schedule_store is legacy
 
 
-@pytest.mark.parametrize('clock_available,invalid_first', [(True, False), (False, False), (True, True)])
-def test_owner_loop_automatically_observes_clock_and_schedules(tmp_path, monkeypatch, clock_available, invalid_first):
+@pytest.mark.parametrize('clock_available,invalid_first,list_first,legacy', [
+    (True, False, False, False), (False, False, False, False), (True, True, False, False),
+    (True, False, True, False), (True, False, True, True)])
+def test_owner_loop_automatically_observes_clock_and_schedules(
+        tmp_path, monkeypatch, clock_available, invalid_first, list_first, legacy):
     from alphonse.agent_v2.conversations import SQLiteConversationStore
     from alphonse.agent_v2.core.inference.models import InferenceResult, ModelProfile
     from alphonse.agent_v2.core.inference.router import InferenceRouter
@@ -126,6 +129,14 @@ def test_owner_loop_automatically_observes_clock_and_schedules(tmp_path, monkeyp
                       (datetime.now(timezone.utc) + timedelta(minutes=5)).astimezone(timezone(timedelta(hours=-6))).isoformat())
             value = {'kind': 'tool', 'tool_id': 'native.scheduled_task', 'text': None,
                 'arguments': {'request_quote': goal, 'run_at': run_at}}
+            if list_first and len(self.prompts) == 1:
+                value.update(tool_id='native.owner_schedules', arguments={})
+            elif request.metadata.get('owner_reasoning_review') == 'schedule_scope':
+                assert json.loads(request.prompt.split('\n\n', 1)[1])['effective_cadence'] == 'once'
+                value = {'requested_cadence': 'once', 'supported': True}
+            elif '"verified_operation": "create"' in request.prompt:
+                value = {'kind': 'answer', 'tool_id': None, 'arguments': None,
+                         'text': 'I scheduled the pantry check.'}
             return InferenceResult(json_value=value, raw_response=json.dumps(value),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
     path = tmp_path / 'fixture.sqlite'
@@ -158,7 +169,7 @@ def test_owner_loop_automatically_observes_clock_and_schedules(tmp_path, monkeyp
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and daemon.owner_message_status(message_id) in {'pending', 'processing'}:
             time.sleep(.01)
-        assert len(provider.prompts) == (2 if invalid_first else 1)
+        assert len(provider.prompts) == (3 if clock_available else 2) + invalid_first + list_first
         if not clock_available:
             assert daemon.owner_message_status(message_id) != 'ready'
             assert runtime.owner_schedule_store.list_tasks(owner_user_id=owner.user_id) == []
@@ -170,7 +181,41 @@ def test_owner_loop_automatically_observes_clock_and_schedules(tmp_path, monkeyp
             raw = json.loads(conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=?',
                                           (message_id,)).fetchone()[0])
         budget = TaskBudget.from_dict(raw['metadata']['single_loop_checkpoint']['budget'])
-        assert budget.usage()['charged']['actions'] == 2  # host clock and schedule creation
+        assert budget.usage()['charged']['actions'] == 2 + list_first
+        if list_first:
+            prior = raw['metadata']['owner_schedule_prior_reads']
+            assert [item['tool_id'] for item in prior.values()] == ['native.owner_schedules']
+            assert set(prior).isdisjoint(raw['metadata']['owner_read_selected_draft']['evidence_refs'])
+        expected = 'I scheduled the pantry check.'
+        if legacy:
+            # Reconstruct the previous version's sealed but unpicked fixed
+            # confirmation. Expire the lease and exercise normal restoration.
+            from hashlib import sha256
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import _decision_digest
+            meta = raw['metadata']
+            state = meta['single_loop_checkpoint']['state']
+            bindings = meta['owner_read_observations']
+            selected = meta['owner_read_selected_draft']
+            for ref, binding in meta.pop('owner_schedule_prior_reads').items():
+                state['evidence_sources'].insert(binding.pop('index'), ref)
+                bindings[ref] = binding
+            receipt = bindings[state['evidence_sources'][-1]]['schedule_observation']
+            expected = f"Task scheduled for {receipt['run_at']} (UTC)."
+            state['response'] = expected
+            selected.update(answer_sha256=sha256(expected.encode()).hexdigest(),
+                            evidence_refs=state['evidence_sources'], evidence_bindings_sha256=_decision_digest(bindings))
+            meta['owner_read_ready_handoff']['selected_sha256'] = _decision_digest(selected)
+            with queue._connect() as conn:
+                conn.execute('UPDATE v2_task_checkpoints SET task_state_json=? WHERE task_id=?',
+                             (json.dumps(raw), message_id))
+                expiry = conn.execute('SELECT lease_expires_at FROM v2_inbound_messages WHERE message_id=?',
+                                      (message_id,)).fetchone()[0]
+            daemon._owner_checkpoints.pop(message_id)
+            monkeypatch.setattr(daemon, '_lock_file', object())
+            daemon._owner_claim_clock = lambda: datetime.fromisoformat(expiry) + timedelta(seconds=1)
+            assert daemon._restore_owner_ready(message_id)
+            assert len(provider.prompts) == 4
+            assert len(runtime.owner_schedule_store.list_tasks(owner_user_id=owner.user_id)) == 1
         # The already committed effect remains pickable even after the clock
         # used to create it has aged beyond the live-observation window.
         from alphonse.agent_v2.core.intelligence.simple_loop import owner_clock
@@ -180,8 +225,40 @@ def test_owner_loop_automatically_observes_clock_and_schedules(tmp_path, monkeyp
             def now(cls, tz=None):
                 return real_datetime.now(tz) + timedelta(minutes=6)
         monkeypatch.setattr(owner_clock, 'datetime', LaterDatetime)
-        message = daemon.take_owner_desktop_draft(message_id)['message']
-        assert 'Task scheduled for' in message and '(UTC)' in message
-        assert 'Host clock observed as of:' in message
+        draft = daemon.take_owner_desktop_draft(message_id)
+        assert expected in draft['message']
+        daemon.acknowledge_owner_desktop_draft(message_id, draft['acknowledgement_token'])
+        assert daemon.owner_message_status(message_id) == 'client_acknowledged'
     finally:
         daemon.stop()
+
+
+def test_schedule_scope_review_keeps_target_and_checks_every_batch():
+    from unittest.mock import Mock
+
+    from alphonse.agent_v2.core.inference.models import InferenceResult
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_reasoning_review import review_owner_proposal
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_create import SCHEDULE_SCOPE
+
+    # The full comparison exceeds the ordinary review envelope. Even a
+    # conflict in the final batch must prevent the proposed change.
+    rows = [{'scheduled_task_id': str(i), 'prompt': 'a' * 4100} for i in range(12)]
+    checked = []
+    atomic = Mock(steering_decision_stale=False)
+    atomic.task = SimpleNamespace(task_id='test', user='owner', project_id='')
+    atomic.settle_model.return_value.budget.usage.return_value = {'unknown_usage': False}
+
+    def generate(request):
+        batch = json.loads(request.prompt.split('\n\n', 1)[1])['existing_commitments']
+        assert rows[0] in batch
+        checked.extend(row for row in batch if row != rows[0])
+        return InferenceResult(json_value={'supported': rows[-1] not in batch},
+                               usage={'input_tokens': 100, 'output_tokens': 10})
+
+    assert review_owner_proposal(atomic, router=SimpleNamespace(generate_json=generate,
+        default_profile=SimpleNamespace(metadata={'context_window': 40_000})),
+        decision={}, fingerprint='test', purpose='schedule_scope', instructions=SCHEDULE_SCOPE,
+        evidence={'proposed_action': {'operation': 'record_completion', 'scheduled_task_id': '0'},
+                  'existing_commitments': rows}, cancelled=lambda: False, now_ms=lambda: 1) is False
+    assert checked == rows[1:]
+    assert atomic.reserve.call_count == atomic.settle_model.call_count > 1

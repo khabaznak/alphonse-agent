@@ -1086,3 +1086,46 @@ def test_chooser_failure_categories_do_not_include_private_exception_text():
     assert _chooser_failure_category(ValueError('candidate_router_input_exceeds_reservation')) == 'input_exceeds_reservation'
     assert _chooser_failure_category(ValueError('candidate_router_input_exceeds_reservation: private')) == 'chooser_error'
     assert _chooser_failure_category(RuntimeError('private')) == 'chooser_error'
+
+
+def test_daily_receipt_returns_to_planner_when_plan_excerpt_changes(fixture, tmp_path):
+    """Changing the plan view must not force another review of a cited write."""
+    from alphonse.agent_v2.core.intelligence.simple_loop.study import REVISE_CHECKS_TOOL_ID
+
+    receipt = 'owner-schedule:daily'
+    fixture.state.evidence_sources.extend(['plan', receipt])
+    fixture.sources.update({'plan': 'First part of a long plan' * 200, receipt: 'Daily at 06:00 local time'})
+    phases = []
+
+    def prepare(prompt, tokens, offered, forced, inputs):
+        if not phases and fixture.sources['plan'] in prompt:
+            # Only the smaller view fits during Study. The next turn can
+            # expose the full plan without changing the stored observation.
+            raise ValueError('candidate_router_input_exceeds_reservation')
+        phases.append((offered, forced))
+        if len(phases) == 1:
+            def study():
+                return {'kind': 'tool', 'tool_id': REVISE_CHECKS_TOOL_ID, 'text': None,
+                        'arguments': {'assessment': {
+                            'status': 'advancing', 'basis': 'evidence', 'reason': 'Verified the stored commitment.',
+                            'evidence_refs': [receipt], 'criteria': [
+                                {'id': 'schedule', 'description': 'Save the daily schedule.', 'status': 'satisfied',
+                                 'target_id': None, 'evidence_refs': [receipt], 'resolves_when': ''},
+                                {'id': 'delivery', 'description': 'Send the first installment.', 'status': 'open',
+                                 'target_id': None, 'evidence_refs': [], 'resolves_when': 'A result is delivered.'}]}},
+                        'usage': {'input_tokens': 100, 'output_tokens': 20}}
+            return study
+        return lambda: {'kind': 'answer', 'text': 'Scheduled.', 'usage': {'input_tokens': 100, 'output_tokens': 20}}
+
+    budgets = SQLiteTaskBudgetStore(str(tmp_path / 'study-budget.db'))
+    budgets.create('task', TaskBudget(BudgetLimits(vector(3, 6, 100000, 1000),
+                   vector(0, 1, 100, 50), 100000, 1000), started_at_ms=0))
+    host = replace(fixture.host, budgets=budgets, input_reservation=32768, projection_budget=12000,
+                   compact_source=lambda ref, content, limit: content[:limit],
+                   prepare_progress_choice=prepare, may_run_study_phase=lambda: True,
+                   study_after_effect=lambda ref: ref == receipt,
+                   verify_response=lambda actor, response, refs: response == 'Scheduled.' and receipt in refs)
+    result = run_candidate(fixture.state, host)
+    assert phases == [(True, True), (True, False)], result.blocker
+    assert result.status == 'completed'
+    assert receipt in result.study_assessment['source_digests']

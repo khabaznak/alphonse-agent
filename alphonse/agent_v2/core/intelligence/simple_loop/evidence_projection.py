@@ -8,7 +8,7 @@ This module does not itself authorize actors or make provider calls.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import sqlite3
@@ -73,12 +73,15 @@ def observation_excerpt(text: str, limit: int) -> str:
 
 
 def project_evidence(
-    sources: Iterable[EvidenceSource], *, actor: str, budget: int,
+    sources: Iterable[EvidenceSource], *, actor: str, budget: int | None,
     authorize: Callable[[str, str], bool],
     load: Callable[[str, str], str],
     compact: Callable[[str, str], str] | None = None,
+    coalesce: Callable[[dict[str, str]], dict[str, str]] | None = None,
 ) -> EvidenceProjection:
-    """Project accessible sources within a conservative UTF-8-byte budget.
+    """Project accessible sources within an optional UTF-8-byte budget.
+
+    Owner decisions defer sizing to the token check on the complete serialized request.
 
     The manifest contains source IDs and coverage metadata, never source content.
     Inaccessible optional source identifiers are not disclosed. The loader must
@@ -91,7 +94,7 @@ def project_evidence(
     """
     if not isinstance(actor, str) or not actor.strip():
         raise ValueError("evidence_actor_required")
-    if type(budget) is not int or budget <= 0:
+    if budget is not None and (type(budget) is not int or budget <= 0):
         raise ValueError("evidence_budget_invalid")
     rows = list(sources)
     if any(not isinstance(row, EvidenceSource) or not isinstance(row.source_id, str)
@@ -160,6 +163,15 @@ def project_evidence(
             del loaded[source_id]
             compacted.pop(source_id, None)
             records = [record for record in records if record.source_id != source_id]
+
+    # Share only text which survives compaction and must be in this view.
+    # A duplicate cannot rely on an optional record which might be dropped.
+    if coalesce is not None:
+        required_views = {r.source_id: r.text for r in records if r.required
+                          and r.source_id in loaded and loaded[r.source_id].kind == 'observation'}
+        changes = coalesce(required_views)
+        records = [replace(r, text=changes[r.source_id])
+                   if r.source_id in required_views and r.source_id in changes else r for r in records]
 
     # Coverage is sent to the decision maker as a required source, not merely
     # attached to telemetry. Account for its exact bytes in the same budget.

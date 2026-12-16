@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { type OwnerRequest } from "./ownerConversation";
 import { ConversationEvidence, WITHHELD_OUTCOME, conversationEvidence } from "./ConversationEvidence";
 
-type WorkEvent = { label: string; outcome: string; gmail_label?: string };
+type WorkEvent = { label: string; outcome: string; gmail_label?: string; schedule_change?: unknown };
 type WorkLog = {
   status: string; failure_code: string | null; notice: string; events: WorkEvent[];
   model_parse_stages?: string[];
@@ -113,6 +113,46 @@ function utcInstant(value: unknown): Date | undefined {
   if (Number.isFinite(instant.getTime()) && instant.toISOString().slice(0, 19) === value.slice(0, 19)) return instant;
 }
 
+// A receipt records what this request saved. Only show fields verified by the
+// owner endpoint, never a proposed tool argument or a model's description.
+function scheduleReceipt(event: WorkEvent, language: "en" | "es"): string | undefined {
+  if (event.label !== "Schedule change" || !event.schedule_change || typeof event.schedule_change !== "object") return;
+  const { action, run_at, timezone, completed_on, execution_may_have_started, status } =
+    event.schedule_change as Record<string, unknown>;
+  const es = language === "es";
+  const locale = es ? "es-MX" : "en-US";
+  const dateOptions = { year: "numeric", month: "short", day: "numeric" } as const;
+  if (action === "cancelled" && typeof execution_may_have_started === "boolean") {
+    return (es ? "Se canceló la tarea." : "Task cancelled.") + (execution_may_have_started
+      ? es ? " Es posible que ya hubiera empezado." : " A run may already have started." : "");
+  }
+  if ((action === "logged" || action === "already_logged") && typeof completed_on === "string") {
+    const day = utcInstant(completed_on + "T00:00:00Z");
+    if (!day) return;
+    const date = day.toLocaleDateString(locale, { ...dateOptions, timeZone: "UTC" });
+    return action === "logged"
+      ? (es ? `Se registró la actividad del ${date}.` : `Logged completion for ${date}.`)
+      : (es ? `La actividad del ${date} ya estaba registrada.` : `Completion for ${date} was already logged.`);
+  }
+  const start = utcInstant(run_at);
+  if ((action !== "daily" && action !== "once") || !start || typeof timezone !== "string"
+      || timezone.length > 64 || !/^[A-Za-z0-9_+/-]+$/.test(timezone)) return;
+  try {
+    const date = start.toLocaleDateString(locale, { ...dateOptions, timeZone: timezone });
+    const time = start.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit",
+      second: start.getUTCSeconds() ? "2-digit" : undefined, timeZone: timezone });
+    const when = es ? `${date} a las ${time} (${timezone})` : `${date} at ${time} (${timezone})`;
+    const saved = action === "daily"
+      ? (es ? `Se programó una tarea diaria desde el ${when}.` : `Saved a daily task starting ${when}.`)
+      : (es ? `Se programó una tarea única para el ${when}.` : `Saved a one-time task for ${when}.`);
+    return saved + (status === "cancelled" ? (es ? " Después se canceló." : " Later cancelled.")
+      : status === "paused" ? (es ? " Está en pausa." : " Now paused.")
+      : status === "failed" ? (es ? " Falló la ejecución." : " The run failed.") : "");
+  } catch {
+    return;
+  }
+}
+
 function gmailReview(value: unknown): GmailReview | undefined {
   if (!value || typeof value !== "object") return;
   const { lookback_days, start_at, end_at, pages_checked, messages_reviewed } = value as Record<string, unknown>;
@@ -205,7 +245,7 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
       : recorded;
     // Preserve order and do not merge observations separated by a different event.
     const last = groups[groups.length - 1];
-    if (last && last.event.label === event.label && last.event.outcome === event.outcome
+    if (last && !event.schedule_change && last.event.label === event.label && last.event.outcome === event.outcome
         && last.event.gmail_label === event.gmail_label) last.count++;
     else groups.push({ event, count: 1 });
   }
@@ -261,6 +301,10 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
         <ul>{refusals.map(reason => <li key={reason}>{recoveryCopy[reason]}</li>)}</ul>
       </section>}
       {commandSummary && <p>Local commands: {commandSummary}. Some commands use these codes for other reasons. They do not establish what happened with your request.</p>}
+      {groups.map(({ event }, index) => {
+        const receipt = scheduleReceipt(event, language);
+        return receipt && <p key={index} lang={language}>{receipt}</p>;
+      })}
       {gmailSearchOrder && <p>Gmail search · {gmailSearchOrder}</p>}
       {latestMcpOutcome && <p lang={language}>{latestMcpOutcome}</p>}
       {latestLabel && latestOutcome && !latestIncludedInSearchOrder && progress !== "source_pending" && !(latest?.tool_kind === "local_command" && commandSummary) && <p>{latestLabel}{latestGmailLabel && ` · ${latestGmailLabel}`}: {latestOutcome}.{latestDetail && ` ${latestDetail}.`}</p>}

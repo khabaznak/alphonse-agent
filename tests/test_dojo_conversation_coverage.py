@@ -184,6 +184,9 @@ def test_utf8_middle_omitted_after_successful_raw_read(f, socket_root, monkeypat
         monkeypatch.setattr(RouterCandidateChooser, 'prepare', reject_envelope)
 
     def configure(runtime):
+        # Make this fixture's 104,028-byte original exceed the scripted
+        # model's window even when the installed Codex model can fit it.
+        runtime.core.inference.default_profile.metadata['context_window'] = 81_920
         registry = runtime.core.tools
         definition = registry.get_definition(READ_MEMORY_SOURCE_TOOL_ID)
 

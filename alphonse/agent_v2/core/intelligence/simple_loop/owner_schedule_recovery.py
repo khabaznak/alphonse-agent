@@ -54,6 +54,7 @@ def list_schedule_attention(queue, owner_id, *, now=None):
             FROM v2_owner_schedule_origins o
             JOIN v2_scheduled_tasks t ON t.scheduled_task_id=o.scheduled_task_id AND t.owner_user_id=o.owner_id
             LEFT JOIN v2_owner_schedule_occurrences x ON x.schedule_id=o.scheduled_task_id AND x.owner_id=o.owner_id
+                AND (x.due_at=t.next_run_at OR (t.next_run_at IS NULL AND x.state=t.status))
             LEFT JOIN v2_inbound_messages q ON q.message_id=x.message_id AND q.user_id=o.owner_id
             WHERE o.owner_id=?''', (owner_id,)).fetchall()
         telegram_table = conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_owner_schedule_telegram_origins'").fetchone()

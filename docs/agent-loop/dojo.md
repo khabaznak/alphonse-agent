@@ -116,6 +116,10 @@ both runs alongside the rest of the scenario evidence.
 
 ## Household reliability journeys
 
+The [long-plan exercise](dojo-context-commitment.md) checks model context
+capacity, overlapping conversation reads and a daily commitment after a
+missed delivery.
+
 The [household reliability exercises](dojo-household-reliability.md) cover
 remembering, reminders, delayed and recurring work, and sustained goals and
 projects. The Telegram reminder exercise observes when the saved reminder

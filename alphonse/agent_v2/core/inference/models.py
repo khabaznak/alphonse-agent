@@ -14,6 +14,15 @@ RESPONSE_PARSE_STAGES = frozenset({
 })
 
 
+class ModelContextRejected(ValueError):
+    """A structured provider rejection. Missing usage stays unknown."""
+
+    def __init__(self, usage):
+        super().__init__('provider_context_length_exceeded')
+        self.usage = {key: usage[key] for key in ('input_tokens', 'output_tokens')
+                      if isinstance(usage, dict) and type(usage.get(key)) is int and usage[key] >= 0}
+
+
 class ModelResponseParseError(ValueError):
     """A rejected response with only allowlisted diagnostics and reported usage."""
 

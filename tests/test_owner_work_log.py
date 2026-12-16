@@ -1,4 +1,4 @@
-"""The public activity projection never exposes raw tool content or effects."""
+"""The public activity projection shows verified receipts without exposing raw tool content."""
 import json
 import sqlite3
 from datetime import datetime, timedelta, timezone
@@ -342,3 +342,112 @@ def test_unchanged_progress_requires_a_current_assessment_of_the_latest_bound_pu
     assert 'progress' not in _activity(work_log_connection, 'owner', ['original', 'later'], observations, None, state=state, live=True)
     study['invalid_output'] = True
     assert 'progress' not in _activity(work_log_connection, 'owner', ['original'], observations, None, state=state, live=True)
+
+
+@pytest.fixture
+def saved_schedule(tmp_path, request):
+    import os
+    from types import SimpleNamespace
+
+    from alphonse.agent_v2.conversations import SQLiteConversationStore
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_origin import create_schedule_origin_locked
+    from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
+    from alphonse.agent_v2.core.scheduled_tasks import ScheduledTaskStore
+    from alphonse.agent_v2.users import V2UserStore
+
+    daily = getattr(request, 'param', True)
+    path = tmp_path / 'owner.sqlite'
+    owner = V2UserStore(path).onboard(display_name='Synthetic owner', users_root=tmp_path / 'users').user_id
+    SQLiteConversationStore(path)
+    queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
+    schedules = ScheduledTaskStore(str(path))
+    goal = 'PRIVATE task text'
+    message_id = queue.enqueue_trusted_local_owner(prompt=goal, peer_uid=os.getuid())
+    task = SimpleNamespace(user=owner, message_id=message_id, goal=goal)
+    now = datetime(2026, 12, 15, 20, tzinfo=timezone.utc)
+    run_at = "2026-12-16T12:00:00+00:00"
+    zone = 'America/Mexico_City'
+    timing = (dict(schedule_kind='rrule', dtstart=run_at, rrule='FREQ=DAILY') if daily
+              else dict(schedule_kind='once', run_at=run_at))
+    with queue._connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        record = schedules.create_task(owner_user_id=owner, name=goal, prompt=goal, timezone_name=zone,
+            **timing, delivery_mode='pdca', idempotency_key='owner-schedule:' + message_id, now=now, connection=conn)
+        create_schedule_origin_locked(conn, task, record)
+        args = {'operation': 'create', 'request_quote': goal, 'run_at': run_at}
+        receipt = {'id': record.scheduled_task_id, 'prompt': goal, 'run_at': run_at}
+        if daily:
+            args['recurrence'] = 'daily'
+            receipt.update(recurrence='daily', timezone=zone)
+        item = {'tool_id': 'native.scheduled_task', 'actor': owner, 'arguments': args,
+                'schedule_observation': receipt, 'observation_sha256': observation_digest(receipt)}
+        yield conn, task, item, record, daily
+
+
+@pytest.mark.parametrize("saved_schedule", [False, True], indirect=True)
+def test_work_log_distinguishes_saved_timing_from_delivery_and_rechecks_origin(saved_schedule):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_work_log import _schedule_change
+    conn, task, item, record, daily = saved_schedule
+    owner = task.user
+    change = _schedule_change(conn, task, item)
+    assert change == {'action': 'daily' if daily else 'once', 'run_at': record.next_run_at,
+                      'timezone': record.timezone, 'status': 'active'}
+    events = _events(conn, owner, ['save'], {'save': item}, None, schedule_changes={'save': change})
+    assert events[0]['schedule_change'] == change
+    assert task.goal not in json.dumps(events) and record.scheduled_task_id not in json.dumps(events)
+    activity = _activity(conn, owner, ['save'], {'save': item}, None, schedule_changes={'save': change})
+    assert activity['latest'] == {'tool_kind': 'schedule_change', 'outcome': change['action'], 'effects': 'verified'}
+    assert _schedule_change(conn, task, dict(item, actor='another')) is None
+    assert _schedule_change(conn, task, dict(item, observation_sha256='invalid')) is None
+    conn.execute("UPDATE v2_scheduled_tasks SET status='cancelled', next_run_at=NULL")
+    assert _schedule_change(conn, task, item) == {**change, 'status': 'cancelled'}
+    conn.execute("UPDATE v2_scheduled_tasks SET prompt='replaced'")
+    assert _schedule_change(conn, task, item) is None
+    assert _activity(conn, owner, ['save'], {'save': item}, None)['unconfirmed_effect_count'] == 1
+    invalid, = _events(conn, owner, ['save'], {'save': item}, None)
+    assert 'schedule_change' not in invalid and 'unconfirmed' in invalid['outcome']
+
+
+def test_work_log_checks_completion_and_cancellation_receipts(saved_schedule):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_cancel import cancel_schedule_locked
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_create import record_completion_locked
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_work_log import _schedule_change
+    conn, task, _, record, _ = saved_schedule
+    snapshot = {'status': 'complete', 'schedules': [{
+        'id': record.scheduled_task_id, 'execution': 'owner_worker', 'status': 'active',
+        'prompt': record.prompt, 'name': record.name, 'next_run_at': record.next_run_at}]}
+    task.goal = 'I did the activity.'
+    args = dict(operation='record_completion', request_quote=task.goal,
+                scheduled_task_id=record.scheduled_task_id, completed_on='2026-12-16')
+    for action in ['logged', 'already_logged']:
+        task.message_id = action
+        receipt = record_completion_locked(conn, task, args, snapshot, datetime.fromisoformat(record.next_run_at))
+        item = dict(actor=task.user, arguments=args, schedule_observation=receipt,
+                    observation_sha256=observation_digest(receipt))
+        assert _schedule_change(conn, task, item) == {'action': action, 'completed_on': '2026-12-16'}
+    conn.execute("DELETE FROM v2_owner_schedule_completions")
+    assert _schedule_change(conn, task, item) is None
+    task.message_id, task.goal = 'cancel', 'Cancel the scheduled task.'
+    args = dict(operation='cancel', scheduled_task_id=record.scheduled_task_id, request_quote=task.goal)
+    receipt = cancel_schedule_locked(conn, task, args, snapshot)
+    item = dict(actor=task.user, arguments=args, schedule_observation=receipt,
+                observation_sha256=observation_digest(receipt))
+    assert _schedule_change(conn, task, item) == {'action': 'cancelled', 'execution_may_have_started': False}
+    conn.execute("DELETE FROM v2_owner_schedule_cancellations")
+    assert _schedule_change(conn, task, item) is None
+
+
+def test_prior_schedule_checks_remain_visible_in_order_without_becoming_live_evidence(work_log_connection):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_work_log import _observation_trace
+    state = {'actor': 'owner', 'task_id': 'request', 'evidence_sources': ['clock', 'write']}
+    prior = {'actor': 'owner', 'tool_id': 'native.owner_schedules', 'index': 1}
+    metadata = {'owner_schedule_prior_reads': {'list': prior}, 'owner_read_observations': {
+        'clock': {'actor': 'owner', 'tool_id': 'native.owner_clock'},
+        'write': {'actor': 'owner', 'tool_id': 'native.scheduled_task'}}}
+    refs, observations = _observation_trace('owner', 'request', state, metadata)
+    assert refs == ['clock', 'list', 'write']
+    assert _events(work_log_connection, 'owner', refs, observations, None)[1]['label'] == 'Checked schedules'
+    assert 'list' not in state['evidence_sources'] and 'list' not in metadata['owner_read_observations']
+    prior['actor'] = 'foreign'
+    with pytest.raises(ValueError, match='owner_work_log_unavailable'):
+        _observation_trace('owner', 'request', state, metadata)

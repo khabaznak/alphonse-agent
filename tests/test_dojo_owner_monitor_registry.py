@@ -137,10 +137,16 @@ def test_restricted_owner_turn_cannot_dispatch_monitor(f, monkeypatch, origin):
             self.catalogs = {}
 
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review') == 'schedule_scope':
+                value = {'supported': True, 'requested_cadence': 'once'}
+                return InferenceResult(json_value=value, raw_response=json.dumps(value),
+                                       usage={'input_tokens': 100, 'output_tokens': 30})
             if request.metadata.get('owner_reasoning_review'):
                 return super().generate_json(request)
             self.catalogs.setdefault(request.task_id, []).append(TOOL_ID in request.prompt)
-            if origin == 'scheduled turn' and request.task_id == next(iter(self.catalogs)):
+            if origin == 'scheduled turn' and '"verified_operation": "create"' in request.prompt:
+                value = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'I scheduled the check.'}
+            elif origin == 'scheduled turn' and request.task_id == next(iter(self.catalogs)):
                 value = {'kind': 'tool', 'tool_id': 'native.scheduled_task', 'text': None,
                          'arguments': {'request_quote': SCHEDULED_REQUEST, 'run_at': due.isoformat()}}
             elif origin == 'scheduled turn' and SCHEDULE_CHECK in request.prompt:

@@ -9,7 +9,8 @@ import pytest
 
 from alphonse.agent_v2.conversations import SQLiteConversationStore
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_origin import (
-    create_schedule_origin_locked, stage_due_occurrence_locked, verified_occurrence_locked,
+    create_schedule_origin_locked, ensure_schedule_origin_schema, finish_schedule_locked,
+    stage_due_occurrence_locked, verified_occurrence_locked,
 )
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.messages.queue import MessageSelector
@@ -19,22 +20,27 @@ from alphonse.agent_v2.users import V2UserStore
 
 
 @pytest.fixture
-def fixture(tmp_path):
+def fixture(tmp_path, request):
+    daily = getattr(request, 'param', 'once') == 'daily'
     path = tmp_path / 'synthetic.sqlite'
     users = V2UserStore(path)
     owner = users.onboard(display_name='Synthetic owner', users_root=tmp_path / 'users')
     SQLiteConversationStore(path)
     queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
     schedules = ScheduledTaskStore(str(path))
-    goal = 'In 5 minutes, check the pantry note and tell me the number of cans.'
+    goal = ('Each day at 6, tell me the next step from our gardening plan.' if daily
+            else 'In 5 minutes, check the pantry note and tell me the number of cans.')
     message_id = queue.enqueue_trusted_local_owner(prompt=goal, peer_uid=os.getuid())
     task = SimpleNamespace(message_id=message_id, user=owner.user_id, goal=goal)
-    now = datetime.now(timezone.utc)
+    # Saturday before the U.S. spring clock change. 06:00 EST becomes 06:00 EDT.
+    now = datetime(2027, 3, 13, 10, 55, tzinfo=timezone.utc) if daily else datetime.now(timezone.utc)
     due = now + timedelta(minutes=5)
+    timing = (dict(schedule_kind='rrule', rrule='FREQ=DAILY', dtstart=due.isoformat(),
+                   timezone_name='America/New_York') if daily else dict(schedule_kind='once', run_at=due.isoformat()))
     with queue._connect() as conn:
         conn.execute('BEGIN IMMEDIATE')
         record = schedules.create_task(owner_user_id=owner.user_id, name='Check pantry', prompt=goal,
-            schedule_kind='once', run_at=due.isoformat(), delivery_mode='pdca',
+            **timing, delivery_mode='pdca',
             idempotency_key='owner-schedule:' + message_id, now=now, connection=conn)
         create_schedule_origin_locked(conn, task, record)
     return queue, record, due
@@ -168,6 +174,7 @@ def test_owner_cancel_ipc_requires_peer_and_disallows_actor_payload(fixture, mon
     assert server._owner_cancel_schedule(None, request)['status'] == 'cancelled'
 
 
+@pytest.mark.parametrize('fixture', ['once', 'daily'], indirect=True)
 def test_daemon_consumes_due_occurrence_and_records_result(fixture, tmp_path, monkeypatch):
     from alphonse.agent_v2.core.inference.models import InferenceResult, ModelProfile
     from alphonse.agent_v2.core.inference.router import InferenceRouter
@@ -191,7 +198,9 @@ def test_daemon_consumes_due_occurrence_and_records_result(fixture, tmp_path, mo
     registry.register(build_read_memory_source_tool_definition())
     class Provider:
         supports_image_input = False
+        prompts = []
         def generate_json(self, request):
+            self.prompts.append(request.prompt)
             value = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Synthetic result.'}
             return InferenceResult(json_value=value, raw_response=json.dumps(value), usage={'input_tokens': 1, 'output_tokens': 1})
     runtime = build_runtime_host(user_store=users, messages=queue, question_store=SQLiteQuestionStore(path),
@@ -220,3 +229,123 @@ def test_daemon_consumes_due_occurrence_and_records_result(fixture, tmp_path, mo
         assert daemon.scheduler._thread is None
     finally:
         daemon.stop()
+    if record.schedule['kind'] == 'once':
+        assert runtime.owner_schedule_store.get_task(record.scheduled_task_id).status == 'completed'
+        return
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_recovery import list_schedule_attention
+    from alphonse.agent_v2.owner_scheduled_delivery import OwnerScheduledDelivery
+    assert list_schedule_attention(queue, record.owner_user_id)[record.scheduled_task_id] == 'active'
+    tomorrow = due + timedelta(hours=23)
+    assert runtime.owner_schedule_store.get_task(record.scheduled_task_id).next_run_at == tomorrow.isoformat()
+    # A new worker starts with no in-memory state. The first result is still unacknowledged.
+    queue._owner_schedule_clock = lambda: tomorrow
+    restarted = V2Daemon(runtime, daemon_id='scheduled-restart', experimental_owner_only=True)
+    for obj, name in ((restarted, '_acquire_single_instance_lock'), (restarted, '_release_single_instance_lock'),
+                      (restarted.ipc, 'start'), (restarted.ipc, 'stop')):
+        monkeypatch.setattr(obj, name, lambda: None)
+    deliveries = OwnerScheduledDelivery(path)
+    restarted.start()
+    try:
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline and len(deliveries.list_pending(record.owner_user_id)) < 2:
+            time.sleep(.02)
+    finally:
+        restarted.stop()
+    assert '2027-03-13T06:00:00-05:00' in Provider.prompts[0]
+    assert '2027-03-14T06:00:00-04:00' in Provider.prompts[-1]
+    received = deliveries.list_pending(record.owner_user_id)
+    assert len(received) == 2 and received[0]['id'] != received[1]['id']
+    assert runtime.owner_schedule_store.get_task(record.scheduled_task_id).next_run_at == (
+        tomorrow + timedelta(days=1)).isoformat()
+    result = restarted.cancel_owner_schedule(actor_user_id=record.owner_user_id,
+                                             scheduled_task_id=record.scheduled_task_id)
+    assert result['execution_may_have_started'] is False
+    assert list_schedule_attention(queue, record.owner_user_id)[record.scheduled_task_id] == 'cancelled'
+    with queue._connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        with pytest.raises(ValueError, match='origin_unavailable'):
+            stage_due_occurrence_locked(conn, record.scheduled_task_id, now=tomorrow + timedelta(days=1))
+        assert conn.execute("SELECT COUNT(*) FROM v2_owner_schedule_occurrences WHERE state='completed'").fetchone()[0] == 2
+    assert deliveries.list_pending(record.owner_user_id) == received
+
+
+@pytest.mark.parametrize('fixture', ['daily'], indirect=True)
+@pytest.mark.parametrize('prior', ['offline', 'pending', 'expired'])
+def test_daily_downtime_never_replays_previous_dates(fixture, prior):
+    queue, record, due = fixture
+    schedule_id = record.scheduled_task_id
+    today = due + timedelta(days=7, hours=-1)
+    with queue._connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        if prior != 'offline':
+            original = stage_due_occurrence_locked(conn, schedule_id, now=due)
+            if prior == 'expired':
+                conn.execute("UPDATE v2_inbound_messages SET status='processing', lease_expires_at=? WHERE message_id=?",
+                             ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(), original))
+        assert stage_due_occurrence_locked(conn, schedule_id, now=today - timedelta(seconds=1)) is None
+        current = stage_due_occurrence_locked(conn, schedule_id, now=today)
+        assert stage_due_occurrence_locked(conn, schedule_id, now=today) == current
+        assert verified_occurrence_locked(conn, current, now=today)
+        if prior != 'offline':
+            assert not verified_occurrence_locked(conn, original, now=today)
+        rows = conn.execute("SELECT due_at FROM v2_owner_schedule_occurrences WHERE state='queued'").fetchall()
+        assert [row[0] for row in rows] == [today.isoformat()]
+        reason = conn.execute('SELECT reason FROM v2_scheduled_task_gaps WHERE scheduled_task_id=?',
+                              (schedule_id,)).fetchone()[0]
+        assert reason == ('execution_uncertain' if prior == 'expired' else 'missed_daily_window')
+
+
+@pytest.mark.parametrize('fixture', ['daily'], indirect=True)
+def test_daily_cursor_cannot_authorize_an_extra_time(fixture):
+    queue, record, due = fixture
+    with queue._connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        conn.execute("UPDATE v2_scheduled_tasks SET next_run_at=?", ((due + timedelta(hours=1)).isoformat(),))
+        with pytest.raises(ValueError, match='origin_unavailable'):
+            stage_due_occurrence_locked(conn, record.scheduled_task_id, now=due + timedelta(hours=1))
+        assert conn.execute("SELECT COUNT(*) FROM v2_owner_schedule_occurrences").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize('fixture', ['daily'], indirect=True)
+def test_daily_prompt_cannot_move_to_another_day(fixture):
+    queue, record, due = fixture
+    with queue._connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        message = stage_due_occurrence_locked(conn, record.scheduled_task_id, now=due)
+        tomorrow = due + timedelta(hours=23)
+        conn.execute('UPDATE v2_scheduled_tasks SET next_run_at=?', (tomorrow.isoformat(),))
+        conn.execute('UPDATE v2_owner_schedule_occurrences SET due_at=?', (tomorrow.isoformat(),))
+        assert not verified_occurrence_locked(conn, message, now=tomorrow)
+
+
+@pytest.mark.parametrize('fixture', ['daily'], indirect=True)
+def test_daily_question_does_not_end_the_commitment(fixture):
+    queue, record, due = fixture
+    with queue._connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        message = stage_due_occurrence_locked(conn, record.scheduled_task_id, now=due)
+        conn.execute("UPDATE v2_owner_schedule_occurrences SET state='failed' WHERE message_id=?", (message,))
+        finish_schedule_locked(conn, record.scheduled_task_id, record.owner_user_id, 'failed', now=due)
+        tomorrow = due + timedelta(hours=23)
+        assert not verified_occurrence_locked(conn, message, now=tomorrow)
+        other = stage_due_occurrence_locked(conn, record.scheduled_task_id, now=tomorrow)
+        assert other != message and verified_occurrence_locked(conn, other, now=tomorrow)
+
+
+def test_one_time_migration_preserves_pending_and_completed_claims(fixture):
+    queue, record, due = fixture
+    with queue._connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        message = stage_due_occurrence_locked(conn, record.scheduled_task_id, now=due)
+        conn.execute('ALTER TABLE v2_owner_schedule_occurrences RENAME TO seed')
+        conn.execute('''CREATE TABLE v2_owner_schedule_occurrences (
+            schedule_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, message_id TEXT NOT NULL UNIQUE,
+            due_at TEXT NOT NULL, payload_sha256 TEXT NOT NULL, state TEXT NOT NULL) STRICT''')
+        conn.execute('INSERT INTO v2_owner_schedule_occurrences SELECT * FROM seed')
+        conn.execute("INSERT INTO v2_owner_schedule_occurrences VALUES ('old','owner','sent','then','digest','completed')")
+        before = conn.execute('SELECT * FROM v2_owner_schedule_occurrences ORDER BY message_id').fetchall()
+        ensure_schedule_origin_schema(conn)
+        ensure_schedule_origin_schema(conn)
+        assert conn.execute('SELECT * FROM v2_owner_schedule_occurrences ORDER BY message_id').fetchall() == before
+        assert stage_due_occurrence_locked(conn, record.scheduled_task_id, now=due) == message
+        assert verified_occurrence_locked(conn, message, now=due)

@@ -8,7 +8,7 @@ import sqlite3
 from time import monotonic
 from uuid import uuid4
 
-from alphonse.agent_v2.core.inference.models import InferencePurpose, InferenceRequest, ModelResponseParseError
+from alphonse.agent_v2.core.inference.models import InferencePurpose, InferenceRequest, ModelContextRejected, ModelResponseParseError
 from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
 from alphonse.agent_v2.core.messages.sqlite_queue import finalized_owner_history_matches
 from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID
@@ -23,7 +23,8 @@ from .task_budget import TaskBudget
 
 _BLOCKER = 'candidate_read_denied'
 LIMIT_REASONS = {
-    'candidate_input_reservation_too_small': 'The next model request exceeded the input size limit.',
+    'candidate_input_reservation_too_small': 'Alphonse could not fit the evidence and instructions in the available context.',
+    'candidate_provider_context_exceeded': 'The provider rejected an oversized input. Delivery was not confirmed.',
     'candidate_output_reservation_too_small': 'The model response exceeded the output size limit.',
     'candidate_deadline_exceeded': 'The request reached its time limit.',
     'BudgetExhausted:budget_elapsed_exhausted': 'The request reached its time limit.',
@@ -281,7 +282,7 @@ def compose_owner_failure_recovery(atomic, *, router, authorized, cancelled, now
             if result.tool_call is not None or (
                     isinstance(result.raw_response, str) and len(result.raw_response.encode('utf-8')) > _RESERVE['output_tokens']):
                 recovery = None
-    except ModelResponseParseError as exc:
+    except (ModelContextRejected, ModelResponseParseError) as exc:
         usage = exc.usage
     except Exception:
         recovery = None

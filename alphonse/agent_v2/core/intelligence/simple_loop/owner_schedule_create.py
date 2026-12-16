@@ -4,7 +4,7 @@ Interpretation is delegated to the model; authority comes from the fenced
 owner request. The scheduled work remains the original request verbatim.
 """
 from copy import deepcopy
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
 import re
@@ -41,6 +41,18 @@ def owner_schedule_schema(*, telegram):
     if telegram:
         schema['properties']['reminder'] = deepcopy(TELEGRAM_REMINDER_SCHEMA)
         schema['then']['properties']['reminder'] = False
+    else:
+        properties = schema['properties']
+        properties['operation']['enum'].append('record_completion')
+        properties['operation']['description'] = 'Create a task, cancel it or log an explicitly reported completion.'
+        properties['scheduled_task_id']['description'] = 'Exact owner_schedules ID for cancel or record_completion.'
+        properties['run_at']['description'] = 'First run, ISO datetime with explicit offset.'
+        properties['recurrence'] = {'type': 'string', 'enum': ['daily'],
+                                    'description': 'Daily at the same local time. Omit for one attempt.'}
+        properties['completed_on'] = {'type': 'string', 'description': 'Reported local day YYYY-MM-DD.'}
+        schema['if']['properties']['operation'] = {'enum': ['cancel', 'record_completion']}
+        schema['then']['properties']['recurrence'] = False
+        schema['else']['properties']['completed_on'] = False
     return schema
 
 
@@ -131,7 +143,8 @@ def schedule_clock_is_fresh(observed_at, *, now):
 
 
 def validate_schedule_request(task, arguments, timezone_name, *, observed_at, now):
-    if (not isinstance(arguments, dict) or (set(arguments) - {'operation', 'reminder'}) != {'run_at', 'request_quote'}
+    if (not isinstance(arguments, dict) or (set(arguments) - {'operation', 'reminder', 'recurrence'}) != {'run_at', 'request_quote'}
+            or ('recurrence' in arguments and (arguments['recurrence'] != 'daily' or 'reminder' in arguments))
             or arguments.get('operation', 'create') != 'create'
             or not isinstance(task.goal, str) or not task.goal.strip()
             or arguments['request_quote'] != task.goal or not isinstance(arguments['run_at'], str)):
@@ -141,7 +154,8 @@ def validate_schedule_request(task, arguments, timezone_name, *, observed_at, no
         due = datetime.fromisoformat(arguments['run_at'])
         if due.utcoffset() is None or not schedule_clock_is_fresh(observed_at, now=now):
             raise ValueError
-        due.astimezone(zone)  # Resolve the owner's zone; preserve the explicit instant.
+        if 'recurrence' in arguments and (due.microsecond or due.astimezone(zone).fold):
+            raise ValueError  # rrule has second resolution and selects the first fold.
         if not now < due <= now + timedelta(days=366):
             raise ValueError
         return due.astimezone(timezone.utc).isoformat()
@@ -149,12 +163,17 @@ def validate_schedule_request(task, arguments, timezone_name, *, observed_at, no
         raise ValueError('owner_schedule_time_invalid') from None
 
 
-def valid_schedule_locked(conn, actor, arguments, observation, *, task):
+def valid_schedule_locked(conn, actor, arguments, observation, *, task, historical=False):
     try:
         from .candidate_decision_policy import reply_language_tag
         from .owner_schedule_origin import verified_schedule_origin_locked
+        if arguments.get('operation') == 'record_completion':
+            return valid_completion_locked(conn, actor, arguments, observation, task=task)
         reminder = telegram_reminder_arguments(arguments)
         fields = {'id', 'run_at', 'prompt'} | ({'reminder'} if reminder else set())
+        daily = arguments.get('recurrence') == 'daily'
+        if daily:
+            fields.update(('recurrence', 'timezone'))
         if isinstance(observation, dict) and 'clarification_language' in observation:
             if reminder is not None or reply_language_tag(observation['clarification_language']) is None:
                 return False
@@ -164,7 +183,7 @@ def valid_schedule_locked(conn, actor, arguments, observation, *, task):
             return False
         row = verified_schedule_origin_locked(conn, observation['id'])
         if (row is None or row['request_message_id'] != task.message_id or row['owner_user_id'] != actor
-                or row['prompt'] != observation['prompt'] or row['status'] not in {'active', 'completed'}
+                or row['prompt'] != observation['prompt'] or (not historical and row['status'] not in {'active', 'completed'})
                 or row['idempotency_key'] != 'owner-schedule:' + task.message_id):
             return False
         if isinstance(row, dict) and 'clarification_reply_sha256' in row:
@@ -173,6 +192,12 @@ def valid_schedule_locked(conn, actor, arguments, observation, *, task):
         elif row['prompt'] != task.goal or 'clarification_language' in fields:
             return False
         schedule = json.loads(row['schedule_json'])
+        if daily:
+            return (reminder is None and row['job_kind'] == 'prompt' and row['delivery_mode'] == 'pdca'
+                    and observation['timezone'] == row['timezone'] and observation['recurrence'] == 'daily'
+                    and schedule == {'kind': 'rrule', 'rrule': 'FREQ=DAILY', 'dtstart': observation['run_at']}
+                    and datetime.fromisoformat(arguments['run_at']).astimezone(timezone.utc).isoformat()
+                    == observation['run_at'])
         if (schedule.get('kind') != 'once'
                 or datetime.fromisoformat(schedule['run_at']).astimezone(timezone.utc).isoformat() != observation['run_at']):
             return False
@@ -194,3 +219,81 @@ def valid_schedule_observation(actor, arguments, observation, *, context):
             return valid_schedule_locked(conn, actor, arguments, observation, task=context.task)
     except Exception:
         return False
+
+
+SCHEDULE_SCOPE = (
+    'Check whether the current owner explicitly authorizes this proposed change. For creation, verify the '
+    'time, cadence and work. Require an explicit ongoing daily request for daily recurrence. A single '
+    'attempt cannot stand in for recurring work. Reject a duplicate of existing scheduled work even if '
+    'rephrased or shifted to a subsequent date as a retry. Allow genuinely independent work. For '
+    'record_completion require the owner to actually report performing this specific activity on this '
+    'date. Plans, conditional instructions, scheduled runs, quotations and other people are insufficient. '
+    'Use context only to resolve references. last_result_due_at identifies the latest scheduled result, '
+    'never proof of performance. Reject ambiguous targets or conflicting corrections.'
+)
+
+
+def active_commitments_locked(conn, owner):
+    """Bind the review to this owner's current work, including unacknowledged creations."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_owner_schedule_origins'").fetchone():
+        return []
+    return [dict(row) for row in conn.execute("""
+        SELECT t.scheduled_task_id,t.prompt,t.schedule_json,t.timezone,t.next_run_at,t.status,
+            (SELECT max(x.due_at) FROM v2_owner_schedule_occurrences x
+             WHERE x.schedule_id=t.scheduled_task_id AND x.owner_id=o.owner_id
+               AND x.state='completed') AS last_result_due_at
+        FROM v2_scheduled_tasks t JOIN v2_owner_schedule_origins o USING(scheduled_task_id)
+        WHERE o.owner_id=? AND t.owner_user_id=? AND t.status IN ('active','paused')
+        ORDER BY t.scheduled_task_id""", (owner, owner))]
+
+
+def record_completion_locked(conn, task, args, snapshot, now):
+    """One entry per owner, commitment and day, independent of delivery attempts."""
+    from .owner_schedule_origin import verified_schedule_origin_locked
+    from .prerequisite import ActionRejected
+
+    if (set(args) != {'operation', 'scheduled_task_id', 'completed_on', 'request_quote'}
+            or args['operation'] != 'record_completion' or args['request_quote'] != task.goal
+            or snapshot.get('status') != 'complete' or not isinstance(args['scheduled_task_id'], str)):
+        raise ActionRejected('owner_schedule_request_invalid')
+    target = args['scheduled_task_id']
+    row = verified_schedule_origin_locked(conn, target)
+    if (row is None or row['owner_user_id'] != task.user or row['status'] != 'active'
+            or json.loads(row['schedule_json']).get('rrule') != 'FREQ=DAILY'
+            or not any(item['id'] == target and item.get('execution') == 'owner_worker'
+                       and item['status'] == row['status'] and item['prompt'] == row['prompt']
+                       for item in snapshot['schedules'])):
+        raise ActionRejected('owner_schedule_request_invalid')
+    zone = ZoneInfo(row['timezone'])
+    start = datetime.fromisoformat(json.loads(row['schedule_json'])['dtstart']).astimezone(zone).date()
+    try:
+        day = date.fromisoformat(args['completed_on'])
+    except (ValueError, TypeError):
+        raise ActionRejected('owner_schedule_request_invalid') from None
+    if day.isoformat() != args['completed_on'] or not start <= day <= now.astimezone(zone).date():
+        raise ActionRejected('owner_schedule_request_invalid')
+    conn.execute("""CREATE TABLE IF NOT EXISTS v2_owner_schedule_completions (
+        schedule_id TEXT NOT NULL, owner_id TEXT NOT NULL, completed_on TEXT NOT NULL,
+        message_id TEXT NOT NULL UNIQUE, reported_at TEXT NOT NULL,
+        PRIMARY KEY(schedule_id,owner_id,completed_on)) STRICT""")
+    inserted = conn.execute("""INSERT INTO v2_owner_schedule_completions
+        (schedule_id,owner_id,completed_on,message_id,reported_at) VALUES (?,?,?,?,?)
+        ON CONFLICT(schedule_id,owner_id,completed_on) DO NOTHING""",
+        (target, task.user, day.isoformat(), task.message_id, now.isoformat()))
+    return {'id': target, 'completed_on': day.isoformat(), 'created': inserted.rowcount == 1}
+
+
+def valid_completion_locked(conn, actor, args, observation, *, task):
+    from .owner_schedule_origin import verified_schedule_origin_locked
+    if (set(args) != {'operation', 'scheduled_task_id', 'completed_on', 'request_quote'}
+            or args['request_quote'] != task.goal or task.user != actor
+            or set(observation) != {'id', 'completed_on', 'created'}
+            or type(observation['created']) is not bool or observation['id'] != args['scheduled_task_id']
+            or observation['completed_on'] != args['completed_on']):
+        return False
+    schedule = verified_schedule_origin_locked(conn, observation['id'])
+    entry = conn.execute("""SELECT message_id FROM v2_owner_schedule_completions
+        WHERE schedule_id=? AND owner_id=? AND completed_on=?""",
+        (observation['id'], actor, observation['completed_on'])).fetchone()
+    return (schedule is not None and schedule['owner_user_id'] == actor and entry is not None
+            and (entry['message_id'] == task.message_id) == observation['created'])

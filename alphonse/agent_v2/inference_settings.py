@@ -17,6 +17,7 @@ from alphonse.agent_v2.core.inference import InferenceRouter
 from alphonse.agent_v2.core.inference import ModelProfile
 from alphonse.agent_v2.core.inference import OpenAICodexProvider
 from alphonse.agent_v2.core.inference import OpenAICodexProviderConfig
+from alphonse.agent_v2.core.inference.model_context import catalog_context
 from alphonse.agent_v2.core.inference.openai_codex import _resolve_cli
 from alphonse.agent_v2.database import connect_database, default_database_path
 
@@ -83,6 +84,7 @@ class InferenceProviderDescriptor:
                 supports_structured_output=False,
                 supports_json_mode=True,
                 cost_tier="subscription",
+                metadata=catalog_context(_read_codex_cache_metadata(_codex_cache_path()), model),
             ),
         )
 

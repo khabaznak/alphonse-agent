@@ -49,17 +49,21 @@ class OwnerScheduledDelivery:
             ensure_table(conn)
 
     def list_pending(self, owner):
+        from .core.intelligence.simple_loop.owner_private_history import scheduled_history_replacement
+
         with connect_database(self.path) as conn:
             conn.execute('BEGIN')
             if not OwnerDesktopReminders._owner(conn, owner):
                 raise PermissionError('owner_scheduled_delivery_unavailable')
-            rows = conn.execute('''SELECT d.message_id,d.kind,e.content,e.created_at,e.sequence
+            rows = conn.execute('''SELECT d.message_id,d.event_id,d.kind,e.content,e.created_at,e.sequence
                 FROM v2_owner_scheduled_deliveries d
                 JOIN v2_conversation_events e ON e.event_id=d.event_id AND e.owner_user_id=d.owner_id
                 WHERE d.owner_id=? AND d.state='pending' AND e.role='assistant' AND e.source='scheduled'
                   AND e.source_message_id='outbound:scheduled:' || d.message_id
                 ORDER BY e.sequence LIMIT 100''', (owner,)).fetchall()
-            return [{'id': row['message_id'], 'message': row['content'], 'kind': row['kind'],
+            return [{'id': row['message_id'], 'message': scheduled_history_replacement(
+                         conn, owner, row['message_id'], row['event_id'], row['content']) or row['content'],
+                     'kind': row['kind'],
                      'created_at': row['created_at'], 'sequence': row['sequence']} for row in rows]
 
     def acknowledge(self, owner, message_id):

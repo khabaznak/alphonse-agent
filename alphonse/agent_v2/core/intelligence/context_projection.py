@@ -31,7 +31,7 @@ def token_count(text: str) -> int:
     return len(text.encode("utf-8"))
 
 
-def assemble(records: list[Record], *, budget: int) -> tuple[str, dict]:
+def assemble(records: list[Record], *, budget: int | None) -> tuple[str, dict]:
     unique: dict[str, Record] = {}
     omissions = []
     for record in records:
@@ -52,14 +52,14 @@ def assemble(records: list[Record], *, budget: int) -> tuple[str, dict]:
         return "\n\n".join(r.render() for r in rows)
 
     required_bytes = token_count(render(selected))
-    if required_bytes > budget:
+    if budget is not None and required_bytes > budget:
         raise ContextBudgetExceeded("v3_required_context_exceeds_token_budget", required_bytes=required_bytes)
     omitted = []
     groups: dict[str, list[Record]] = {}
     for record in optional:
         groups.setdefault(record.group or record.source_id, []).append(record)
     for group in groups.values():
-        if token_count(render([*selected, *group])) <= budget:
+        if budget is None or token_count(render([*selected, *group])) <= budget:
             selected.extend(group)
         else:
             omitted.extend(record.source_id for record in group)

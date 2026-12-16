@@ -11,7 +11,7 @@ from typing import Any, Callable, Protocol
 from alphonse.agent_v2.core.inference.models import InferenceRequest
 from alphonse.agent_v2.core.inference.models import InferenceResult
 from alphonse.agent_v2.core.inference.models import ModelProfile
-from alphonse.agent_v2.core.inference.models import ModelResponseParseError
+from alphonse.agent_v2.core.inference.models import ModelContextRejected, ModelResponseParseError
 from alphonse.agent_v2.core.inference.models import RESPONSE_PARSE_STAGES
 from alphonse.agent_v2.core.telemetry import InferenceTelemetryEvent, approximate_tokens, json_chars, safe_telemetry_value
 
@@ -35,6 +35,8 @@ _CODEX_FAILURES = {
 
 
 def _simple_loop_failure_category(exc: Exception) -> str:
+    if type(exc) is ModelContextRejected:
+        return 'context_length_exceeded'
     if type(exc) is ModelResponseParseError:
         return 'invalid_response'
     if type(exc) is ValueError and len(exc.args) == 1 and type(exc.args[0]) is str:

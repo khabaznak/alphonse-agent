@@ -13,8 +13,9 @@ import logging
 from typing import Callable
 
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
-from alphonse.agent_v2.core.inference.models import InferenceResult, ModelResponseParseError
-from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
+from alphonse.agent_v2.core.inference.model_context import ModelContext
+from alphonse.agent_v2.core.inference.models import InferenceResult, ModelContextRejected, ModelResponseParseError
+from alphonse.agent_v2.core.inference.openai_codex import _codex_json_request, _json_envelope
 from alphonse.agent_v2.core.inference.router import InferenceRouter, _simple_loop_failure_category
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from .candidate_decision_policy import (
@@ -32,14 +33,18 @@ class RouterCandidateChooser:
     """Choose a candidate action against an explicitly supplied tool catalog."""
 
     def __init__(self, *, router: InferenceRouter, task: TaskState, tools: tuple[ToolDescriptor, ...],
-                 max_input_tokens: int, cancellation_checker: Callable[[], bool] | None = None,
+                 max_input_tokens: int | None = None, capacity: ModelContext | None = None,
+                 cancellation_checker: Callable[[], bool] | None = None,
                  observation_progress: Callable[[], dict[str, list[str]]] | None = None,
                  allow_owner_reminder: bool = False, allow_disposable_bash: bool = False,
                  allow_owner_schedule: bool = False, allow_owner_host_bash: bool = False,
                  allow_disposable_handoff: bool = False, allow_owner_mcp_write: bool = False,
                  allow_owner_monitor: bool = False,
                  private_mail_summary: bool = False, answer_only: bool = False, output_schema: dict | None = None):
-        if not isinstance(router, InferenceRouter) or type(max_input_tokens) is not int or max_input_tokens <= 0:
+        self.capacity = capacity
+        if (not isinstance(router, InferenceRouter)
+                or (capacity is not None and (not isinstance(capacity, ModelContext) or max_input_tokens is not None))
+                or (capacity is None and (type(max_input_tokens) is not int or max_input_tokens <= 0))):
             raise ValueError('candidate_router_configuration_invalid')
         if (not isinstance(task, TaskState) or not isinstance(task.task_id, str) or not task.task_id.strip()
                 or not isinstance(task.user, str) or not task.user.strip()
@@ -96,7 +101,7 @@ class RouterCandidateChooser:
         self.router = router
         self._task = task
         self._identity = (task.task_id, task.user, task.project_id)
-        self.max_input_tokens = max_input_tokens
+        self.max_input_tokens = capacity.input_tokens if capacity else max_input_tokens
         self.cancellation_checker = cancellation_checker
         # Optional host callback must provide only currently authorized labels
         # for recorded observations and discoverable unread sources. The chooser
@@ -144,17 +149,22 @@ class RouterCandidateChooser:
             raise ValueError('candidate_router_cancelled')
         # This matches the existing Codex JSON transport, but cannot attest
         # framing of another provider or hidden provider tokens.
-        envelope_bytes = len(_json_envelope(request).encode('utf-8'))
-        if envelope_bytes > self.max_input_tokens:
+        envelope = _json_envelope(request)
+        envelope_bytes = len(envelope.encode('utf-8'))
+        size = (self.capacity.measure(envelope, _codex_json_request(request)[0].output_schema)
+                if self.capacity is not None else envelope_bytes)
+        if self.max_input_tokens is not None and size > self.max_input_tokens:
             catalog_bytes = len(json.dumps(self._catalog, ensure_ascii=False).encode('utf-8')) if self._catalog and not study_only else 0
             context_bytes = len(projection.encode('utf-8'))
             instructions_bytes = len(request.prompt.encode('utf-8')) - context_bytes - catalog_bytes
-            logger.info('candidate_router_input_preflight phase=%s envelope_bytes=%d ceiling_bytes=%d '
+            logger.info('candidate_router_input_preflight phase=%s envelope_bytes=%d estimated_tokens=%d ceiling_tokens=%d '
                         'context_bytes=%d instructions_bytes=%d catalog_bytes=%d schema_bytes=%d',
-                        'study' if study_only else 'choice', envelope_bytes, self.max_input_tokens,
+                        'study' if study_only else 'choice', envelope_bytes, size, self.max_input_tokens,
                         context_bytes, instructions_bytes, catalog_bytes,
                         len(json.dumps(request.output_schema).encode('utf-8')))
             raise ValueError('candidate_router_input_exceeds_reservation')
+        if self.capacity is not None:
+            self.capacity.request_tokens = size
         if reply_language_sink is None:
             return lambda: self._generate(request, max_output_tokens)
         return lambda: self._generate(request, max_output_tokens, reply_language_sink)
@@ -169,6 +179,8 @@ class RouterCandidateChooser:
         except Exception as exc:
             # Forward only fixed categories, never raw provider output or
             # exception strings, into the claim-bound failure checkpoint.
+            if type(exc) is ModelContextRejected:
+                raise ModelContextRejected(exc.usage) from None
             if type(exc) is ModelResponseParseError:
                 raise ModelResponseParseError(exc.response_stage, exc.usage) from None
             category = _simple_loop_failure_category(exc)
@@ -186,7 +198,10 @@ class RouterCandidateChooser:
             raise ValueError('candidate_router_result_invalid')
         usage = result.usage if isinstance(result.usage, dict) else {}
         raw = result.raw_response if isinstance(result.raw_response, str) else ''
-        if len(raw.encode('utf-8')) > max_output_tokens:
+        def output_size(text):
+            return self.capacity.count(text) if self.capacity else len(text.encode('utf-8'))
+
+        if output_size(raw) > max_output_tokens:
             raise ValueError('candidate_router_output_exceeds_reservation')
         if not isinstance(result.json_value, dict):
             raise ModelResponseParseError('outer_object', usage)
@@ -194,7 +209,7 @@ class RouterCandidateChooser:
             rendered = json.dumps(result.json_value, ensure_ascii=False, allow_nan=False)
         except (ValueError, TypeError):
             raise ModelResponseParseError('outer_object', usage) from None
-        if len(rendered.encode('utf-8')) > max_output_tokens:
+        if output_size(rendered) > max_output_tokens:
             raise ValueError('candidate_router_output_exceeds_reservation')
         selected = dict(result.json_value)
         language = reply_language_tag(selected.pop('reply_language', None)) if reply_language_sink is not None else None

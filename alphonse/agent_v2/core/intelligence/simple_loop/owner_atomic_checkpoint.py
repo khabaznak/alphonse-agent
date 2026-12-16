@@ -50,6 +50,19 @@ class OwnerDesktopSourcesWithheld(CheckpointConflict):
         super().__init__('owner_desktop_sources_withheld')
 
 
+def _archive_schedule_reads(metadata, state, observations):
+    """A write supersedes the list it changed. Keep its digest for the audit trail."""
+    from .owner_schedules import OWNER_SCHEDULES_TOOL_ID
+    prior = metadata.setdefault('owner_schedule_prior_reads', {})
+    for index, ref in enumerate(list(state.evidence_sources), start=len(prior)):
+        if observations[ref]['tool_id'] == OWNER_SCHEDULES_TOOL_ID:
+            prior[ref] = {**observations.pop(ref), 'index': index}
+            state.evidence_sources.remove(ref)
+    if set(prior).intersection(state.study_assessment.get('source_digests', {})):
+        # A criterion based on the old list needs a fresh assessment.
+        state.study_assessment = {}
+
+
 def observation_digest(observation: dict) -> str:
     """Fingerprint canonical observed bytes; this is not source authority."""
     encoded = json.dumps(observation, ensure_ascii=False, sort_keys=True, allow_nan=False,
@@ -226,11 +239,16 @@ def _finalized_owner_reply(conn, message_id: str, *, supplied=None, owner=None, 
         return None
     from .owner_clock import display_response
     from .owner_mcp import report_sources
-    display = display_response(state.response, report_sources(observations, selected),
-                               preserve_mixed_report=selected.get('preserve_mixed_report') is True,
-                               status_question=selected.get('status_question') is True,
-                               reply_language=_recorded_reply_language(metadata),
-                               continued_status=selected.get('continued_status') is True)
+    sources = report_sources(observations, selected)
+    options = dict(preserve_mixed_report=selected.get('preserve_mixed_report') is True,
+                   status_question=selected.get('status_question') is True,
+                   reply_language=_recorded_reply_language(metadata),
+                   continued_status=selected.get('continued_status') is True)
+    display = display_response(state.response, sources, **options)
+    # Older verified history included host scheduling notes in English.
+    if (entries.get(f'outbound:owner:{message_id}') != ('assistant', display, row['owner_id'])
+            and any(b['tool_id'] in {'native.owner_schedules', 'native.scheduled_task'} for b in sources.values())):
+        display = display_response(state.response, sources, legacy_schedule=True, **options)
     if entries != {f'inbound:{message_id}': ('user', raw['goal'], row['owner_id']),
                        f'outbound:owner:{message_id}': ('assistant', display, row['owner_id'])}:
         return None
@@ -1112,8 +1130,8 @@ class OwnerAtomicCheckpoint:
         claim fences provenance and due time; no owner IPC acknowledgement is
         fabricated. The event and occurrence transition share one transaction.
         """
-        from datetime import datetime, timezone
         from alphonse.agent_v2.conversations import SQLiteConversationStore
+        from .owner_schedule_origin import finish_schedule_locked
         from .owner_read_recovery import restore_owner_read_observations
         from .owner_clock import display_response
         conversation = getattr(context, 'conversation_store', None)
@@ -1132,17 +1150,14 @@ class OwnerAtomicCheckpoint:
                     or budget.usage()['unknown_usage']
                     or raw['metadata'].get('owner_scheduled_result_recorded') != self.receipt.message_id):
                 raise CheckpointConflict('owner_schedule_result_unavailable')
-            now = datetime.now(timezone.utc).isoformat()
             occurrence_state = 'completed' if state.status == 'completed' else 'failed'
-            schedule_state = 'completed' if state.status == 'completed' else 'failed'
             occurrence = conn.execute('''UPDATE v2_owner_schedule_occurrences SET state=?
                 WHERE message_id=? AND owner_id=? AND state='queued' RETURNING schedule_id''',
                 (occurrence_state, self.receipt.message_id, self.task.user)).fetchone()
             if occurrence is None:
                 raise CheckpointConflict('owner_schedule_result_unavailable')
-            updated = conn.execute('''UPDATE v2_scheduled_tasks SET status=?, next_run_at=NULL,
-                last_run_at=?,updated_at=? WHERE scheduled_task_id=? AND owner_user_id=? AND status='active' ''',
-                (schedule_state, now, now, occurrence['schedule_id'], self.task.user))
+            updated = finish_schedule_locked(conn, occurrence['schedule_id'], self.task.user, occurrence_state,
+                                             now=self.queue._owner_schedule_clock())
             deleted = conn.execute('''DELETE FROM v2_inbound_messages WHERE message_id=? AND user_id=?
                 AND status='processing' AND lease_owner=? AND claim_generation=?''',
                 (self.receipt.message_id, self.receipt.user_id, self.receipt.lease_owner,
@@ -1172,6 +1187,9 @@ class OwnerAtomicCheckpoint:
                     if not valid_tool_outcome_binding(binding, state.actor, context):
                         raise CheckpointConflict('owner_atomic_tool_outcome_invalid')
                     continue
+                if (owner_history_read_binding(binding.get('tool_id'))
+                        and self._history_read_withdrawn_locked(conn, state.actor, binding, context)):
+                    raise CheckpointConflict('owner_schedule_result_unavailable')
                 if (binding.get('tool_id') == OWNER_GMAIL_TOOL_ID
                         and (state.status != 'completed' or not valid_owner_gmail_locked(
                             conn, self.task.user, binding.get('gmail_observation'), context=context))):
@@ -1658,7 +1676,7 @@ class OwnerAtomicCheckpoint:
             if stale:
                 raw['metadata'].pop('owner_read_pending_decision', None)
                 raw['metadata'].pop('owner_steering_pending_projection', None)
-            elif parse_stage is None and reviewed_decision is None:
+            elif parse_stage is None and reviewed_decision is None and outcome == 'success':
                 raw['metadata']['owner_read_pending_decision'] = {
                     'reservation_id': reservation_id, 'claim_digest': _claim_digest(self.receipt),
                     'decision_sha256': decision_digest, 'projection_sha256': projection_fingerprint,
@@ -2499,9 +2517,11 @@ class OwnerAtomicCheckpoint:
         self.version = result.version
         return state
 
-    def commit_owner_schedule_cancel(self, *, context, decision, projection_fingerprint, now_ms, observed):
-        """Cancel a single observed owner schedule and checkpoint its result atomically."""
-        from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID
+    def amend_owner_schedule(self, *, context, decision, projection_fingerprint, now_ms, observed,
+                             reviewed_commitments=None):
+        """Change a single observed owner schedule and checkpoint the result atomically."""
+        from .owner_schedule_create import (SCHEDULED_TASK_TOOL_ID, active_commitments_locked,
+                                            record_completion_locked, valid_schedule_locked)
         from .owner_schedule_cancel import cancel_schedule_locked, valid_cancel_locked
         from .owner_schedules import OWNER_SCHEDULES_TOOL_ID
         if (self.scheduled_origin or context.messages is not self.queue or context.claim_receipt is not self.receipt
@@ -2524,19 +2544,24 @@ class OwnerAtomicCheckpoint:
                     or binding.get('tool_id') != OWNER_SCHEDULES_TOOL_ID or binding.get('arguments') != {}
                     or binding.get('observation_sha256') != observation_digest(snapshot)):
                 raise CheckpointConflict('owner_schedule_cancel_unavailable')
-            reservation = 'schedule-cancel-' + secrets.token_hex(16)
+            completion = args.get('operation') == 'record_completion'
+            if completion and (self.telegram_origin or active_commitments_locked(conn, state.actor) != reviewed_commitments):
+                raise CheckpointConflict('owner_completion_unavailable')
+            reservation = ('completion-' if completion else 'schedule-cancel-') + secrets.token_hex(16)
             budget.reserve(reservation, kind='tool', amounts={'actions': 1, 'model_calls': 0,
                 'input_tokens': 0, 'output_tokens': 0}, now_ms=now_ms)
-            effect = cancel_schedule_locked(conn, self.task, args, snapshot)
-            if context.is_cancelled() is not False or not valid_cancel_locked(conn, state.actor, args, effect, task=self.task):
-                raise CheckpointConflict('owner_schedule_cancel_unavailable')
-            # A pre-cancellation list is necessarily stale after mutation. Its
-            # digest and selected target are durably bound into the effect.
-            for ref in list(state.evidence_sources):
-                if observations[ref].get('tool_id') == OWNER_SCHEDULES_TOOL_ID:
-                    state.evidence_sources.remove(ref)
-                    del observations[ref]
-            ref = 'owner-schedule-cancel:' + effect['id']
+            if completion:
+                effect = record_completion_locked(conn, self.task, args, snapshot, self.queue._owner_schedule_clock())
+                verify = valid_schedule_locked
+                ref = 'owner-completion:' + effect['id'] + ':' + effect['completed_on']
+            else:
+                effect = cancel_schedule_locked(conn, self.task, args, snapshot)
+                verify = valid_cancel_locked
+                ref = 'owner-schedule-cancel:' + effect['id']
+            if context.is_cancelled() is not False or not verify(conn, state.actor, args, effect, task=self.task):
+                raise CheckpointConflict('owner_schedule_change_unavailable')
+            _archive_schedule_reads(raw['metadata'], state, observations)
+            raw['metadata'].pop(MODEL_VIEW_KEY, None)
             observations[ref] = {'actor': state.actor, 'tool_id': SCHEDULED_TASK_TOOL_ID,
                 'arguments': deepcopy(args), 'observation_sha256': observation_digest(effect),
                 'schedule_observation': deepcopy(effect)}
@@ -2548,11 +2573,9 @@ class OwnerAtomicCheckpoint:
         return state, ref, effect
 
     def commit_owner_schedule(self, *, context, decision, projection_fingerprint, now_ms,
-                              reviewed_clarification=None, confirmation_language=None):
-        """Commit one owner-origin schedule, provenance and response together.
-
-        This method is dormant until a trusted scheduled execution path exists.
-        """
+                              reviewed_clarification=None, confirmation_language=None, reviewed_commitments=None):
+        """Commit one owner-origin schedule, provenance and verifiable receipt together."""
+        from .owner_schedule_create import active_commitments_locked
         from datetime import datetime, timezone
         from zoneinfo import ZoneInfo
         from .owner_clock import OWNER_CLOCK_TOOL_ID, execute_owner_clock, valid_clock_observation
@@ -2622,49 +2645,66 @@ class OwnerAtomicCheckpoint:
             reminder = telegram_reminder_arguments(args)
             if reminder is not None and not self.telegram_origin:
                 raise CheckpointConflict('telegram_reminder_unavailable')
+            daily = args.get('recurrence') == 'daily'
+            if daily and (exchange is not None or self.telegram_origin):
+                raise ActionRejected('owner_schedule_request_invalid')
+            if not self.telegram_origin and exchange is None:
+                existing = active_commitments_locked(conn, state.actor)
+                if existing != reviewed_commitments or any(
+                        item['prompt'] == work and (item['next_run_at'] == due or
+                            daily and json.loads(item['schedule_json']).get('rrule') == 'FREQ=DAILY')
+                        for item in existing):
+                    raise ActionRejected('owner_schedule_reconcile')
             reservation = 'schedule-' + secrets.token_hex(16)
             budget.reserve(reservation, kind='tool', amounts={'actions': 1, 'model_calls': 0,
                 'input_tokens': 0, 'output_tokens': 0}, now_ms=now_ms)
             effect = context.owner_schedule_store.create_task(owner_user_id=self.task.user,
-                name=work[:100], prompt=work, schedule_kind='once', run_at=due,
+                name=work[:100], prompt=work, schedule_kind='rrule' if daily else 'once',
+                run_at=None if daily else due, rrule='FREQ=DAILY' if daily else None,
+                dtstart=due if daily else None,
                 timezone_name=zone, idempotency_key='owner-schedule:' + self.task.message_id,
                 job_kind=OWNER_TELEGRAM_REMINDER if reminder else 'prompt',
                 payload={'message': reminder['message']} if reminder else None,
                 delivery_mode='direct' if reminder else 'pdca', now=now, connection=conn)
             create_schedule_origin_locked(conn, self.task, effect, exchange=exchange)
             observation = {'id': effect.scheduled_task_id, 'run_at': due, 'prompt': work}
+            if daily:
+                observation.update(recurrence='daily', timezone=zone)
             if reminder:
                 observation['reminder'] = reminder['message']
             elif exchange is not None:
                 observation['clarification_language'] = confirmation_language
             if context.is_cancelled() is not False or not valid_schedule_locked(conn, state.actor, args, observation, task=self.task):
                 raise CheckpointConflict('owner_schedule_unavailable')
+            _archive_schedule_reads(raw['metadata'], state, observations)
             ref = 'owner-schedule:' + effect.scheduled_task_id
             observations[ref] = {'actor': state.actor, 'tool_id': SCHEDULED_TASK_TOOL_ID,
                 'arguments': deepcopy(args), 'observation_sha256': observation_digest(observation),
                 'schedule_observation': deepcopy(observation)}
             state.evidence_sources.append(ref)
             raw['metadata'].pop(MODEL_VIEW_KEY, None)
-            state.status = 'completed'
-            if reminder:
-                state.response = format_reminder_confirmation(reminder, due, zone)
-            elif exchange is not None:
-                state.response = format_linked_schedule_confirmation(work, due, zone, confirmation_language)
-            else:
-                state.response = f"Task scheduled for {datetime.fromisoformat(due).astimezone(ZoneInfo(zone)).isoformat()} ({zone})."
             budget.settle(reservation, outcome='success')
             del raw['metadata']['owner_read_pending_decision']
-            raw['metadata']['owner_read_selected_draft'] = {
-                'schema_version': 1, 'kind': 'answer', 'decision_sha256': marker['decision_sha256'],
-                'answer_sha256': hashlib.sha256(state.response.encode('utf-8')).hexdigest(),
-                'projection_sha256': marker['projection_sha256'], 'model_reservation_id': marker['reservation_id'],
-                'claim_digest': marker['claim_digest'], 'evidence_refs': list(state.evidence_sources),
-                'evidence_bindings_sha256': _decision_digest(observations),
-            }
-            raw['metadata']['owner_read_ready_handoff'] = {
-                'schema_version': 1, 'claim_digest': _claim_digest(self.receipt),
-                'selected_sha256': _decision_digest(raw['metadata']['owner_read_selected_draft']),
-            }
+            # A direct Desktop write is one observation, not proof that the goal is complete.
+            if self.telegram_origin or exchange is not None:
+                state.status = 'completed'
+                if reminder:
+                    state.response = format_reminder_confirmation(reminder, due, zone)
+                elif exchange is not None:
+                    state.response = format_linked_schedule_confirmation(work, due, zone, confirmation_language)
+                else:
+                    state.response = f"Task scheduled for {datetime.fromisoformat(due).astimezone(ZoneInfo(zone)).isoformat()} ({zone})."
+                raw['metadata']['owner_read_selected_draft'] = {
+                    'schema_version': 1, 'kind': 'answer', 'decision_sha256': marker['decision_sha256'],
+                    'answer_sha256': hashlib.sha256(state.response.encode('utf-8')).hexdigest(),
+                    'projection_sha256': marker['projection_sha256'], 'model_reservation_id': marker['reservation_id'],
+                    'claim_digest': marker['claim_digest'], 'evidence_refs': list(state.evidence_sources),
+                    'evidence_bindings_sha256': _decision_digest(observations),
+                }
+                raw['metadata']['owner_read_ready_handoff'] = {
+                    'schema_version': 1, 'claim_digest': _claim_digest(self.receipt),
+                    'selected_sha256': _decision_digest(raw['metadata']['owner_read_selected_draft']),
+                }
             result = self.store._write(conn, row, raw, state, budget)
         self.version = result.version
         return state

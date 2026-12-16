@@ -182,6 +182,38 @@ def _has_other_work(conn, message_id):
     return False
 
 
+def _recover_unpicked_schedule_receipt(conn, task, metadata, state, selected, observations):
+    """Upgrade only the older fixed confirmation of one verified Desktop creation.
+
+    Called after authentication of the entire unpicked handoff. No other reply
+    can lose a list dependency. All remaining sources still go through pickup.
+    """
+    from zoneinfo import ZoneInfo
+    from .owner_atomic_checkpoint import _archive_schedule_reads, _decision_digest, observation_digest
+    from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID, valid_schedule_locked
+    from .owner_schedules import OWNER_SCHEDULES_TOOL_ID
+
+    if ('owner_schedule_prior_reads' in metadata or state.status != 'completed'
+            or not any(b['tool_id'] == OWNER_SCHEDULES_TOOL_ID for b in observations.values())):
+        return
+    creation = observations[state.evidence_sources[-1]]
+    effect = creation.get('schedule_observation')
+    if (creation['tool_id'] != SCHEDULED_TASK_TOOL_ID or not isinstance(effect, dict)
+            or set(effect) != {'id', 'prompt', 'run_at'} or creation['actor'] != task.user
+            or creation['observation_sha256'] != observation_digest(effect)
+            or creation['arguments'].get('operation', 'create') != 'create'
+            or not valid_schedule_locked(conn, task.user, creation['arguments'], effect, task=task)):
+        return
+    zone = conn.execute('SELECT timezone FROM v2_scheduled_tasks WHERE scheduled_task_id=?',
+                        (effect['id'],)).fetchone()[0]
+    local = datetime.fromisoformat(effect['run_at']).astimezone(ZoneInfo(zone))
+    if state.response != f'Task scheduled for {local.isoformat()} ({zone}).':
+        return
+    _archive_schedule_reads(metadata, state, observations)
+    selected.update(evidence_refs=list(state.evidence_sources),
+                    evidence_bindings_sha256=_decision_digest(observations))
+
+
 def rebind_expired_owner_draft(queue, store, message_id, *, lease_owner, clock):
     """Give an expired, proven unpicked Desktop draft a fresh generation."""
     from .owner_atomic_checkpoint import _decision_digest
@@ -199,6 +231,7 @@ def rebind_expired_owner_draft(queue, store, message_id, *, lease_owner, clock):
         metadata = raw['metadata']
         allowed = set(task.metadata) | {STATE_KEY, 'owner_read_observations', 'owner_read_selected_draft',
                                          'owner_read_ready_handoff', 'owner_household_view', RESUMED_KEY,
+                                         'owner_schedule_prior_reads',
                                          HOST_ACTION_LIMIT_KEY, HOST_TOKEN_LIMITS_KEY, OWNER_REPLY_LANGUAGE_KEY}
         if set(metadata) - allowed or _has_other_work(conn, message_id):
             return
@@ -228,6 +261,7 @@ def rebind_expired_owner_draft(queue, store, message_id, *, lease_owner, clock):
                 or selected.get('evidence_refs') != state.evidence_sources
                 or selected.get('evidence_bindings_sha256') != _decision_digest(observations)):
             return
+        _recover_unpicked_schedule_receipt(conn, task, metadata, state, selected, observations)
         resumed = metadata.get(RESUMED_KEY)
         if isinstance(resumed, dict) and 'delivery_as_of' not in resumed:
             resumed['delivery_as_of'] = conn.execute('SELECT updated_at FROM v2_task_checkpoints WHERE task_id=?',

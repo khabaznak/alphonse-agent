@@ -31,7 +31,7 @@ def cancel_schedule_locked(conn, task, arguments, snapshot):
         raise ValueError('owner_schedule_cancel_unavailable')
     occurrence = conn.execute('''SELECT x.message_id,q.status AS queue_status
         FROM v2_owner_schedule_occurrences x LEFT JOIN v2_inbound_messages q ON q.message_id=x.message_id
-        WHERE x.schedule_id=? AND x.owner_id=?''', (schedule_id, task.user)).fetchone()
+        WHERE x.schedule_id=? AND x.owner_id=? AND x.state='queued' ''', (schedule_id, task.user)).fetchone()
     running = occurrence is not None and occurrence['queue_status'] != 'pending'
     from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
     if row['job_kind'] == OWNER_TELEGRAM_REMINDER:

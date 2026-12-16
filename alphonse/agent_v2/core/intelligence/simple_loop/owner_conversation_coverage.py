@@ -168,6 +168,49 @@ def compact_conversation_read(content, limit):
     return json.dumps(document, ensure_ascii=False)
 
 
+def coalesce_conversation_reads(views, observations):
+    """Show each visible original character once, retaining every receipt.
+
+    The owner has already revalidated the pages and matched expansions to
+    their exact source. Only compare ranges in this particular model view.
+    A prior clipped page cannot stand in for the part it no longer shows.
+    """
+    groups = {}
+    for ref, text in views.items():
+        if ref not in observations or observations[ref][0] != READ_MEMORY_SOURCE_TOOL_ID:
+            continue
+        doc = json.loads(text)
+        if doc.get('content') and 'range' in doc:
+            groups.setdefault(doc['source_id'], []).append((ref, doc))
+
+    changes = {}
+    for group in groups.values():
+        # In start order, the span reaching furthest right covers the
+        # entire overlapping prefix. Keep the rest under its original ref.
+        right = 0
+        for ref, doc in sorted(group, key=lambda pair: pair[1]['range'][0]):
+            start, end = doc['range']
+            if start < right:
+                split = min(right, end)
+                doc['shown_elsewhere'] = [start, split]
+                doc['range'] = [split, end]
+                doc['content'] = doc['content'][split - start:]
+                if not doc['content'] and 'omitted_range' not in doc:
+                    doc.pop('notice', None)
+                    doc['status'] = 'assembled_elsewhere'
+                changes[ref] = json.dumps(doc, ensure_ascii=False)
+            right = max(right, end)
+    return changes
+
+
+def _visible_read_span(document):
+    """Study compares receipt coverage regardless of which copy carries the text."""
+    start, end = document['range']
+    if 'shown_elsewhere' in document:
+        start = document['shown_elsewhere'][0]
+    return start, end
+
+
 def conversation_study_delta(projection, latest, observations):
     """Compare visible Conversation results. These counts never decide sufficiency."""
     bound = observations.get(latest)
@@ -191,10 +234,10 @@ def conversation_study_delta(projection, latest, observations):
         return (f'Latest Conversation search shows {len(current_ids)} visible locators ({locators} new) '
                 f'and {previews} new complete previews compared with earlier results in this view.',
                 bool(current_ids and locators == previews == 0))
-    if current.get('content') and 'range' in current:
-        start, end = current['range']
-        earlier_ranges = sorted(doc['range'] for doc in documents.values()
-                                if doc.get('source_id') == current['source_id'] and doc.get('content') and 'range' in doc)
+    if 'range' in current and (current.get('content') or 'shown_elsewhere' in current):
+        start, end = _visible_read_span(current)
+        earlier_ranges = sorted(_visible_read_span(doc) for doc in documents.values()
+                                if doc.get('source_id') == current['source_id'] and 'range' in doc)
         covered = 0
         position = start
         for lower, upper in earlier_ranges:
@@ -340,6 +383,10 @@ def conversation_coverage_gaps(bindings, state):
         else:
             source_id = args['source_id']
             prior = reads.get(source_id)
+            # An expansion of the same verified message cannot undo a full read.
+            # The separate model-view gaps still describe any omitted portions.
+            if prior is not None and prior[0]['end'] == prior[0]['total'] == total:
+                continue
             if start == 0 or (prior is not None and prior[0]['end'] == start and prior[0]['total'] == total):
                 reads[source_id] = (window, ref)
     windows = [*reads.values(), *searches.values()]

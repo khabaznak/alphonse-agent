@@ -16,7 +16,11 @@ if [[ ! -x "$python_bin" ]]; then
 fi
 
 cd "$root"
-"$python_bin" -m PyInstaller --onefile --paths "$root" --collect-data alphonse.agent_v2 \
+# Cache and verify only the public tokenizer data during the build.
+vocab_dir="$(mktemp -d)"
+trap 'rm -rf "$vocab_dir"' EXIT
+TIKTOKEN_CACHE_DIR="$vocab_dir" "$python_bin" -c 'import tiktoken; tiktoken.get_encoding("o200k_base")'
+"$python_bin" -m PyInstaller --onefile --collect-submodules tiktoken_ext --add-data "${vocab_dir}:tokenizer" --paths "$root" --collect-data alphonse.agent_v2 \
   --name "alphonse-daemon-$target" --distpath "$(dirname "$output")" \
   --workpath /tmp/alphonse-desktop-pyinstaller --specpath /tmp \
   desktop/scripts/daemon_sidecar_entry.py

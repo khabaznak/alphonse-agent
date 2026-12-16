@@ -3,7 +3,7 @@
 import json
 from uuid import uuid4
 
-from alphonse.agent_v2.core.inference.models import ModelResponseParseError
+from alphonse.agent_v2.core.inference.models import ModelContextRejected, ModelResponseParseError
 
 from .owner_integration_inventory import INVENTORY_TOOL_ID
 from .owner_reasoning_review import DecisionSuperseded, ReasoningReviewUnavailable
@@ -67,7 +67,7 @@ def summarize_private_gmail_check(atomic, chooser, decision, fingerprint, goal, 
     generate = chooser.prepare(projected, output_limit)
     reservation = 'gmail-private-summary-' + uuid4().hex
     atomic.reserve(expected_version=atomic.version, reservation_id=reservation, kind='model',
-                   amounts={'actions': 0, 'model_calls': 1, 'input_tokens': chooser.max_input_tokens,
+                   amounts={'actions': 0, 'model_calls': 1, 'input_tokens': chooser.capacity.request_tokens,
                             'output_tokens': output_limit},
                    now_ms=now_ms(), selected_decision=decision, projection_fingerprint=fingerprint)
     answer, usage = '', {}
@@ -77,7 +77,7 @@ def summarize_private_gmail_check(atomic, chooser, decision, fingerprint, goal, 
             usage = selected['usage']
             if selected.get('kind') == 'answer' and isinstance(selected.get('text'), str):
                 answer = selected['text']
-        except ModelResponseParseError as exc:
+        except (ModelContextRejected, ModelResponseParseError) as exc:
             usage = exc.usage
         except Exception:
             # A dispatched call without measured usage still counts under the

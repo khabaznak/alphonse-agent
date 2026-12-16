@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 from time import monotonic
 
-from alphonse.agent_v2.core.inference.models import InferencePurpose, InferenceRequest, ModelResponseParseError
+from alphonse.agent_v2.core.inference.models import InferencePurpose, InferenceRequest, ModelContextRejected, ModelResponseParseError
 from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
 from .owner_mcp import WRITE_TOOL, write_response
 
@@ -109,7 +109,7 @@ def localize_mcp_reply(checkpoint, *, router, review_copy, authorized, now_ms):
             if (result.tool_call is None and isinstance(value, dict) and set(value) == {'reply'}
                     and _plain_reply(value['reply'])):
                 copy = value['reply']
-    except ModelResponseParseError as exc:
+    except (ModelContextRejected, ModelResponseParseError) as exc:
         usage = exc.usage if isinstance(exc.usage, dict) else {}
     except Exception:
         pass

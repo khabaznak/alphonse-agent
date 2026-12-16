@@ -22,7 +22,7 @@ from alphonse.agent_v2.core.inference.models import InferencePurpose
 from alphonse.agent_v2.core.inference.models import InferenceRequest
 from alphonse.agent_v2.core.inference.models import InferenceResult
 from alphonse.agent_v2.core.inference.models import ModelProfile
-from alphonse.agent_v2.core.inference.models import ModelResponseParseError
+from alphonse.agent_v2.core.inference.models import ModelContextRejected, ModelResponseParseError
 
 
 _MACOS_HOMEBREW_CODEX = ('/opt/homebrew/bin/codex', '/usr/local/bin/codex')
@@ -236,8 +236,8 @@ class OpenAICodexProvider:
         stdout = str(completed.stdout or "").strip()
         stderr = str(completed.stderr or "").strip()
         if completed.returncode != 0:
-            if collect_usage and _codex_reported_quota(stdout):
-                raise ValueError("openai_codex_usage_quota")
+            if collect_usage:
+                _raise_terminal_rejection(stdout)
             text = f"{stdout}\n{stderr}".lower()
             if "requires a newer version of codex" in text:
                 raise ValueError("openai_codex_cli_upgrade_required")
@@ -277,18 +277,23 @@ class OpenAICodexProvider:
         return stdout, {}
 
 
-def _codex_reported_quota(jsonl: str) -> bool:
+def _raise_terminal_rejection(jsonl: str) -> None:
     """Accept an explicit terminal provider code; free-text errors are ambiguous."""
     try:
         events = [json.loads(line) for line in jsonl.splitlines() if line.strip()]
     except (TypeError, ValueError):
-        return False
+        return
     if (not events or any(not isinstance(event, dict) for event in events)
             or events[-1].get('type') != 'turn.failed'
-            or any(event.get('type') == 'turn.completed' for event in events)):
-        return False
+            or any(event.get('type') in ('turn.completed', 'turn.failed') for event in events[:-1])):
+        return
     error = events[-1].get('error')
-    return isinstance(error, dict) and error.get('code') in ('insufficient_quota', 'usage_limit_reached')
+    if not isinstance(error, dict):
+        return
+    if error.get('code') in ('insufficient_quota', 'usage_limit_reached'):
+        raise ValueError('openai_codex_usage_quota')
+    if error.get('code') == 'context_length_exceeded':
+        raise ModelContextRejected(events[-1].get('usage'))
 
 
 def _reported_codex_usage(jsonl: str) -> dict[str, int]:

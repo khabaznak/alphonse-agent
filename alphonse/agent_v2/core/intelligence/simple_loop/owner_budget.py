@@ -6,7 +6,9 @@ ACTION_LIMIT_KEY = 'max_tool_actions'
 HOST_ACTION_LIMIT_KEY = 'owner_host_action_limit'
 HOST_TOKEN_LIMITS_KEY = 'owner_host_token_limits'
 _OWNER_TOTAL = dict.fromkeys(DIMENSIONS)
-_OWNER_FINAL_RESERVE = dict(zip(DIMENSIONS, (0, 1, 65536, 16384)))
+# The final lane funds one bounded failure report or MCP localization.
+_OWNER_FINAL_RESERVE = dict(zip(DIMENSIONS, (0, 1, 16_384, 2_048)))
+_LEGACY_FINAL_RESERVE = dict(zip(DIMENSIONS, (0, 1, 65536, 16384)))
 
 # Persisted owner checkpoints from older builds carry the values rather than
 # a policy name. The old daemon used these exact initial resource bundles.
@@ -85,7 +87,7 @@ def retire_legacy_owner_budget(budget: TaskBudget, *, explicit_action_limit: int
     before saving the upgrade in its existing claim-bound transaction.
     """
     limits = budget.limits
-    if limits.final_reserve != _OWNER_FINAL_RESERVE:
+    if limits.final_reserve != _LEGACY_FINAL_RESERVE:
         return False
     total = dict(limits.total)
     windows = budget.to_dict().get('continuation_windows', ())

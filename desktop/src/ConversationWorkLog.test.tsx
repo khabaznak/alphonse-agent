@@ -718,3 +718,46 @@ it("does not derive a receipt from generic technical labels or prose", async () 
     await act(async () => root.unmount());
   }
 });
+
+const scheduled = { run_at: "2026-12-16T12:00:00+00:00", timezone: "America/Mexico_City", status: "active" };
+it.each([
+  ["en-US", { ...scheduled, action: "once" }, "Saved a one-time task for Dec 16, 2026 at 6:00 AM (America/Mexico_City)."],
+  ["en-US", { ...scheduled, action: "daily", status: "cancelled" }, "Saved a daily task starting Dec 16, 2026 at 6:00 AM (America/Mexico_City). Later cancelled."],
+  ["es-MX", { ...scheduled, action: "daily" }, "Se programó una tarea diaria desde el 16"],
+  ["en-US", { action: "logged", completed_on: "2026-12-16" }, "Logged completion for Dec 16, 2026."],
+  ["es-MX", { action: "already_logged", completed_on: "2026-12-16" }, "ya estaba registrada."],
+  ["en-US", { action: "cancelled", execution_may_have_started: true }, "Task cancelled. A run may already have started."],
+  ["es-MX", { action: "cancelled", execution_may_have_started: false }, "Se canceló la tarea."],
+] as const)("shows verified schedule changes outside technical details in %s", async (locale, change, expected) => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const language = vi.spyOn(navigator, "language", "get").mockReturnValue(locale);
+  const request = vi.fn(async () => ({ status: "completed", failure_code: null, notice: "",
+    events: [{ label: "Schedule change", outcome: "Save receipt", schedule_change: { ...change, prompt: "PRIVATE" } }],
+    activity: { recorded_action_count: 3, unconfirmed_effect_count: 0, pending_tool: false,
+      latest: { tool_kind: "schedule_change", outcome: change.action, effects: "verified" } },
+  })) as unknown as OwnerRequest;
+  try {
+    await act(async () => root.render(<ConversationWorkLog request={request} messageId={"a".repeat(32)} active />));
+    expect(container.querySelector(".conversation-work-log > p[lang]")?.textContent).toContain(expected);
+    expect(container.textContent).not.toContain("PRIVATE");
+    expect(container.textContent).not.toContain("Tool: an observation was recorded");
+  } finally {
+    await act(async () => root.unmount());
+    language.mockRestore();
+  }
+});
+
+it("withholds changed or malformed scheduling evidence without inferring a save", async () => {
+  const rootNode = document.createElement("div");
+  const root = createRoot(rootNode);
+  const request = vi.fn(async () => ({ status: "completed", failure_code: null, notice: "",
+    events: [
+      { label: "Schedule change", outcome: "Earlier evidence is unavailable", schedule_change: { ...scheduled, action: "daily" } },
+      { label: "Schedule change", outcome: "Observation recorded", schedule_change: { ...scheduled, action: "daily", timezone: "PRIVATE" } },
+      { label: "Schedule change", outcome: "Observation recorded", schedule_change: { action: "logged", completed_on: "2026-02-31" } },
+    ] })) as unknown as OwnerRequest;
+  await act(async () => root.render(<ConversationWorkLog request={request} messageId={"b".repeat(32)} active />));
+  expect(rootNode.textContent).not.toMatch(/PRIVATE|Saved a daily|Logged completion/);
+  await act(async () => root.unmount());
+});

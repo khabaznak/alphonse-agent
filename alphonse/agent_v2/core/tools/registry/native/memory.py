@@ -313,9 +313,17 @@ def _current_owner_conversation_id(context: ToolExecutionContext, requester: str
                 or receipt is None or queue.experimental_claim_fencing is not True
                 or not os.path.samefile(queue.db_path, conversations.db_path)
                 or requester != task.user or task.message_id != receipt.message_id
-                or task.task_id != receipt.message_id or receipt.user_id != requester
-                or not verify_direct_owner_claim(queue, receipt, task)):
+                or task.task_id != receipt.message_id or receipt.user_id != requester):
             raise ValueError('owner_memory_claim_unavailable')
+        if not verify_direct_owner_claim(queue, receipt, task):
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_origin import daily_conversation_anchor
+            try:
+                anchor = daily_conversation_anchor(queue, receipt, task)
+            except Exception:
+                raise ValueError('owner_memory_claim_unavailable') from None
+            if anchor is None:
+                raise ValueError('owner_memory_claim_unavailable')
+            return 'conversation:' + anchor[1]
         event = conversations.event_for_source_message_id(
             owner_user_id=requester, source_message_id=f'inbound:{receipt.message_id}')
         if event is None:
@@ -516,6 +524,8 @@ def execute_read_memory_source(arguments: dict[str, Any], *, context: ToolExecut
                 anchor = SearchHit(source_id, kind, item)
                 reader = getattr(conversation_store, "read_neighbors", None)
                 if callable(reader):
+                    if excluded:
+                        options['before_event_id'] = excluded.removeprefix('conversation:')
                     neighbor_items = reader(event_id=event.event_id, requester_user_id=requester, neighbors=neighbors,
                                             **options)
         elif kind == "task_evidence":

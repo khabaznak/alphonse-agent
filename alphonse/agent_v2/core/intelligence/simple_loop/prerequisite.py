@@ -154,6 +154,14 @@ REJECTION_FEEDBACK = {
                                                'time for the exact earlier task. Recheck the owner’s intent.',
     'owner_schedule_clarification_already_used': 'This specific scheduling clarification already has a saved task. '
                                                  'No second task was created.',
+    'owner_schedule_scope_too_large': 'No change made. The scheduling review could not fit a single '
+                                      'comparison. Report that limitation and check existing work before retrying.',
+    'owner_schedule_cadence_mismatch': 'Nothing was saved. The proposed frequency does not match the request. '
+                                       'For daily work set recurrence to daily and run_at to the first requested time. '
+                                       'Omitting recurrence creates one run. Clarify unsupported or unclear timing.',
+    'owner_schedule_reconcile': 'No change made. Check owner_schedules for an existing commitment. '
+                                'Reconcile retries without creating another task. Check the requested cadence, '
+                                'time and scope, or ask about a genuine ambiguity.',
     'owner_schedule_request_invalid': 'The scheduled action did not match the current request. '
                                       'Check the requested action and quote the current request exactly.',
     'owner_defer_invalid': 'The work was not parked. Keep the authorized condition and requested check time. '

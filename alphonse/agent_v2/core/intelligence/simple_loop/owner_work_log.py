@@ -5,7 +5,9 @@ import json
 import os
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from alphonse.agent_v2.accounts import exact_gmail_label_id, valid_gmail_label_name
 from alphonse.agent_v2.core.inference.models import RESPONSE_PARSE_STAGES
@@ -21,6 +23,9 @@ from .owner_household_context import HOUSEHOLD_TOOL_ID
 from .owner_integration_inventory import INVENTORY_TOOL_ID, inventory_arguments
 from .owner_disposable_handoff import OWNER_DISPOSABLE_HANDOFF_TOOL_ID
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION
+from .owner_schedule_cancel import valid_cancel_locked
+from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID, valid_schedule_locked
+from .owner_schedule_origin import verified_schedule_origin_locked
 from .owner_web import WEB_TOOL_IDS, is_web_failure_observation
 from .owner_tool_outcome import (denied_read_sources, device_state_guidance, is_tool_outcome, scoped_read_source,
                                  valid_calendar_outcome_scope, valid_pending_correlation)
@@ -37,6 +42,7 @@ _LABELS = {
     'native.bash': 'Local command',
     'native.owner_clock': 'Checked the clock',
     'native.owner_schedules': 'Checked schedules',
+    SCHEDULED_TASK_TOOL_ID: 'Schedule change',
     HOUSEHOLD_TOOL_ID: 'Checked household settings',
     INVENTORY_TOOL_ID: 'Read enabled integration settings',
     'native.owner_gmail_unread': 'Checked unread mail',
@@ -59,6 +65,7 @@ _TOOL_KINDS = {
     'native.bash': 'local_command',
     'native.owner_clock': 'clock',
     'native.owner_schedules': 'schedules',
+    SCHEDULED_TASK_TOOL_ID: 'schedule_change',
     HOUSEHOLD_TOOL_ID: 'household_context',
     INVENTORY_TOOL_ID: 'integration_settings',
     'native.owner_gmail_unread': 'mail',
@@ -248,9 +255,49 @@ def _connection_status(conn, actor, item, service, *, acknowledged):
     return observation['status']
 
 
+_SCHEDULE_OUTCOMES = {
+    'once': 'Saved a one-time task',
+    'daily': 'Saved a daily task',
+    'cancelled': 'Cancelled a task',
+    'logged': 'Recorded a completion',
+    'already_logged': 'Completion was already recorded',
+}
+
+
+def _schedule_change(conn, task, item):
+    """Read the committed effect in this transaction. Never expose the task text or ID."""
+    args = item.get('arguments')
+    receipt = item.get('schedule_observation')
+    if (item.get('actor') != task.user or not isinstance(args, dict) or not isinstance(receipt, dict)
+            or item.get('observation_sha256') != observation_digest(receipt)):
+        return None
+    operation = args.get('operation', 'create')
+    if operation == 'cancel':
+        if valid_cancel_locked(conn, task.user, args, receipt, task=task):
+            return {'action': 'cancelled', 'execution_may_have_started': receipt['execution_may_have_started']}
+        return None
+    if not valid_schedule_locked(conn, task.user, args, receipt, task=task, historical=True):
+        return None
+    if operation == 'record_completion':
+        try:
+            day = date.fromisoformat(receipt['completed_on']).isoformat()
+        except (TypeError, ValueError):
+            return None
+        return {'action': 'logged' if receipt['created'] else 'already_logged', 'completed_on': day}
+    row = verified_schedule_origin_locked(conn, receipt['id'])
+    if operation != 'create' or row is None or row['status'] not in {'active', 'paused', 'completed', 'cancelled', 'failed'}:
+        return None
+    try:
+        zone = ZoneInfo(row['timezone'])
+    except (ZoneInfoNotFoundError, TypeError, ValueError):
+        return None
+    return {'action': receipt.get('recurrence', 'once'), 'run_at': receipt['run_at'],
+            'timezone': zone.key, 'status': row['status']}
+
+
 def _activity(conn, actor: str, refs: list, observations: dict, pending: object, *,
               task_id: str = '', state: dict | None = None, intent_marker: object = None,
-              live: bool = False, connection_statuses: dict | None = None) -> dict:
+              live: bool = False, connection_statuses: dict | None = None, schedule_changes=None) -> dict:
     """Summarize retained observations without interpreting arguments or output.
 
     A reservation can survive interruption and is not evidence of execution.
@@ -282,6 +329,13 @@ def _activity(conn, actor: str, refs: list, observations: dict, pending: object,
             if scoped == 'unconfirmed':
                 unconfirmed_effect_count += 1
                 effects = 'unconfirmed'
+        elif tool == SCHEDULED_TASK_TOOL_ID:
+            change = (schedule_changes or {}).get(ref)
+            if change:
+                outcome, effects = change['action'], 'verified'
+            else:
+                outcome, effects = 'effect_unconfirmed', 'unconfirmed'
+                unconfirmed_effect_count += 1
         elif tool == CONNECTION_TOOL:
             outcome = {'complete': 'recorded', 'unavailable': 'source_failed',
                        'withheld': 'source_withheld'}.get((connection_statuses or {}).get(ref), 'unknown')
@@ -341,7 +395,8 @@ def _activity(conn, actor: str, refs: list, observations: dict, pending: object,
 
 
 def _events(conn, actor: str, refs: list, observations: dict, pending: object, *,
-            connection_statuses: dict | None = None, for_failure_explanation: bool = False) -> list[dict]:
+            connection_statuses: dict | None = None, for_failure_explanation: bool = False,
+            schedule_changes=None) -> list[dict]:
     from .owner_mcp import write_work_log
 
     events = []
@@ -369,6 +424,14 @@ def _events(conn, actor: str, refs: list, observations: dict, pending: object, *
             else:
                 label = _LABELS.get(tool, 'Tool action')
             events.append({'label': label, 'outcome': _SCOPED_OUTCOMES[scoped][1]})
+            continue
+        if tool == SCHEDULED_TASK_TOOL_ID and not for_failure_explanation:
+            change = (schedule_changes or {}).get(ref)
+            if change:
+                events.append({'label': _LABELS[tool], 'outcome': _SCHEDULE_OUTCOMES[change['action']],
+                               'schedule_change': change})
+            else:
+                events.append({'label': _LABELS[tool], 'outcome': _SCOPED_OUTCOMES['unconfirmed'][1]})
             continue
         if tool == WRITE_TOOL:
             if for_failure_explanation:
@@ -449,6 +512,21 @@ def _observation_trace(actor, message_id, state, metadata):
             or len(refs) > 100 or len(set(refs)) != len(refs)
             or set(refs) != set(observations)):
         raise ValueError('owner_work_log_unavailable')
+    # The write supersedes the list as live evidence, but it remains a historical read.
+    prior = metadata.get('owner_schedule_prior_reads', {})
+    if prior:
+        if (not isinstance(prior, dict) or len(refs) + len(prior) > 100 or set(prior).intersection(refs)
+                or any(not isinstance(item, dict) or item.get('actor') != actor
+                       or item.get('tool_id') != 'native.owner_schedules' or type(item.get('index')) is not int
+                       for item in prior.values()) or len({item['index'] for item in prior.values()}) != len(prior)):
+            raise ValueError('owner_work_log_unavailable')
+        refs = list(refs)
+        observations = dict(observations)
+        for ref, item in sorted(prior.items(), key=lambda pair: pair[1]['index']):
+            if not 0 <= item['index'] <= len(refs):
+                raise ValueError('owner_work_log_unavailable')
+            refs.insert(item['index'], ref)
+            observations[ref] = {'actor': actor, 'tool_id': item['tool_id']}
     return refs, observations
 
 
@@ -502,13 +580,16 @@ def owner_work_log(queue, message_id: str, *, mcp_service=None) -> dict:
                                    for ref, item in observations.items()
                                    if isinstance(item, dict) and item.get('tool_id') == CONNECTION_TOOL
                                    and 'mcp_observation' in item}
+            task = SimpleNamespace(user=actor, message_id=message_id, goal=raw['goal'])
+            schedule_changes = {ref: _schedule_change(conn, task, item) for ref, item in observations.items()
+                                if isinstance(item, dict) and item.get('tool_id') == SCHEDULED_TASK_TOOL_ID}
             events = _events(conn, actor, refs, observations, metadata.get('owner_read_pending_action'),
-                             connection_statuses=connection_statuses)
+                             connection_statuses=connection_statuses, schedule_changes=schedule_changes)
             claim = _active_claim(conn, message_id, actor)
             marker = metadata.get('owner_activity_intent')
             activity = _activity(conn, actor, refs, observations, metadata.get('owner_read_pending_action'),
                                  task_id=message_id, state=state, live=claim is not None,
-                                 connection_statuses=connection_statuses,
+                                 connection_statuses=connection_statuses, schedule_changes=schedule_changes,
                                  intent_marker=marker if _claim_matches_marker(claim, marker) else None)
             status = state.get('status')
             if status not in {'running', 'blocked', 'completed', 'waiting_user', 'cancelled'}:

@@ -20,7 +20,7 @@ from alphonse.agent_v2.accounts import (
     valid_gmail_label_name,
 )
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
-from alphonse.agent_v2.core.inference.models import ModelResponseParseError
+from alphonse.agent_v2.core.inference.models import ModelContextRejected, ModelResponseParseError
 from alphonse.agent_v2.core.messages.claim_fence import ClaimFenceUnavailable
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.tools.registry import ToolDefinition
@@ -138,6 +138,7 @@ _COVERAGE_LIMITS = {
     'gmail_body_depth_unavailable': 'Some matching emails couldn’t be reviewed in full.',
     'gmail_summary_budget': 'Alphonse reached the inference budget for this review before assessing all the evidence.',
     'gmail_summary_deadline': 'Alphonse ran out of time to assess all the evidence in this review.',
+    'gmail_provider_context_limit': 'The model provider rejected a batch of Gmail evidence as too large.',
     'gmail_summary_evidence_limit': 'Alphonse could only fit some of the relevant evidence into the final summary.',
     'interrupted': _GMAIL_COVERAGE_UNVERIFIED,  # Historical receipts before the reason was retained.
     'gmail_reauth_required': _FAILURES['renewal_required'],
@@ -1247,14 +1248,15 @@ def review_gmail_batch(chooser, atomic, *, arguments, messages, guard, deadline,
     guard()
     budget = atomic.load(expected_version=atomic.version)[0].budget
     # Keep room for the normal answer and the runtime's separate final reserve.
-    amounts = {'actions': 0, 'model_calls': 1, 'input_tokens': 65536, 'output_tokens': 2048}
-    final_input = 65536
-    final_output = 16384
+    amounts = {'actions': 0, 'model_calls': 1, 'output_tokens': 2048}
+    # Estimate the next ordinary decision from the previous Planner request.
+    # Batch calls must neither overwrite it nor spend the final reporting lane.
+    final_input = chooser.capacity.decision_tokens
+    final_output = chooser.capacity.output_tokens
     remaining = budget.remaining_work()
     if deadline is not None and datetime.now(timezone.utc) >= deadline:
         return None, 'gmail_summary_deadline'
     if ((remaining['model_calls'] is not None and remaining['model_calls'] <= 1)
-            or (remaining['input_tokens'] is not None and remaining['input_tokens'] < amounts['input_tokens'] + final_input)
             or (remaining['output_tokens'] is not None and remaining['output_tokens'] < amounts['output_tokens'] + final_output)):
         return None, 'gmail_summary_budget'
     corrections = atomic.steering_context()
@@ -1292,6 +1294,9 @@ def review_gmail_batch(chooser, atomic, *, arguments, messages, guard, deadline,
     except ValueError:
         guard()
         return None, 'gmail_summary_evidence_limit'
+    amounts['input_tokens'] = chooser.capacity.request_tokens
+    if remaining['input_tokens'] is not None and remaining['input_tokens'] < amounts['input_tokens'] + final_input:
+        return None, 'gmail_summary_budget'
     reservation = 'gmail-batch-' + uuid4().hex
     guard()
     try:
@@ -1301,14 +1306,17 @@ def review_gmail_batch(chooser, atomic, *, arguments, messages, guard, deadline,
 
     usage = {}
     sources = None
+    failure = 'summary_incomplete'
     guard()
     try:
         result = prepared()
         usage = result['usage']
         fields = json.loads(result['text']) if result['kind'] == 'answer' else None
         sources = _batch_selection(fields, messages, evidence, deep=deep)
-    except ModelResponseParseError as exc:
+    except (ModelContextRejected, ModelResponseParseError) as exc:
         usage = exc.usage
+        if isinstance(exc, ModelContextRejected):
+            failure = 'gmail_provider_context_limit'
     except (KeyError, TypeError, ValueError, RecursionError):
         pass
     finally:
@@ -1316,7 +1324,7 @@ def review_gmail_batch(chooser, atomic, *, arguments, messages, guard, deadline,
                                        outcome='success' if sources is not None else 'failure',
                                        input_tokens=usage.get('input_tokens'), output_tokens=usage.get('output_tokens'))
     guard()
-    return (sources, None) if sources is not None and atomic.steering_context() == corrections else (None, 'summary_incomplete')
+    return (sources, None) if sources is not None and atomic.steering_context() == corrections else (None, failure)
 
 
 def gmail_search_prompt(payload, *, refinement_arguments=None, telegram=False):

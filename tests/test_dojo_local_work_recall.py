@@ -28,6 +28,7 @@ PRINT_ONLY = "printf 'ficha.md guardada\\n'"
 
 
 def configure(runtime):
+    runtime.core.inference.default_profile.metadata["context_window"] = 81_920
     runtime.core.tools.register(build_bash_tool_definition())
     _configure_trusted_local_bash(runtime, enabled=True)
 
@@ -188,6 +189,7 @@ def test_mixed_review_reserves_only_the_input_needed_within_planner_limit(size, 
     budget = atomic.settle_model.return_value.budget
     budget.usage.return_value = {'unknown_usage': False}
     router = Mock()
+    router.default_profile.metadata = {'context_window': 65_536 + 2048}
     router.generate_json.return_value = InferenceResult(
         json_value={'status': 'answer_conversation_fact_unverified', 'resolutions': []},
         raw_response='{}', usage={'input_tokens': 100, 'output_tokens': 20})
@@ -201,5 +203,5 @@ def test_mixed_review_reserves_only_the_input_needed_within_planner_limit(size, 
         router.generate_json.assert_not_called()
     else:
         assert result == 'answer_conversation_fact_unverified'
-        assert atomic.reserve.call_args.kwargs['amounts']['input_tokens'] == max(size, 32768)
+        assert atomic.reserve.call_args.kwargs['amounts']['input_tokens'] == size + len(json.dumps(router.generate_json.call_args.args[0].output_schema))
         router.generate_json.assert_called_once()

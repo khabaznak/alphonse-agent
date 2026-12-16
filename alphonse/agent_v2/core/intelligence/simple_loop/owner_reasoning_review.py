@@ -4,7 +4,8 @@ from __future__ import annotations
 import json
 from uuid import uuid4
 
-from alphonse.agent_v2.core.inference.models import InferencePurpose, InferenceRequest, ModelResponseParseError
+from alphonse.agent_v2.core.inference.model_context import ModelContext
+from alphonse.agent_v2.core.inference.models import InferencePurpose, InferenceRequest, ModelContextRejected, ModelResponseParseError
 from alphonse.agent_v2.core.inference.openai_codex import _json_envelope
 from .prerequisite import ANSWER_SEARCH_SCOPE_UNREVIEWED, CONVERSATION_REVIEW_FEEDBACK
 
@@ -15,6 +16,10 @@ class DecisionSuperseded(Exception):
 
 class ReasoningReviewUnavailable(Exception):
     """The configured reasoning model did not return a usable review."""
+
+
+class ReviewContextExceeded(ReasoningReviewUnavailable):
+    """The provider rejected a review after its usage was settled."""
 
 
 REPLY_INSTRUCTIONS = (
@@ -103,9 +108,15 @@ REMINDER_REPLY_INSTRUCTIONS = (
     'Reject any unsupported completion claim, any claim that a reminder has already fired, and any '
     'suggestion that the owner must phrase a reminder request in a special format.'
 )
-_AMOUNTS = {'actions': 0, 'model_calls': 1, 'input_tokens': 32768, 'output_tokens': 2048}
+_AMOUNTS = {'actions': 0, 'model_calls': 1, 'output_tokens': 2048}
 _SCHEMA = {'type': 'object', 'properties': {'supported': {'type': 'boolean'}},
            'required': ['supported'], 'additionalProperties': False}
+_CREATE_REVIEW_SCHEMA = {
+    **_SCHEMA,
+    'properties': {'requested_cadence': {'type': 'string', 'enum': ['once', 'daily', 'other_or_unclear']},
+                   **_SCHEMA['properties']},
+    'required': ['requested_cadence', 'supported'],
+}
 _REMINDER_SCHEMA = {
     **_SCHEMA,
     'properties': {**_SCHEMA['properties'], 'completes_request': {'type': 'boolean'}},
@@ -163,7 +174,15 @@ def review_owner_proposal(atomic, *, router, decision, fingerprint, purpose, ins
     mixed_review = scope_review and bool(evidence.get('local_observations'))
     schedule_clarification = purpose == 'schedule_clarification'
     schema = _SCHEMA
-    if scope_review:
+    create_review = purpose == 'schedule_scope' and 'effective_cadence' in evidence
+    if create_review:
+        schema = _CREATE_REVIEW_SCHEMA
+        response_instruction = (
+            'First infer requested_cadence solely from the owner request and corrections. '
+            'A start date can begin a series. Use once for one execution, daily for ongoing daily work, '
+            'other_or_unclear for anything else. Independently judge supported against the effective_cadence '
+            'that would actually be stored, the requested work, time and existing commitments.')
+    elif scope_review:
         schema = _CONVERSATION_SCOPE_SCHEMA
         if mixed_review:
             instructions += ' ' + LOCAL_PROGRESS_INSTRUCTIONS
@@ -184,29 +203,49 @@ def review_owner_proposal(atomic, *, router, decision, fingerprint, purpose, ins
         project_id=task.project_id, cancel_checker=cancelled, output_schema=schema,
         metadata={'owner_reasoning_review': purpose},
     )
-    amounts = _AMOUNTS
-    size = len(_json_envelope(request).encode('utf-8'))
-    if size > amounts['input_tokens']:
-        if not mixed_review:
-            raise ReasoningReviewUnavailable()
-        # Keep the operation and its check together, up to Planner's input
-        # ceiling. A local preflight refusal leaves the search cursor usable.
-        if size > 65536:
+    capacity = ModelContext.for_router(router)
+    size = capacity.measure(_json_envelope(request), schema)
+    amounts = {**_AMOUNTS, 'input_tokens': size}
+    if capacity.window_tokens is not None and size + amounts['output_tokens'] > capacity.window_tokens:
+        if purpose == 'schedule_scope':
+            # Keep every potential duplicate in scope. Each batch has to
+            # pass, includes the completion target and uses the same budget.
+            target = evidence['proposed_action'].get('scheduled_task_id')
+            rows = evidence['existing_commitments']
+            fixed = [r for r in rows if r['scheduled_task_id'] == target]
+            others = [r for r in rows if r['scheduled_task_id'] != target]
+            if len(others) < 2:
+                from .prerequisite import ActionRejected
+                raise ActionRejected('owner_schedule_scope_too_large')
+            half = len(others) // 2
+            return all(review_owner_proposal(
+                atomic, router=router, decision=decision, fingerprint=fingerprint,
+                purpose=purpose, instructions=instructions,
+                evidence={**evidence, 'existing_commitments': fixed + batch},
+                cancelled=cancelled, now_ms=now_ms)
+                for batch in (others[:half], others[half:]))
+        if mixed_review:
             return ANSWER_SEARCH_SCOPE_UNREVIEWED
-        amounts = {**amounts, 'input_tokens': size}
+        raise ReasoningReviewUnavailable()
     reservation = 'reasoning-review-' + uuid4().hex
     atomic.reserve(expected_version=atomic.version, reservation_id=reservation, kind='model',
                    amounts=amounts, now_ms=now_ms(), selected_decision=decision,
                    projection_fingerprint=fingerprint)
     choice, usage = None, {}
+    context_refused = False
     if cancelled() is False and atomic.check_claim(reservation, 'model'):
         try:
             result = router.generate_json(request)
             usage = result.usage if isinstance(result.usage, dict) else {}
             value = result.json_value
             if (result.tool_call is None
-                    and len((result.raw_response or '').encode('utf-8')) <= _AMOUNTS['output_tokens']):
-                if scope_review:
+                    and capacity.count(result.raw_response or '') <= _AMOUNTS['output_tokens']):
+                if create_review:
+                    if (isinstance(value, dict) and set(value) == set(schema['required'])
+                            and type(value['supported']) is bool
+                            and value['requested_cadence'] in schema['properties']['requested_cadence']['enum']):
+                        choice = value
+                elif scope_review:
                     choice = _scope_review(value, evidence)
                 elif schedule_clarification:
                     if (isinstance(value, dict) and set(value) == set(schema['required'])
@@ -216,8 +255,9 @@ def review_owner_proposal(atomic, *, router, decision, fingerprint, purpose, ins
                 elif (isinstance(value, dict) and set(value) == set(schema['required'])
                       and all(type(item) is bool for item in value.values())):
                     choice = value if reminder else value['supported']
-        except ModelResponseParseError as exc:
+        except (ModelContextRejected, ModelResponseParseError) as exc:
             usage = exc.usage
+            context_refused = isinstance(exc, ModelContextRejected)
         except Exception:
             pass
     tokens = {key: usage.get(key) if type(usage.get(key)) is int and usage[key] >= 0 else None
@@ -227,7 +267,14 @@ def review_owner_proposal(atomic, *, router, decision, fingerprint, purpose, ins
         reviewed_decision=decision, **tokens)
     if atomic.steering_decision_stale:
         raise DecisionSuperseded()
+    if context_refused:
+        raise ReviewContextExceeded()
     if (choice is None or settled.budget.usage()['unknown_usage'] or not settled.budget.within_work_limits()
             or cancelled() is not False):
         raise ReasoningReviewUnavailable()
+    if create_review:
+        if choice['requested_cadence'] != evidence['effective_cadence']:
+            from .prerequisite import ActionRejected
+            raise ActionRejected('owner_schedule_cadence_mismatch')
+        return choice['supported']
     return choice

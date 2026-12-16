@@ -62,6 +62,9 @@ def test_multiple_searches_include_recent_unicode_context_only_once(monkeypatch)
     router = InferenceRouter(provider=provider, default_profile=ModelProfile('test', 'scripted', 'fixture'))
     result = fixture.run(router, 'french-recap', timeout=15)
     assert result['status'] == 'ready', result.get('failure_code')
-    assert len(provider.prompts) == 5
+    # Four searches and the answer are Planner decisions. The separate
+    # Study step reviews overlap without doing another search.
+    assert len([p for p in provider.prompts if 'This decision is Study.' not in p]) == 5
+    assert sum('This decision is Study.' in p for p in provider.prompts) == 1
     assert provider.prompts[-1].count('"origin": "recent_context"') <= 16
     assert len(provider.prompts[-1].encode('utf-8')) < 65536

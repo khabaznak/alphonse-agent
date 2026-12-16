@@ -308,7 +308,8 @@ class SQLiteConversationStore:
             events = self._checked_owner_events(conn, requester, [_event(row) for row in rows], owner_queue)
         return [item for event in events if (item := conversation_item(event, requester)) is not None]
 
-    def read_neighbors(self, *, event_id: str, requester_user_id: str, neighbors: int = 2, owner_queue=None):
+    def read_neighbors(self, *, event_id: str, requester_user_id: str, neighbors: int = 2, owner_queue=None,
+                       before_event_id: str | None = None):
         """Neighbors in the same owner's continuous timeline, across project/day boundaries."""
         anchor = self.read(event_id=event_id, requester_user_id=requester_user_id)
         if anchor is None:
@@ -324,7 +325,14 @@ class SQLiteConversationStore:
             if index is None:
                 return []
             width = max(0, min(neighbors, 5))
-            selected = self._checked_owner_events(conn, requester_user_id, events[max(0, index-width):index+width+1],
+            # For an earlier source, later replies and retries are outside the
+            # requesting turn. Re-read the original neighborhood with current
+            # permissions so withdrawal or edits still invalidate the receipt.
+            end = index + width + 1
+            if before_event_id:
+                end = next((i for i in range(index + 1, min(end, len(events)))
+                            if events[i].event_id == before_event_id), end)
+            selected = self._checked_owner_events(conn, requester_user_id, events[max(0, index-width):end],
                                                   owner_queue)
         return [conversation_item(event, requester_user_id) for event in selected]
 

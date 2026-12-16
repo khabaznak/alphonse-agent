@@ -1,4 +1,4 @@
-"""Owner-scoped, read-only view of existing schedules while execution is paused."""
+"""Owner-scoped view of scheduled work and explicitly reported completions."""
 from __future__ import annotations
 
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
@@ -20,15 +20,26 @@ def execute_owner_schedules(arguments, *, context):
     owner_store = getattr(context, 'owner_schedule_store', None)
     owner_ids = set()
     owner_execution_states = {}
+    completions = {}
     if isinstance(owner_store, ScheduledTaskStore):
         from .owner_schedule_recovery import list_schedule_attention
         with owner_store._connect() as conn:
             table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_schedule_origins'").fetchone()
             if table:
                 owner_ids = {row[0] for row in conn.execute('SELECT scheduled_task_id FROM v2_owner_schedule_origins WHERE owner_id=?', (owner,))}
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_owner_schedule_completions'").fetchone():
+                for schedule_id, day in conn.execute('''SELECT schedule_id,completed_on
+                        FROM v2_owner_schedule_completions WHERE owner_id=? ORDER BY completed_on''', (owner,)):
+                    completions.setdefault(schedule_id, []).append(day)
         owner_rows = (owner_store.list_tasks(owner_user_id=owner, status='active', limit=MAX_SCHEDULES + 1)
                       + owner_store.list_tasks(owner_user_id=owner, status='paused', limit=MAX_SCHEDULES + 1)
                       + owner_store.list_tasks(owner_user_id=owner, status='failed', limit=MAX_SCHEDULES + 1))
+        # Keep the log discoverable independently of the life of the schedule.
+        shown = {item.scheduled_task_id for item in owner_rows}
+        for schedule_id in completions.keys() - shown:
+            item = owner_store.get_task_for_owner(schedule_id, owner_user_id=owner)
+            if item and item.status == 'cancelled':
+                owner_rows.append(item)
         owner_execution_states = list_schedule_attention(owner_store, owner)
         rows = [row for row in rows if row.scheduled_task_id not in owner_ids]
         rows += [row for row in owner_rows if row.scheduled_task_id in owner_ids]
@@ -52,6 +63,9 @@ def execute_owner_schedules(arguments, *, context):
         {'id': row.scheduled_task_id, 'name': row.name, 'description': row.description,
          'prompt': row.prompt, 'project_id': row.project_id, 'schedule': schedule_summary(row.schedule),
          'timezone': row.timezone, 'next_run_at': row.next_run_at, 'status': row.status,
+         **({'recurrence': 'daily', 'first_run_at': row.schedule['dtstart'],
+             'reported_completions': completions.get(row.scheduled_task_id, [])}
+            if row.scheduled_task_id in owner_ids and row.schedule.get('rrule') == 'FREQ=DAILY' else {}),
          **({'execution': 'owner_worker', 'execution_state': owner_execution_states.get(row.scheduled_task_id, 'uncertain')}
             if row.scheduled_task_id in owner_ids else {})}
         for row in rows]}
@@ -70,7 +84,7 @@ def valid_schedules_observation(actor, arguments, observation, *, context):
 def build_owner_schedules_tool_definition():
     schema = {'type': 'object', 'properties': {}, 'additionalProperties': False}
     return ToolDefinition(descriptor=ToolDescriptor(tool_id=OWNER_SCHEDULES_TOOL_ID, name='owner_schedules',
-        kind=ToolKind.NATIVE, description='List the owner’s new scheduled tasks, active or paused older schedules, and Desktop reminders. '
+        kind=ToolKind.NATIVE, description='List the owner’s new scheduled tasks, active or paused older schedules, retained completion logs and Desktop reminders. '
         'An uncertain execution needs attention; it does not prove whether any effect happened. '
         'Older schedules are paused; new Desktop reminders appear only while Desktop is open. More than 100 records are unavailable; '
         'this tool cannot create or change schedules.', argument_schema=schema,

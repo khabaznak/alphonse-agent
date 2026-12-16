@@ -12,7 +12,7 @@ from alphonse.agent_v2.conversations import SQLiteConversationStore
 from alphonse.agent_v2.core.inference.models import InferenceResult, ModelProfile
 from alphonse.agent_v2.core.inference.router import InferenceRouter
 from alphonse.agent_v2.core.intelligence.simple_loop.prerequisite import (
-    ANSWER_NOT_VERIFIED, DECISION_FORMAT_INVALID, READ_NOT_DISPATCHED,
+    ANSWER_SOURCE_TEXT_MISSING, DECISION_FORMAT_INVALID, READ_NOT_DISPATCHED,
 )
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import TaskBudget
 from alphonse.agent_v2.core.io.outbox import SQLiteOutboundStore
@@ -155,7 +155,8 @@ def test_schedule_prerequisite_recovers_without_dispatching_rejected_effects(tmp
     if changed:
         plan = [schedule('invalid time 1'), tool(WEB_FETCH_TOOL_ID, url=SOURCE_A),
                 schedule('invalid time 2'), tool(WEB_FETCH_TOOL_ID, url=SOURCE_B),
-                schedule('invalid time 3'), schedule(due.isoformat())]
+                schedule('invalid time 3'), schedule(due.isoformat()), {'requested_cadence': 'once', 'supported': True},
+                answer('The pantry check is scheduled.')]
     else:
         plan = [schedule('invalid time 1'), schedule('invalid time 2')]
     timetable = {SOURCE_A: 'The pantry check is booked in UTC. The local flyer omits the zone.',
@@ -283,9 +284,9 @@ def test_a_new_authorized_page_reopens_an_unsupported_answer(tmp_path, monkeypat
     assert status['status'] == 'ready'
     assert draft['message'] == supported and ack == 'client_acknowledged'
     assert len(calls) == 6 and schedules == dispatches == []
-    assert log['recovery_refusals'] == [ANSWER_NOT_VERIFIED]
+    assert log['recovery_refusals'] == [ANSWER_SOURCE_TEXT_MISSING]
     refusals = checkpoint['state']['action_rejections'].values()
-    assert len({entry['scope_key'] for entry in refusals if entry['reason'] == ANSWER_NOT_VERIFIED}) == 2
+    assert len({entry['scope_key'] for entry in refusals if entry['reason'] == ANSWER_SOURCE_TEXT_MISSING}) == 2
     assert len(checkpoint['state']['evidence_sources']) == 3
     assert TaskBudget.from_dict(checkpoint['budget']).usage()['charged']['actions'] == 3
 

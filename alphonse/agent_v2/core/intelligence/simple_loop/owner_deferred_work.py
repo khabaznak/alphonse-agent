@@ -233,8 +233,11 @@ def pause_owner_work(atomic, *, decision, fingerprint, context, cancellation_che
         # Ensure the existing budget can fund a new decision after waking.
         # This probe is discarded. The resumption also checks the same budget.
         probe = type(budget).from_dict(budget.to_dict())
-        probe.reserve('deferred-resume-preflight', kind='model', now_ms=now_ms,
-                      amounts={'actions': 0, 'model_calls': 1, 'input_tokens': 65536, 'output_tokens': 16384})
+        # The most recent decision is a forecast for resumption. The new
+        # request is measured independently before dispatch after waking.
+        prior = metadata['owner_read_pending_decision']['reservation_id']
+        forecast = budget.to_dict()['reservations'][prior]['reserved']
+        probe.reserve('deferred-resume-preflight', kind='model', now_ms=now_ms, amounts=forecast)
         metadata[DEFERRED_KEY] = {
             'claim_digest': _claim_digest(atomic.receipt), 'paused_ms': now_ms,
             'resume_at_ms': resume_ms, 'resume_at': requested.isoformat(),

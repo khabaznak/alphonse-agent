@@ -51,8 +51,8 @@ def test_uncapped_owner_continuation_tracks_pause_without_granting_time():
 
 
 def test_legacy_owner_upgrade_preserves_grant_usage_and_elapsed_history():
-    default = owner_task_budget(1000)
-    limits = BudgetLimits(vector(actions=10, model_calls=None, input_tokens=786432, output_tokens=196608), default.limits.final_reserve, 165000, 5000)
+    legacy_final = vector(actions=0, model_calls=1, input_tokens=65536, output_tokens=16384)
+    limits = BudgetLimits(vector(actions=10, model_calls=None, input_tokens=786432, output_tokens=196608), legacy_final, 165000, 5000)
     budget = TaskBudget(limits, started_at_ms=1000)
     budget.reserve('first', kind='tool', amounts=vector(actions=1), now_ms=1010)
     budget.settle('first', outcome='success')
@@ -83,8 +83,8 @@ def test_explicit_elapsed_policy_is_preserved_when_legacy_bundle_does_not_match(
 
 
 def test_retiring_the_actions_default_respects_a_matching_explicit_cap():
-    default = owner_task_budget(1000)
-    limits = BudgetLimits(vector(actions=10, model_calls=None, input_tokens=786432, output_tokens=196608), default.limits.final_reserve, None, 0)
+    legacy_final = vector(actions=0, model_calls=1, input_tokens=65536, output_tokens=16384)
+    limits = BudgetLimits(vector(actions=10, model_calls=None, input_tokens=786432, output_tokens=196608), legacy_final, None, 0)
     budget = TaskBudget(limits, started_at_ms=1000)
     assert not retire_legacy_owner_budget(budget, explicit_action_limit=10,
                                            explicit_token_limits={'input_tokens': 786432, 'output_tokens': 196608})
@@ -152,3 +152,13 @@ def test_multiple_windows_cannot_overlap_and_round_trip():
     snapshot['continuation_windows'].append(deepcopy(snapshot['continuation_windows'][0]))
     with pytest.raises(ValueError, match='continuation_window'):
         TaskBudget.from_dict(snapshot)
+
+
+def test_current_explicit_ceiling_matching_old_totals_is_not_retired():
+    current = owner_task_budget(1000)
+    limits = BudgetLimits(vector(actions=10, model_calls=None, input_tokens=786432, output_tokens=196608),
+                          current.limits.final_reserve, None, 0)
+    budget = TaskBudget(limits, started_at_ms=1000)
+    before = budget.to_dict()
+    assert not retire_legacy_owner_budget(budget)
+    assert budget.to_dict() == before

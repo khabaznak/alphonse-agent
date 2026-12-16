@@ -25,6 +25,7 @@ from alphonse.agent_v2.core.tools.registry.native.memory import (
 from alphonse.agent_v2.core.tools.registry.native.skill_catalog import SKILL_CATALOG_TOOL_ID, validate_skill_catalog_observation
 from alphonse.agent_v2.users import V2UserStore
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
+from alphonse.agent_v2.core.inference.model_context import ModelContext
 from .router_candidate_chooser import RouterCandidateChooser
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateHost, CandidateState, FixedReply, run_candidate
 from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import SQLiteTaskBudgetStore, TaskBudget
@@ -81,6 +82,7 @@ from .owner_knowledge_snapshot import (OWNER_KNOWLEDGE_TOOL_ID, owner_knowledge_
 from .owner_private_knowledge_read import read_private_knowledge
 from .owner_tool_outcome import is_tool_outcome, supports_execution_outcome, withdrawable_read_receipt
 from .owner_conversation_coverage import (
+    coalesce_conversation_reads,
     compact_conversation_read, compact_conversation_search, conversation_projection_gaps, conversation_search_locators,
     conversation_scope_review_evidence, conversation_study_delta, current_conversation_searches,
 )
@@ -490,6 +492,11 @@ class OwnerReadConversationProcessor:
                     'specific matching owner-worker task, and supply operation cancel and its exact scheduled_task_id. '
                     'Ask if the intended task is ambiguous. Quote the entire current owner request verbatim. '
                     'Without a reminder, the original scheduled request will be attempted when due.')
+                if not telegram_origin:
+                    description = ('Create or cancel a task or record a reported completion. Use recurrence daily '
+                        'only for an ongoing daily request. run_at is the first occurrence with UTC offset. '
+                        'For record_completion use the exact ID from owner_schedules and completed_on YYYY-MM-DD. '
+                        'Quote the current owner request verbatim in request_quote.')
                 if telegram_origin:
                     description += (' When the user asks to be reminded, use reminder to save the self-contained '
                         'notification for automatic delivery to this chat. Save the reminder even if the request '
@@ -540,6 +547,8 @@ class OwnerReadConversationProcessor:
                         'network and environment access; it is not a sandbox. A process result does not '
                         'verify external effects. Inspect results and independently verify changes before '
                         'claiming completion.')),)
+            capacity = ModelContext.for_router(context.inference)
+
             def coordinator_chooser(tools, *, scoped_power=False):
                 from .candidate_decision_policy import action_schema
 
@@ -548,7 +557,7 @@ class OwnerReadConversationProcessor:
                                          and (scoped_power and inventory_descriptor is not None
                                               or {owner_mcp.WRITE_TOOL, INVENTORY_TOOL_ID} <= tool_ids))
                 return RouterCandidateChooser(router=context.inference, task=task, tools=tools,
-                    max_input_tokens=65536, cancellation_checker=context.is_cancelled,
+                    capacity=capacity, cancellation_checker=context.is_cancelled,
                     allow_owner_reminder=any(item.tool_id == OWNER_REMINDER_CREATE_TOOL_ID for item in tools),
                     allow_disposable_bash=dojo_enabled, allow_owner_schedule=schedule_enabled,
                     allow_owner_host_bash=host_bash_enabled, allow_disposable_handoff=bool(handoff_scope),
@@ -560,14 +569,14 @@ class OwnerReadConversationProcessor:
             base_chooser = coordinator_chooser(descriptors)
             recall_chooser = coordinator_chooser(conversation_tools)
             mail_summary_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
-                max_input_tokens=65536, cancellation_checker=context.is_cancelled, private_mail_summary=True)
+                capacity=capacity, cancellation_checker=context.is_cancelled, private_mail_summary=True)
             web_summary_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
-                max_input_tokens=65536, cancellation_checker=context.is_cancelled, answer_only=True)
+                capacity=capacity, cancellation_checker=context.is_cancelled, answer_only=True)
             lookup_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
-                max_input_tokens=65536, cancellation_checker=context.is_cancelled)
+                capacity=capacity, cancellation_checker=context.is_cancelled)
             if outlook_enabled:
                 outlook_chooser = RouterCandidateChooser(router=context.inference, task=task, tools=(),
-                    max_input_tokens=65536, cancellation_checker=context.is_cancelled)
+                    capacity=capacity, cancellation_checker=context.is_cancelled)
             if gmail_search_enabled:
                 # Refinements follow an established search. Only the opening read can add checks.
                 search_descriptor = continuation_descriptor(search_descriptor)
@@ -580,7 +589,7 @@ class OwnerReadConversationProcessor:
                     'If no useful authorized refinement remains, '
                     'return an answer. The host will report the verified search result.')
                 mail_refinement_chooser = RouterCandidateChooser(router=context.inference, task=task,
-                    tools=(refinement_descriptor,), max_input_tokens=65536, cancellation_checker=context.is_cancelled)
+                    tools=(refinement_descriptor,), capacity=capacity, cancellation_checker=context.is_cancelled)
 
             known_reply_language = None
 
@@ -783,7 +792,7 @@ class OwnerReadConversationProcessor:
                     schema = study_action_schema(study_inputs.source_digests,
                                                  tuple(target.id for target in study_inputs.targets))
                     study_chooser = RouterCandidateChooser(router=context.inference, task=task,
-                        tools=(REVISE_CHECKS_DESCRIPTOR,), max_input_tokens=65536,
+                        tools=(REVISE_CHECKS_DESCRIPTOR,), capacity=capacity,
                         cancellation_checker=context.is_cancelled, output_schema=schema)
                     return study_chooser.prepare(projection, max_output_tokens, study_only=True)
                 pending_status = pending_status_checks()
@@ -1581,8 +1590,10 @@ class OwnerReadConversationProcessor:
             if tool_id in WEB_TOOL_IDS:
                 return (self._authorized(task, context)
                         and valid_web_observation(actor_id, tool_id, args, payload, context=context, task=task))
-            if tool_id == SCHEDULED_TASK_TOOL_ID and args.get('operation') == 'cancel':
-                return valid_cancel_observation(actor_id, args, payload, context=execution_context)
+            if tool_id == SCHEDULED_TASK_TOOL_ID:
+                from .owner_schedule_create import valid_schedule_observation
+                check = valid_cancel_observation if args.get('operation') == 'cancel' else valid_schedule_observation
+                return self._authorized(task, context) and check(actor_id, args, payload, context=execution_context)
             if tool_id == 'native.bash':
                 if host_bash_enabled:
                     from .owner_host_bash import valid_host_binding, valid_host_output
@@ -1707,8 +1718,15 @@ class OwnerReadConversationProcessor:
             coverage = {'earlier_turns_omitted': None, 'message_content_clipped': False}
             list_before = getattr(context.conversation_store, 'list_before_source', None)
             if callable(list_before):
+                anchor_id = task.message_id
+                if scheduled_origin:
+                    from .owner_schedule_origin import daily_conversation_anchor
+                    anchor = daily_conversation_anchor(context.messages, context.claim_receipt, task)
+                    if not anchor:
+                        return history, coverage
+                    anchor_id = anchor[0]
                 events = list_before(owner_user_id=actor_id, project_id=str(task.project_id or ''),
-                                     source_message_id='inbound:' + str(task.message_id), limit=17,
+                                     source_message_id='inbound:' + str(anchor_id), limit=17,
                                      **({'connection': connection} if connection is not None else {}))
                 # One extra authorized turn establishes that the visible
                 # window has omitted earlier material without exposing it.
@@ -1722,7 +1740,12 @@ class OwnerReadConversationProcessor:
                 for event in reversed(events):
                     text = str(redactions.get(event.event_id, event.content) or '')
                     truncated = False
-                    if len(text) > 1500:
+                    if scheduled_origin:
+                        # Supply locators only. Any plan text used by a scheduled
+                        # run must come through a revalidatable source read.
+                        text = '[Use read_memory_source with source_id for the original message.]'
+                        truncated = True
+                    elif len(text) > 1500:
                         text = text[:700] + '\n[... earlier turn truncated ...]\n' + text[-700:]
                         truncated = True
                     event_id = str(event.event_id or '')
@@ -1755,6 +1778,14 @@ class OwnerReadConversationProcessor:
                 raise ValueError('owner_read_evidence_unavailable')
             if ref != 'goal':
                 tool_id, args, payload = observations[ref]
+                if tool_id == SCHEDULED_TASK_TOOL_ID:
+                    if payload.get('recurrence') == 'daily':
+                        return json.dumps({'verified_operation': 'create', **payload,
+                            'capabilities': 'The daily worker can reference the original conversation, '
+                            'posts results here and supports owner-reported completions. Future delivery '
+                            'and any individual completion remain unverified.'}, ensure_ascii=False)
+                    return json.dumps({'verified_operation': args.get('operation', 'create'), **payload},
+                                      ensure_ascii=False, sort_keys=True)
                 if tool_id == INVENTORY_TOOL_ID and private_settings_plan():
                     return 'The host will supply the separate Settings result or limitation.'
                 if is_tool_outcome(payload):
@@ -1884,11 +1915,7 @@ class OwnerReadConversationProcessor:
                     pages = conversation_read_sequences(actor, returned_observations(),
                                                          expansions=expansions)[item['source_id']]
                     next_offset = pages[-1][2]['next_offset']
-                    # Leave room for context and tool schemas when choosing a single record.
-                    # Each exact range still participates in the actual envelope below.
-                    wide = sum(len(page['items'][0]['content'].encode('utf-8'))
-                               for _, _, page in pages) > 36000
-                    if ref in expansions or wide:
+                    if ref in expansions:
                         return json.dumps({'status': 'message_range', 'source_id': item['source_id'],
                             'speaker': item['source'].get('role'), 'range': [item['start_char'], item['end_char']],
                             'total_chars': item['total_chars'], 'next_offset': next_offset,
@@ -2209,8 +2236,7 @@ class OwnerReadConversationProcessor:
             if (not after_withheld_question and not saved_reminders and not scheduled_origin
                     and is_direct_reminder_request(task.goal)
                     and OWNER_REMINDER_CREATE_TOOL_ID not in fixture_outcomes()
-                    and not any(tool == SCHEDULED_TASK_TOOL_ID and args.get('operation') == 'cancel'
-                                and valid(actor_id, tool, args, payload)
+                    and not any(tool == SCHEDULED_TASK_TOOL_ID and valid(actor_id, tool, args, payload)
                                 for tool, args, payload in observations.values())):
                 separate_scope_refused = separate
                 return False
@@ -2462,18 +2488,44 @@ class OwnerReadConversationProcessor:
             if (not schedule_enabled or scheduled_origin or private_provider_observed() or not self._authorized(task, context)
                     or atomic is None or not callable(context.owner_effect_commit)):
                 raise ValueError('owner_schedule_unavailable')
-            if decision.get('arguments', {}).get('operation') == 'cancel':
-                if any(tool == SCHEDULED_TASK_TOOL_ID and args.get('operation') == 'cancel'
-                       for tool, args, _ in observations.values()):
-                    raise ValueError('owner_schedule_cancel_already_committed')
+            from .owner_schedule_create import active_commitments_locked, SCHEDULE_SCOPE, validate_schedule_request
+            from .prerequisite import MissingPrerequisite, ActionRejected
+            proposed = decision['arguments']
+            operation = proposed.get('operation', 'create')
+            if any(tool == SCHEDULED_TASK_TOOL_ID and args.get('operation', 'create') == operation
+                   for tool, args, _ in observations.values()):
+                raise ActionRejected('owner_schedule_reconcile')
+
+            def review_change():
+                now = context.messages._owner_schedule_clock()
+                zone = self.users.timezone(actor)
+                if operation == 'create':
+                    try:
+                        validate_schedule_request(task, proposed, zone, observed_at=now.isoformat(), now=now)
+                    except ValueError as exc:
+                        if str(exc) == 'owner_schedule_time_invalid':
+                            raise MissingPrerequisite('owner_schedule_time') from None
+                        raise ActionRejected('owner_schedule_request_invalid') from None
+                with atomic._transaction() as conn:
+                    existing = active_commitments_locked(conn, actor)
+                if not reason_about(decision, fingerprint, 'schedule_scope', SCHEDULE_SCOPE, {
+                        'owner_request': task.goal, 'corrections': atomic.steering_context(),
+                        'proposed_action': proposed, 'existing_commitments': existing,
+                        **({'effective_cadence': proposed.get('recurrence', 'once')} if operation == 'create' else {}),
+                        'observed_at': now.isoformat(), 'owner_timezone': zone}):
+                    raise ActionRejected('owner_schedule_reconcile')
+                return existing
+
+            if operation in ('cancel', 'record_completion'):
                 seen = [(ref, payload) for ref, (tool, args, payload) in observations.items()
                         if tool == OWNER_SCHEDULES_TOOL_ID and valid(actor, tool, args, payload)]
                 if not seen:
                     from .prerequisite import MissingPrerequisite
                     raise MissingPrerequisite('owner_schedules')
-                saved_state, effect_ref, effect = context.owner_effect_commit(lambda: atomic.commit_owner_schedule_cancel(
+                reviewed = review_change() if operation == 'record_completion' else None
+                saved_state, effect_ref, effect = context.owner_effect_commit(lambda: atomic.amend_owner_schedule(
                     context=context, decision=decision, projection_fingerprint=fingerprint,
-                    now_ms=self.now_ms(), observed=seen[-1]))
+                    now_ms=self.now_ms(), observed=seen[-1], reviewed_commitments=reviewed))
                 for ref in list(observations):
                     if observations[ref][0] == OWNER_SCHEDULES_TOOL_ID:
                         del observations[ref]
@@ -2502,9 +2554,25 @@ class OwnerReadConversationProcessor:
                     raise ActionRejected('owner_schedule_clarification_unverified')
                 reviewed_clarification = candidate
                 confirmation_language = review['language']
-            return context.owner_effect_commit(lambda: atomic.commit_owner_schedule(
+            reviewed = review_change() if not telegram_origin and clarification is None else None
+            saved = context.owner_effect_commit(lambda: atomic.commit_owner_schedule(
                 context=context, decision=decision, projection_fingerprint=fingerprint, now_ms=self.now_ms(),
-                reviewed_clarification=reviewed_clarification, confirmation_language=confirmation_language))
+                reviewed_clarification=reviewed_clarification, confirmation_language=confirmation_language,
+                reviewed_commitments=reviewed))
+            if saved.status == 'running':
+                # Include any prerequisite clock the host added in the same transaction.
+                with atomic._transaction() as conn:
+                    _, raw, _, _ = atomic._load(conn, atomic.version)
+                    bindings = raw['metadata']['owner_read_observations']
+                for ref in list(observations):
+                    if ref not in bindings:
+                        del observations[ref]
+                for ref in saved.evidence_sources:
+                    if ref not in observations:
+                        item = bindings[ref]
+                        value = item['clock_observation'] if item['tool_id'] == OWNER_CLOCK_TOOL_ID else item['schedule_observation']
+                        observations[ref] = (item['tool_id'], item['arguments'], value)
+            return saved
 
         def commit_monitor(state, decision, fingerprint):
             from alphonse.agent_v2.monitor import active_monitor_question_locked
@@ -2688,10 +2756,11 @@ class OwnerReadConversationProcessor:
             if tool == SEARCH_MEMORY_TOOL_ID:
                 return compact_conversation_search(content, limit)
             if tool == READ_MEMORY_SOURCE_TOOL_ID:
-                # Keep the latest exact source, while compacting earlier context first.
+                # Compact older views first when this read can fit by itself.
+                # The full request still has to pass the envelope check.
                 latest_read = next((source for source, (tool_id, _, page) in reversed(observations.items())
                                     if tool_id == READ_MEMORY_SOURCE_TOOL_ID and not is_tool_outcome(page)), None)
-                if ref == latest_read and limit > 512:
+                if ref == latest_read and limit > 512 and capacity.fits(content):
                     return content
                 return compact_conversation_read(content, limit)
             if tool in WEB_TOOL_IDS or tool == 'native.bash':
@@ -2891,7 +2960,7 @@ class OwnerReadConversationProcessor:
 
         host = CandidateHost(task, host_context, self.budgets, lambda snapshot: self.save_checkpoint(task, snapshot),
             chooser, access, load, allowed, lambda *_: '', lambda *_: False, self.now_ms,
-            input_reservation=65536, output_reservation=16384, projection_budget=65536,
+            model_context=capacity, output_reservation=capacity.output_tokens, projection_budget=None,
             validate_observation=validate, record_bound_observation=record, atomic_checkpoint=atomic,
             retry_unverified_answer=True,
             commit_owner_reminder=None if separate else commit_reminder,
@@ -2925,6 +2994,8 @@ class OwnerReadConversationProcessor:
             pending_observation=pending_observation, study_observation_identity=study_observation_identity,
             study_evidence_delta=lambda projection, latest: conversation_study_delta(projection, latest, returned_observations()),
             study_read_refusal=study_read_refusal,
+            study_after_effect=lambda ref: (observations[ref][0] == SCHEDULED_TASK_TOOL_ID
+                and observations[ref][1].get('recurrence') == 'daily'),
             may_run_study_phase=lambda: (not private_web_plan()
                 and (audit_inventory() is not None or not private_provider_observed() or continued_status)),
             reads_live_scope=(lambda tool, args: (
@@ -2935,6 +3006,7 @@ class OwnerReadConversationProcessor:
             resumed_work=({key: deferred_resume[key] for key in ('resume_at', 'condition')}
                                                 if deferred_resume else None),
             compact_source=compact_source,
+            coalesce_observations=lambda views: coalesce_conversation_reads(views, returned_observations()),
             record_projection_coverage=record_projection_coverage,
             observe_tool_outcomes=observe_tool_outcomes,
             refresh_observations=refresh_observations if observe_tool_outcomes else None)

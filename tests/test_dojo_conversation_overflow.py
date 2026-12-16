@@ -155,6 +155,7 @@ def test_owner_recall_survives_oversized_preflight(f, socket_root, monkeypatch, 
         monkeypatch.setattr(owner_read_processor, 'run_candidate', run_without_recovery)
 
     def configure(runtime):
+        runtime.core.inference.default_profile.metadata["context_window"] = CEILING + 16_384
         registry = runtime.core.tools
         search_definition = registry.get_definition(SEARCH_MEMORY_TOOL_ID)
         read_definition = registry.get_definition(READ_MEMORY_SOURCE_TOOL_ID)
@@ -287,7 +288,7 @@ def test_owner_recall_survives_oversized_preflight(f, socket_root, monkeypatch, 
         assert budget.usage()['charged']['model_calls'] == len(model_sizes)
         assert ('candidate_input_recovered phase=conversation_recovery' in caplog.text) == (mode != 'no-fit-es' and not baseline)
         breakdown = [tuple(map(int, columns)) for columns in re.findall(
-            r'phase=choice envelope_bytes=(\d+) ceiling_bytes=65536 context_bytes=(\d+) '
+            r'phase=choice envelope_bytes=(\d+) estimated_tokens=\d+ ceiling_tokens=65536 context_bytes=(\d+) '
             r'instructions_bytes=(\d+) catalog_bytes=(\d+) schema_bytes=(\d+)', caplog.text)]
         assert breakdown and all(envelope > CEILING and 0 < instructions < 30_000 and catalog > 60_000
                                  for envelope, _, instructions, catalog, _ in breakdown)
@@ -340,6 +341,7 @@ def test_focused_recall_rereads_clipped_utf8_source(f, socket_root, monkeypatch,
     rejected_sizes = _require_overflow(monkeypatch, lambda: len(selections) >= 3)
 
     def configure(runtime):
+        runtime.core.inference.default_profile.metadata["context_window"] = CEILING + 16_384
         registry = runtime.core.tools
         definition = registry.get_definition(READ_MEMORY_SOURCE_TOOL_ID)
 
@@ -424,6 +426,7 @@ def test_focused_recall_refuses_answer_from_completed_search_locators(f, socket_
                                  force_compaction=lambda prompt: not reads and original in prompt)
 
     def configure(runtime):
+        runtime.core.inference.default_profile.metadata["context_window"] = CEILING + 16_384
         registry = runtime.core.tools
         search_definition = registry.get_definition(SEARCH_MEMORY_TOOL_ID)
         read_definition = registry.get_definition(READ_MEMORY_SOURCE_TOOL_ID)

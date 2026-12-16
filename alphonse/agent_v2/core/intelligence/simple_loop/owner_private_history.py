@@ -5,6 +5,7 @@ from datetime import datetime
 import hashlib
 import json
 import re
+import sqlite3
 
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID
@@ -75,8 +76,72 @@ def _gmail_history_replacement(conn, owner, bindings, content, *, presented_at):
 def _prior_owner_replies(conn, owner, event_ids):
     return conn.execute('''SELECT event_id, source_message_id, content, created_at
         FROM v2_conversation_events WHERE owner_user_id=? AND role='assistant'
-          AND source='desktop' AND visibility='private' AND shared_with='[]'
+          AND source IN ('desktop','scheduled') AND visibility='private' AND shared_with='[]'
           AND event_id IN (SELECT value FROM json_each(?))''', (owner, json.dumps(sorted(event_ids))))
+
+
+def _scheduled_history_bindings(conn, owner, message_id, event_id, content):
+    """A scheduled result has a publication receipt instead of a Desktop pickup."""
+    from .owner_atomic_checkpoint import _decision_digest
+    from .owner_clock import display_response
+    from .single_loop_checkpoint import STATE_KEY
+    from alphonse.agent_v2.core.memory.contracts import AccessScope
+
+    row = conn.execute("""SELECT c.task_state_json,d.kind FROM v2_owner_scheduled_deliveries d
+        JOIN v2_task_checkpoints c ON c.task_id=d.message_id AND c.owner_id=d.owner_id
+        JOIN v2_owner_schedule_occurrences x ON x.message_id=d.message_id AND x.owner_id=d.owner_id
+        WHERE d.message_id=? AND d.owner_id=? AND d.event_id=? AND x.state IN ('completed','failed')""",
+        (message_id, owner, event_id)).fetchone()
+    if row is None:
+        raise ValueError('scheduled_history_unavailable')
+    raw = json.loads(row['task_state_json'])
+    metadata = raw['metadata']
+    selected = metadata['owner_read_selected_draft']
+    state = metadata[STATE_KEY]['state']
+    bindings = metadata['owner_read_observations']
+    if (raw['task_id'] != message_id or raw['message_id'] != message_id or raw['user'] != owner
+            or metadata['owner_scheduled_result_recorded'] != message_id
+            or state['actor'] != owner or state['task_id'] != message_id
+            or state['status'] != ('completed' if row['kind'] == 'answer' else 'waiting_user')
+            or selected['kind'] != row['kind'] or selected['evidence_refs'] != state['evidence_sources']
+            or set(bindings) != set(state['evidence_sources'])
+            or selected['evidence_bindings_sha256'] != _decision_digest(bindings)
+            or selected['answer_sha256'] != hashlib.sha256(state['response'].encode()).hexdigest()
+            or display_response(state['response'], bindings,
+                                preserve_mixed_report=selected.get('preserve_mixed_report') is True) != content):
+        raise ValueError('scheduled_history_unavailable')
+    # A shared message can be withdrawn without an owner tombstone.
+    sources = {event for binding in bindings.values() for event in owner_history_source_ids(owner, binding)}
+    if sources:
+        rows = conn.execute("""SELECT owner_user_id, visibility, shared_with FROM v2_conversation_events
+            WHERE event_id IN (SELECT value FROM json_each(?))""", (json.dumps(sorted(sources)),)).fetchall()
+        if len(rows) != len(sources) or not all(
+                AccessScope.from_dict({**dict(item), 'shared_with': json.loads(item['shared_with'])}).allows(owner)
+                for item in rows):
+            raise ValueError('scheduled_history_unavailable')
+    return bindings
+
+
+def scheduled_history_replacement(conn, owner, message_id, event_id, content):
+    """Recheck explicit reads in the same transaction as pending delivery or history reload."""
+    try:
+        bindings = _scheduled_history_bindings(conn, owner, message_id, event_id, content)
+        if not owner_history_bindings_unavailable(conn, owner, bindings.values()):
+            return None
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError, sqlite3.Error):
+        pass
+    return 'The earlier Conversation source is unavailable.'
+
+
+def _reply_bindings(conn, owner, event):
+    from .owner_atomic_checkpoint import _finalized_owner_reply
+
+    source = event['source_message_id']
+    if source.startswith('outbound:scheduled:'):
+        return _scheduled_history_bindings(conn, owner, source.removeprefix('outbound:scheduled:'),
+                                           event['event_id'], event['content'])
+    recorded = _finalized_owner_reply(conn, source.removeprefix('outbound:owner:'), owner=owner)
+    return recorded[1] if recorded is not None else None
 
 
 def _conversation_history_replacement(conn, owner, bindings):
@@ -100,8 +165,6 @@ def _history_view(conn, owner, bindings, event):
 
 def checked_conversation_source_views(conn, owner, tool_id, observation):
     """Seal a safe projection only when its exact observed excerpt matches."""
-    from .owner_atomic_checkpoint import _finalized_owner_reply
-
     if tool_id == SEARCH_MEMORY_TOOL_ID:
         excerpts = {item['source_id'].removeprefix('conversation:'): (item['start_char'], item['excerpt'])
                     for item in observation['results']}
@@ -115,26 +178,23 @@ def checked_conversation_source_views(conn, owner, tool_id, observation):
     views = {}
     for event in _prior_owner_replies(conn, owner, excerpts):
         outgoing = event['source_message_id']
-        if not re.fullmatch(r'outbound:owner:[0-9a-f]{32}', outgoing):
+        if not re.fullmatch(r'outbound:(?:owner|scheduled):[0-9a-f]{32}', outgoing):
             continue
         try:
-            recorded = _finalized_owner_reply(conn, outgoing.removeprefix('outbound:owner:'), owner=owner)
-            if recorded is None:
+            bindings = _reply_bindings(conn, owner, event)
+            if bindings is None:
                 continue
-            _, bindings = recorded
             view, text = _history_view(conn, owner, bindings, event)
             offset, excerpt = excerpts[event['event_id']]
             if text is not None and excerpt and text[offset:offset + len(excerpt)] == excerpt:
                 views[event['event_id']] = {'kind': view, 'sha256': hashlib.sha256(text.encode('utf-8')).hexdigest()}
-        except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+        except (AttributeError, KeyError, OverflowError, TypeError, ValueError, sqlite3.Error):
             continue
     return views
 
 
 def owner_history_bindings_unavailable(conn, owner, bindings):
     """Follow explicit, checked source IDs through prior owner replies."""
-    from .owner_atomic_checkpoint import _finalized_owner_reply
-
     remaining = list(bindings)
     checked = set()
     while remaining:
@@ -147,7 +207,7 @@ def owner_history_bindings_unavailable(conn, owner, bindings):
         views = binding.get('conversation_source_views', {})
         for event in _prior_owner_replies(conn, owner, event_ids):
             outgoing = event['source_message_id']
-            if not re.fullmatch(r'outbound:owner:[0-9a-f]{32}', outgoing):
+            if not re.fullmatch(r'outbound:(?:owner|scheduled):[0-9a-f]{32}', outgoing):
                 continue
             view = views.get(event['event_id'])
             key = (event['event_id'], view and view['kind'], view and view['sha256'])
@@ -155,10 +215,9 @@ def owner_history_bindings_unavailable(conn, owner, bindings):
                 continue
             checked.add(key)
             try:
-                recorded = _finalized_owner_reply(conn, outgoing.removeprefix('outbound:owner:'), owner=owner)
-                if recorded is None:
+                inputs = _reply_bindings(conn, owner, event)
+                if inputs is None:
                     return True
-                _, inputs = recorded
                 if view is not None and view['kind'] == 'conversation':
                     replacement = _conversation_history_replacement(conn, owner, inputs)
                 else:
@@ -170,7 +229,7 @@ def owner_history_bindings_unavailable(conn, owner, bindings):
                     continue
                 if replacement is not None:
                     return True
-            except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+            except (AttributeError, KeyError, OverflowError, TypeError, ValueError, sqlite3.Error):
                 return True
             remaining.extend(inputs.values())
     return False
@@ -188,8 +247,9 @@ def redactions_for_desktop_history(queue, *, owner, events, connection=None):
     if type(queue) is not SQLiteMessageQueue or not queue.experimental_claim_fencing:
         return {}
     eligible = [event for event in events if event.owner_user_id == owner and event.role == 'assistant'
-                and event.source == 'desktop' and event.visibility == 'private'
-                and re.fullmatch(r'outbound:owner:[0-9a-f]{32}', event.source_message_id)]
+                and event.visibility == 'private'
+                and ((event.source == 'desktop' and re.fullmatch(r'outbound:owner:[0-9a-f]{32}', event.source_message_id))
+                     or (event.source == 'scheduled' and event.source_message_id.startswith('outbound:scheduled:')))]
     if not eligible:
         return {}
     history_unavailable = 'The earlier Conversation source is unavailable.'
@@ -198,6 +258,12 @@ def redactions_for_desktop_history(queue, *, owner, events, connection=None):
         if connection is None:
             conn.execute('BEGIN')
         for event in eligible:
+            if event.source == 'scheduled':
+                replacement = scheduled_history_replacement(conn, owner,
+                    event.source_message_id.removeprefix('outbound:scheduled:'), event.event_id, event.content)
+                if replacement is not None:
+                    replacements[event.event_id] = replacement
+                continue
             message_id = event.source_message_id.removeprefix('outbound:owner:')
             row = conn.execute('''SELECT
                     instr(task_state_json, '"gmail_observation"')>0 AS gmail,
