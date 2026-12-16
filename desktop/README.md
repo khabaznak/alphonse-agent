@@ -23,12 +23,20 @@ requirements.txt`), including the event-worker JSON Schema dependency.
 Tauri expects a target-specific executable at
 `src-tauri/binaries/alphonse-daemon-<target-triple>`. The committed macOS ARM
 wrapper starts the daemon from the project virtual environment for development.
-Run the release build from `desktop/` to bundle the standalone daemon.
+For a local macOS release, create the signing identity once per Mac and build
+from `desktop/`. Skip `init-local` if this Mac is already configured.
 
 ```bash
-../.venv/bin/python -m pip install pyinstaller
+../.venv/bin/python -m pip install pyinstaller 'cryptography>=45,<47'
+../.venv/bin/python scripts/macos_signing.py init-local
 npm run tauri:build -- --bundles app
 ```
+
+The build verifies both the daemon and Desktop against the pinned key. A
+missing key stops the build. See [macOS signing and updates](../docs/macos-signing.md)
+for the first permission transition, continuity checks, recovery and the
+separate Developer ID release process. Use the release script for updates.
+Direct Tauri builds and development binaries can have different identities.
 
 From the repository root, verify that the executable inside the macOS app
 starts its owner worker, answers over Unix IPC, and shuts down cleanly.
