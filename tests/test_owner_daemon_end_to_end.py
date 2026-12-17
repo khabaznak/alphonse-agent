@@ -387,7 +387,13 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
             assert client.request('experimental_owner_status', message_id=message_id)['status'] == 'client_acknowledged'
             effect_followup = mode in {'effect_claim', 'effect_missing', 'effect_uncertain'}
             followup_source = 'inbound:' + 'e' * 32
-            assert [(event.role, event.content) for event in conversation.list(owner_user_id=owner.user_id)
+            history = conversation.list(owner_user_id=owner.user_id)
+            # Acknowledging the first answer releases its queued follow-up.
+            # The worker can record that exact inbound turn before this read.
+            if mode == 'answer' and history[-1].source_message_id == 'inbound:' + followup_id:
+                assert (history[-1].role, history[-1].content) == ('user', 'What about those apples?')
+                history = history[:-1]
+            assert [(event.role, event.content) for event in history
                     if not effect_followup or event.source_message_id != followup_source] == [
                 ('user', 'Synthetic apples.'), ('user', 'Find the apples note.'),
                 ('assistant', 'Which apples?' if is_question else 'Synthetic answer.')]

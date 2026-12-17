@@ -2389,11 +2389,12 @@ class OwnerAtomicCheckpoint:
         from datetime import datetime, timezone
         from .owner_clock import OWNER_CLOCK_TOOL_ID, valid_clock_observation
         from .owner_reminder_create import (
-            OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, local_reminder_receipts,
+            OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION, reminder_confirmation,
             valid_reminder_locked, validate_reminder_request,
         )
         from .prerequisite import ActionRejected, MissingPrerequisite, REJECTION_FEEDBACK
         from alphonse.agent_v2.owner_desktop_reminders import OwnerDesktopReminders
+        from alphonse.agent_v2 import desktop_reminder_series as series
 
         if (self.scheduled_origin or self.telegram_origin or context.messages is not self.queue
                 or context.claim_receipt is not self.receipt
@@ -2486,6 +2487,11 @@ class OwnerAtomicCheckpoint:
                     raise CheckpointConflict('owner_reminder_unavailable')
                 observation = {'id': effect['id'], 'message': canonical['message'],
                                'due_at': effect['due_at'], 'state': effect['state']}
+                if 'weekdays' in canonical:
+                    series_id = series.attach(conn, self.task.user, effect['id'], canonical['message'],
+                                              effect['due_at'], zone, canonical['weekdays'], canonical['local_time'])
+                    observation.update(series_id=series_id, timezone=zone, weekdays=canonical['weekdays'],
+                                       local_time=canonical['local_time'])
                 ref = 'owner-reminder:' + effect['id']
                 observations[ref] = {'actor': state.actor, 'tool_id': OWNER_REMINDER_CREATE_TOOL_ID,
                     'arguments': deepcopy(args), 'observation_sha256': observation_digest(observation),
@@ -2495,13 +2501,9 @@ class OwnerAtomicCheckpoint:
                 del raw['metadata']['owner_read_pending_decision']
                 if reviewed_proposal[2]:
                     receipts.append(observation)
-                    lines = [f"{item['message']} — {item['local_due_at']} ({zone})"
-                             for item in local_reminder_receipts(receipts, zone)]
-                    summary = ('Reminder saved: ' + lines[0] + '.' if len(lines) == 1 else
-                               'Reminders saved:\n' + '\n'.join('- ' + line for line in lines))
                     raw['metadata'].pop(MODEL_VIEW_KEY, None)
                     state.status = 'completed'
-                    state.response = summary + '\n\nReminders appear when Desktop is open.'
+                    state.response = reminder_confirmation(receipts, zone, _recorded_reply_language(raw['metadata']))
                     raw['metadata']['owner_read_selected_draft'] = {
                         'schema_version': 1, 'kind': 'answer', 'decision_sha256': marker['decision_sha256'],
                         'answer_sha256': hashlib.sha256(state.response.encode('utf-8')).hexdigest(),

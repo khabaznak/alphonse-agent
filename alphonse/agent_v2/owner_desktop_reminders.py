@@ -1,4 +1,4 @@
-"""New owner-authorized, one-time Desktop reminders; no external delivery."""
+"""Owner-authorized Desktop reminders, including recurring local alerts."""
 from __future__ import annotations
 
 import hashlib
@@ -9,6 +9,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from alphonse.agent_v2.database import connect_database
+from alphonse.agent_v2 import desktop_reminder_series as series
 
 _CREATE_REMINDERS = '''CREATE TABLE IF NOT EXISTS owner_desktop_reminders (
     id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, request_id TEXT NOT NULL,
@@ -37,6 +38,7 @@ class OwnerDesktopReminders:
 
     @staticmethod
     def ensure_table(conn):
+        series.ensure_tables(conn)
         table = conn.execute(_TABLE_QUERY).fetchone()
         if table is None:
             conn.execute(_CREATE_REMINDERS)
@@ -93,6 +95,9 @@ class OwnerDesktopReminders:
         if not OwnerDesktopReminders._owner(conn, owner):
             raise PermissionError('owner_reminder_unavailable')
         OwnerDesktopReminders.ensure_table(conn)
+        if conn.execute('SELECT 1 FROM owner_reminder_commands WHERE owner_id=? AND request_id=?',
+                        (owner, request_id)).fetchone():
+            raise ValueError('owner_reminder_request_conflict')
         rows = conn.execute('SELECT id,message,due_at,state FROM owner_desktop_reminders WHERE owner_id=? AND request_id=?',
                             (owner, request_id)).fetchall()
         existing = next((row for row in rows if row[1] == text and row[2] == due_text), None)
@@ -108,14 +113,46 @@ class OwnerDesktopReminders:
                 (reminder_id, owner, request_id, text, due_text, current.astimezone(timezone.utc).isoformat()))
         return {'id': reminder_id, 'due_at': due_text, 'state': 'pending'}
 
-    def take_due(self, owner, *, now=None):
-        current = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).isoformat()
+    def create_series(self, owner, message, local_time, weekdays, request_id, *, now=None):
         with connect_database(self.path) as conn:
             conn.execute('BEGIN IMMEDIATE')
             if not self._owner(conn, owner):
                 raise PermissionError('owner_reminder_unavailable')
+
+            def save():
+                stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+                row = conn.execute('SELECT timezone FROM v2_user_timezones WHERE user_id=?', (owner,)).fetchone()
+                fallback = conn.execute("SELECT value FROM v2_user_settings WHERE key='timezone'").fetchone()
+                zone = (row and row[0]) or (fallback and fallback[0]) or 'UTC'
+                due_at = series.next_slot(local_time, weekdays, zone, stamp)
+                receipt = self.create_locked(conn, owner, message, due_at, request_id, now=stamp)
+                receipt['series_id'] = series.attach(conn, owner, receipt['id'], message.strip(),
+                                                      due_at, zone, weekdays, local_time)
+                return receipt
+
+            return series.command(conn, owner, request_id, ['create', message, local_time, weekdays], save)
+
+    def control(self, owner, reminder_id, action, values, request_id, *, now=None):
+        with connect_database(self.path) as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if not self._owner(conn, owner):
+                raise PermissionError('owner_reminder_unavailable')
+            stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+            return series.command(conn, owner, request_id, ['control', reminder_id, action, values],
+                                  lambda: series.control(conn, owner, reminder_id, action, values, stamp))
+
+    def take_due(self, owner, *, now=None):
+        stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+        current = stamp.isoformat()
+        with connect_database(self.path) as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            if not self._owner(conn, owner):
+                raise PermissionError('owner_reminder_unavailable')
+            series.reconcile(conn, owner, stamp)
             row = conn.execute('''SELECT id,message,due_at FROM owner_desktop_reminders
-                WHERE owner_id=? AND state='pending' AND due_at<=? ORDER BY due_at,id LIMIT 1''',
+                WHERE owner_id=? AND state='pending' AND due_at<=?
+                AND id NOT IN (SELECT current_id FROM owner_reminder_series WHERE paused=1 AND current_id IS NOT NULL)
+                ORDER BY due_at,id LIMIT 1''',
                 (owner, current)).fetchone()
             if row is None:
                 return {'reminder': None}
@@ -125,6 +162,9 @@ class OwnerDesktopReminders:
                 WHERE id=? AND owner_id=? AND state='pending' ''', (digest, current, row[0], owner))
             if changed.rowcount != 1:
                 raise RuntimeError('owner_reminder_unavailable')
+            rule = series.current_series(conn, owner, row[0])
+            if rule:
+                series.advance(conn, rule, stamp)
             return {'reminder': {'id': row[0], 'message': row[1], 'due_at': row[2], 'acknowledgement_token': token}}
 
     def acknowledge(self, owner, reminder_id, token, *, now=None):
@@ -150,10 +190,10 @@ class OwnerDesktopReminders:
             conn.execute('BEGIN')
             if not self._owner(conn, owner):
                 raise PermissionError('owner_reminder_unavailable')
-            rows = conn.execute("SELECT id,message,due_at,state FROM owner_desktop_reminders WHERE owner_id=? AND state IN ('pending','offered') ORDER BY due_at,id LIMIT 101", (owner,)).fetchall()
+            rows = series.open_rows(conn, owner)
             if len(rows) > 100:
                 raise ValueError('owner_reminders_too_many')
-            return [{'id': row[0], 'message': row[1], 'due_at': row[2], 'state': row[3]} for row in rows]
+            return rows
 
     def lookup(self, owner, request_id):
         if (not isinstance(request_id, str) or len(request_id) != 32
@@ -167,6 +207,8 @@ class OwnerDesktopReminders:
                                 (owner, request_id)).fetchall()
             if len(rows) > 1:
                 raise ValueError('owner_reminder_request_has_multiple_effects')
+            if rows and conn.execute('SELECT 1 FROM owner_reminder_occurrences WHERE id=?', (rows[0][0],)).fetchone():
+                raise ValueError('owner_reminder_request_conflict')
             return {'reminder': None if not rows else
                     dict(zip(('id', 'message', 'due_at', 'state'), rows[0]))}
 
@@ -177,6 +219,8 @@ class OwnerDesktopReminders:
             conn.execute('BEGIN IMMEDIATE')
             if not self._owner(conn, owner):
                 raise PermissionError('owner_reminder_unavailable')
+            if series.current_series(conn, owner, reminder_id):
+                raise ValueError('owner_reminder_control_invalid')
             changed = conn.execute("UPDATE owner_desktop_reminders SET state='cancelled' WHERE id=? AND owner_id=? AND state='pending'", (reminder_id, owner))
             if changed.rowcount != 1:
                 raise ValueError('owner_reminder_not_pending')

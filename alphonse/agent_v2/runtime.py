@@ -538,6 +538,10 @@ def _register_owner_tools(tools: ToolRegistry) -> None:
     tools.register(build_owner_reminder_create_tool_definition())
     if tools.get(OWNER_MONITOR_TOOL_ID) is not None:
         raise ValueError('owner_monitor_tool_conflict')
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_timer import TIMER_ID, build_timer_tool
+    if tools.get(TIMER_ID) is not None:
+        raise ValueError('owner_timer_tool_conflict')
+    tools.register(build_timer_tool())
     tools.register(build_monitor_tool_definition())
     if tools.get(OWNER_GMAIL_TOOL_ID) is not None:
         raise ValueError('owner_gmail_tool_conflict')

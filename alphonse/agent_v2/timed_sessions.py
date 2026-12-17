@@ -70,6 +70,7 @@ class _Session:
     index: int = 0
     adjustment_ms: int = 0
     revision: int = 1
+    control_revision: int = 1
     missed_cues: int = 0
     issued_cues: int = 0
     uncertain_cues: int = 0
@@ -101,6 +102,7 @@ class _Session:
             self.status = 'paused'
             self.clock_uncertain = True
             self.revision += 1
+            self.control_revision += 1
             return 0
         elapsed = self.elapsed_ms + delta
         self.elapsed_ms = min(elapsed, self.end(self.count - 1))
@@ -139,11 +141,13 @@ class _Session:
         else:
             raise ValueError('timed_session_invalid_transition')
         self.revision += 1
+        self.control_revision += 1
 
     def view(self):
         duration = self.end(self.count - 1)
         current = min(self.index, self.count - 1)
         return dict(id=self.id, title=self.title, status=self.status, revision=self.revision,
+                    control_revision=self.control_revision,
                     round=current // len(self.phases) + 1, repeats=self.repeats,
                     phase_index=current % len(self.phases), phase_label=self.label(self.index),
                     next_label=self.label(self.index + 1), elapsed_ms=self.elapsed_ms,
@@ -165,13 +169,14 @@ class TimedSessions:
     """
 
     def __init__(self, path, *, emit: Callable[[dict], str], clock_ms=_elapsed_ms,
-                 utc_ms=_utc_ms, epoch=_PROCESS, grace_ms=250):
+                 utc_ms=_utc_ms, epoch=_PROCESS, grace_ms=250, authorized=_active):
         if not path or str(path) == ':memory:' or not callable(emit):
             raise ValueError('timed_session_configuration_invalid')
         if type(grace_ms) is not int or grace_ms < 0:
             raise ValueError('timed_session_grace_invalid')
         self.path, self.emit, self.grace_ms = path, emit, grace_ms
         self.clock_ms, self.utc_ms, self.epoch = clock_ms, utc_ms, epoch
+        self.authorized = authorized
         self._wake = threading.Event()
         self._closed = threading.Event()
         with transaction(path, immediate=True) as conn:
@@ -179,6 +184,9 @@ class TimedSessions:
                 id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES v2_users(user_id) ON DELETE CASCADE,
                 status TEXT NOT NULL, payload TEXT NOT NULL) STRICT""")
             conn.execute('CREATE INDEX IF NOT EXISTS timed_session_status ON v2_timed_sessions(status,owner_id)')
+            conn.execute("""CREATE TABLE IF NOT EXISTS v2_timer_presets (
+                owner_id TEXT NOT NULL REFERENCES v2_users(user_id) ON DELETE CASCADE,
+                title TEXT NOT NULL, plan TEXT NOT NULL, PRIMARY KEY(owner_id,title)) STRICT""")
             conn.execute("""CREATE TABLE IF NOT EXISTS v2_timed_commands (
                 owner_id TEXT NOT NULL, request_id TEXT NOT NULL, command TEXT NOT NULL,
                 session_id TEXT NOT NULL REFERENCES v2_timed_sessions(id) ON DELETE CASCADE,
@@ -200,6 +208,11 @@ class TimedSessions:
 
     def start(self, owner, request_id, *, title, phases, repeats=1, omit_last=False):
         """Repeat the phase list. omit_last removes only the very last phase."""
+        plan = self.plan(title=title, phases=phases, repeats=repeats, omit_last=omit_last)
+        return self._command(owner, request_id, None, plan)
+
+    @staticmethod
+    def plan(*, title, phases, repeats=1, omit_last=False):
         if (not isinstance(phases, list) or not phases or type(repeats) is not int or repeats < 1
                 or type(omit_last) is not bool or (omit_last and len(phases) < 2)):
             raise ValueError('timed_session_plan_invalid')
@@ -208,8 +221,7 @@ class TimedSessions:
                     or type(phase['duration_ms']) is not int or phase['duration_ms'] <= 0):
                 raise ValueError('timed_session_phase_invalid')
             _text(phase['label'])
-        return self._command(owner, request_id, None, dict(title=_text(title), phases=phases,
-                                                           repeats=repeats, omit_last=omit_last))
+        return dict(title=_text(title), phases=phases, repeats=repeats, omit_last=omit_last)
 
     def control(self, owner, session_id, request_id, *, action, extra_ms=0, expected_revision=None):
         if (action not in ('pause', 'resume', 'extend', 'skip', 'stop') or type(extra_ms) is not int
@@ -220,37 +232,44 @@ class TimedSessions:
                              dict(action=action, extra_ms=extra_ms), expected_revision)
 
     def _command(self, owner, request_id, session_id, args, expected_revision=None):
-        # A replay returns the current state, never the old 'running' snapshot.
-        command = json.dumps([session_id, args, expected_revision], sort_keys=True)
         with transaction(self.path, immediate=True) as conn:
-            if self._closed.is_set() or not _active(conn, owner):
-                raise PermissionError('timed_session_unavailable')
-            prior = conn.execute('SELECT command,session_id FROM v2_timed_commands WHERE owner_id=? AND request_id=?',
-                                 (owner, _text(request_id))).fetchone()
-            now, utc = self.clock_ms(), self.utc_ms()
-            if prior:
-                if prior[0] != command:
-                    raise ValueError('timed_session_request_conflict')
-                s = self._read(conn, owner, prior[1])
-                s.advance(now, utc, self.epoch)
-                return s.view()
-            if session_id is None:
-                s = _Session(uuid4().hex, owner, **args, epoch=self.epoch, anchor_ms=now, utc_ms=utc)
-            else:
-                s = self._read(conn, owner, session_id)
-                s.missed_cues += s.advance(now, utc, self.epoch)
-                if expected_revision is not None and expected_revision != s.revision:
-                    raise ValueError('timed_session_stale')
-                s.anchor_ms, s.utc_ms, s.epoch = now, utc, self.epoch
-                s.change(**args)
-            self._save(conn, s)
-            conn.execute('INSERT INTO v2_timed_commands VALUES (?,?,?,?)', (owner, request_id, command, s.id))
+            view = self.command_locked(conn, owner, request_id, session_id, args, expected_revision)
+        self.wake()
+        return view
+
+    def wake(self):
         self._wake.set()
+
+    def command_locked(self, conn, owner, request_id, session_id, args, expected_revision=None):
+        """Use the caller's transaction for an atomic owner turn. Wake after commit."""
+        command = json.dumps([session_id, args, expected_revision], sort_keys=True)
+        if self._closed.is_set() or not self.authorized(conn, owner):
+            raise PermissionError('timed_session_unavailable')
+        prior = conn.execute('SELECT command,session_id FROM v2_timed_commands WHERE owner_id=? AND request_id=?',
+                             (owner, _text(request_id))).fetchone()
+        now, utc = self.clock_ms(), self.utc_ms()
+        if prior:
+            if prior[0] != command:
+                raise ValueError('timed_session_request_conflict')
+            s = self._read(conn, owner, prior[1])
+            s.advance(now, utc, self.epoch)
+            return s.view()
+        if session_id is None:
+            s = _Session(uuid4().hex, owner, **args, epoch=self.epoch, anchor_ms=now, utc_ms=utc)
+        else:
+            s = self._read(conn, owner, session_id)
+            s.missed_cues += s.advance(now, utc, self.epoch)
+            if expected_revision is not None and expected_revision != s.revision:
+                raise ValueError('timed_session_stale')
+            s.anchor_ms, s.utc_ms, s.epoch = now, utc, self.epoch
+            s.change(**args)
+        self._save(conn, s)
+        conn.execute('INSERT INTO v2_timed_commands VALUES (?,?,?,?)', (owner, request_id, command, s.id))
         return s.view()
 
     def get(self, owner, session_id):
         with transaction(self.path) as conn:
-            if not _active(conn, owner):
+            if not self.authorized(conn, owner):
                 raise PermissionError('timed_session_unavailable')
             s = self._read(conn, owner, _text(session_id))
             s.advance(self.clock_ms(), self.utc_ms(), self.epoch)
@@ -258,18 +277,21 @@ class TimedSessions:
 
     def list_active(self, owner):
         with transaction(self.path) as conn:
-            if not _active(conn, owner):
-                raise PermissionError('timed_session_unavailable')
-            rows = conn.execute("""SELECT payload FROM v2_timed_sessions WHERE owner_id=?
-                                   AND status IN ('running','paused')""", (owner,))
-            now, utc = self.clock_ms(), self.utc_ms()
-            result = []
-            for row in rows:
-                s = _Session(**json.loads(row[0]))
-                s.advance(now, utc, self.epoch)
-                if s.status != 'elapsed':
-                    result.append(s.view())
-            return result
+            return self.list_active_locked(conn, owner)
+
+    def list_active_locked(self, conn, owner):
+        if not self.authorized(conn, owner):
+            raise PermissionError('timed_session_unavailable')
+        rows = conn.execute("""SELECT payload FROM v2_timed_sessions WHERE owner_id=?
+                               AND status IN ('running','paused')""", (owner,))
+        now, utc = self.clock_ms(), self.utc_ms()
+        result = []
+        for row in rows:
+            s = _Session(**json.loads(row[0]))
+            s.advance(now, utc, self.epoch)
+            if s.status != 'elapsed':
+                result.append(s.view())
+        return result
 
     def tick(self):
         """Advance due sessions and return the next elapsed-clock deadline, if any."""
@@ -281,7 +303,7 @@ class TimedSessions:
             rows = conn.execute("SELECT payload FROM v2_timed_sessions WHERE status='running'").fetchall()
             for row in rows:
                 s = _Session(**json.loads(row[0]))
-                if not _active(conn, s.owner_id):
+                if not self.authorized(conn, s.owner_id):
                     s.change('stop', 0)
                     self._save(conn, s)
                     continue
@@ -310,7 +332,7 @@ class TimedSessions:
 
     def _dispatch(self, owner, session_id, revision):
         with transaction(self.path, immediate=True) as conn:
-            if not _active(conn, owner):
+            if not self.authorized(conn, owner):
                 return
             s = self._read(conn, owner, session_id)
             if s.revision != revision or s.last_cue['outcome'] != 'uncertain':

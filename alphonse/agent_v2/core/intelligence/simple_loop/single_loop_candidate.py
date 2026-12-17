@@ -263,6 +263,7 @@ class CandidateHost:
     # effect, budget and terminal checkpoint; it never dispatches generic tools.
     commit_owner_reminder: Callable[[Any, dict, str], Any] | None = None
     commit_owner_schedule: Callable[[Any, dict, str], Any] | None = None
+    commit_owner_timer: Callable[[Any, dict, str], Any] | None = None
     commit_owner_monitor: Callable[[Any, dict, str], Any] | None = None
     commit_disposable_handoff: Callable[[Any, dict, str], Any] | None = None
     review_named_skill: Callable[[dict, str], bool] | None = None
@@ -1086,6 +1087,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         mutation = {
             'native.owner_reminder_create': (host.commit_owner_reminder, 'owner_reminder_unavailable'),
             'native.scheduled_task': (host.commit_owner_schedule, 'owner_schedule_unavailable'),
+            'native.owner_timer': (host.commit_owner_timer, 'owner_timer_unavailable'),
             'native.owner_monitor': (host.commit_owner_monitor, 'owner_monitor_unavailable'),
             OWNER_DISPOSABLE_HANDOFF_TOOL_ID: (host.commit_disposable_handoff, 'owner_disposable_handoff_unavailable'),
         }.get(tool_id)
