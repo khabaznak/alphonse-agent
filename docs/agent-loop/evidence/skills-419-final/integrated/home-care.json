@@ -1,0 +1,111 @@
+{
+  "case": "home-care",
+  "status": "ready",
+  "acknowledged": true,
+  "history_count": 2,
+  "history_match": true,
+  "answer": "**Symptom summary for the technician**\n\n“The washing machine leaked during the rinse cycle. I stopped using it and booked this visit. The model and source of the leak are not yet known.”\n\nIf it is safe and accessible, look for the model label on the door frame or exterior of the machine. You can also have proof of purchase and any warranty details ready, if available.\n\n**Questions to ask**\n\n- What caused the leak, and what repair do you recommend?\n- What is the written quote, including parts and labor, and is any of it covered by warranty?\n- How long will the repair take?\n- How will you test that the leak is fixed?\n- Is the machine safe to use after the visit, and are there any precautions I should follow?",
+  "request_started_at_utc": "2026-12-17T05:12:31.695690+00:00",
+  "request_finished_at_utc": "2026-12-17T05:12:51.103006+00:00",
+  "failure_code": null,
+  "provider_failure_categories": [],
+  "provider_calls": 3,
+  "provider_calls_returned": 3,
+  "elapsed_seconds": 19.646,
+  "prompt": "Use the home-care skill. The washing machine leaked during the rinse cycle. I have stopped using it and booked a technician. Help me prepare for the visit with a brief symptom summary and questions. I don't know the model yet.",
+  "model": "gpt-6.1-terra",
+  "calls": [
+    {
+      "purpose": "simple_loop_action",
+      "visible": [],
+      "value": {
+        "kind": "tool",
+        "tool_id": "native.owner_named_skill",
+        "arguments": {
+          "skill_id": "skill:home-care"
+        },
+        "text": null,
+        "reply_language": "en",
+        "activity_intent": "find_information"
+      },
+      "usage": {
+        "input_tokens": 20227,
+        "output_tokens": 52
+      }
+    },
+    {
+      "purpose": "named_skill",
+      "visible": [],
+      "envelope_bytes": 1830,
+      "schema_bytes": 126,
+      "value": {
+        "supported": true
+      },
+      "usage": {
+        "input_tokens": 12836,
+        "output_tokens": 15
+      }
+    },
+    {
+      "purpose": "simple_loop_action",
+      "visible": [
+        "home-care"
+      ],
+      "value": {
+        "kind": "answer",
+        "tool_id": null,
+        "arguments": null,
+        "text": "**Symptom summary for the technician**\n\n“The washing machine leaked during the rinse cycle. I stopped using it and booked this visit. The model and source of the leak are not yet known.”\n\nIf it is safe and accessible, look for the model label on the door frame or exterior of the machine. You can also have proof of purchase and any warranty details ready, if available.\n\n**Questions to ask**\n\n- What caused the leak, and what repair do you recommend?\n- What is the written quote, including parts and labor, and is any of it covered by warranty?\n- How long will the repair take?\n- How will you test that the leak is fixed?\n- Is the machine safe to use after the visit, and are there any precautions I should follow?",
+        "activity_intent": null
+      },
+      "usage": {
+        "input_tokens": 20427,
+        "output_tokens": 202
+      }
+    }
+  ],
+  "source": {
+    "alphonse/agent_v2/skills.py": "366453af7e74ea80cc673d28a92457f23fc18367383272bcf3e3d8e1df4a5ca7",
+    "alphonse/agent_v2/daemon.py": "ef99520a8192e169870ff2bea8b8b3bae9d91688bd3220ed0c3591e0b66e24c1",
+    "alphonse/agent_v2/core/intelligence/simple_loop/owner_named_skill.py": "c30032dc4eefdf52063ba2ad06df9648975b702685323b8e4b792c72352dd86f",
+    "alphonse/agent_v2/builtin_skills/family-calendar/SKILL.md": "ed999feb0aa67071c9c521a66f124b94d5e8304831ff8f1a5716bd55aae6af38",
+    "alphonse/agent_v2/builtin_skills/family-coordination/SKILL.md": "0c1d95337af30c45e293d5843d9930a7e7e8ef083d5fa4b76b4e3ea1f74e5661",
+    "alphonse/agent_v2/builtin_skills/home-care/SKILL.md": "bbe599ebf9c8bdf19957f56c8de018b200cdb07f55070fddb88a124b736abc50",
+    "alphonse/agent_v2/builtin_skills/household-administration/SKILL.md": "5d3667cdb6ff0fd450cb99c172e8b4928a305af01916d008683ad066b6b3684c",
+    "alphonse/agent_v2/builtin_skills/meals-groceries/SKILL.md": "46e1bee2caf5f58786a36ff083d0320ddaf34134602fbb3a9dc5cd3c33db94e9",
+    "alphonse/agent_v2/builtin_skills/project-management/SKILL.md": "20186a3187d926a36ec661806285d844b499fe54e1664a0fe3abcac0b0d31768",
+    "alphonse/agent_v2/builtin_skills/skill-authoring/SKILL.md": "fbaca3a86c44fde3161ef8dd77b01bb1062e6dd9241fca1e3d9ecdebebadd5fb",
+    "alphonse/agent_v2/timed_sessions.py": "69fb346ccc0adc24d323754ef8e403a194ed31f461e0a145ad4edb96710b3d17",
+    "alphonse/agent_v2/owner_timers.py": "edf1201257fa29dc95d6ecbf384960780e05066a625a37381d4818e44a818006",
+    "alphonse/agent_v2/ipc.py": "6b49b4e187b8b07620fbac4e0f6c212b1178131fac4a8da6b1bb1451ee7082b0",
+    "alphonse/agent_v2/owner_desktop_reminders.py": "46956ab21f2d299ed0f16ded852075faf8eeed3d8efa5ec025afcadf36464dbe",
+    "alphonse/agent_v2/desktop_reminder_series.py": "89462664c6689702aacbdca367a7c3fe57b39b522914f2c34690a39f27c7d80c",
+    "alphonse/agent_v2/runtime.py": "16940bcb025f962fe499262c12d49dc62ebe35fcd69d483b31d0c89cbd2b2bb2",
+    "alphonse/agent_v2/core/core.py": "f425ac7df0c36f4cef6e9b538ef0c8ba0834bd4304a4e46200950df23728d709",
+    "alphonse/agent_v2/core/intelligence/simple_loop/owner_timer.py": "6dfa5355ce94119458b689790f28e0b9ed9d4b3f2edda12e893c53e428c3557c",
+    "alphonse/agent_v2/core/intelligence/simple_loop/owner_clock.py": "e748d756b5e697aa2ed21e2002581872c001dedbb4f58b52cf9e1d95c424307c",
+    "alphonse/agent_v2/core/intelligence/simple_loop/owner_read_processor.py": "7bf8d8ce3ca4aea5b10ae9dd21de29e79919d43cf1b7aba37163ad1d1a6f5623",
+    "alphonse/agent_v2/core/intelligence/simple_loop/owner_atomic_checkpoint.py": "1f060a73177b2a6fab30c1ed4c1a7f8c1b12a3b80279cca85586e34e6b60cea3",
+    "alphonse/agent_v2/core/intelligence/simple_loop/owner_reminder_create.py": "6af59287f071cc6f5860299ace98ac6dafd50ef3f7f1de8c52633920cb206bb1",
+    "alphonse/agent_v2/core/intelligence/simple_loop/single_loop_candidate.py": "bf8205b42469cefe5d60f8df3fe01b72195ef4dfd0c82383fa8cd8492ce8b5fd",
+    "alphonse/agent_v2/core/intelligence/simple_loop/router_candidate_chooser.py": "c0314ac9baec06411ec94d0c4761c5253d5e7e457dd15b6f1815ed1d70572cc9",
+    "alphonse/agent_v2/core/intelligence/simple_loop/prerequisite.py": "8b4a2ce6ae04a4eaa459602c91c3ebe0c94a9797424b738d8547c26c206fe6cc",
+    "alphonse/agent_v2/core/intelligence/simple_loop/owner_reasoning_review.py": "01fa8004b3fbde8645b1bff0b5d69bf25a462b862c50c05e99f684729ad9307b",
+    "alphonse/agent_v2/core/intelligence/simple_loop/candidate_decision_policy.py": "e4ac1fe9e2450b0a23cbce13d73cc00166c2b601bfaa9376e81ada06a839f44b",
+    "alphonse/agent_v2/core/intelligence/simple_loop/owner_schedules.py": "6089740d9a4903d499df6266a3323c2b724fbeb64b69a070a2785ecc7b7d3338",
+    "docs/agent-loop/evidence/skills-419-wave2/candidates/time-management/SKILL.md": "1dffbb99db2224e8fbe5201704cb2214b866a0d7e0ad88c1808749aa367b1f84"
+  },
+  "source_unchanged": true,
+  "base": "811324c03616cbbfc2d788235a5923c727364d3b",
+  "after_ack": [
+    {
+      "owner_timer_list": {
+        "cues": [],
+        "sessions": []
+      },
+      "owner_reminder_list": {
+        "reminders": []
+      }
+    }
+  ]
+}
