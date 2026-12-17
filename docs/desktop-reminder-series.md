@@ -8,6 +8,14 @@ timezone and Desktop availability. Reminders require an open, connected
 Desktop. A saved notification does not establish that anyone saw it or did
 the underlying task.
 
+Recurring alerts are available on Desktop. A request for Telegram recurrence
+leaves the schedule unchanged. For a one-time reminder in the original
+private Telegram chat, Alphonse records provider acceptance only when the
+receipt confirms that chat and supplies a valid message ID. If the reply is
+missing or ambiguous, delivery stays unconfirmed. Check the chat before
+requesting another send. Restarting does not automatically resend it.
+See the [delivery rehearsal](agent-loop/evidence/skills-419-final/telegram/review.md).
+
 ## Delivery policy
 
 The [owner worker](../alphonse/agent_v2/core/intelligence/simple_loop/owner_reminder_create.py)
