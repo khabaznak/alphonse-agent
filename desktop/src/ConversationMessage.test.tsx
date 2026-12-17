@@ -7,6 +7,21 @@ import type { ChatMessage } from "./types";
 const render = (message: ChatMessage, renderMarkdown = true) => renderToStaticMarkup(<ConversationMessage message={message} timezone="America/Mexico_City" projectName="Trip" renderMarkdown={renderMarkdown} />);
 
 describe("conversation content", () => {
+  it("keeps exact clock notes available without repeating timestamps in the main answer", () => {
+    const utc = "2026-12-17T03:38:30.116924+00:00";
+    const first = utc + " (UTC; UTC " + utc + ")";
+    const second = "2026-12-16T21:38:30.116924-06:00 (America/Mexico_City; UTC " + utc + ")";
+    const note = "Host clock observed as of: " + first + "; " + second;
+    const content = "Plan for January 2027.\n\n" + note;
+    for (const markdown of [true, false]) {
+      const html = render({ id: "a", role: "assistant", content }, markdown);
+      expect(html).toContain("Plan for January 2027.");
+      expect(html).toContain('<details class="message-clock"><summary>Clock details</summary>' + note + "</details>");
+    }
+    expect(render({ id: "u", role: "user", content })).not.toContain("<details");
+    expect(render({ id: "a", role: "assistant", content: content + " Keep this visible." })).not.toContain("<details");
+    expect(render({ id: "a", role: "assistant", content, private_reply_plain_text: true })).not.toContain("<details");
+  });
   it("shows a verified cancellation and running-work uncertainty even if prose omits it", () => {
     const html = render({ id: "a", role: "assistant", content: "Listo.", committed_effect: {
       kind: "scheduled_task_cancelled", schedule_id: "fixture", name: "Pantry",

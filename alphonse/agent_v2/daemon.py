@@ -2891,8 +2891,10 @@ class V2Daemon:
 
         self._require_admin(actor_user_id)
         records = self.runtime.skill_store.list_skills()
+        bundled = self.runtime.skill_store._bundled_skills_dir().resolve()
         return {
-            "skills": [{**item.candidate(), "appearance": resolve_appearance(item)} for item in records],
+            "skills": [{**item.candidate(), "bundled": Path(item.directory).parent == bundled,
+                        "appearance": resolve_appearance(item)} for item in records],
             "diagnostics": list(self.runtime.skill_store.diagnostics),
         }
 

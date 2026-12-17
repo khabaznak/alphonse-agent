@@ -101,8 +101,8 @@ export function AccountServiceCards({ catalog, unavailable = false, onChoose, in
   })}{!integrationsLayout && <article className="mockup-settings-card integration-service-card"><div className="integration-card-heading"><IntegrationIcon service="outlook" /><div><h3>Outlook Calendar</h3><p>Access events from a Microsoft calendar.</p></div></div><small className="integration-card-status">Not yet available</small><div className="integration-card-footer"><span>Calendar</span></div></article>}</div>;
 }
 
-export function OptionalAccounts({ identity, messaging, onConversation, outlookRequested, onOutlookOpened, gmailRequested, onGmailOpened, diagnosticTarget, onCompleteDiagnostic, onReturnDiagnostic, integrationsOverview }: {
-  identity: string; messaging?: React.ReactNode; onConversation?: () => void; outlookRequested?: boolean;
+export function OptionalAccounts({ identity, initialCalendar, messaging, onConversation, outlookRequested, onOutlookOpened, gmailRequested, onGmailOpened, diagnosticTarget, onCompleteDiagnostic, onReturnDiagnostic, integrationsOverview }: {
+  identity: string; initialCalendar?: "calendar_read" | "calendar_write"; messaging?: React.ReactNode; onConversation?: () => void; outlookRequested?: boolean;
   onOutlookOpened?: () => void; gmailRequested?: boolean; onGmailOpened?: () => void;
   diagnosticTarget?: DiagnosticSettingsTarget;
   onCompleteDiagnostic?: (actionId: string) => void;
@@ -112,9 +112,9 @@ export function OptionalAccounts({ identity, messaging, onConversation, outlookR
   const managed = useManaged<Catalog>('catalog', {}, identity);
   const mismatch = Boolean(managed.data && managed.data.actor_user_id !== identity);
   const data = mismatch ? null : managed.data; const error = mismatch ? 'The active account session does not match the selected household member. Reconnect the correct session to manage accounts.' : managed.error; const refresh = managed.refresh;
-  const [view, setView] = useState<'overview' | 'service' | 'access'>('overview');
+  const [view, setView] = useState<'overview' | 'service' | 'access'>(initialCalendar ? 'service' : 'overview');
   const [notice, setNotice] = useState(""); const [busy, setBusy] = useState(false);
-  const [provider, setProvider] = useState('google'); const [serviceCapability, setServiceCapability] = useState("mail_read");
+  const [provider, setProvider] = useState('google'); const [serviceCapability, setServiceCapability] = useState<string>(initialCalendar ?? "mail_read");
   const [grantOperation, setGrantOperation] = useState("mail_read");
   const [grantFor, setGrantFor] = useState<Connection | null>(null); const [editingGrant, setEditingGrant] = useState<Grant | undefined>();
   const [editingGmailLabel, setEditingGmailLabel] = useState(false);
@@ -140,14 +140,15 @@ export function OptionalAccounts({ identity, messaging, onConversation, outlookR
   const outlookService = serviceCapability === OUTLOOK_INBOX_UNREAD;
   const gmailService = provider === "google" && serviceCapability === "mail_read";
   const calendarEditService = serviceCapability === "calendar_write";
+  const calendarReadService = serviceCapability === "calendar_read";
   useEffect(() => {
-    if (view !== "service" || !(outlookService || calendarEditService || gmailService)) return;
+    if (view !== "service" || !(outlookService || calendarReadService || calendarEditService || gmailService)) return;
     if (!diagnosticTarget) heading.current?.focus();
-  }, [outlookService, calendarEditService, gmailService, view, diagnosticTarget]);
+  }, [outlookService, calendarReadService, calendarEditService, gmailService, view, diagnosticTarget]);
   const returnToOverview = () => {
     setView("overview"); setGrantFor(null); setDisconnectFor(null);
-    if (outlookService || calendarEditService || gmailService) window.requestAnimationFrame(() => {
-      const selector = outlookService ? "[data-outlook-inbox-card]" : calendarEditService ? "[data-calendar-edit-card]" : '[aria-label="Manage Gmail"]';
+    if (outlookService || calendarReadService || calendarEditService || gmailService) window.requestAnimationFrame(() => {
+      const selector = outlookService ? "[data-outlook-inbox-card]" : calendarEditService ? "[data-calendar-edit-card]" : calendarReadService ? '[aria-label="Manage Google Calendar"]' : '[aria-label="Manage Gmail"]';
       const scope = heading.current?.closest(".mcp-overview") || heading.current?.parentElement;
       const control = scope?.querySelector<HTMLButtonElement>(`button${selector}:not(:disabled)`);
       (control || heading.current)?.focus();
