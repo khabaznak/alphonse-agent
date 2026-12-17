@@ -157,12 +157,12 @@ fn show_in_finder(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn play_alert_sound(path: String) -> Result<(), String> {
+async fn play_alert_sound(path: String) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let configured = path.trim();
         let mut command = if configured.is_empty() {
-            let mut command = Command::new("osascript");
+            let mut command = Command::new("/usr/bin/osascript");
             command.args(["-e", "beep 1"]);
             command
         } else {
@@ -170,19 +170,26 @@ fn play_alert_sound(path: String) -> Result<(), String> {
             if !sound.is_file() {
                 return Err("Selected notification sound is unavailable".into());
             }
-            let mut command = Command::new("afplay");
+            let mut command = Command::new("/usr/bin/afplay");
             command.arg(sound);
             command
         };
-        command
-            .spawn()
-            .map(|_| ())
-            .map_err(|error| format!("Could not play alert sound: {error}"))
+        // The player can launch and then fail to decode the file or open the
+        // output device. Reap it off the UI thread so Desktop can show that failure.
+        let status = tauri::async_runtime::spawn_blocking(move || command.status())
+            .await
+            .map_err(|_| "Could not check alert playback")?
+            .map_err(|error| format!("Could not play alert sound: {error}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("Alert playback failed".into())
+        }
     }
     #[cfg(not(target_os = "macos"))]
     {
         let _ = path;
-        Ok(())
+        Err("Alert playback is available on macOS only".into())
     }
 }
 
@@ -371,6 +378,20 @@ mod daemon_transport_tests {
             let _ = std::fs::remove_file(&self.0);
             let _ = std::fs::remove_dir(self.0.parent().unwrap());
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn alert_rejects_missing_and_undecodable_audio() {
+        let temp = TestSocket::new();
+        let path = temp.0.to_str().unwrap().to_owned();
+        tauri::async_runtime::block_on(async {
+            let missing = play_alert_sound(path.clone()).await;
+            assert_eq!(missing.unwrap_err(), "Selected notification sound is unavailable");
+            std::fs::write(&temp.0, b"invalid audio").unwrap();
+            let invalid = play_alert_sound(path).await;
+            assert_eq!(invalid.unwrap_err(), "Alert playback failed");
+        });
     }
 
     async fn respond_to_ping(listener: &UnixListener) {

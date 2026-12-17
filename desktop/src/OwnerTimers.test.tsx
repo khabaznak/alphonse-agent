@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { duration, planDuration, presentCue, OwnerTimers, type TimerSession, type TimerCue } from "./OwnerTimers";
 import { DEFAULT_DESKTOP_NOTIFICATION_PREFERENCES } from "./desktopNotifications";
 import * as api from "./api";
@@ -93,5 +93,46 @@ it("recovers an interrupted save in Reminders and clears confirmation on cancel"
   await click(body, "Cancel alert");
   expect(body.textContent).toContain("Cancelled.");
   expect(target.textContent).not.toContain("Reminder saved");
+  await act(async () => root.unmount());
+});
+
+it.each(["elapsed", "cancelled", "late arrival"])("checks a disappeared timer without replay on %s", async status => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const run = {...running, title:"Tea", remaining_ms:1000, phase_remaining_ms:1000, duration_ms:1000};
+  const play = vi.spyOn(api, "playAlertSound").mockResolvedValue();
+  let reads = 0;
+  let resolveEnd!: (value: unknown) => void;
+  const end = new Promise(resolve => { resolveEnd = resolve; });
+  const request = vi.spyOn(api, "daemonRequest").mockImplementation(async method => {
+    if (method === "owner_timer_get") return end;
+    reads++;
+    return {sessions:reads === 1 ? [run] : [], cues:reads === 4 && status === "late arrival"
+      ? [{...cue, title:"Tea", kind:"elapsed", expires_at_ms:Date.now() + 500}] : []};
+  });
+  const dialog = HTMLDialogElement.prototype;
+  for (const key of ["showModal", "close"] as const) {
+    const original = Object.getOwnPropertyDescriptor(dialog, key);
+    Object.defineProperty(dialog, key, {value:vi.fn(), configurable:true});
+    onTestFinished(() => {
+      if (original) Object.defineProperty(dialog, key, original);
+      else Reflect.deleteProperty(dialog, key);
+    });
+  }
+  const ui = (connected: boolean) => <OwnerTimers connected={connected} owner="fixture" timezone="UTC"
+    preferences={{...DEFAULT_DESKTOP_NOTIFICATION_PREFERENCES, sound:true}} />;
+  await act(async () => root.render(ui(true)));
+  await act(async () => root.render(ui(false)));
+  await act(async () => root.render(ui(true)));
+  await act(async () => host.querySelector("button")!.click());
+  expect(request).toHaveBeenCalledWith("owner_timer_get", {session_id:"timer"});
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await act(async () => resolveEnd({session: {...run, status:status === "cancelled" ? status : "elapsed"}}));
+  expect(document.body.textContent?.includes("No final cue")).toBe(status === "elapsed");
+  expect(play).toHaveBeenCalledTimes(status === "late arrival" ? 1 : 0);
+  if (status === "elapsed") {
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Dismiss update for Tea"]')!.click());
+    expect(document.body.textContent).not.toContain("No final cue");
+  }
   await act(async () => root.unmount());
 });

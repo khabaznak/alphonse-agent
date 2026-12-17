@@ -23,6 +23,10 @@ Pause, resume, add a minute, move to the next phase or stop. Conversation
 takes time for planning and review. A conversational start begins at commit,
 so use direct controls for time-sensitive changes.
 
+For a multi-step start, the English or Spanish confirmation gives the total
+and the first and last cue times from the accepted start. In the six-effort
+example, the first cue is at 0:40 and the last at 5:40.
+
 ## What the cues tell you
 
 Keep the same Desktop open, connected and awake. The panel and the floating
@@ -44,5 +48,15 @@ pauses on a backward clock change. Check the remaining time before resuming.
 Closing Desktop can silence alerts while a session continues. Stopping cancels
 the remaining sequence. Pausing preserves time left.
 
+If Desktop saw a timer running and missed its final cue during a connection
+or display interruption, it checks the saved result. When the daemon confirms
+that time elapsed, the Timers panel shows a quiet update you can dismiss.
+It does not replay the sound. This check depends on keeping the same Desktop
+session open. A new launch has no list of previously observed timers.
+
+On macOS a player error can trigger a sound warning even after the visual
+alert appears. A successful player exit cannot tell you whether the device
+was audible. Mute stops sound requests and leaves the visual cues available.
+
 See [session tests](../tests/test_timed_sessions.py), [owner controls](../tests/test_owner_timers.py)
-and [Dojo evidence](agent-loop/evidence/skills-419-wave2/review.md).
+and [Dojo evidence](agent-loop/evidence/skills-419-final/review.md).

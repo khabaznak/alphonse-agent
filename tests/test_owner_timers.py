@@ -208,3 +208,42 @@ def test_idle_listener_wakes_for_short_external_session():
         cue, = cues
         assert cue['session_id'] == active['id'] and cue['kind'] == 'elapsed'
         assert client.request('owner_timer_list') == {'sessions': [], 'cues': []}
+
+
+def test_interval_receipt_from_committed_plan_and_language(tmp_path):
+    users = V2UserStore(tmp_path / 'test.sqlite')
+    owner = users.onboard(display_name='Owner', users_root=tmp_path / 'users').user_id
+    engine = OwnerTimers(users.db_path).engine
+    args = dict(operation='start', title='Intervalos', phases=[
+        dict(label='Trabajo', duration_ms=40000), dict(label='Descanso', duration_ms=20000)],
+        repeats=6, omit_last=True)
+    for language, expected in [('en', 'First cue at 00:00:40 and last at 00:05:40'),
+                               ('es-MX', 'Primer aviso a los 00:00:40 y último a los 00:05:40')]:
+        atomic = SimpleNamespace(task=SimpleNamespace(user=owner, message_id=language))
+        with transaction(users.db_path, immediate=True) as conn:
+            reply = _apply(conn, atomic, engine, prepare_timer(atomic, engine, args), args, language)
+        assert expected in reply
+    assert [s['duration_ms'] for s in engine.list_active(owner)] == [340000, 340000]
+
+
+def test_duplicate_preset_cannot_replace_other_title_or_read_other_owner(tmp_path):
+    users = V2UserStore(tmp_path / 'test.sqlite')
+    owner = users.onboard(display_name='Owner', users_root=tmp_path / 'users').user_id
+    other = users.create_user(display_name='Member').user_id
+    engine = OwnerTimers(users.db_path).engine
+    atomic = SimpleNamespace(task=SimpleNamespace(user=owner, message_id='fixture'),
+                             _transaction=lambda: transaction(users.db_path))
+    args = dict(operation='save_preset', **PLAN)
+    with transaction(users.db_path, immediate=True) as conn:
+        for title in ('Focus', 'Focus short'):
+            request = dict(args, title=title)
+            _apply(conn, atomic, engine, prepare_timer(atomic, engine, request), request)
+    changed = dict(args, phases=[dict(label='Changed', duration_ms=3)])
+    with pytest.raises(ActionRejected, match='owner_timer_preset_exists'), transaction(users.db_path, immediate=True) as conn:
+        _apply(conn, atomic, engine, prepare_timer(atomic, engine, changed), changed)
+    request = dict(operation='start_preset', title='Focus')
+    assert prepare_timer(atomic, engine, request)['plan']['phases'] == PLAN['phases']
+    assert not engine.list_active(owner)
+    atomic.task.user = other
+    with pytest.raises(ActionRejected, match='owner_timer_target'):
+        prepare_timer(atomic, engine, request)

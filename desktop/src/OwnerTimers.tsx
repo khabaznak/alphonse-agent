@@ -123,6 +123,10 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
   const [offline, setOffline] = useState(false);
   const [notice, setNotice] = useState("");
   const [alerts, setAlerts] = useState<TimerCue[]>([]);
+  const [missed, setMissed] = useState<TimerSession[]>([]);
+  // Keep only IDs across a disconnect. Read the final outcome under the
+  // current owner before reporting a timer that vanished without a cue.
+  const watched = useRef(new Map<string, "active" | "missing" | "checking">());
   const [muted, setMuted] = useState(false);
   const [soundError, setSoundError] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -151,12 +155,29 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
     if (!connected) {
       setSessions([]);
       setAlerts([]);
+      setMissed([]);
       setBusy(false);
       changing.current = false;
       return;
     }
     let checking = false;
     let previous: TimerSession[] = [];
+    const watch = watched.current;
+    const checkEnd = async (id: string) => {
+      watch.set(id, "checking");
+      try {
+        const { session } = await daemonRequest<{session: TimerSession}>("owner_timer_get", {session_id: id});
+        if (run !== alive.current || watch.get(id) !== "checking") return;
+        if (session.id !== id || !["cancelled", "elapsed"].includes(session.status)) throw Error();
+        watch.delete(id);
+        if (session.status === "elapsed") setMissed(old => [...old, session]);
+      } catch {
+        if (run === alive.current && watch.get(id) === "checking") {
+          watch.delete(id);
+          setNotice("Could not verify how a timer ended.");
+        }
+      }
+    };
     let timer: number;
     const read = async () => {
       if (checking || changing.current) return;
@@ -166,7 +187,7 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
       const ticket = generation.current;
       let delay = 2000;
       try {
-        const idle = !previous.some(item => item.status === "running");
+        const idle = ![...watch.values()].includes("missing") && !previous.some(item => item.status === "running");
         const result = await daemonRequest<TimerList>("owner_timer_list", idle ? {wait_if_idle:true} : {});
         if (run !== alive.current) return;
         if (!Array.isArray(result.sessions) || !Array.isArray(result.cues)) throw Error();
@@ -177,6 +198,10 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
           if (!presentCue(cue, result.sessions, Date.now())) {
             setNotice("A cue was late or superseded and was skipped.");
             continue;
+          }
+          if (cue.kind === "elapsed") {
+            watch.delete(cue.session_id);
+            setMissed(old => old.filter(item => item.id !== cue.session_id));
           }
           setAlerts(previous => [...previous.filter(a => a.session_id !== cue.session_id), cue]);
           if (sound.current !== "off") void playAlertSound(sound.current).catch(() => setSoundError(true));
@@ -196,12 +221,24 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
         // enqueues its cue. Check again within grace even after a final step.
         if (previous.some(s => s.status === "running" &&
           !result.sessions.some(row => row.id === s.id && row.revision === s.revision))) delay = 60;
+        const active = new Set(result.sessions.map(s => s.id));
+        for (const id of active) watch.set(id, "active");
+        for (const [id, state] of watch) {
+          if (active.has(id) || state === "checking") continue;
+          // Allow the worker a second poll to enqueue a normal final cue.
+          if (state === "missing") void checkEnd(id);
+          else {
+            watch.set(id, "missing");
+            delay = 60;
+          }
+        }
         previous = result.sessions;
       } catch {
         if (run === alive.current && ticket === generation.current) {
           setOffline(true);
           setSessions([]);
           setAlerts([]);
+          setMissed([]);
         }
       } finally {
         checking = false;
@@ -213,6 +250,7 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
     window.addEventListener("focus", refresh.current);
     return () => {
       ++alive.current;
+      for (const id of watch.keys()) watch.set(id, "active");
       window.removeEventListener("focus", refresh.current);
       refresh.current = () => {};
       clearTimeout(timer);
@@ -235,6 +273,8 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
       if (run !== alive.current) return;
       if (!session?.id || !session.status) throw Error();
       retry.current = undefined;
+      if (session.status === "running" || session.status === "paused") watched.current.set(session.id, "active");
+      else watched.current.delete(session.id);
       setAlerts(current => current.filter(a => a.session_id !== session.id));
       setAdding(false);
       setSessions(current => {
@@ -280,6 +320,11 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
       {tab === "timers" ? <>
         {offline && connected && <p role="alert">Timers unavailable. The last state may have changed. <button onClick={() => refresh.current()}>Retry</button></p>}
         {notice && <p role="status">{notice}</p>}
+        {missed.map(s => <div key={s.id} className="time-row" role="status">
+          <div><strong>{s.title}</strong><p>Time elapsed. No final cue was shown here.</p></div>
+          <button aria-label={"Dismiss update for " + s.title}
+            onClick={() => setMissed(old => old.filter(item => item.id !== s.id))}><X /></button>
+        </div>)}
         {sessions.map(s => <TimerCard key={s.id} item={s} timezone={timezone} disabled={busy || unavailable}
           control={action => void send("owner_timer_control", { session_id: s.id, action,
             ...(action === "extend" ? { extra_ms: 60000 } : {}), ...(action === "stop" ? {} : { expected_revision: s.revision }) })} />)}

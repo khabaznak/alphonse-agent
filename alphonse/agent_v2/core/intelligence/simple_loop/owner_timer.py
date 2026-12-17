@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 from alphonse.agent_v2.core.tools.registry import ToolDefinition
-from .owner_atomic_checkpoint import _claim_digest, _decision_digest, _matches_decision
+from .owner_atomic_checkpoint import _claim_digest, _decision_digest, _matches_decision, _recorded_reply_language
 from .prerequisite import ActionRejected
 from .single_loop_checkpoint import CheckpointConflict
 
@@ -102,7 +102,26 @@ def _duration(ms):
     return f'{hours:02}:{minutes:02}:{seconds:02}' + (f'.{millis:03}' if millis else '')
 
 
-def _apply(conn, atomic, engine, proposal, args):
+def _start_receipt(session, plan, spanish):
+    detail = ' → '.join(f"{p['label']} {_duration(p['duration_ms'])}" for p in plan['phases'])
+    if plan['repeats'] > 1:
+        detail = f"{plan['repeats']} × ({detail})"
+    if plan['omit_last']:
+        detail += ' · sin el último paso de la ronda final' if spanish else ' · final round skips the last step'
+    total = _duration(session['duration_ms'])
+    first = _duration(plan['phases'][0]['duration_ms'])
+    if first != total:
+        detail += (f"\nPrimer aviso a los {first} y último a los {total} desde el inicio." if spanish
+                   else f"\nFirst cue at {first} and last at {total} from the start.")
+    if spanish:
+        return (f"Temporizador «{session['title']}» iniciado · {total} en total.\n\n{detail}"
+                '\n\nMantén Desktop abierto y el equipo activo. El sonido depende de tus ajustes.')
+    return (f"Started “{session['title']}” · {total} total.\n\n{detail}"
+            '\n\nKeep Desktop open and awake for cues. Sound depends on your settings.')
+
+
+def _apply(conn, atomic, engine, proposal, args, language=None):
+    spanish = (language or '').split('-')[0].lower() == 'es'
     owner, op = atomic.task.user, proposal['operation']
     request_id = 'conversation:' + atomic.task.message_id
     plan = proposal.get('plan')
@@ -110,18 +129,14 @@ def _apply(conn, atomic, engine, proposal, args):
         if _preset(conn, owner, plan['title']) is not None:
             raise ActionRejected('owner_timer_preset_exists')
         conn.execute('INSERT INTO v2_timer_presets VALUES (?,?,?)', (owner, plan['title'], json.dumps(plan)))
+        if spanish:
+            return f"Guardé la rutina «{plan['title']}». No inicié ningún temporizador."
         return f"Saved timer preset “{plan['title']}”. No timer started."
     if op in ('start', 'start_preset'):
         if op == 'start_preset' and _preset(conn, owner, plan['title']) != plan:
             raise ActionRejected('owner_timer_target')
         session = engine.command_locked(conn, owner, request_id, None, plan)
-        detail = ' → '.join(f"{p['label']} {_duration(p['duration_ms'])}" for p in plan['phases'])
-        if plan['repeats'] > 1:
-            detail = f"{plan['repeats']} × ({detail})"
-        if plan['omit_last']:
-            detail += ' · last phase omitted once'
-        return (f"Started “{session['title']}” · {_duration(session['duration_ms'])} total.\n\n{detail}"
-                '\n\nKeep Desktop open and awake for cues. Sound depends on your settings.')
+        return _start_receipt(session, plan, spanish)
     target = proposal['target']
     current = _target(engine.list_active_locked(conn, owner), args.get('title'))
     # Stop and pause apply to the entire session. Normal beats can advance
@@ -133,7 +148,13 @@ def _apply(conn, atomic, engine, proposal, args):
                                     {'action': op, 'extra_ms': proposal['extra_ms']},
                                     None if op in ('stop', 'pause') else target['revision'])
     if session['status'] == 'cancelled':
+        if spanish:
+            return f"Detuve el temporizador «{session['title']}»."
         return f"Stopped “{session['title']}”."
+    if spanish:
+        status = 'en pausa' if session['status'] == 'paused' else 'en marcha'
+        return (f"«{session['title']}» · {status} · {session['phase_label']} · "
+                f"Tiempo restante al actualizar: {_duration(session['remaining_ms'])}.")
     return (f"“{session['title']}” · {session['status']} · {session['phase_label']} · "
             f"{_duration(session['remaining_ms'])} remaining at update.")
 
@@ -158,7 +179,8 @@ def commit_timer(atomic, context, decision, fingerprint, proposal, now_ms):
         budget.reserve(reservation, kind='tool', now_ms=now_ms,
                        amounts={'actions': 1, 'model_calls': 0, 'input_tokens': 0, 'output_tokens': 0})
         try:
-            state.response = _apply(conn, atomic, timers.engine, proposal, decision['arguments'])
+            state.response = _apply(conn, atomic, timers.engine, proposal, decision['arguments'],
+                                    language=_recorded_reply_language(metadata))
         except ActionRejected:
             raise
         except ValueError:
