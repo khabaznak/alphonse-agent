@@ -1,0 +1,133 @@
+{
+  "tests": "40 passed in 12.26s",
+  "mode": "loopback with controlled deadlines",
+  "same_outcomes_as_426": true,
+  "cases": [
+    {
+      "case": "accepted",
+      "synthetic_due_utc": "2026-12-17T15:54:45+00:00",
+      "posts_after_confirmation": 1,
+      "status": "provider_accepted",
+      "agenda": "delivered",
+      "history_recorded": true,
+      "scripted_calls": 3
+    },
+    {
+      "case": "lost",
+      "synthetic_due_utc": "2026-12-17T15:54:46+00:00",
+      "posts_after_confirmation": 1,
+      "status": "started_unconfirmed",
+      "agenda": "unconfirmed",
+      "history_recorded": false,
+      "scripted_calls": 2
+    },
+    {
+      "case": "denied",
+      "synthetic_due_utc": "2026-12-17T15:54:47+00:00",
+      "posts_after_confirmation": 1,
+      "status": "started_unconfirmed",
+      "agenda": "unconfirmed",
+      "history_recorded": false,
+      "scripted_calls": 2
+    },
+    {
+      "case": "revoked",
+      "synthetic_due_utc": "2026-12-17T15:54:48+00:00",
+      "posts_after_confirmation": 0,
+      "status": null,
+      "agenda": null,
+      "history_recorded": false,
+      "scripted_calls": 2
+    },
+    {
+      "case": "wrong_chat",
+      "synthetic_due_utc": "2026-12-17T15:54:48+00:00",
+      "posts_after_confirmation": 1,
+      "status": "started_unconfirmed",
+      "agenda": "unconfirmed",
+      "history_recorded": false,
+      "scripted_calls": 2
+    },
+    {
+      "case": "invalid_id",
+      "synthetic_due_utc": "2026-12-17T15:54:49+00:00",
+      "posts_after_confirmation": 1,
+      "status": "started_unconfirmed",
+      "agenda": "unconfirmed",
+      "history_recorded": false,
+      "scripted_calls": 2
+    },
+    {
+      "case": "invalid_ok",
+      "synthetic_due_utc": "2026-12-17T15:54:50+00:00",
+      "posts_after_confirmation": 1,
+      "status": "started_unconfirmed",
+      "agenda": "unconfirmed",
+      "history_recorded": false,
+      "scripted_calls": 2
+    },
+    {
+      "case": "invalid_utf8",
+      "synthetic_due_utc": "2026-12-17T15:54:51+00:00",
+      "posts_after_confirmation": 1,
+      "status": "started_unconfirmed",
+      "agenda": "unconfirmed",
+      "history_recorded": false,
+      "scripted_calls": 2
+    },
+    {
+      "case": "duplicate_ok",
+      "synthetic_due_utc": "2026-12-17T15:54:52+00:00",
+      "posts_after_confirmation": 1,
+      "status": "started_unconfirmed",
+      "agenda": "unconfirmed",
+      "history_recorded": false,
+      "scripted_calls": 2
+    },
+    {
+      "case": "duplicate_chat_id",
+      "synthetic_due_utc": "2026-12-17T15:54:53+00:00",
+      "posts_after_confirmation": 1,
+      "status": "started_unconfirmed",
+      "agenda": "unconfirmed",
+      "history_recorded": false,
+      "scripted_calls": 2
+    },
+    {
+      "case": "duplicate_result",
+      "synthetic_due_utc": "2026-12-17T15:54:53+00:00",
+      "posts_after_confirmation": 1,
+      "status": "started_unconfirmed",
+      "agenda": "unconfirmed",
+      "history_recorded": false,
+      "scripted_calls": 2
+    },
+    {
+      "case": "invalid_constant",
+      "synthetic_due_utc": "2026-12-17T15:54:55+00:00",
+      "posts_after_confirmation": 1,
+      "status": "started_unconfirmed",
+      "agenda": "unconfirmed",
+      "history_recorded": false,
+      "scripted_calls": 2
+    },
+    {
+      "case": "overflow",
+      "synthetic_due_utc": "2026-12-17T15:54:55+00:00",
+      "posts_after_confirmation": 1,
+      "status": "started_unconfirmed",
+      "agenda": "unconfirmed",
+      "history_recorded": false,
+      "scripted_calls": 2
+    },
+    {
+      "case": "unpaired_surrogate",
+      "synthetic_due_utc": "2026-12-17T15:54:56+00:00",
+      "posts_after_confirmation": 1,
+      "status": "started_unconfirmed",
+      "agenda": "unconfirmed",
+      "history_recorded": false,
+      "scripted_calls": 2
+    }
+  ]
+}
