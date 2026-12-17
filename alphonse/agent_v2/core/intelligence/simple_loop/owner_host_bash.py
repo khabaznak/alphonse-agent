@@ -19,6 +19,17 @@ from .owner_atomic_checkpoint import OwnerAtomicCheckpoint
 from .owner_direct_claim import verify_owner_execution_claim
 
 
+def telegram_default_timeout_seconds():
+    """Return control to Study after one worker lease unless a step needs longer.
+
+    An unbounded host search waiting on local consent stranded a remote turn
+    for six hours. A lease was already the unattended dispatch window. Even
+    with renewal, default a single probe to that window, not the whole task.
+    """
+    from .owner_claim_continuity import OWNER_WORKER_LEASE
+    return OWNER_WORKER_LEASE.total_seconds()
+
+
 def authorized_host_skill_context(context, task, arguments):
     """Recheck package access and revision; never infer authority from selection.
 
@@ -176,7 +187,12 @@ def dispatch_owner_host_bash(*, atomic, context, arguments, reservation_id, auth
         raise PermissionError('owner_host_bash_unavailable')
     execution = replace(context.tool_execution_context(task), cancellation_checker=stop)
     prepared = []
-    result = execute_bash(deepcopy(arguments), context=execution, _binding_observer=prepared.append)
+    # Apply the host default to execution only. The reservation, authority
+    # checks and result binding all use the exact arguments the model chose.
+    command = deepcopy(arguments)
+    if atomic.telegram_origin and command.get('timeout_seconds') in (None, ''):
+        command['timeout_seconds'] = telegram_default_timeout_seconds()
+    result = execute_bash(command, context=execution, _binding_observer=prepared.append)
     if len(prepared) != 1:
         raise ValueError('owner_host_bash_unavailable')
     # Store only the native executor's redacted output, using the exact bindings

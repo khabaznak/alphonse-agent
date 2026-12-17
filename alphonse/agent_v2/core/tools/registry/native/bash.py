@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-import os
 import json
+import math
+import os
 import selectors
 import signal
 import shutil
@@ -512,8 +513,10 @@ def _coerce_timeout(raw_timeout: Any) -> float | None:
         return None
     try:
         timeout = float(raw_timeout)
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError("bash_timeout_invalid") from exc
+    if not math.isfinite(timeout):
+        raise ValueError("bash_timeout_invalid")
     if timeout <= 0:
         raise ValueError("bash_timeout_must_be_positive")
     return timeout

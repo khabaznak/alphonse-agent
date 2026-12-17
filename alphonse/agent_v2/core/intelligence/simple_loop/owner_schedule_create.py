@@ -26,12 +26,10 @@ SCHEMA = {'type': 'object', 'additionalProperties': False, 'properties': {
 
 
 TELEGRAM_REMINDER_SCHEMA = {
-    'type': 'object', 'additionalProperties': False, 'required': ['message', 'confirmation'],
+    'type': 'object', 'additionalProperties': False, 'required': ['message'],
     'properties': {
         'message': {'type': 'string', 'minLength': 1, 'maxLength': 1000,
                     'description': 'The reminder to send at the due time. Use the language of the request, name the action, and make no claims about research or other completed work.'},
-        'confirmation': {'type': 'string', 'minLength': 1, 'maxLength': 300,
-                         'description': 'Natural confirmation in the user’s language with {date} and {time} each once. The host inserts the verified date and time and appends the reminder text. Confirm the reminder. If the user also asked you to do research, disclose that it still needs doing.'},
     },
 }
 
@@ -60,6 +58,11 @@ def telegram_reminder_arguments(arguments):
     if 'reminder' not in arguments:
         return None
     reminder = arguments['reminder']
+    if isinstance(reminder, dict) and set(reminder) == {'message'}:
+        message = reminder['message']
+        if isinstance(message, str) and 1 <= len(message.strip()) <= 1000:
+            return {'message': message.strip()}
+    # Older persisted observations also carry a confirmation template.
     if not isinstance(reminder, dict) or set(reminder) != {'message', 'confirmation'}:
         raise ValueError('telegram_reminder_arguments_invalid')
     message, confirmation = reminder['message'], reminder['confirmation']
@@ -71,16 +74,6 @@ def telegram_reminder_arguments(arguments):
     if not remainder.strip() or '{' in remainder or '}' in remainder:
         raise ValueError('telegram_reminder_arguments_invalid')
     return {'message': message.strip(), 'confirmation': confirmation.strip()}
-
-
-def format_reminder_confirmation(reminder, due, timezone_name):
-    local = datetime.fromisoformat(due).astimezone(ZoneInfo(timezone_name))
-    time = local.strftime('%H:%M')
-    if local.second or local.microsecond:
-        time += local.strftime(':%S')
-    confirmation = reminder['confirmation'].replace('{date}', local.date().isoformat()).replace(
-        '{time}', f'{time} ({timezone_name})')
-    return f"{confirmation}\n\n{reminder['message']}"
 
 
 _ISO_INSTANT = re.compile(

@@ -19,7 +19,7 @@ from .owner_gmail_search import OWNER_GMAIL_SEARCH_TOOL_ID, format_telegram_gmai
 from .owner_read_recovery import restore_owner_read_observations
 from .owner_mcp_reply import unresolved_delivery_usage, valid_write_reply
 from .owner_telegram_delivery import TelegramReplyUnavailable, dispatch_once, stage_locked
-from .owner_telegram_ingress import telegram_owner_claim_transaction, verified_telegram_origin_locked, _allowed, _digest
+from .owner_telegram_ingress import telegram_cancelled_locked, telegram_owner_claim_transaction, verified_telegram_origin_locked, _allowed, _digest
 
 
 _FAILURE_REPLY = 'I couldn’t finish this request or confirm the outcome.'
@@ -348,6 +348,37 @@ def previous_telegram_turn(queue, receipt, task, context):
         return None
 
 
+def _saved_telegram_schedule(conn, message_id):
+    from .owner_schedule_origin import verified_schedule_origin_locked
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_owner_schedule_telegram_origins'").fetchone():
+        return None
+    link = conn.execute('SELECT scheduled_task_id FROM v2_owner_schedule_telegram_origins WHERE request_message_id=?',
+                        (message_id,)).fetchone()
+    return verified_schedule_origin_locked(conn, link[0]) if link else None
+
+
+def _interrupted_text(conn, raw, message_id):
+    """Describe durable outcomes only. Never interpolate shell input or output."""
+    from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
+    from .owner_failure_recovery import _opening_reply_language
+    from .single_loop_checkpoint import STATE_KEY
+    from .task_budget import TaskBudget
+
+    md = raw['metadata']
+    language = _opening_reply_language(raw, TaskBudget.from_dict(md[STATE_KEY]['budget']))
+    spanish = language and language.split('-')[0] == 'es'
+    schedule = _saved_telegram_schedule(conn, message_id)
+    saved = ''
+    if schedule and schedule['job_kind'] == OWNER_TELEGRAM_REMINDER and schedule['status'] in ('active', 'completed'):
+        saved = ('El recordatorio quedó guardado. ' if spanish else 'The reminder was saved. ')
+    if md.get('owner_bash_dispatch_started'):
+        return saved + ('Se interrumpió una operación en el Mac. No pude confirmar el resultado. '
+                        'No la repetí. Revisa si hubo cambios antes de volver a intentarlo.' if spanish else
+                        'An operation on the Mac was interrupted. I couldn’t verify its outcome. '
+                        'I didn’t repeat it. Check for changes before trying again.')
+    return saved + ('No pude terminar esta solicitud ni confirmar el resultado.' if spanish else _FAILURE_REPLY)
+
+
 def send_failure_reply(queue, receipt, task, *, cancelled, send):
     """Send a minimal outcome on the existing one-shot reply ledger."""
     def failure_text(conn):
@@ -363,12 +394,13 @@ def send_failure_reply(queue, receipt, task, *, cancelled, send):
                        and item['arguments'].get('reply_language', '').split('-')[0].lower() == 'es'
                        for item in observations.values()):
                     return 'No pude verificar la entrega del resultado de Gmail en este chat.'
+                return _interrupted_text(conn, raw, receipt.message_id)
             except (AttributeError, KeyError, TypeError, ValueError):
                 pass
         return _FAILURE_REPLY
 
     def verify(conn, candidate):
-        if cancelled():
+        if cancelled() or telegram_cancelled_locked(conn, receipt.message_id):
             return False
         _read_claim(conn, receipt, _time(datetime.now(timezone.utc)))
         origin = verified_telegram_origin_locked(conn, receipt.message_id)
@@ -391,10 +423,16 @@ def send_failure_reply(queue, receipt, task, *, cancelled, send):
         return status
 
     def finish_claim(conn):
-        deleted = conn.execute('''DELETE FROM v2_inbound_messages WHERE message_id=? AND user_id=?
-            AND status='processing' AND lease_owner=? AND claim_generation=?''',
+        # A committed schedule authenticates its recipient through the original
+        # inbound row or a verified successful handoff. Keep the former when
+        # the rest of a multi-part request fails, without making it runnable.
+        disposition = ("UPDATE v2_inbound_messages SET status='failed'"
+                       if _saved_telegram_schedule(conn, receipt.message_id) is not None
+                       else "DELETE FROM v2_inbound_messages")
+        changed = conn.execute(disposition + """ WHERE message_id=? AND user_id=?
+            AND status='processing' AND lease_owner=? AND claim_generation=?""",
             (receipt.message_id, receipt.user_id, receipt.lease_owner, receipt.claim_generation))
-        if deleted.rowcount != 1:
+        if changed.rowcount != 1:
             raise TelegramReplyUnavailable('telegram_finalize_unavailable')
 
     with telegram_owner_claim_transaction(queue, receipt, task, _finalize=finish_claim) as conn:

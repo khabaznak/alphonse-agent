@@ -21,7 +21,7 @@ def test_schedule_defaults_to_creation_and_separates_cancellation(telegram):
     schema = validator(owner_schedule_create.owner_schedule_schema(telegram=telegram))
     create = {'request_quote': 'Check the card tomorrow.', 'run_at': '2030-01-01T10:00:00Z'}
     cancel = {'operation': 'cancel', 'scheduled_task_id': 'abc', 'request_quote': 'Cancel the check.'}
-    reminder = {'message': 'Check the card.', 'confirmation': 'Reminder set for {date} at {time}.'}
+    reminder = {'message': 'Check the card.'}
     for args in (create, dict(create, operation='create'), cancel):
         schema.validate(args)
     assert schema.is_valid(dict(create, reminder=reminder)) == telegram
@@ -29,6 +29,13 @@ def test_schedule_defaults_to_creation_and_separates_cancellation(telegram):
                  dict(create, operation='cancel'), dict(cancel, run_at=create['run_at']),
                  dict(cancel, scheduled_task_id=''), dict(cancel, reminder=reminder)):
         assert not schema.is_valid(args)
+
+
+def test_persisted_telegram_reminders_still_accept_legacy_confirmation():
+    reminder = {'message': 'Check the card.', 'confirmation': 'Reminder set for {date} at {time}.'}
+    assert owner_schedule_create.telegram_reminder_arguments({'reminder': reminder}) == reminder
+    with pytest.raises(ValueError, match='telegram_reminder_arguments_invalid'):
+        owner_schedule_create.telegram_reminder_arguments({'reminder': dict(reminder, confirmation='{date}')})
 
 
 def test_monitor_requires_start_arguments_and_limits_resume_to_snooze():

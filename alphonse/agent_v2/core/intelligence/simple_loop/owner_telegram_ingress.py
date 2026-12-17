@@ -178,6 +178,12 @@ def verified_telegram_origin_locked(conn, message_id):
         return None
 
 
+def telegram_cancelled_locked(conn, message_id):
+    return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_continuation_cancellations'").fetchone()
+                and conn.execute('SELECT 1 FROM v2_owner_continuation_cancellations WHERE message_id=?',
+                                 (message_id,)).fetchone())
+
+
 @contextmanager
 def telegram_owner_claim_transaction(queue, receipt, task, *, clock=None, _finalize=None):
     """Fence a Telegram-origin claim; it is not a Desktop owner claim."""
@@ -191,6 +197,7 @@ def telegram_owner_claim_transaction(queue, receipt, task, *, clock=None, _final
         origin = verified_telegram_origin_locked(conn, receipt.message_id)
         row = conn.execute('SELECT * FROM v2_inbound_messages WHERE message_id=?', (receipt.message_id,)).fetchone()
         if (origin is None or origin['owner_id'] != receipt.user_id or row is None or task.goal != row['prompt']
+                or telegram_cancelled_locked(conn, receipt.message_id)
                 or any(getattr(task, key, None) != row[key] for key in ('project_id', 'tag', 'correlation_id', 'memory_session_id'))
                 or json.dumps(task.metadata, sort_keys=True) != row['metadata_json']):
             raise ClaimFenceUnavailable('telegram_owner_claim_unavailable')

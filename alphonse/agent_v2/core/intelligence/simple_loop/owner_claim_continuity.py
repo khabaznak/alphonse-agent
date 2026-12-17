@@ -1,4 +1,4 @@
-"""Keep a trusted Desktop worker claim live independently of its work budget."""
+"""Keep a verified conversation worker claim live independently of its work budget."""
 
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -29,7 +29,7 @@ def _ensure_claim_table(conn):
 
 
 def record_owner_worker_claim(conn, claim, now):
-    """Bind a Desktop checkpoint to its current acquisition and clock sample."""
+    """Bind an owner checkpoint to its current acquisition and clock sample."""
     _ensure_claim_table(conn)
     conn.execute("""INSERT INTO v2_owner_worker_claims(message_id,claim_digest,renewed_at) VALUES(?,?,?)
         ON CONFLICT(message_id) DO UPDATE SET claim_digest=excluded.claim_digest,renewed_at=excluded.renewed_at""",
@@ -39,7 +39,7 @@ def record_owner_worker_claim(conn, claim, now):
 def renew_owner_worker_claim(checkpoint):
     """Extend a live claim without advancing checkpoint, effect, or usage state."""
     receipt = checkpoint.receipt
-    if checkpoint.scheduled_origin or checkpoint.telegram_origin:
+    if checkpoint.scheduled_origin:
         raise CheckpointConflict('owner_worker_claim_unavailable')
 
     initialized = False
@@ -53,6 +53,8 @@ def renew_owner_worker_claim(checkpoint):
                                (receipt.message_id,)).fetchone()
         prior = conn.execute("""SELECT claim_digest,renewed_at FROM v2_owner_worker_claims
             WHERE message_id=?""", (receipt.message_id,)).fetchone()
+        if checkpoint.telegram_origin and (prior is None or prior['claim_digest'] != _claim_digest(receipt)):
+            raise CheckpointConflict('owner_worker_claim_unavailable')
         if (now < _time(datetime.fromisoformat(current['processing_at']))
                 or (prior is not None and prior['claim_digest'] == _claim_digest(receipt)
                     and now < _time(datetime.fromisoformat(prior['renewed_at'])))):
@@ -129,10 +131,12 @@ def recover_quiescent_owner_claim(queue, store, *, lease_owner, clock):
     """
     with queue._connect() as conn:
         exists = conn.execute("""SELECT 1 FROM sqlite_master
-            WHERE type='table' AND name='v2_owner_worker_claims'""").fetchone()
+            WHERE type='table' AND name='v2_owner_worker_claims'
+            AND EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_trusted_owner_ingress')""").fetchone()
         if exists is None:
             return None
         candidates = conn.execute("""SELECT q.message_id FROM v2_owner_worker_claims w
+            JOIN v2_trusted_owner_ingress i ON i.message_id=w.message_id
             JOIN v2_inbound_messages q ON q.message_id=w.message_id
             JOIN v2_task_checkpoints c ON c.task_id=q.message_id AND c.owner_id=q.user_id
             WHERE q.status='processing' AND q.lease_expires_at<=? AND json_valid(c.task_state_json)

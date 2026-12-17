@@ -55,13 +55,16 @@ def agenda_item(daemon, owner_id, schedule_id, due):
     return item
 
 
-@pytest.mark.parametrize('outcome', ['research_fails', 'unconfirmed', 'revoked', 'cancelled'])
+@pytest.mark.parametrize('outcome', ['research_fails', 'unconfirmed', 'revoked', 'cancelled', 'stop_research'])
 def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypatch, outcome):
     initial = ('Alphonse please recuérdame en cinco minutos que tengo que conseguir una cita para renovar el permiso '
                'del estacionamiento. La fecha ya pasó. (Hay que investigar horarios.)')
     reminder = 'Recuerda conseguir cuanto antes una cita para renovar el permiso del estacionamiento.'
     research = 'Si puedes, averigua también los horarios.'
     cancellation = 'Cancela el recordatorio del permiso del estacionamiento.'
+    hours_url = 'https://parking.example.test/hours'
+    if outcome == 'stop_research':
+        initial += ' Revisa los horarios en ' + hours_url
     zone = 'America/Mexico_City'
     due = (datetime.now(timezone.utc) + timedelta(minutes=5)).replace(second=0, microsecond=0)
     clock = [due - timedelta(microseconds=1)]
@@ -85,6 +88,21 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
                        build_scheduled_task_tool_definition()):
         tools.register(definition)
 
+    if outcome == 'stop_research':
+        from alphonse.agent_v2.core.tools.registry import ToolDefinition
+        from alphonse.agent_v2.core.tools.registry.native.web import build_web_fetch_tool_definition
+        from alphonse.agent_v2.web_tools_settings import WebToolsSettings
+
+        def fetch(args):
+            assert args['url'] == hours_url
+            research_started.set()
+            assert release.wait(8)
+            return dict(url=hours_url, final_url=hours_url, status_code=200, content_type='text/plain',
+                        title='Hours', text='10:00 to 16:00', truncated=False)
+
+        definition = build_web_fetch_tool_definition(WebToolsSettings(enabled=True))
+        tools.register(ToolDefinition(definition.descriptor, fetch, definition.argument_schema))
+
     class Provider:
         supports_image_input = False
 
@@ -94,23 +112,37 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
 
         def generate_json(self, request):
             self.calls += 1
+            if self.calls == 2 and outcome in {'stop_research', 'unconfirmed'}:
+                # The save is durable even when the original clock reading ages
+                # out before the next action or the handoff back to Telegram.
+                from alphonse.agent_v2.core.intelligence.simple_loop import owner_clock
+                monkeypatch.setattr(owner_clock, 'MAX_CLOCK_AGE', timedelta(0))
             if self.calls == 1:
                 action = {'kind': 'tool', 'tool_id': 'native.scheduled_task', 'text': None,
                           'arguments': {'request_quote': initial, 'run_at': due.isoformat(),
-                                        'reminder': {'message': reminder,
-                                                     'confirmation': 'Te lo recordaré el {date} a las {time}.'}}}
-            elif outcome == 'research_fails' and self.calls == 2:
+                                        'reminder': {'message': reminder}}}
+            elif outcome == 'stop_research' and self.calls == 2:
+                action = {'kind': 'tool', 'tool_id': 'native.web_fetch', 'text': None,
+                          'arguments': {'url': hours_url}}
+            elif self.calls == 2:
+                # The reminder save is evidence for the next decision. Delivery itself
+                # remains independent and never calls inference.
+                local = due.astimezone(ZoneInfo(zone))
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None,
+                          'text': f'Te lo recordaré el {local:%Y-%m-%d} a las {local:%H:%M} ({zone}).'
+                                  f'\n\n{reminder}'}
+            elif outcome == 'research_fails' and self.calls == 3:
                 research_started.set()
                 release.wait(timeout=8)
                 research_failed.set()
                 raise RuntimeError('Synthetic research unavailable')
-            elif outcome == 'cancelled' and self.calls == 2:
-                action = {'kind': 'tool', 'tool_id': 'native.owner_schedules', 'arguments': {}, 'text': None}
             elif outcome == 'cancelled' and self.calls == 3:
+                action = {'kind': 'tool', 'tool_id': 'native.owner_schedules', 'arguments': {}, 'text': None}
+            elif outcome == 'cancelled' and self.calls == 4:
                 action = {'kind': 'tool', 'tool_id': 'native.scheduled_task', 'text': None,
                           'arguments': {'operation': 'cancel', 'request_quote': cancellation,
                                         'scheduled_task_id': self.schedule_id}}
-            elif outcome == 'cancelled' and self.calls == 4:
+            elif outcome == 'cancelled' and self.calls == 5:
                 action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Cancelé el recordatorio.'}
             else:
                 raise AssertionError('A due reminder must never run inference')
@@ -178,7 +210,10 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
     daemon = start_daemon()
     try:
         client.add(1, initial)
-        wait_for(reply_status)
+        if outcome == 'stop_research':
+            assert research_started.wait(5)
+        else:
+            wait_for(reply_status)
         saved, = schedules.list_tasks(owner_user_id=owner.user_id)
         schedule_id = provider.schedule_id = saved.scheduled_task_id
         assert saved.next_run_at == due.isoformat()
@@ -186,6 +221,30 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
         before_due = agenda_item(daemon, owner.user_id, schedule_id, due)
         assert before_due['schedule_status'] == 'active'
         assert before_due['execution_status'] is None
+        if outcome == 'stop_research':
+            assert client.sent == []
+            stopped = daemon.ipc._dispatch({'method': 'trigger_killswitch', 'params': {'actor_user_id': owner.user_id}})
+            assert stopped['status'] == 'cancel_requested'
+            mid = stopped['active_task']['message_id']
+            release.set()
+            wait_for(lambda: daemon.kill_switch.active() is None)
+            assert reply_status(mid) is None
+            daemon.stop()
+            # Restart past the original worker lease. The veto must still prevent
+            # a recovery notice, even though a different worker can see the turn.
+            from test_owner_telegram_continuity import expire
+            expire(queue)
+            with queue._connect() as conn:
+                assert conn.execute('SELECT message_id FROM v2_owner_continuation_cancellations').fetchone()[0] == mid
+            daemon = start_daemon()
+            clock[0] = due
+            wait_for(lambda: schedules.get_task(schedule_id).status == 'completed')
+            time.sleep(.3)
+            assert reply_status(mid) is None
+            assert client.sent == [('123', reminder, due)]
+            assert provider.calls == 2
+            assert agenda_item(daemon, owner.user_id, schedule_id, due)['execution_status'] == 'delivered'
+            return
         local_due = due.astimezone(ZoneInfo(zone))
         assert client.sent == [('123', f'Te lo recordaré el {local_due:%Y-%m-%d} a las {local_due:%H:%M} ({zone}).'
                                 f'\n\n{reminder}', clock[0])]
@@ -221,7 +280,7 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
             event = conversation.event_for_source_message_id(owner_user_id=owner.user_id,
                 source_message_id=f'outbound:scheduled:{schedule_id}')
             assert event.content == reminder
-            assert provider.calls == 2
+            assert provider.calls == 3
         else:
             daemon.stop()
             daemon = start_daemon()
@@ -229,7 +288,7 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
             assert items == [{'message_id': schedule_id, 'status': 'telegram_delivery_unconfirmed',
                               'prompt': 'Telegram reminder · ' + reminder, 'can_abandon': False}]
             assert schedules.get_task(schedule_id).status == 'active'
-            assert provider.calls == 1
+            assert provider.calls == 2
         time.sleep(.3)
         assert sum(text == reminder for _, text, _ in client.sent) == 1
         assert staged_agenda.result(timeout=1)['execution_status'] == 'pending'

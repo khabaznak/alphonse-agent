@@ -60,11 +60,18 @@ def persist_continuation_cancellation(queue, message_id, owner_id, *, connection
             WHERE q.message_id=? AND q.user_id=?''', (message_id, owner_id)).fetchone()
         if row is None or row['peer_uid'] != os.getuid():
             raise CheckpointConflict('owner_continuation_cancel_unavailable')
-        conn.execute('''CREATE TABLE IF NOT EXISTS v2_owner_continuation_cancellations (
-            message_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,created_at TEXT NOT NULL)''')
-        conn.execute('''INSERT INTO v2_owner_continuation_cancellations(message_id,owner_id,created_at)
-            VALUES(?,?,?) ON CONFLICT(message_id) DO NOTHING''',
-            (message_id, owner_id, datetime.now(timezone.utc).isoformat()))
+        record_cancellation_locked(conn, message_id, owner_id)
+
+
+def record_cancellation_locked(conn, message_id, owner_id):
+    """The caller has authenticated the active owner and request in this transaction."""
+    if not conn.in_transaction:
+        raise CheckpointConflict('owner_continuation_cancel_unavailable')
+    conn.execute('''CREATE TABLE IF NOT EXISTS v2_owner_continuation_cancellations (
+        message_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,created_at TEXT NOT NULL)''')
+    conn.execute('''INSERT INTO v2_owner_continuation_cancellations(message_id,owner_id,created_at)
+        VALUES(?,?,?) ON CONFLICT(message_id) DO NOTHING''',
+        (message_id, owner_id, datetime.now(timezone.utc).isoformat()))
 
 
 class DetachedPausedCheckpoint(OwnerAtomicCheckpoint):

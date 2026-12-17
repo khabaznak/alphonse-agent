@@ -253,3 +253,30 @@ def test_bash_tool_definition_can_be_built_directly() -> None:
     assert "For standard package scripts supply skill_id" in definition.descriptor.description
     assert "artifact_id" not in definition.argument_schema["properties"]
     assert definition.argument_schema["properties"]["command"]["type"] == "string"
+
+
+@pytest.mark.parametrize('bad', [float('nan'), float('inf'), float('-inf'), 10**400])
+def test_timeout_must_be_finite_and_representable(bad):
+    with pytest.raises(ValueError, match='bash_timeout_invalid'):
+        execute_bash({'command': 'true', 'timeout_seconds': bad})
+
+
+def test_stuck_kernel_wait_is_bounded_and_cannot_report_clean_termination(monkeypatch):
+    import io
+    from types import SimpleNamespace
+    from alphonse.agent_v2.core.tools.registry.native import bash
+
+    process = SimpleNamespace(pid=12345, stdout=io.BytesIO(), stderr=io.BytesIO())
+    signals, waits = [], []
+
+    def blocked(process, timeout, *args, **kwargs):
+        assert timeout > 0 and kwargs['wait_for_eof']
+        waits.append(timeout)
+        raise bash.subprocess.TimeoutExpired('stuck child', timeout)
+
+    monkeypatch.setattr(bash, '_signal_process_group', lambda pid, sig: signals.append(sig))
+    monkeypatch.setattr(bash, '_collect_output_until_exit', blocked)
+    with pytest.raises(RuntimeError, match='bash_process_group_termination_unconfirmed'):
+        bash._stop_process_group(process, bash._OutputBuffer(), bash._OutputBuffer())
+    assert signals == [bash.signal.SIGTERM, bash.signal.SIGKILL]
+    assert len(waits) == 2 and process.stdout.closed and process.stderr.closed

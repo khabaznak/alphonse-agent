@@ -500,9 +500,9 @@ class OwnerReadConversationProcessor:
                 if telegram_origin:
                     description += (' When the user asks to be reminded, use reminder to save the self-contained '
                         'notification for automatic delivery to this chat. Save the reminder even if the request '
-                        'mentions optional research or preparation. Do not do that work before scheduling the '
-                        'reminder. If the user also asks you to do research, say it still needs doing and avoid '
-                        'promising research as part of this schedule.')
+                        'also requests other work. Then use the receipt to confirm only the save, not delivery. '
+                        'Continue independent work requested now with the available tools. Distinguish that '
+                        'from what the owner wants to be reminded to do later.')
                 descriptors += (replace(create_schedule, argument_schema=schedule_schema, description=description),)
             knowledge_descriptor = context.tools.get(OWNER_KNOWLEDGE_TOOL_ID)
             knowledge_enabled = (not scheduled_origin and self.enable_private_knowledge and self.atomic_checkpoints is not None
@@ -542,11 +542,26 @@ class OwnerReadConversationProcessor:
                 # roles need immutable identity/revision receipts before output
                 # can be safely reauthorized after revocation.
                 shell_schema['properties'].pop('binding_names', None)
+                remote_guidance = ''
+                if telegram_origin:
+                    from .owner_host_bash import telegram_default_timeout_seconds
+                    shell_schema['properties']['timeout_seconds']['description'] = (
+                        f'Optional positive finite process timeout. Default {telegram_default_timeout_seconds():g} '
+                        'seconds on Telegram. Prefer short probes. Set a longer timeout for known slow work.')
+                    remote_guidance = (
+                        ' The owner may be away from the Mac. Use noninteractive commands and scoped paths. '
+                        'For Alphonse source work check "$ALPHONSE_SOURCE_ROOT" or "$HOME/.alphonse/source" '
+                        'and verify the Git root and project identity. Do not scan the home directory or '
+                        'unrelated folders. If the source is missing, request its location. For delegated '
+                        'reviews verify the requested reviewer is available and use read-only access. '
+                        'Only report a reviewer result you actually received. A timeout cannot identify '
+                        'a permission prompt. Use partial evidence, avoid replaying uncertain effects and '
+                        'try a narrower authorized route or explain the specific blocker in this chat.')
                 descriptors += (replace(shell_descriptor, argument_schema=shell_schema,
                     description=('Execute a Bash command on the trusted local host. This has host files, '
                         'network and environment access; it is not a sandbox. A process result does not '
                         'verify external effects. Inspect results and independently verify changes before '
-                        'claiming completion.')),)
+                        'claiming completion.' + remote_guidance)),)
             capacity = ModelContext.for_router(context.inference)
 
             def coordinator_chooser(tools, *, scoped_power=False):
@@ -1623,7 +1638,11 @@ class OwnerReadConversationProcessor:
             if tool_id == OWNER_CLOCK_TOOL_ID:
                 return (actor_id == actor and self._authorized(task, context)
                         and valid_clock_observation(actor_id, args, payload, context=execution_context,
-                            allow_expired=getattr(context, 'owner_deferred_resume', None) is not None))
+                            # A committed schedule's timestamp remains evidence of when it
+                            # was saved. Each new write still rechecks the clock atomically.
+                            allow_expired=getattr(context, 'owner_deferred_resume', None) is not None
+                                or (telegram_origin and any(t == SCHEDULED_TASK_TOOL_ID and 'reminder' in result
+                                                            for t, _, result in observations.values()))))
             if tool_id == HOUSEHOLD_TOOL_ID:
                 return (household_enabled and actor_id == actor and self._authorized(task, context)
                         and execute_household(args, context=execution_context) == payload)
@@ -2082,8 +2101,10 @@ class OwnerReadConversationProcessor:
             if telegram_origin:
                 payload['channel_guidance'] = (
                     'Send questions in this Telegram conversation. Use the currently listed tools when authorized. '
-                    'Those approvals are standing permissions. If a requested operation is unavailable here, '
-                    'explain the limitation without claiming it happened or asking for credentials.')
+                    'Work through each requested outcome before replying. A saved reminder runs independently. '
+                    'Report its verified local time and continue any work requested now. If blocked, explain '
+                    'what you verified, what remains open and the smallest useful next step from this chat. '
+                    'Never ask for credentials or promise unattended follow-up without a verified commitment.')
                 if not gmail_search_enabled:
                     payload['channel_guidance'] += (
                         ' If the owner asks to find or read Gmail, explain that Gmail search for this private chat '
@@ -2485,6 +2506,7 @@ class OwnerReadConversationProcessor:
             return saved
 
         def commit_schedule(state, decision, fingerprint):
+            nonlocal candidate_state
             if (not schedule_enabled or scheduled_origin or private_provider_observed() or not self._authorized(task, context)
                     or atomic is None or not callable(context.owner_effect_commit)):
                 raise ValueError('owner_schedule_unavailable')
@@ -2530,6 +2552,7 @@ class OwnerReadConversationProcessor:
                     if observations[ref][0] == OWNER_SCHEDULES_TOOL_ID:
                         del observations[ref]
                 observations[effect_ref] = (SCHEDULED_TASK_TOOL_ID, deepcopy(decision['arguments']), deepcopy(effect))
+                candidate_state = saved_state
                 return saved_state
             reviewed_clarification = None
             confirmation_language = None
@@ -2555,11 +2578,18 @@ class OwnerReadConversationProcessor:
                 reviewed_clarification = candidate
                 confirmation_language = review['language']
             reviewed = review_change() if not telegram_origin and clarification is None else None
-            saved = context.owner_effect_commit(lambda: atomic.commit_owner_schedule(
-                context=context, decision=decision, projection_fingerprint=fingerprint, now_ms=self.now_ms(),
-                reviewed_clarification=reviewed_clarification, confirmation_language=confirmation_language,
-                reviewed_commitments=reviewed))
+            def save():
+                return atomic.commit_owner_schedule(
+                    context=context, decision=decision, projection_fingerprint=fingerprint, now_ms=self.now_ms(),
+                    reviewed_clarification=reviewed_clarification, confirmation_language=confirmation_language,
+                    reviewed_commitments=reviewed)
+
+            # Saving a Telegram notification leaves the rest of this request cancellable.
+            continuing = telegram_origin and 'reminder' in proposed
+            saved = context.owner_effect_commit(save, terminal=False) if continuing else context.owner_effect_commit(save)
             if saved.status == 'running':
+                # The loop adopts this new state object, including its next in-flight reservation.
+                candidate_state = saved
                 # Include any prerequisite clock the host added in the same transaction.
                 with atomic._transaction() as conn:
                     _, raw, _, _ = atomic._load(conn, atomic.version)

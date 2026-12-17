@@ -464,7 +464,7 @@ class OwnerAtomicCheckpoint:
             raw['metadata']['owner_read_observations'] = {}
             raw['metadata'].update(policy)
             result = self.store._write(conn, row, raw, state, budget)
-            if not self.scheduled_origin and not self.telegram_origin:
+            if not self.scheduled_origin:
                 from alphonse.agent_v2.core.messages.claim_fence import _time
                 from .owner_claim_continuity import record_owner_worker_claim
 
@@ -2582,7 +2582,7 @@ class OwnerAtomicCheckpoint:
         from .prerequisite import ActionRejected, MissingPrerequisite
         from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
         from .owner_schedule_create import (SCHEDULED_TASK_TOOL_ID, format_linked_schedule_confirmation,
-            format_reminder_confirmation, owner_schedule_timezone_locked, schedule_clock_is_fresh,
+            owner_schedule_timezone_locked, schedule_clock_is_fresh,
             telegram_reminder_arguments, validate_schedule_request, valid_schedule_locked)
         from .owner_schedule_clarification import schedule_clarification
         from .owner_schedule_origin import create_schedule_origin_locked
@@ -2685,12 +2685,10 @@ class OwnerAtomicCheckpoint:
             raw['metadata'].pop(MODEL_VIEW_KEY, None)
             budget.settle(reservation, outcome='success')
             del raw['metadata']['owner_read_pending_decision']
-            # A direct Desktop write is one observation, not proof that the goal is complete.
-            if self.telegram_origin or exchange is not None:
+            # A saved notification is an observation. Planner still owns any work due now.
+            if (self.telegram_origin and reminder is None) or exchange is not None:
                 state.status = 'completed'
-                if reminder:
-                    state.response = format_reminder_confirmation(reminder, due, zone)
-                elif exchange is not None:
+                if exchange is not None:
                     state.response = format_linked_schedule_confirmation(work, due, zone, confirmation_language)
                 else:
                     state.response = f"Task scheduled for {datetime.fromisoformat(due).astimezone(ZoneInfo(zone)).isoformat()} ({zone})."

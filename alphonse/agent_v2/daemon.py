@@ -915,6 +915,17 @@ class V2Daemon:
             message_id = ''
             acquired = None
             try:
+                listener = self._owner_telegram_listener
+                if listener is not None and processor.atomic_checkpoints is not None:
+                    from .core.intelligence.simple_loop.owner_telegram_recovery import notify_interrupted_telegram
+                    try:
+                        notify_interrupted_telegram(queue, processor.atomic_checkpoints,
+                            integration_id=listener.integration_id, lease_owner=self.daemon_id,
+                            cancelled=lambda mid: self._stop.is_set() or self.kill_switch.is_cancelled(mid),
+                            send=listener.send_reply)
+                    except Exception as exc:
+                        # A damaged or revoked prior request must not starve new work.
+                        logger.warning('Telegram recovery unavailable (%s)', type(exc).__name__)
                 continuation_config = self.owner_continuation_settings()
                 continuation_config = ({'metric': continuation_config['metric'], 'interval': continuation_config['interval']}
                                        if continuation_config['enabled'] and getattr(self, '_continuation_experimental_enabled', False) else None)
@@ -1160,16 +1171,28 @@ class V2Daemon:
                     pass
             heartbeat = None
             heartbeat_finished = threading.Event()
-            if local_origin and processor.atomic_checkpoints is not None:
+            if (local_origin or (listener is not None and not scheduled_occurrence)) and processor.atomic_checkpoints is not None:
                 worker_claim = OwnerAtomicCheckpoint(queue, processor.atomic_checkpoints, task,
                     acquired.claim_receipt, clock=self._owner_claim_clock)
-                with self._owner_status_lock:
-                    self._owner_active_conversations[message_id] = (worker_claim, coordinator)
+                if local_origin:
+                    with self._owner_status_lock:
+                        self._owner_active_conversations[message_id] = (worker_claim, coordinator)
                 heartbeat = threading.Thread(target=self._maintain_owner_claim,
                     args=(worker_claim, heartbeat_finished, claim_lost, is_cancelled), name='owner-claim-heartbeat')
                 heartbeat.start()
             try:
                 result = processor.process(task, context)
+            except Exception:
+                # An exceptional exit can precede the first checkpoint. Report
+                # through the same fenced, single-send path as normal failures.
+                if worker_claim is not None and worker_claim.telegram_origin and not is_cancelled():
+                    from .core.intelligence.simple_loop.owner_telegram_handoff import send_failure_reply
+                    try:
+                        send_failure_reply(queue, acquired.claim_receipt, task,
+                                           cancelled=is_cancelled, send=listener.send_reply)
+                    except Exception as exc:
+                        logger.warning('Telegram failure reply unavailable (%s)', type(exc).__name__)
+                raise
             finally:
                 if heartbeat is not None:
                     heartbeat_finished.set()
@@ -2169,6 +2192,13 @@ class V2Daemon:
                     exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_trusted_owner_ingress'").fetchone()
                     local = exists and conn.execute('SELECT 1 FROM v2_trusted_owner_ingress WHERE message_id=? AND owner_id=?',
                         (active.message_id, active.user_id)).fetchone()
+                    if not local and checkpoint is None and conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE name='v2_owner_telegram_ingress'").fetchone():
+                        conn.execute('BEGIN IMMEDIATE')
+                        if conn.execute('SELECT 1 FROM v2_owner_telegram_ingress WHERE message_id=? AND owner_id=?',
+                                        (active.message_id, active.user_id)).fetchone():
+                            from .core.intelligence.simple_loop.owner_continuation_detached import record_cancellation_locked
+                            record_cancellation_locked(conn, active.message_id, active.user_id)
                 if local or checkpoint is not None:
                     from alphonse.agent_v2.core.intelligence.simple_loop.owner_continuation_detached import persist_continuation_cancellation
                     if checkpoint is None:

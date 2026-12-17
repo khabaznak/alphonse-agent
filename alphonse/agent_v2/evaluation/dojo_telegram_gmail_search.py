@@ -344,8 +344,10 @@ def run(case='authorized', *, router=None, timeout=120):
                         with patch.object(owner_telegram_handoff, 'dispatch_telegram_reply', dispatch):
                             telegram.submit(update_id=41)
                             telegram.submit(update_id=41)
+                            # This provider always acknowledges. Stopping on the pre-send
+                            # marker can cancel the very handoff we are trying to observe.
                             status = _wait(lambda: _telegram_status(queue, 41), timeout,
-                                           ready=lambda value: value in {'finalized', 'started_unconfirmed'})
+                                           ready=lambda value: value == 'finalized')
                         tg = {'status': status, 'reply_sent_to_linked_chat': len(telegram.sends) == 1
                               and telegram.sends[0]['chat_id'] == TG_CHAT}
                     tg.update(sends=list(telegram.sends), provider_calls=list(mailbox.gmail_reads),

@@ -116,6 +116,10 @@ both runs alongside the rest of the scenario evidence.
 
 ## Household reliability journeys
 
+The [Telegram exercise](dojo-telegram-away.md) checks follow-through while the
+owner is away from the Mac, including a blocked review, a concurrent reminder
+and recovery after an interruption.
+
 The [long-plan exercise](dojo-context-commitment.md) checks model context
 capacity, overlapping conversation reads and a daily commitment after a
 missed delivery.

@@ -1,5 +1,5 @@
 """Synthetic Telegram polling through the actual owner worker and reply handoff."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import threading
 import time
@@ -21,9 +21,12 @@ from alphonse.agent_v2.runtime import build_runtime_host
 from alphonse.agent_v2.users import V2UserStore
 
 
-@pytest.mark.parametrize('uncertain', [False, True])
-@pytest.mark.parametrize('bash_enabled', [False, True])
-def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(tmp_path, monkeypatch, uncertain, bash_enabled):
+@pytest.mark.parametrize('uncertain,bash_enabled,crash', [
+    (False, False, False), (True, False, False), (False, True, False), (True, True, False),
+    (False, False, True),
+])
+def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(
+        tmp_path, monkeypatch, uncertain, bash_enabled, crash):
     path = tmp_path / 'owner.sqlite'
     users = V2UserStore(path)
     users.set_workspace_root(tmp_path / 'workspace')
@@ -41,11 +44,26 @@ def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(tmp
     tools.register(build_read_memory_source_tool_definition())
     tools.register(build_bash_tool_definition())
 
+    # Accelerate one lease in a real daemon turn without changing work budget.
+    slow = not crash and not uncertain and not bash_enabled
+    if slow:
+        from alphonse.agent_v2.core.intelligence.simple_loop import owner_claim_continuity
+        monkeypatch.setattr(owner_claim_continuity, 'OWNER_WORKER_LEASE', timedelta(seconds=2))
+        monkeypatch.setattr(owner_claim_continuity, '_RENEW_WHEN_REMAINING', timedelta(seconds=1))
+        monkeypatch.setattr(owner_claim_continuity, 'OWNER_WORKER_HEARTBEAT_SECONDS', .03)
+
     class Provider:
         supports_image_input = False
         calls = 0
         def generate_json(self, request):
             self.calls += 1
+            if slow:
+                with queue._connect() as conn:
+                    prior = conn.execute('SELECT lease_expires_at FROM v2_inbound_messages').fetchone()[0]
+                time.sleep(2.1)
+                with queue._connect() as conn:
+                    renewed = conn.execute('SELECT lease_expires_at FROM v2_inbound_messages').fetchone()[0]
+                assert datetime.fromisoformat(prior) < datetime.now(timezone.utc) < datetime.fromisoformat(renewed)
             assert 'Synthetic incoming message' in request.prompt
             assert ('native.bash' in request.prompt) is bash_enabled
             if self.calls == 1 and bash_enabled:
@@ -97,6 +115,10 @@ def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(tmp
     monkeypatch.setattr(daemon, '_release_single_instance_lock', lambda: None)
     monkeypatch.setattr(daemon.ipc, 'start', lambda: None)
     monkeypatch.setattr(daemon.ipc, 'stop', lambda: None)
+    if crash:
+        def interrupted(*args):
+            raise RuntimeError('Synthetic failure before first checkpoint')
+        monkeypatch.setattr(runtime.processor.owner_read_candidate, 'process', interrupted)
     daemon.start()
     try:
         expected = 'started_unconfirmed' if uncertain else 'finalized'
@@ -114,12 +136,18 @@ def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(tmp
                 message_id = conn.execute('SELECT message_id FROM v2_owner_telegram_ingress').fetchone()[0]
             assert daemon._owner_telegram_listener.begin_activity(message_id) is None
         receipt_gate.set()
-        deadline = time.monotonic() + 3
-        while not fake_client.reactions and time.monotonic() < deadline: time.sleep(.01)
-        assert fake_client.reactions == [{'chat_id': '123', 'message_id': '41', 'emoji': '👀'}]
+        if not crash:
+            deadline = time.monotonic() + 3
+            while not fake_client.reactions and time.monotonic() < deadline: time.sleep(.01)
+            assert fake_client.reactions == [{'chat_id': '123', 'message_id': '41', 'emoji': '👀'}]
         time.sleep(.3)
-        assert fake_client.sent == [('123', 'Synthetic reply')]
-        assert provider.calls == (2 if bash_enabled else 1)
+        if crash:
+            assert fake_client.sent == [('123', 'I couldn’t finish this request or confirm the outcome.')]
+            assert provider.calls == 0
+            assert not fake_client.reactions  # No delayed receipt after a failed handoff.
+        else:
+            assert fake_client.sent == [('123', 'Synthetic reply')]
+            assert provider.calls == (2 if bash_enabled else 1)
         with queue._connect() as conn:
             assert conn.execute('SELECT count(*) FROM v2_owner_telegram_ingress').fetchone()[0] == 1
             assert conn.execute('SELECT count(*) FROM v2_owner_telegram_held_updates').fetchone()[0] == 1

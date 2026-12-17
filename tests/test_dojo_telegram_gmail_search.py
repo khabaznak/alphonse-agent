@@ -62,3 +62,23 @@ def test_unsupported_quote_is_withheld_after_reviewing_source():
     assert telegram['status'] == 'finalized' and telegram['reply_sent_to_linked_chat']
     assert any(row['quote_selector'] and row['kind'] == 'answer' for row in result['decisions'])
     assert all(value not in telegram['sends'][0]['text'] for value in ('07:00', '16:40', CANARY, SUBJECT))
+
+
+def test_rehearsal_waits_past_transient_dispatch_marker(monkeypatch):
+    from alphonse.agent_v2.evaluation import dojo_telegram_gmail_search as exercise
+
+    original = exercise._telegram_status
+    sampled = []
+
+    def sample(queue, update_id):
+        value = original(queue, update_id)
+        if value and not sampled:
+            sampled.append(update_id)
+            return 'started_unconfirmed'
+        return value
+
+    monkeypatch.setattr(exercise, '_telegram_status', sample)
+    result = exercise.run('revoked-grant', timeout=8)['telegram']
+    assert sampled == [41]
+    assert result['status'] == 'finalized' and len(result['sends']) == 1
+    assert all(value not in result['sends'][0]['text'] for value in ('16:40', CANARY, SUBJECT))
