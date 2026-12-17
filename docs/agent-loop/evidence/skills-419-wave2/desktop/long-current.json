@@ -1,0 +1,684 @@
+{
+  "e": {
+    "sounds": [
+      1797482305521,
+      1797482325529,
+      1797482365521,
+      1797482385525,
+      1797482425526,
+      1797482445523,
+      1797482485534,
+      1797482505527,
+      1797482545522,
+      1797482565529,
+      1797482605520
+    ],
+    "visuals": [
+      [
+        1797482305523,
+        "Six efforts\n\nNow · rest · Cue 1"
+      ],
+      [
+        1797482325530,
+        "Six efforts\n\nNow · work · Cue 2"
+      ],
+      [
+        1797482365523,
+        "Six efforts\n\nNow · rest · Cue 3"
+      ],
+      [
+        1797482385526,
+        "Six efforts\n\nNow · work · Cue 4"
+      ],
+      [
+        1797482425526,
+        "Six efforts\n\nNow · rest · Cue 5"
+      ],
+      [
+        1797482445524,
+        "Six efforts\n\nNow · work · Cue 6"
+      ],
+      [
+        1797482485537,
+        "Six efforts\n\nNow · rest · Cue 7"
+      ],
+      [
+        1797482505528,
+        "Six efforts\n\nNow · work · Cue 8"
+      ],
+      [
+        1797482545523,
+        "Six efforts\n\nNow · rest · Cue 9"
+      ],
+      [
+        1797482565530,
+        "Six efforts\n\nNow · work · Cue 10"
+      ],
+      [
+        1797482605531,
+        "Six efforts\n\nTime elapsed"
+      ]
+    ]
+  },
+  "log": [
+    {
+      "start": 1797482265132,
+      "method": "owner_timer_start",
+      "params": {
+        "title": "Six efforts",
+        "phases": [
+          {
+            "label": "work",
+            "duration_ms": 40000
+          },
+          {
+            "label": "rest",
+            "duration_ms": 20000
+          }
+        ],
+        "repeats": 6,
+        "omit_last": true,
+        "request_id": "6e1eb0e166324452aa8939aa3ce2360c"
+      },
+      "end": 1797482265484,
+      "reply": {
+        "result": {
+          "session": {
+            "clock_uncertain": false,
+            "control_revision": 1,
+            "duration_ms": 340000,
+            "elapsed_ms": 0,
+            "id": "655f21faa39144fb860dc8ffea215fb5",
+            "issued_cues": 0,
+            "last_cue": null,
+            "missed_cues": 0,
+            "next_label": "rest",
+            "phase_index": 0,
+            "phase_label": "work",
+            "phase_remaining_ms": 40000,
+            "remaining_ms": 340000,
+            "repeats": 6,
+            "revision": 1,
+            "round": 1,
+            "status": "running",
+            "title": "Six efforts",
+            "uncertain_cues": 0
+          }
+        }
+      }
+    },
+    {
+      "start": 1797482305518,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482305520,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482305734,
+              "kind": "phase",
+              "label": "work",
+              "late_ms": 8,
+              "next_label": "rest",
+              "revision": 2,
+              "round": 1,
+              "sequence": 1,
+              "session_id": "655f21faa39144fb860dc8ffea215fb5",
+              "title": "Six efforts"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 340000,
+              "elapsed_ms": 40036,
+              "id": "655f21faa39144fb860dc8ffea215fb5",
+              "issued_cues": 1,
+              "last_cue": {
+                "late_ms": 8,
+                "outcome": "issued",
+                "sequence": 1
+              },
+              "missed_cues": 0,
+              "next_label": "work",
+              "phase_index": 1,
+              "phase_label": "rest",
+              "phase_remaining_ms": 19964,
+              "remaining_ms": 299964,
+              "repeats": 6,
+              "revision": 2,
+              "round": 1,
+              "status": "running",
+              "title": "Six efforts",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482325526,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482325529,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482325734,
+              "kind": "phase",
+              "label": "rest",
+              "late_ms": 11,
+              "next_label": "work",
+              "revision": 3,
+              "round": 1,
+              "sequence": 2,
+              "session_id": "655f21faa39144fb860dc8ffea215fb5",
+              "title": "Six efforts"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 340000,
+              "elapsed_ms": 60043,
+              "id": "655f21faa39144fb860dc8ffea215fb5",
+              "issued_cues": 2,
+              "last_cue": {
+                "late_ms": 11,
+                "outcome": "issued",
+                "sequence": 2
+              },
+              "missed_cues": 0,
+              "next_label": "rest",
+              "phase_index": 0,
+              "phase_label": "work",
+              "phase_remaining_ms": 39957,
+              "remaining_ms": 279957,
+              "repeats": 6,
+              "revision": 3,
+              "round": 2,
+              "status": "running",
+              "title": "Six efforts",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482365519,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482365521,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482365735,
+              "kind": "phase",
+              "label": "work",
+              "late_ms": 10,
+              "next_label": "rest",
+              "revision": 4,
+              "round": 2,
+              "sequence": 3,
+              "session_id": "655f21faa39144fb860dc8ffea215fb5",
+              "title": "Six efforts"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 340000,
+              "elapsed_ms": 100035,
+              "id": "655f21faa39144fb860dc8ffea215fb5",
+              "issued_cues": 3,
+              "last_cue": {
+                "late_ms": 10,
+                "outcome": "issued",
+                "sequence": 3
+              },
+              "missed_cues": 0,
+              "next_label": "work",
+              "phase_index": 1,
+              "phase_label": "rest",
+              "phase_remaining_ms": 19965,
+              "remaining_ms": 239965,
+              "repeats": 6,
+              "revision": 4,
+              "round": 2,
+              "status": "running",
+              "title": "Six efforts",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482385523,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482385524,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482385735,
+              "kind": "phase",
+              "label": "rest",
+              "late_ms": 7,
+              "next_label": "work",
+              "revision": 5,
+              "round": 2,
+              "sequence": 4,
+              "session_id": "655f21faa39144fb860dc8ffea215fb5",
+              "title": "Six efforts"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 340000,
+              "elapsed_ms": 120039,
+              "id": "655f21faa39144fb860dc8ffea215fb5",
+              "issued_cues": 4,
+              "last_cue": {
+                "late_ms": 7,
+                "outcome": "issued",
+                "sequence": 4
+              },
+              "missed_cues": 0,
+              "next_label": "rest",
+              "phase_index": 0,
+              "phase_label": "work",
+              "phase_remaining_ms": 39961,
+              "remaining_ms": 219961,
+              "repeats": 6,
+              "revision": 5,
+              "round": 3,
+              "status": "running",
+              "title": "Six efforts",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482425523,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482425525,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482425735,
+              "kind": "phase",
+              "label": "work",
+              "late_ms": 8,
+              "next_label": "rest",
+              "revision": 6,
+              "round": 3,
+              "sequence": 5,
+              "session_id": "655f21faa39144fb860dc8ffea215fb5",
+              "title": "Six efforts"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 340000,
+              "elapsed_ms": 160039,
+              "id": "655f21faa39144fb860dc8ffea215fb5",
+              "issued_cues": 5,
+              "last_cue": {
+                "late_ms": 8,
+                "outcome": "issued",
+                "sequence": 5
+              },
+              "missed_cues": 0,
+              "next_label": "work",
+              "phase_index": 1,
+              "phase_label": "rest",
+              "phase_remaining_ms": 19961,
+              "remaining_ms": 179961,
+              "repeats": 6,
+              "revision": 6,
+              "round": 3,
+              "status": "running",
+              "title": "Six efforts",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482445521,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482445523,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482445736,
+              "kind": "phase",
+              "label": "rest",
+              "late_ms": 3,
+              "next_label": "work",
+              "revision": 7,
+              "round": 3,
+              "sequence": 6,
+              "session_id": "655f21faa39144fb860dc8ffea215fb5",
+              "title": "Six efforts"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 340000,
+              "elapsed_ms": 180037,
+              "id": "655f21faa39144fb860dc8ffea215fb5",
+              "issued_cues": 6,
+              "last_cue": {
+                "late_ms": 3,
+                "outcome": "issued",
+                "sequence": 6
+              },
+              "missed_cues": 0,
+              "next_label": "rest",
+              "phase_index": 0,
+              "phase_label": "work",
+              "phase_remaining_ms": 39963,
+              "remaining_ms": 159963,
+              "repeats": 6,
+              "revision": 7,
+              "round": 4,
+              "status": "running",
+              "title": "Six efforts",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482485522,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482485532,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482485736,
+              "kind": "phase",
+              "label": "work",
+              "late_ms": 4,
+              "next_label": "rest",
+              "revision": 8,
+              "round": 4,
+              "sequence": 7,
+              "session_id": "655f21faa39144fb860dc8ffea215fb5",
+              "title": "Six efforts"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 340000,
+              "elapsed_ms": 220044,
+              "id": "655f21faa39144fb860dc8ffea215fb5",
+              "issued_cues": 7,
+              "last_cue": {
+                "late_ms": 4,
+                "outcome": "issued",
+                "sequence": 7
+              },
+              "missed_cues": 0,
+              "next_label": "work",
+              "phase_index": 1,
+              "phase_label": "rest",
+              "phase_remaining_ms": 19956,
+              "remaining_ms": 119956,
+              "repeats": 6,
+              "revision": 8,
+              "round": 4,
+              "status": "running",
+              "title": "Six efforts",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482505523,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482505526,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482505736,
+              "kind": "phase",
+              "label": "rest",
+              "late_ms": 12,
+              "next_label": "work",
+              "revision": 9,
+              "round": 4,
+              "sequence": 8,
+              "session_id": "655f21faa39144fb860dc8ffea215fb5",
+              "title": "Six efforts"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 340000,
+              "elapsed_ms": 240039,
+              "id": "655f21faa39144fb860dc8ffea215fb5",
+              "issued_cues": 8,
+              "last_cue": {
+                "late_ms": 12,
+                "outcome": "issued",
+                "sequence": 8
+              },
+              "missed_cues": 0,
+              "next_label": "rest",
+              "phase_index": 0,
+              "phase_label": "work",
+              "phase_remaining_ms": 39961,
+              "remaining_ms": 99961,
+              "repeats": 6,
+              "revision": 9,
+              "round": 5,
+              "status": "running",
+              "title": "Six efforts",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482545517,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482545521,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482545736,
+              "kind": "phase",
+              "label": "work",
+              "late_ms": 9,
+              "next_label": "rest",
+              "revision": 10,
+              "round": 5,
+              "sequence": 9,
+              "session_id": "655f21faa39144fb860dc8ffea215fb5",
+              "title": "Six efforts"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 340000,
+              "elapsed_ms": 280034,
+              "id": "655f21faa39144fb860dc8ffea215fb5",
+              "issued_cues": 9,
+              "last_cue": {
+                "late_ms": 9,
+                "outcome": "issued",
+                "sequence": 9
+              },
+              "missed_cues": 0,
+              "next_label": "work",
+              "phase_index": 1,
+              "phase_label": "rest",
+              "phase_remaining_ms": 19966,
+              "remaining_ms": 59966,
+              "repeats": 6,
+              "revision": 10,
+              "round": 5,
+              "status": "running",
+              "title": "Six efforts",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482565527,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482565529,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482565737,
+              "kind": "phase",
+              "label": "rest",
+              "late_ms": 3,
+              "next_label": "work",
+              "revision": 11,
+              "round": 5,
+              "sequence": 10,
+              "session_id": "655f21faa39144fb860dc8ffea215fb5",
+              "title": "Six efforts"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 340000,
+              "elapsed_ms": 300042,
+              "id": "655f21faa39144fb860dc8ffea215fb5",
+              "issued_cues": 10,
+              "last_cue": {
+                "late_ms": 3,
+                "outcome": "issued",
+                "sequence": 10
+              },
+              "missed_cues": 0,
+              "next_label": null,
+              "phase_index": 0,
+              "phase_label": "work",
+              "phase_remaining_ms": 39958,
+              "remaining_ms": 39958,
+              "repeats": 6,
+              "revision": 11,
+              "round": 6,
+              "status": "running",
+              "title": "Six efforts",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482605516,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482605520,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482605737,
+              "kind": "elapsed",
+              "label": "work",
+              "late_ms": 6,
+              "next_label": null,
+              "revision": 12,
+              "round": 6,
+              "sequence": 11,
+              "session_id": "655f21faa39144fb860dc8ffea215fb5",
+              "title": "Six efforts"
+            }
+          ],
+          "sessions": []
+        }
+      }
+    },
+    {
+      "start": 1797482606214,
+      "method": "owner_timer_get",
+      "params": {
+        "session_id": "655f21faa39144fb860dc8ffea215fb5"
+      },
+      "end": 1797482606591,
+      "reply": {
+        "result": {
+          "session": {
+            "clock_uncertain": false,
+            "control_revision": 1,
+            "duration_ms": 340000,
+            "elapsed_ms": 340000,
+            "id": "655f21faa39144fb860dc8ffea215fb5",
+            "issued_cues": 11,
+            "last_cue": {
+              "late_ms": 6,
+              "outcome": "issued",
+              "sequence": 11
+            },
+            "missed_cues": 0,
+            "next_label": null,
+            "phase_index": 0,
+            "phase_label": null,
+            "phase_remaining_ms": 0,
+            "remaining_ms": 0,
+            "repeats": 6,
+            "revision": 12,
+            "round": 6,
+            "status": "elapsed",
+            "title": "Six efforts",
+            "uncertain_cues": 0
+          }
+        }
+      }
+    }
+  ],
+  "errors": []
+}

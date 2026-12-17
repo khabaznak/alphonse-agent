@@ -1,0 +1,248 @@
+{
+  "e": {
+    "sounds": [],
+    "visuals": []
+  },
+  "log": [
+    {
+      "start": 1797482626737,
+      "method": "owner_reminder_series_create",
+      "params": {
+        "message": "Bring recycling outside",
+        "weekdays": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "local_time": "22:44",
+        "request_id": "fa99ccc754854728a5acc42fe40ba983"
+      },
+      "end": 1797482626974,
+      "reply": {
+        "result": {
+          "due_at": "2026-12-17T04:44:00+00:00",
+          "id": "909a3cc452da4597a11e336bf020599f",
+          "series_id": "9a0763fae9f34de1bed9db9ee08101f8",
+          "state": "pending"
+        }
+      }
+    },
+    {
+      "start": 1797482626965,
+      "method": "owner_reminder_list",
+      "params": {},
+      "end": 1797482626976,
+      "reply": {
+        "result": {
+          "reminders": [
+            {
+              "due_at": "2026-12-17T04:44:00+00:00",
+              "id": "909a3cc452da4597a11e336bf020599f",
+              "local_time": "22:44",
+              "message": "Bring recycling outside",
+              "paused": false,
+              "series_id": "9a0763fae9f34de1bed9db9ee08101f8",
+              "series_message": "Bring recycling outside",
+              "state": "pending",
+              "timezone": "America/Mexico_City",
+              "weekdays": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482626975,
+      "method": "owner_reminder_list",
+      "params": {},
+      "end": 1797482626978,
+      "reply": {
+        "result": {
+          "reminders": [
+            {
+              "due_at": "2026-12-17T04:44:00+00:00",
+              "id": "909a3cc452da4597a11e336bf020599f",
+              "local_time": "22:44",
+              "message": "Bring recycling outside",
+              "paused": false,
+              "series_id": "9a0763fae9f34de1bed9db9ee08101f8",
+              "series_message": "Bring recycling outside",
+              "state": "pending",
+              "timezone": "America/Mexico_City",
+              "weekdays": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482631199,
+      "method": "owner_reminder_list",
+      "params": {},
+      "end": 1797482631205,
+      "reply": {
+        "result": {
+          "reminders": [
+            {
+              "due_at": "2026-12-17T04:44:00+00:00",
+              "id": "909a3cc452da4597a11e336bf020599f",
+              "local_time": "22:44",
+              "message": "Bring recycling outside",
+              "paused": false,
+              "series_id": "9a0763fae9f34de1bed9db9ee08101f8",
+              "series_message": "Bring recycling outside",
+              "state": "pending",
+              "timezone": "America/Mexico_City",
+              "weekdays": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482636491,
+      "method": "owner_reminder_list",
+      "params": {},
+      "end": 1797482636494,
+      "reply": {
+        "result": {
+          "reminders": [
+            {
+              "due_at": "2026-12-17T04:44:00+00:00",
+              "id": "909a3cc452da4597a11e336bf020599f",
+              "local_time": "22:44",
+              "message": "Bring recycling outside",
+              "paused": false,
+              "series_id": "9a0763fae9f34de1bed9db9ee08101f8",
+              "series_message": "Bring recycling outside",
+              "state": "pending",
+              "timezone": "America/Mexico_City",
+              "weekdays": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482640929,
+      "method": "owner_reminder_take",
+      "params": {},
+      "end": 1797482641772,
+      "reply": {
+        "result": {
+          "reminder": {
+            "due_at": "2026-12-17T04:44:00+00:00",
+            "id": "909a3cc452da4597a11e336bf020599f",
+            "message": "Bring recycling outside"
+          }
+        }
+      }
+    },
+    {
+      "start": 1797482641772,
+      "method": "owner_reminder_list",
+      "params": {},
+      "end": 1797482641775,
+      "reply": {
+        "result": {
+          "reminders": [
+            {
+              "due_at": "2026-12-17T04:44:00+00:00",
+              "id": "909a3cc452da4597a11e336bf020599f",
+              "message": "Bring recycling outside",
+              "state": "offered"
+            },
+            {
+              "due_at": "2026-12-18T04:44:00+00:00",
+              "id": "64f37d6aedf04de7ad39e929d12ea43a",
+              "local_time": "22:44",
+              "message": "Bring recycling outside",
+              "paused": false,
+              "series_id": "9a0763fae9f34de1bed9db9ee08101f8",
+              "series_message": "Bring recycling outside",
+              "state": "pending",
+              "timezone": "America/Mexico_City",
+              "weekdays": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482641967,
+      "method": "owner_reminder_ack",
+      "params": {
+        "id": "909a3cc452da4597a11e336bf020599f"
+      },
+      "end": 1797482642841,
+      "reply": {
+        "result": {
+          "status": "client_acknowledged"
+        }
+      }
+    },
+    {
+      "start": 1797482642502,
+      "method": "owner_reminder_list",
+      "params": {},
+      "end": 1797482642843,
+      "reply": {
+        "result": {
+          "reminders": [
+            {
+              "due_at": "2026-12-18T04:44:00+00:00",
+              "id": "64f37d6aedf04de7ad39e929d12ea43a",
+              "local_time": "22:44",
+              "message": "Bring recycling outside",
+              "paused": false,
+              "series_id": "9a0763fae9f34de1bed9db9ee08101f8",
+              "series_message": "Bring recycling outside",
+              "state": "pending",
+              "timezone": "America/Mexico_City",
+              "weekdays": [
+                0,
+                1,
+                2,
+                3,
+                4
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "errors": []
+}

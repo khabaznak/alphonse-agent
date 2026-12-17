@@ -1,0 +1,442 @@
+{
+  "identity-current": {
+    "methods": {
+      "owner_timer_list": 16,
+      "owner_reminder_take": 2,
+      "owner_timer_start": 2,
+      "owner_reminder_list": 2,
+      "owner_timer_control": 1,
+      "owner_timer_get": 2
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 1,
+    "visuals": [
+      "Tea\n\nTime elapsed"
+    ],
+    "cue_sequence": [
+      1
+    ]
+  },
+  "due-latest-current": {
+    "methods": {
+      "owner_timer_list": 17,
+      "owner_reminder_take": 4,
+      "owner_reminder_list": 7,
+      "owner_reminder_series_create": 1,
+      "owner_reminder_ack": 1
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 0,
+    "visuals": [],
+    "cue_sequence": []
+  },
+  "once-retry-compact-current": {
+    "methods": {
+      "owner_timer_list": 8,
+      "owner_reminder_take": 5,
+      "owner_reminder_list": 15,
+      "owner_reminder_create": 3,
+      "owner_reminder_control": 2,
+      "owner_reminder_cancel": 1
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 0,
+    "visuals": [],
+    "cue_sequence": []
+  },
+  "series-compact-current": {
+    "methods": {
+      "owner_timer_list": 23,
+      "owner_reminder_take": 12,
+      "owner_reminder_list": 35,
+      "owner_reminder_series_create": 1,
+      "owner_reminder_control": 8
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 0,
+    "visuals": [],
+    "cue_sequence": []
+  },
+  "series-compact-latest-current": {
+    "methods": {
+      "owner_timer_list": 22,
+      "owner_reminder_take": 12,
+      "owner_reminder_list": 35,
+      "owner_reminder_series_create": 1,
+      "owner_reminder_control": 8
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 0,
+    "visuals": [],
+    "cue_sequence": []
+  },
+  "controls-compact-current": {
+    "methods": {
+      "owner_timer_list": 34,
+      "owner_reminder_take": 3,
+      "owner_timer_start": 5,
+      "owner_reminder_list": 3,
+      "owner_timer_control": 7
+    },
+    "page_errors": [],
+    "offline": 1,
+    "reply_errors": [],
+    "sound_requests": 2,
+    "visuals": [
+      "Tea\n\nTime elapsed",
+      "Tea\n\nTime elapsed\n\nEggs\n\nTime elapsed",
+      "Eggs\n\nTime elapsed",
+      "",
+      "Quiet\n\nTime elapsed",
+      ""
+    ],
+    "cue_sequence": [
+      1,
+      1,
+      1
+    ]
+  },
+  "once-retry-compact-latest-current": {
+    "methods": {
+      "owner_timer_list": 8,
+      "owner_reminder_take": 6,
+      "owner_reminder_list": 16,
+      "owner_reminder_create": 3,
+      "owner_reminder_control": 2,
+      "owner_reminder_cancel": 1
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 0,
+    "visuals": [],
+    "cue_sequence": []
+  },
+  "due-current": {
+    "methods": {
+      "owner_timer_list": 59,
+      "owner_reminder_take": 13,
+      "owner_reminder_list": 16,
+      "owner_reminder_series_create": 1,
+      "owner_reminder_ack": 1
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 0,
+    "visuals": [],
+    "cue_sequence": [],
+    "reminder_offers": 1
+  },
+  "once-check-current": {
+    "methods": {
+      "owner_timer_list": 8,
+      "owner_reminder_take": 5,
+      "owner_reminder_list": 15,
+      "owner_reminder_create": 2,
+      "owner_reminder_control": 2,
+      "owner_reminder_cancel": 1,
+      "owner_reminder_lookup": 1
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 0,
+    "visuals": [],
+    "cue_sequence": []
+  },
+  "long-current": {
+    "methods": {
+      "owner_timer_list": 709,
+      "owner_reminder_take": 69,
+      "owner_timer_start": 1,
+      "owner_reminder_list": 69,
+      "owner_timer_get": 1
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 11,
+    "visuals": [
+      "Six efforts\n\nNow \u00b7 rest \u00b7 Cue 1",
+      "Six efforts\n\nNow \u00b7 work \u00b7 Cue 2",
+      "Six efforts\n\nNow \u00b7 rest \u00b7 Cue 3",
+      "Six efforts\n\nNow \u00b7 work \u00b7 Cue 4",
+      "Six efforts\n\nNow \u00b7 rest \u00b7 Cue 5",
+      "Six efforts\n\nNow \u00b7 work \u00b7 Cue 6",
+      "Six efforts\n\nNow \u00b7 rest \u00b7 Cue 7",
+      "Six efforts\n\nNow \u00b7 work \u00b7 Cue 8",
+      "Six efforts\n\nNow \u00b7 rest \u00b7 Cue 9",
+      "Six efforts\n\nNow \u00b7 work \u00b7 Cue 10",
+      "Six efforts\n\nTime elapsed"
+    ],
+    "cue_sequence": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ],
+    "expected_elapsed_ms": 340000,
+    "start_ack_latency_ms": 352,
+    "sound_ms_from_ack_plus_duration": [
+      37,
+      45,
+      37,
+      41,
+      42,
+      39,
+      50,
+      43,
+      38,
+      45,
+      36
+    ],
+    "visual_ms_from_ack_plus_duration": [
+      39,
+      46,
+      39,
+      42,
+      42,
+      40,
+      53,
+      44,
+      39,
+      46,
+      47
+    ],
+    "verified": true
+  },
+  "once-check-latest-current": {
+    "methods": {
+      "owner_timer_list": 8,
+      "owner_reminder_take": 6,
+      "owner_reminder_list": 16,
+      "owner_reminder_create": 2,
+      "owner_reminder_control": 2,
+      "owner_reminder_cancel": 1,
+      "owner_reminder_lookup": 1
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 0,
+    "visuals": [],
+    "cue_sequence": []
+  },
+  "soundfailure-current": {
+    "methods": {
+      "owner_timer_list": 9,
+      "owner_reminder_take": 1,
+      "owner_timer_start": 1,
+      "owner_reminder_list": 1
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 0,
+    "visuals": [
+      "Bring in washing\n\nTime elapsed"
+    ],
+    "cue_sequence": [
+      1
+    ]
+  },
+  "clock-current": {
+    "methods": {
+      "owner_timer_list": 92,
+      "owner_reminder_take": 7,
+      "owner_timer_start": 1,
+      "owner_reminder_list": 7,
+      "owner_timer_get": 1
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 10,
+    "visuals": [
+      "Circuit\n\nNow \u00b7 Circuit \u00b7 Cue 1",
+      "Circuit\n\nNow \u00b7 Circuit \u00b7 Cue 2",
+      "Circuit\n\nNow \u00b7 Circuit \u00b7 Cue 3",
+      "Circuit\n\nNow \u00b7 Circuit \u00b7 Cue 4",
+      "Circuit\n\nNow \u00b7 Circuit \u00b7 Cue 5",
+      "Circuit\n\nNow \u00b7 Circuit \u00b7 Cue 6",
+      "Circuit\n\nNow \u00b7 Circuit \u00b7 Cue 7",
+      "Circuit\n\nNow \u00b7 Circuit \u00b7 Cue 8",
+      "Circuit\n\nNow \u00b7 Circuit \u00b7 Cue 9",
+      "Circuit\n\nTime elapsed"
+    ],
+    "cue_sequence": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10
+    ],
+    "expected_elapsed_ms": 30000,
+    "start_ack_latency_ms": 375,
+    "sound_ms_from_ack_plus_duration": [
+      37,
+      47,
+      39,
+      44,
+      42,
+      44,
+      35,
+      37,
+      38,
+      35
+    ],
+    "visual_ms_from_ack_plus_duration": [
+      38,
+      48,
+      40,
+      46,
+      43,
+      44,
+      36,
+      38,
+      39,
+      36
+    ],
+    "verified": true
+  },
+  "overlap-final": {
+    "methods": {
+      "owner_timer_list": 11,
+      "owner_reminder_take": 1,
+      "owner_timer_start": 2,
+      "owner_reminder_list": 1,
+      "owner_timer_control": 1
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 1,
+    "visuals": [
+      "Tea\n\nTime elapsed"
+    ],
+    "cue_sequence": [
+      1
+    ]
+  },
+  "same-final": {
+    "methods": {
+      "owner_timer_list": 12,
+      "owner_reminder_take": 2,
+      "owner_timer_start": 1,
+      "owner_reminder_list": 1,
+      "owner_timer_control": 1
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 0,
+    "visuals": [],
+    "cue_sequence": [
+      1
+    ]
+  },
+  "long-short-final": {
+    "methods": {
+      "owner_timer_list": 69,
+      "owner_reminder_take": 4,
+      "owner_timer_start": 1,
+      "owner_reminder_list": 4,
+      "owner_timer_get": 1
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 11,
+    "visuals": [
+      "Six efforts\n\nNow \u00b7 rest \u00b7 Cue 1",
+      "Six efforts\n\nNow \u00b7 work \u00b7 Cue 2",
+      "Six efforts\n\nNow \u00b7 rest \u00b7 Cue 3",
+      "Six efforts\n\nNow \u00b7 work \u00b7 Cue 4",
+      "Six efforts\n\nNow \u00b7 rest \u00b7 Cue 5",
+      "Six efforts\n\nNow \u00b7 work \u00b7 Cue 6",
+      "Six efforts\n\nNow \u00b7 rest \u00b7 Cue 7",
+      "Six efforts\n\nNow \u00b7 work \u00b7 Cue 8",
+      "Six efforts\n\nNow \u00b7 rest \u00b7 Cue 9",
+      "Six efforts\n\nNow \u00b7 work \u00b7 Cue 10",
+      "Six efforts\n\nTime elapsed"
+    ],
+    "cue_sequence": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ],
+    "expected_elapsed_ms": 17000,
+    "start_ack_latency_ms": 353,
+    "sound_ms_from_ack_plus_duration": [
+      42,
+      34,
+      36,
+      38,
+      37,
+      40,
+      34,
+      38,
+      35,
+      38,
+      38
+    ],
+    "visual_ms_from_ack_plus_duration": [
+      43,
+      35,
+      37,
+      39,
+      37,
+      41,
+      35,
+      39,
+      36,
+      39,
+      39
+    ],
+    "verified": true
+  },
+  "limit": {
+    "methods": {
+      "owner_timer_list": 2,
+      "owner_reminder_take": 1,
+      "owner_reminder_list": 2
+    },
+    "page_errors": [],
+    "offline": 0,
+    "reply_errors": [],
+    "sound_requests": 0,
+    "visuals": [],
+    "cue_sequence": []
+  }
+}

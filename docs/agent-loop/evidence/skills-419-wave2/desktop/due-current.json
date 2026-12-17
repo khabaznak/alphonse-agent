@@ -1,0 +1,62 @@
+{
+  "e": {
+    "sounds": [],
+    "visuals": []
+  },
+  "log": [
+    {
+      "start": 1797482222038,
+      "method": "owner_reminder_series_create",
+      "params": {
+        "message": "Bring recycling outside",
+        "weekdays": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "local_time": "22:38",
+        "request_id": "3ae0b03fd6264fa99ad044fd41ec88a0"
+      },
+      "end": 1797482222387,
+      "reply": {
+        "result": {
+          "due_at": "2026-12-17T04:38:00+00:00",
+          "id": "0a3db898d9414a2f8c25e03515ff5a8e",
+          "series_id": "3450a018e62148ed9fac7d5847355d1a",
+          "state": "pending"
+        }
+      }
+    },
+    {
+      "start": 1797482281353,
+      "method": "owner_reminder_take",
+      "params": {},
+      "end": 1797482281845,
+      "reply": {
+        "result": {
+          "reminder": {
+            "due_at": "2026-12-17T04:38:00+00:00",
+            "id": "0a3db898d9414a2f8c25e03515ff5a8e",
+            "message": "Bring recycling outside"
+          }
+        }
+      }
+    },
+    {
+      "start": 1797482282044,
+      "method": "owner_reminder_ack",
+      "params": {
+        "id": "0a3db898d9414a2f8c25e03515ff5a8e"
+      },
+      "end": 1797482282900,
+      "reply": {
+        "result": {
+          "status": "client_acknowledged"
+        }
+      }
+    }
+  ],
+  "errors": []
+}
