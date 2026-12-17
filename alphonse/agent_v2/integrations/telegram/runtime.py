@@ -1,8 +1,9 @@
-"""Text-only Telegram integration runtime for Alphonse v2."""
+"""Telegram integration runtime for Alphonse v2."""
 
 from __future__ import annotations
 
 import json
+import secrets
 import threading
 import time
 import mimetypes
@@ -22,6 +23,11 @@ from alphonse.agent_v2.integrations.presence import PresenceProjector
 from alphonse.agent_v2.integrations.store import IntegrationConfigRecord
 from alphonse.agent_v2.services.project_sessions import ProjectInboundRouter
 from alphonse.agent_v2.assets import AttachmentDescriptor
+
+
+# https://core.telegram.org/bots/api#sendmessage and #senddocument
+_MESSAGE_LIMIT = 4096
+_CAPTION_LIMIT = 1024
 
 
 @dataclass(frozen=True)
@@ -55,7 +61,22 @@ class TelegramHttpClient:
         return [dict(item) for item in updates if isinstance(item, dict)] if isinstance(updates, list) else []
 
     def send_message(self, *, chat_id: str, text: str) -> str:
-        result = self._post("sendMessage", {"chat_id": str(chat_id), "text": str(text)})
+        # Keep one authorized reply, one provider call and one receipt. A
+        # sequence of chunks could leave a partial answer after a lost ack.
+        text = str(text)
+        if len(text) <= _MESSAGE_LIMIT:
+            result = self._post("sendMessage", {"chat_id": str(chat_id), "text": text})
+        else:
+            preview = text[:_CAPTION_LIMIT - 1]
+            for separator in ("\n\n", "\n", " "):
+                complete, _, _ = preview.rpartition(separator)
+                if complete.strip():
+                    preview = complete
+                    break
+            result = self._post_multipart(
+                "sendDocument", {"chat_id": str(chat_id), "caption": preview.rstrip() + "…"},
+                "document", text.encode("utf-8"), "Alphonse.txt",
+            )
         body = result.get("result") if isinstance(result, dict) else {}
         message_id = body.get("message_id") if isinstance(body, dict) else ""
         return str(message_id or "").strip()
@@ -90,7 +111,8 @@ class TelegramHttpClient:
         body = result.get("result") if isinstance(result, dict) else {}; return str(body.get("message_id") or "") if isinstance(body, dict) else ""
 
     def _post_multipart(self, endpoint: str, fields: dict[str, str], field: str, content: bytes, name: str) -> dict[str, Any]:
-        boundary = "----alphonseTelegramAttachment"; parts: list[bytes] = []
+        boundary = "----alphonse" + secrets.token_hex(16)
+        parts: list[bytes] = []
         for key, value in fields.items(): parts.extend([f"--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n".encode()])
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"; parts.extend([f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n".encode(), content, b"\r\n", f"--{boundary}--\r\n".encode()])
         req = request.Request(f"https://api.telegram.org/bot{self.bot_token}/{endpoint}", data=b"".join(parts), method="POST", headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})

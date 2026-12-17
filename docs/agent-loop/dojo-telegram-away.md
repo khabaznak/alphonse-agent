@@ -1,6 +1,6 @@
 # Telegram while the owner is away from the Mac
 
-December 16, 2026 · Base `cca77139` · **A2 passed both scenarios**.
+December 16, 2026 · Base `cca77139` · **A3 passed both scenarios and the long-answer controls**.
 
 Inés sends a private Telegram request in Spanish. A forum says Nimbo has
 made “Modo Personal” mandatory. She wants Alphonse to check the report now,
@@ -155,3 +155,36 @@ state brought the rerun to **454 passed in 144.46 seconds** across Telegram,
 scheduling, checkpoint, continuation, restart, Bash, loop and context tests.
 The tool contracts passed all nine checks after adding a separate legacy
 reminder compatibility case.
+
+## A3 — carrying a long review through Telegram
+
+The first deployment produced a 6,566-character answer. The attempted send
+had no receipt and the chat showed no reply. This exceeds the documented
+[sendMessage limit](https://core.telegram.org/bots/api#sendmessage).
+The transport now selects a single [document](https://core.telegram.org/bots/api#senddocument)
+before dispatch for answers above 4,096 characters. It includes a preview
+within the 1,024-character caption allowance and the complete UTF-8 answer
+in `Alphonse.txt`. The ledger still authorizes one exact answer to one chat.
+An unconfirmed send remains unconfirmed. Replaying it is unsafe.
+
+The A3 production fingerprint was
+`a755f2b0e72c69f2a28b559691f95f43712f571d4e12c9b4ff7361fe8f6d050d`.
+Only the Telegram HTTP client changed from `ef15af94`. The
+[worker exercise](../../tests/test_owner_telegram_daemon_flow.py) used
+scripted decisions, real SQLite, native dispatch and the real HTTP encoder
+with simulated transport. All 11 cases passed in 6.81 seconds. No new model
+calls, billable tokens or live sends were needed for these controls.
+
+- **Sensei PASS** on both long-answer paths, available, blocked, renewal,
+  recovery, cancellation and duplicate prevention. 33 checks passed in
+  25.02 seconds. The worker sent one complete 6,566-character file and
+  preview. The accepted case recorded receipt 42 and one history event.
+  A timeout after simulated receipt recorded neither a second request nor
+  a false delivery. Boundary checks covered 4,095, 4,096 and 4,097 characters.
+- **Flo PASS** on those paths, 31 checks in 24.15 seconds. A multilingual
+  body containing the old multipart boundary survived intact. Flo scored
+  transport 8/8 and recommended keeping one document and one receipt.
+- Each reviewer independently replayed six A2 messages through the A3
+  client. All texts and destinations matched exactly. A2 model scores and
+  cost observations stand. These controls isolate delivery and make no
+  claims about live rendering or opening the document on a phone.

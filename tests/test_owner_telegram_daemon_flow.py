@@ -1,8 +1,12 @@
 """Synthetic Telegram polling through the actual owner worker and reply handoff."""
 from datetime import datetime, timedelta, timezone
+from email import policy
+from email.parser import BytesParser
+from io import BytesIO
 import json
 import threading
 import time
+from urllib.parse import parse_qs
 
 import pytest
 
@@ -17,16 +21,52 @@ from alphonse.agent_v2.core.tools.registry.native.memory import build_read_memor
 from alphonse.agent_v2.core.tools.registry.native.bash import build_bash_tool_definition
 from alphonse.agent_v2.daemon import V2Daemon
 from alphonse.agent_v2.integrations.store import SQLiteIntegrationStore
+from alphonse.agent_v2.integrations.telegram.runtime import TelegramHttpClient
 from alphonse.agent_v2.runtime import build_runtime_host
 from alphonse.agent_v2.users import V2UserStore
 
 
-@pytest.mark.parametrize('uncertain,bash_enabled,crash', [
-    (False, False, False), (True, False, False), (False, True, False), (True, True, False),
-    (False, False, True),
+def decode_document(req):
+    assert req.full_url.endswith('/sendDocument')
+    message = BytesParser(policy=policy.default).parsebytes(
+        f"Content-Type: {req.get_header('Content-type')}\r\n\r\n".encode() + req.data)
+    chat, caption, document = message.iter_parts()
+    assert [p.get_param('name', header='content-disposition') for p in (chat, caption, document)] == [
+        'chat_id', 'caption', 'document']
+    assert document.get_filename() == 'Alphonse.txt'
+    assert document.get_content_type() == 'text/plain'
+    return tuple(p.get_payload(decode=True).decode() for p in (chat, caption, document))
+
+
+@pytest.mark.parametrize('size', [4095, 4096, 4097, 6566])
+def test_telegram_message_boundary(size):
+    requests = []
+
+    def post(req, timeout):
+        requests.append(req)
+        return BytesIO(b'{"ok":true,"result":{"message_id":27}}')
+
+    client = TelegramHttpClient(bot_token='synthetic', urlopen=post)
+    text = '🌍' * size
+    assert client.send_message(chat_id='123', text=text) == '27'
+    req, = requests
+    if size <= 4096:
+        assert req.full_url.endswith('/sendMessage')
+        assert parse_qs(req.data.decode()) == {'chat_id': ['123'], 'text': [text]}
+    else:
+        assert decode_document(req) == ('123', text[:1023] + '…', text)
+
+
+@pytest.mark.parametrize('uncertain,bash_enabled,crash,long_answer', [
+    (False, False, False, False), (True, False, False, False), (False, True, False, False),
+    (True, True, False, False), (False, False, True, False),
+    (False, True, False, True), (True, True, False, True),
 ])
 def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(
-        tmp_path, monkeypatch, uncertain, bash_enabled, crash):
+        tmp_path, monkeypatch, uncertain, bash_enabled, crash, long_answer):
+    preview = 'Revisión del proyecto 🟡 75/100'
+    reply = ((preview + '\n\n' + 'Hallazgo número uno. ' * 400)[:6558] + '\n\nCierre'
+             if long_answer else 'Synthetic reply')
     path = tmp_path / 'owner.sqlite'
     users = V2UserStore(path)
     users.set_workspace_root(tmp_path / 'workspace')
@@ -71,22 +111,35 @@ def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(
             else:
                 if bash_enabled:
                     assert 'synthetic-check' in request.prompt
-                value = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Synthetic reply'}
+                value = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': reply}
             return InferenceResult(json_value=value, raw_response=json.dumps(value),
                                    usage={'input_tokens': 100, 'output_tokens': 20})
 
-    class Client:
-        def __init__(self): self.sent = []; self.reactions = []
+    class Client(TelegramHttpClient):
+        def __init__(self):
+            self.sent = []
+            self.reactions = []
+            super().__init__(bot_token='synthetic', urlopen=self.post)
         def get_updates(self, *, offset, timeout):
             # Repeated provider responses test deduplication and offset handling.
             def update(update_id, date, text):
                 return {'update_id': update_id, 'message': {'date': date, 'message_id': update_id,
                     'text': text, 'from': {'id': 123}, 'chat': {'id': 123, 'type': 'private'}}}
             return [update(40, 999, 'Old message must be held'), update(41, 1001, 'Synthetic incoming message')]
-        def send_message(self, *, chat_id, text):
+        def send_chat_action(self, **kwargs):
+            pass
+        def post(self, req, timeout):
+            if long_answer:
+                chat_id, caption, text = decode_document(req)
+                assert caption == preview + '…'
+                assert len(text) == 6566
+            else:
+                assert req.full_url.endswith('/sendMessage')
+                data = parse_qs(req.data.decode())
+                chat_id, text = data['chat_id'][0], data['text'][0]
             self.sent.append((chat_id, text))
             if uncertain: raise TimeoutError('synthetic timeout')
-            return 'synthetic-provider-reply'
+            return BytesIO(b'{"ok":true,"result":{"message_id":42}}')
         def set_message_reaction(self, **kwargs):
             self.reactions.append(kwargs)
 
@@ -146,9 +199,14 @@ def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(
             assert provider.calls == 0
             assert not fake_client.reactions  # No delayed receipt after a failed handoff.
         else:
-            assert fake_client.sent == [('123', 'Synthetic reply')]
+            assert fake_client.sent == [('123', reply)]
             assert provider.calls == (2 if bash_enabled else 1)
         with queue._connect() as conn:
+            if long_answer:
+                delivery = conn.execute('SELECT text,reply_provider_message_id FROM v2_owner_telegram_replies').fetchone()
+                assert tuple(delivery) == (reply, '' if uncertain else '42')
+                history = conn.execute("SELECT content FROM v2_conversation_events WHERE role='assistant'").fetchall()
+                assert [row[0] for row in history] == ([] if uncertain else [reply])
             assert conn.execute('SELECT count(*) FROM v2_owner_telegram_ingress').fetchone()[0] == 1
             assert conn.execute('SELECT count(*) FROM v2_owner_telegram_held_updates').fetchone()[0] == 1
             assert conn.execute('SELECT count(*) FROM v2_owner_telegram_replies').fetchone()[0] == 1
