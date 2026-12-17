@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import App from "../src/App";
 import "../src/styles.css";
 
+const timers = location.pathname.endsWith("/timers.html");
 const query = new URLSearchParams(location.search);
 
 const state = query.get("state") ?? "fresh";
@@ -24,8 +25,17 @@ const catalog = {
 };
 mockWindows("main");
 mockIPC(async (command, payload) => {
+  if (timers && command === "play_alert_sound") {
+    window.dispatchEvent(new CustomEvent("fixture-sound", {detail:Date.now()}));
+    return;
+  }
   if (command !== "daemon_request") return;
   const { method, params } = payload as { method: string; params: { skill_id?: string; action?: string } };
+  if (timers && (method.startsWith("owner_timer_") || method.startsWith("owner_reminder_"))) {
+    if (query.get("bridge") === "1") return (window as any).timerBridge(method, params);
+    const { timerFixture } = await import("./timer-fixture");
+    return timerFixture(method, params);
+  }
   switch (method) {
     case "current_user": return { onboarded: true, workspace_configured: true, user };
     case "desktop_conversation_history": return { private_cards_checked: true, messages: [

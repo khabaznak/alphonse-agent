@@ -50,7 +50,7 @@ describe("owner Desktop reminders", () => {
     let saved: string | null = null;
     const storage = { getItem: vi.fn(() => saved), setItem: vi.fn((_key: string, value: string) => { saved = value; }),
       removeItem: vi.fn(() => { saved = null; }) };
-    const item = { message: "Private fixture", due_at: "2026-11-15T12:00:00.000Z", request_id: "a".repeat(32) };
+    const item = { request_id: "a".repeat(32), message: "Private fixture", due_at: "2026-11-15T12:00:00.000Z" };
     const request = vi.fn().mockRejectedValueOnce(new Error("lost response"));
     await expect(submitPendingReminder(request as OwnerRequest, storage, "owner", item)).rejects.toThrow();
     const restored = readPendingReminder(storage, "owner");

@@ -14,6 +14,10 @@ Accounts, tools and permission to act are separate.
 | [project-management](../alphonse/agent_v2/builtin_skills/project-management/SKILL.md) | Plan a finite effort or compare results with saved goals. | An informal plan needs no project. For existing work, check status in ProjectStore and goals in `project_config.json`. |
 | [skill-authoring](../alphonse/agent_v2/builtin_skills/skill-authoring/SKILL.md) | Draft a reusable workflow or review a revision. | A draft leaves the installed library unchanged. Publishing needs a supported administrator workflow. |
 
+[Reminders and timers](desktop-timers.md) are native capabilities available
+without installing a skill. The [Time Management trial](agent-loop/evidence/skills-419-wave2/review.md)
+keeps its experimental guidance outside the seven bundled packages.
+
 ## Using skills in a conversation
 
 Ordinary conversation can draw on general reasoning and available native tools.

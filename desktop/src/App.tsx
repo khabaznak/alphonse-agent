@@ -53,6 +53,7 @@ import { OwnerConversationRecoveryNotice } from "./OwnerConversationRecoveryNoti
 import { OwnerFollowups, type OwnerFollowup } from "./OwnerFollowups";
 import { OwnerSavedDrafts } from "./OwnerSavedDrafts";
 import { OwnerSteering, type OwnerSteer } from "./OwnerSteering";
+import { OwnerTimers } from "./OwnerTimers";
 import { OwnerReminders } from "./OwnerReminders";
 import { OwnerScheduledResults } from "./OwnerScheduledResults";
 import { LegacyMigrationPreview } from "./LegacyMigrationPreview";
@@ -311,6 +312,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const [ownerRecoveryCheck, setOwnerRecoveryCheck] = useState<{user: string; state: "loading" | "ready" | "failed"}>({user: "", state: "loading"});
   const [ownerReadback, setOwnerReadback] = useState<{ user: string; messageId: string }>();
   const activeOwnerReadbackMessageId = isAdmin && connected && ownerReadback?.user === user ? ownerReadback.messageId : undefined;
+  const [pendingTarget, setPendingTarget] = useState<HTMLDivElement | null>(null);
   const [reminderRecoveryTarget, setReminderRecoveryTarget] = useState<HTMLDivElement | null>(null);
   const reminderDaemon = daemonId.current;
   const [ownerRecoveryNotice, setOwnerRecoveryNotice] = useState<{ conversation: OwnerConversation | null; messageId: string; text: string }>();
@@ -1532,6 +1534,8 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
               </button>)}
             {workspace !== "work" && <div className="in-progress-projects"><small>In progress</small>{contextProjects.filter((item) => item.status === "active" && !item.is_system_home && item.name.toLowerCase().includes(navigationQuery.trim().toLowerCase())).map((item) => <button key={item.project_id} title={item.name} onClick={() => openWork({ kind: "project", id: item.project_id })}><i className="project-status-dot" aria-hidden="true" /><span>{item.name}</span></button>)}</div>}
           </>}
+          {isAdmin && user && !workspaceRequired && <OwnerTimers pendingRef={setPendingTarget} key={user} owner={user} timezone={timezone}
+            connected={connected && ownerOnly} preferences={desktopNotifications} />}
         </nav>
         <div className="sidebar-bottom">
           <button className="sidebar-settings" title="Settings" aria-current={workspace === "settings" ? "page" : undefined} onClick={() => navigate("settings")}><Settings /><span>Settings</span></button>
@@ -1542,7 +1546,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       <div className="workspace-host" ref={workspaceHostRef}>
         {workspace !== "work" && <div className="shell-toolbar"><div className="workspace-breadcrumb"><span>Personal view</span><ChevronRight aria-hidden="true" /><strong>{workspace === "settings" ? "Settings" : workspace === "household" ? "Household" : "Conversation"}</strong></div><button ref={drawerToggleRef} aria-label="Toggle At hand" aria-controls="at-hand" aria-expanded={atHandOpen} disabled={!user} onClick={() => changeDrawer({ type: "visibility", open: !atHandOpen })}>{atHandOpen ? <PanelRightClose /> : <PanelRightOpen />} At hand</button></div>}
         <OwnerReminders key={`${user}:${reminderDaemon}`} request={daemonRequest} active={isAdmin && connected && ownerOnly}
-          ownerId={user} managementTarget={reminderRecoveryTarget} />
+          ownerId={user} pendingTarget={pendingTarget} managementTarget={reminderRecoveryTarget} />
         <OwnerScheduledResults key={`scheduled:${user}`} request={daemonRequest} active={isAdmin && connected} onPresented={appendMessage} />
         <section className="workspace-panel" tabIndex={-1} aria-label="Conversation workspace" hidden={workspace !== "conversation"}>
         <section className="conversation">

@@ -29,7 +29,8 @@ export function readPendingReminder(storage: ReminderStorage, key: string): Pend
 export function persistPendingReminder(storage: ReminderStorage, key: string, item: PendingReminder): void {
   storage.setItem(key, JSON.stringify(item));
   const recorded = readPendingReminder(storage, key);
-  if (!recorded || JSON.stringify(recorded) !== JSON.stringify(item)) throw new Error("pending_reminder_unavailable");
+  if (!recorded || recorded.request_id !== item.request_id || recorded.message !== item.message
+      || recorded.due_at !== item.due_at) throw new Error("pending_reminder_unavailable");
 }
 
 export async function submitPendingReminder(request: OwnerRequest, storage: ReminderStorage,
