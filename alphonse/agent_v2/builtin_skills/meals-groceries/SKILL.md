@@ -1,49 +1,30 @@
 ---
 name: meals-groceries
-description: Plan household meals, use pantry ingredients and build consolidated grocery lists with quantities and substitutions. Use for menus, batch cooking, food preferences and shopping preparation; purchasing requires a separately available authorized capability.
+description: Suggest meals that fit the household's schedule, preferences and pantry. Combine grocery quantities and substitutions when a shopping list is useful.
 ---
 
 # Meals and groceries
 
-Make a practical menu and shopping plan that fits the people, time and ingredients.
+A dinner idea can stand on its own. Fit the answer to the requested scope,
+servings, available time, equipment, budget and dietary needs. Check unknown
+restrictions before finalizing meals for others. Label assumptions in an
+early draft. Check substitutions against restrictions and current ingredient
+information before making allergen claims. Flag missing authoritative guidance
+for medical diets or food safety.
 
-## Workflow
+For several meals, work around confirmed eating and cooking windows.
+Prioritize perishables, allocate each portion once and distinguish planned
+leftovers from fresh servings. Revise affected quantities and handoffs when
+stock or schedules change. If available, use coordination guidance for rides
+or cooking responsibilities.
 
-1. Use known serving counts, dietary restrictions/allergies, available cooking time,
-   budget and pantry information. Ask about unknown restrictions before finalizing
-   meals for others. For an early draft, mark serving counts and pantry assumptions.
-   Do not invent a pantry inventory or treat an old list as current stock.
-2. Choose meals around the actual schedule and equipment. Reuse perishable ingredients
-   across meals, distinguish planned leftovers from fresh portions and avoid double
-   counting them. Combine family-coordination when timing or handoffs matter.
-3. Consolidate ingredients by grocery category with quantities and units. Deduct only
-   confirmed usable pantry stock. Keep incompatible units separate unless a reliable
-   conversion is available; explain uncertain package sizes or substitutions.
-4. Separate essentials from optional items. Check substitutions against restrictions;
-   never promise an allergen-free product without its current ingredient information.
-   For medical diets or uncertain food safety, identify the missing authoritative
-   guidance rather than inventing a safe treatment or storage rule.
+For shopping, scale recipes to servings, combine compatible quantities by
+category and deduct only confirmed usable pantry stock. Keep incompatible
+units separate unless conversion is reliable. Explain uncertain package
+sizes and separate optional items. Check coverage across all meals.
 
-## Missing information and operational readiness
-
-Menu drafting and grocery lists need no account or installed dependency. Current
-prices, store stock, ordering and delivery need available authorized services and
-the intended account. Mark estimates as estimates. Before a purchase, resolve store,
-budget, address, substitutions and the authorized checkout scope. A request for a
-list alone does not authorize buying it. If a service is missing, return a usable
-list and explain the unavailable operation without claiming a cart/order was made.
-Keep actual preferences, pantry records and order history in authorized household
-records outside this package; do not write them into reusable instructions.
-
-## Examples and verification
-
-- “Three quick dinners for four; we have rice.” Confirm restrictions and usable
-  rice quantity, then propose meals, prep time and a list with unknown stock marked.
-- “Combine these two recipes into one shopping list.” Scale each recipe to its
-  servings, sum compatible quantities and retain recipe-specific alternatives.
-- “Order this list.” Inspect current cart and account readiness; reconcile existing
-  items before adding any, then verify any authorized order through its receipt.
-
-Cross-check the menu against restrictions, servings, time and ingredient coverage.
-List assumptions and remaining choices. For saved lists, carts or purchases, read
-back the destination and quantities; distinguish a saved cart from a paid order.
+A list alone gives no permission to buy anything. Live prices, stock and
+delivery need available services. Before ordering, confirm the account,
+store, budget, address, substitutions and checkout authority. Inspect the
+cart, reconcile uncertain attempts and verify any purchase with a receipt.
+Keep preferences, pantry records and order history in household storage.

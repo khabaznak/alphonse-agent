@@ -1,48 +1,26 @@
 ---
 name: family-coordination
-description: Coordinate family schedules, school logistics, rides, chores and handoffs; use for shared availability, responsibility gaps or competing household commitments. Combine with meals-groceries for meal logistics or project-management for a finite effort.
+description: Plan school pickups, rides, chores and handoffs. Spot schedule conflicts, suggest backups and flag who still needs to confirm.
 ---
 
 # Family coordination
 
-Turn shared commitments into an achievable plan with explicit owners and handoffs.
-Everyday coordination needs no project. Use only context the requester may access;
-sharing a plan does not authorize disclosing another member's private schedule.
+Use the commitments the requester may access. Ask only for missing details
+that change the plan, such as a dismissal time, a travel constraint or an
+availability window. A family plan can omit private reasons for being busy.
+Seeing an agenda displayed to someone else gives no evidence of free time.
 
-## Workflow
+Work out travel, setup and overlaps. Show the time, proposed or confirmed
+owner and handoff for each commitment. Call out gaps and offer a realistic
+backup. For school pickups, verify that the driver can make it, has agreed
+and is authorized by the school to collect the child. Keep each pending
+condition visible. A draft message leaves the handoff unconfirmed.
 
-1. Establish the planning window, local timezone, participants and fixed commitments.
-   Distinguish confirmed availability from assumptions. Ask for dates/timezone when
-   ambiguity would change a booking or reminder; a draft can label those gaps.
-2. Find overlaps, travel/setup time, unassigned responsibilities and dependencies.
-   Do not assume a family member has agreed to a chore or ride. Propose an owner
-   and a backup or handoff where useful; identify who still needs to confirm.
-3. Offer a concise schedule or checklist with time, responsibility and unresolved
-   decisions. Prefer a workable adjustment to silently dropping a commitment.
-4. For authorized updates, inspect the current destination first, apply only the
-   requested change and read it back. Reconcile uncertain results before retrying
-   so an interrupted request does not create duplicate events or reminders.
+When a driver withdraws, revise affected rides and downstream plans. If
+dinner timing matters, use meal guidance if available. Continue with the
+known constraints even without companion skills or an active project.
 
-## Missing information and operational readiness
-
-Planning and drafting work without accounts or extra software. Reading calendars,
-creating events/reminders and sending messages require an available authorized
-native capability and the intended member's account/data selection. Check readiness
-and actual availability before offering an effect. If unavailable, supply the draft
-and identify the setup needed; do not claim invites, messages or reminders exist.
-Ask only for gaps that affect the next action, such as recipient, recurrence or
-which shared calendar to use. Never substitute another member's account.
-
-## Examples and verification
-
-- “Organize next week's school pickups.” Gather school dismissal times, confirmed
-  drivers and travel constraints; return assigned/proposed pickups and gaps.
-- “We have practice and a repair visit at the same time.” Compare the windows,
-  suggest a handoff, and leave the choice with the people involved.
-- “Plan dinner around late practices.” Combine meals-groceries for food choices
-  and shopping quantities; use this skill for timing and ownership.
-
-Check that every commitment has a date/window and that proposed owners are labeled.
-Report conflicts that remain. For external changes, verify destination, timezone,
-participants and saved status from readback. A drafted schedule is planning evidence,
-not evidence that anyone was notified or accepted an assignment.
+Before scheduling or sending, resolve the intended account, audience, time
+zone and scope. Use only available authorized capabilities. Inspect the
+destination, verify any change and reconcile uncertain attempts before
+retrying. Distinguish sending a message from receiving agreement.

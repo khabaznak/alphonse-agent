@@ -1,14 +1,8 @@
-"""Real bundled packages, project-free composition, and registry-free extension."""
+"""Clean discovery, linked resources and portable package round trips."""
 from pathlib import Path
 import re
 
-import pytest
-
 from alphonse.agent_v2.skills import SkillStore
-from alphonse.agent_v2.core.core import CoreLoopContext, ToolExecutionContext
-from alphonse.agent_v2.core.intelligence.task_state import TaskState
-from alphonse.agent_v2.core.messages import InMemoryMessageQueue
-from alphonse.agent_v2.skill_resources import read_resource
 
 
 STARTER_NAMES = {
@@ -34,8 +28,6 @@ def test_clean_store_validates_starters_and_linked_resources(tmp_path):
             resolved = (Path(record.directory) / relative).resolve(strict=True)
             assert resolved.is_relative_to(Path(record.directory).resolve())
             assert store.read_file(record.skill_id, relative)
-
-
 
 
 def test_third_party_package_roundtrip_without_registry_changes(tmp_path):

@@ -12,7 +12,6 @@ from typing import Any
 
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 from alphonse.agent_v2.core.tools.registry import ToolDefinition
-from alphonse.agent_v2.core.tools.registry.native.skill_catalog import execute_skill_catalog
 from alphonse.agent_v2.skills import _validate_skill_name
 from alphonse.agent_v2.skill_resources import authorized, package_revision, private_legacy_package
 
@@ -84,7 +83,10 @@ def read_reviewed_skill(arguments: dict[str, Any], *, context: Any) -> dict[str,
     actor = str(getattr(task, 'user', '') or '')
     store, resources = getattr(context, 'skill_store', None), getattr(context, 'artifact_resources', None)
     cancelled = getattr(context, 'cancellation_checker', None)
-    if not actor or store is None or resources is None or not callable(cancelled) or cancelled() is not False:
+    if (not actor or not callable(getattr(store, 'resolve_named', None))
+            or not callable(getattr(resources, 'access_records', None))
+            or getattr(task, 'status', None) == 'cancelled'
+            or not callable(cancelled) or cancelled() is not False):
         raise PermissionError('owner_named_skill_unavailable')
     name = exact_skill_name(getattr(task, 'goal', ''), arguments['skill_id'])
     if not name or arguments['skill_id'] != 'skill:' + name:
@@ -93,17 +95,10 @@ def read_reviewed_skill(arguments: dict[str, Any], *, context: Any) -> dict[str,
         if cancelled() is not False:
             raise PermissionError('owner_named_skill_unavailable')
         return {'schema_version': 1, 'status': 'unavailable'}
-    try:
-        catalog = execute_skill_catalog({}, context=context)
-    except ValueError as exc:
-        if str(exc) not in {'skill_catalog_incomplete', 'skill_catalog_too_large'}:
-            raise
-        return unavailable()
     selected = arguments['skill_id']
-    matches = [row['skill_id'] for row in catalog['skills'] if row['name'].casefold() == name.casefold()]
-    if matches != [selected] or not authorized(store, selected, actor):
+    if not authorized(store, selected, actor):
         return unavailable()
-    skill = store.get(selected)
+    skill = store.resolve_named(selected)
     if skill is None or skill.skill_id != selected or private_legacy_package(skill, actor, resources):
         return unavailable()
     try:
@@ -117,8 +112,8 @@ def read_reviewed_skill(arguments: dict[str, Any], *, context: Any) -> dict[str,
     from alphonse.agent_v2.skills import MAX_SKILL_INSTRUCTIONS_LENGTH
     if len(skill.instructions) > MAX_SKILL_INSTRUCTIONS_LENGTH:
         return unavailable()
-    current = store.get(selected)
-    if (current is None or current.skill_id != selected or current.instructions != skill.instructions
+    current = store.resolve_named(selected)
+    if (current != skill
             or not authorized(store, selected, actor) or private_legacy_package(current, actor, resources)
             or package_revision(current) != revision or cancelled() is not False):
         raise PermissionError('owner_named_skill_changed')
