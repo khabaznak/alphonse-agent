@@ -1,0 +1,102 @@
+{
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "hashes": {
+    "desktop/src/OwnerTimers.tsx": "1052da7c9db86eba2ea730e5cd20e9f846b73f1437f95e476b359a094424d4b3",
+    "desktop/src/App.tsx": "946109e38b9da4940b8f468694d503d7a1fa3fa5aa7b8c462467c1d00e1645ec",
+    "desktop/test-fixtures/skill-discovery.tsx": "9b077f479791286242e808e1f39ed409fb51a424bd57843b47ae53febd0b15f0",
+    "alphonse/agent_v2/owner_timers.py": "edf1201257fa29dc95d6ecbf384960780e05066a625a37381d4818e44a818006",
+    "alphonse/agent_v2/timed_sessions.py": "69fb346ccc0adc24d323754ef8e403a194ed31f461e0a145ad4edb96710b3d17",
+    "docs/agent-loop/evidence/skills-419-wave2/bridge.py": "a8f397a7b486f68a563eb6e67a5901c7a23927670503f4176627a52e3c46b9da"
+  },
+  "lookups": [
+    {
+      "owner": "original",
+      "id": "a2f0b3390f4347ad83327996550f88f5",
+      "status": "cancelled",
+      "dropped": false
+    },
+    {
+      "owner": "original",
+      "id": "882af4e836bb4470a0d01671d5e846f5",
+      "status": "elapsed",
+      "dropped": false
+    },
+    {
+      "owner": "original",
+      "id": "2a3a632a95b043ee9dd68d7aaf2d6f6c",
+      "status": "elapsed",
+      "dropped": true
+    },
+    {
+      "owner": "original",
+      "id": "2a3a632a95b043ee9dd68d7aaf2d6f6c",
+      "status": "elapsed",
+      "dropped": false
+    }
+  ],
+  "panels": {
+    "beforeClose": "Reminders & timers\nTimers · 3\nReminders\nPaused tea\nPaused\n10:00\nFinal step\n\n10:00 left\n\nResume\n+1 min\nStop\nCancelled pasta\nRunning\n09:58\nFinal step\n\n09:58 left · Ends 10:01:04 AM\n\nPause\n+1 min\nStop\nClosed timer\nRunning\n00:03\nFinal step\n\n00:03 left · Ends 9:51:09 AM\n\nPause\n+1 min\nStop\nNew timer\nSound on\nVisual cues appear here on this Desktop. Keep it open and awake. Sleep, closing Desktop or muting the device can prevent alerts.",
+    "alternate": "Reminders & timers\nTimers · 1\nReminders\nOther owner\nRunning\n09:54\nFinal step\n\n09:54 left · Ends 10:01:04 AM\n\nPause\n+1 min\nStop\nNew timer\nSound on\nVisual cues appear here on this Desktop. Keep it open and awake. Sleep, closing Desktop or muting the device can prevent alerts.",
+    "reopened": "Reminders & timers\nTimers · 1\nReminders\nClosed timer\n\nTime elapsed. No final cue was shown here.\n\nPaused tea\nPaused\n10:00\nFinal step\n\n10:00 left\n\nResume\n+1 min\nStop\nNew timer\nSound on\nVisual cues appear here on this Desktop. Keep it open and awake. Sleep, closing Desktop or muting the device can prevent alerts.",
+    "unknown": "Reminders & timers\nTimers · 1\nReminders\nCould not verify how a timer ended.\nCheck again\nPaused tea\nPaused\n10:00\nFinal step\n\n10:00 left\n\nResume\n+1 min\nStop\nNew timer\nSound on\nVisual cues appear here on this Desktop. Keep it open and awake. Sleep, closing Desktop or muting the device can prevent alerts.",
+    "reconnected": "Reminders & timers\nTimers · 1\nReminders\nBrief timer\n\nTime elapsed. No final cue was shown here.\n\nPaused tea\nPaused\n10:00\nFinal step\n\n10:00 left\n\nResume\n+1 min\nStop\nNew timer\nSound on\nVisual cues appear here on this Desktop. Keep it open and awake. Sleep, closing Desktop or muting the device can prevent alerts."
+  },
+  "sounds": 0,
+  "alerts": [],
+  "errors": [],
+  "browser": "159.0.8154.59",
+  "closed": {
+    "id": "882af4e836bb4470a0d01671d5e846f5",
+    "title": "Closed timer",
+    "status": "running",
+    "issued_cues": 0,
+    "missed_cues": 0,
+    "remaining_ms": 1964
+  },
+  "beforeReopen": [
+    {
+      "id": "882af4e836bb4470a0d01671d5e846f5",
+      "title": "Closed timer",
+      "status": "elapsed",
+      "issued_cues": 1,
+      "missed_cues": 0,
+      "remaining_ms": 0
+    },
+    {
+      "id": "b06ec4f220524a90b1e9de558cbc945e",
+      "title": "Paused tea",
+      "status": "paused",
+      "issued_cues": 0,
+      "missed_cues": 0,
+      "remaining_ms": 599996
+    },
+    {
+      "id": "a2f0b3390f4347ad83327996550f88f5",
+      "title": "Cancelled pasta",
+      "status": "cancelled",
+      "issued_cues": 0,
+      "missed_cues": 0,
+      "remaining_ms": 597325
+    }
+  ],
+  "atPause": {
+    "id": "2a3a632a95b043ee9dd68d7aaf2d6f6c",
+    "title": "Brief timer",
+    "status": "running",
+    "issued_cues": 0,
+    "missed_cues": 0,
+    "remaining_ms": 2445
+  },
+  "atResume": {
+    "id": "2a3a632a95b043ee9dd68d7aaf2d6f6c",
+    "title": "Brief timer",
+    "status": "elapsed",
+    "issued_cues": 1,
+    "missed_cues": 0,
+    "remaining_ms": 0
+  },
+  "passed": true
+}
