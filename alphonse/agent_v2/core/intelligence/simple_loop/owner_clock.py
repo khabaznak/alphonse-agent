@@ -55,7 +55,7 @@ def build_owner_clock_tool_definition():
 
 def display_response(response, bindings, *, private_desktop=False, timezone_name=None, preserve_mixed_report=False,
                      status_question=False, continued_status=False, reply_language=None, gmail_summary=None,
-                     legacy_schedule=False):
+                     legacy_schedule=False, legacy_calendar=False):
     from .integration_diagnostics import model_projection
     from .owner_calendar import OWNER_CALENDAR_TOOL_ID, format_calendar_observation
     from .owner_schedules import OWNER_SCHEDULES_TOOL_ID
@@ -68,6 +68,7 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
     from .owner_status_followup import status_report, ENABLED_INTEGRATIONS, UNAVAILABLE
     from .owner_private_read_followup import private_gmail_web_plan, private_read_settings_reply
 
+    calendar_language = None if legacy_calendar else reply_language
     settings = private_read_settings_reply(bindings)
     private_web = private_gmail_web_plan((item['tool_id'], item['arguments']) for item in bindings.values())
     report = status_report(bindings)
@@ -95,7 +96,8 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
             calendar = item.get('calendar_observation')
             outlook = item.get('outlook_observation')
             if calendar is not None and calendar['status'] in {'complete', 'partial'}:
-                findings.append(format_calendar_observation(calendar, private_delivery=private_desktop))
+                findings.append(format_calendar_observation(calendar, private_delivery=private_desktop,
+                                                            language=calendar_language))
             if outlook is not None and outlook['status'] == 'complete':
                 findings.append(format_outlook_observation(outlook, private_delivery=private_desktop,
                                                            timezone_name=timezone_name))
@@ -129,7 +131,9 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
             return '\n\n'.join([*connection_notes, format_write_output(binding['mcp_observation'])])
         if binding.get('tool_id') == OWNER_CALENDAR_TOOL_ID:
             has_private_result |= binding['calendar_observation']['status'] != 'unavailable'
-            provider_reads.append(format_calendar_observation(binding['calendar_observation'], private_delivery=private_desktop))
+            provider_reads.append(format_calendar_observation(binding['calendar_observation'],
+                                                              private_delivery=private_desktop,
+                                                              language=calendar_language))
         if binding.get('tool_id') == OWNER_OUTLOOK_TOOL_ID:
             has_private_result = True
             provider_reads.append(format_outlook_observation(binding['outlook_observation'],

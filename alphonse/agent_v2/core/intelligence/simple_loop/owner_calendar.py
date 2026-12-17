@@ -17,6 +17,10 @@ from alphonse.agent_v2.integrations.oauth import OAuthError, SCOPES
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
 
 OWNER_CALENDAR_TOOL_ID = 'native.owner_calendar_agenda'
+CALENDAR_RECEIPTS = {
+    'en': 'Google Calendar results were displayed privately in Desktop.',
+    'es': 'Los resultados de Google Calendar se mostraron en privado en Desktop.',
+}
 SCOPE = SCOPES['google']['calendar_read']
 MAX_EVENTS = 40
 MAX_ABSOLUTE_DAYS = 32
@@ -367,28 +371,55 @@ def valid_calendar_card_history(conn, actor, arguments, payload, *, presented_at
                 timezone_name=payload.get('timezone') if 'day_offset' in arguments else None))
 
 
-def format_calendar_observation(payload, *, private_delivery=False):
+def format_calendar_observation(payload, *, private_delivery=False, language=None):
+    spanish = (language or '').split('-')[0].lower() == 'es'
     failure = _failure_message(payload)
     if failure is not None:
+        if not language:
+            return failure
+        # A missing read grant and a disconnected account can produce the
+        # same observation. Do not infer which setup step is missing.
+        if payload['reason'] == 'calendar_access_required':
+            if spanish:
+                return ('No pude consultar tu calendario. Abre Settings → Integrations → Google Calendar. '
+                        'Si la cuenta ya está conectada, usa Manage access para autorizar la lectura de ese calendario. '
+                        'Si aún no está conectada, elige Connect an account primero.')
+            return ('I couldn’t check your calendar. Open Settings → Integrations → Google Calendar. '
+                    'For a connected account, use Manage access to grant access to the exact calendar you want to read. '
+                    'Otherwise, choose Connect an account first.')
+        if spanish:
+            return {
+                'calendar_choice_required': 'Hay varios calendarios autorizados. Deja habilitado solo el que quieras consultar.',
+                'reconnect_required': 'Vuelve a conectar Google Calendar en Settings → Integrations e inténtalo de nuevo.',
+                'credential_busy': 'Google Calendar está ocupado. Inténtalo en un momento. Si persiste, vuelve a conectar la cuenta.',
+                'api_disabled': 'Activa Calendar MCP en el proyecto de Google Cloud configurado para Alphonse e inténtalo de nuevo.',
+                'approval_required': 'Google Calendar requiere una aprobación adicional para esta consulta.',
+                'read_unavailable': 'No pude verificar los eventos de este periodo. Revisa el calendario e inténtalo de nuevo.',
+            }.get(payload['reason'], failure)
         return failure
     if not private_delivery:
-        return 'Google Calendar results were displayed privately in Desktop.'
+        return CALENDAR_RECEIPTS['es' if spanish else 'en']
     start, end = (value.replace('T', ' ') for value in payload['window'])
-    lines = [f'Google Calendar events from {start} until {end} (exclusive). Only this window was checked.']
+    lines = [f'Eventos de Google Calendar desde {start} hasta {end} (sin incluir el final). Solo consulté ese periodo.'
+             if spanish else f'Google Calendar events from {start} until {end} (exclusive). Only this window was checked.']
     if payload['status'] == 'partial':
-        lines.append('Google Calendar returned limited results. Some events may be missing from this window.')
+        lines.append('Google Calendar devolvió resultados parciales. Pueden faltar eventos de este periodo.'
+                     if spanish else 'Google Calendar returned limited results. Some events may be missing from this window.')
     if not payload['events'] and payload['status'] == 'complete':
-        lines.append('No events were returned in this window.')
+        lines.append('No se encontraron eventos en este periodo.' if spanish else 'No events were returned in this window.')
     for event in payload['events']:
-        title = re.sub(r'([\\`*_{}\[\]()#+.!|<>~-])', r'\\\1', event['title']) or 'Title unavailable'
+        title = re.sub(r'([\\`*_{}\[\]()#+.!|<>~-])', r'\\\1', event['title']) or (
+            'Título no disponible' if spanish else 'Title unavailable')
         if event['all_day']:
             start = date.fromisoformat(event['start'])
             last_day = date.fromisoformat(event['end']) - timedelta(days=1)
             when = f'{start} (all day)' if start == last_day else f'{start} to {last_day} (all day)'
+            if spanish:
+                when = f'{start} (todo el día)' if start == last_day else f'{start} a {last_day} (todo el día)'
         else:
             when = event['start'].replace('T', ' ')
             if not event['end_unspecified']:
-                when += ' to ' + event['end'].replace('T', ' ')
+                when += (' a ' if spanish else ' to ') + event['end'].replace('T', ' ')
         lines.append(f'- {title} · {when}')
     return '\n\n'.join(lines)
 

@@ -1,0 +1,144 @@
+{
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "browser": "159.0.8154.59",
+  "utc": "2026-12-17T16:05:19.917Z",
+  "states": [
+    {
+      "state": "fresh",
+      "read": "Connect account",
+      "edit": "Connect account"
+    },
+    {
+      "state": "first-return",
+      "read": "Connect account",
+      "edit": "Connect account"
+    },
+    {
+      "state": "read",
+      "read": "Access granted",
+      "edit": "Connect account"
+    },
+    {
+      "state": "both",
+      "read": "Access granted",
+      "edit": "Grant saved · Account match unverified"
+    },
+    {
+      "state": "edit-revoked",
+      "read": "Access granted",
+      "edit": "Grant access"
+    },
+    {
+      "state": "revoked",
+      "read": "Grant access",
+      "edit": "Grant access"
+    }
+  ],
+  "turns": [
+    {
+      "status": "client_acknowledged",
+      "window": {
+        "time_min": "2026-12-01T00:00:00-06:00",
+        "time_max": "2026-12-02T00:00:00-06:00"
+      },
+      "private": false,
+      "mcp": [],
+      "scripted_calls": 2,
+      "title_in_history": false,
+      "title_in_prompts": false,
+      "answer": "No pude consultar tu calendario. Abre Settings → Integrations → Google Calendar. Si la cuenta ya está conectada, usa Manage access para autorizar la lectura de ese calendario. Si aún no está conectada, elige Connect an account primero."
+    },
+    {
+      "status": "client_acknowledged",
+      "window": {
+        "time_min": "2026-12-01T00:00:00-06:00",
+        "time_max": "2026-12-02T00:00:00-06:00"
+      },
+      "private": true,
+      "mcp": [
+        "list_events"
+      ],
+      "scripted_calls": 2,
+      "title_in_history": false,
+      "title_in_prompts": false,
+      "answer": "Eventos de Google Calendar desde 2026-12-01 00:00:00-06:00 hasta 2026-12-02 00:00:00-06:00 (sin incluir el final). Solo consulté ese periodo.\n\n- Synthetic pottery handoff · 2026-12-01 09:15:00-06:00 a 2026-12-01 10:15:00-06:00\n\n- Synthetic multi\\-day item · 2026-12-01 a 2026-12-02 (todo el día)"
+    },
+    {
+      "status": "client_acknowledged",
+      "window": {
+        "time_min": "2026-12-01T00:00:00-06:00",
+        "time_max": "2026-12-02T00:00:00-06:00"
+      },
+      "private": false,
+      "mcp": [],
+      "scripted_calls": 2,
+      "title_in_history": false,
+      "title_in_prompts": false,
+      "answer": "No pude consultar tu calendario. Abre Settings → Integrations → Google Calendar. Si la cuenta ya está conectada, usa Manage access para autorizar la lectura de ese calendario. Si aún no está conectada, elige Connect an account primero."
+    }
+  ],
+  "verified_card_shown": true,
+  "readOnly": {
+    "denied": true,
+    "mcp_calls": 0,
+    "reviews": 0
+  },
+  "review": {
+    "before": {
+      "location": "Workshop A"
+    },
+    "proposed": {
+      "location": "Workshop B"
+    },
+    "other_owner_reviews": 0,
+    "writes": 0,
+    "dismissed": true
+  },
+  "verified_card_withheld": true,
+  "provider": {
+    "actions": [
+      {
+        "action": "begin",
+        "operation": "calendar_read"
+      },
+      {
+        "action": "simulated_callback",
+        "http": 200
+      },
+      {
+        "action": "save_grant",
+        "operation": "calendar_read"
+      },
+      {
+        "action": "begin",
+        "operation": "calendar_write"
+      },
+      {
+        "action": "simulated_callback",
+        "http": 200
+      },
+      {
+        "action": "save_grant",
+        "operation": "calendar_write"
+      },
+      {
+        "action": "revoke_grant",
+        "operation": "calendar_write"
+      },
+      {
+        "action": "revoke_grant",
+        "operation": "calendar_read"
+      }
+    ],
+    "reads": [
+      "list_events"
+    ],
+    "proposals": [
+      "get_event"
+    ]
+  },
+  "elapsed_ms": 5001
+}

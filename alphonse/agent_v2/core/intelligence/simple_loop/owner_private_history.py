@@ -10,7 +10,7 @@ import sqlite3
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.tools.registry.native.memory import READ_MEMORY_SOURCE_TOOL_ID, SEARCH_MEMORY_TOOL_ID
 from alphonse.agent_v2.interfaces.private_provider_a2ui import calendar_agenda_surface, gmail_summary_surface
-from .owner_calendar import OWNER_CALENDAR_TOOL_ID, valid_calendar_card_history
+from .owner_calendar import CALENDAR_RECEIPTS, OWNER_CALENDAR_TOOL_ID, valid_calendar_card_history
 from .owner_gmail import OWNER_GMAIL_TOOL_ID, render_gmail_count, render_gmail_count_fact, valid_gmail_count_history
 from . import owner_mcp
 from .owner_integration_inventory import INVENTORY_TOOL_ID
@@ -21,7 +21,7 @@ from .owner_gmail_search import (
 )
 
 
-def render_private_card(message_id, response, observations, timezone_name):
+def render_private_card(message_id, response, observations, timezone_name, *, language=None):
     observations = {ref: item for ref, item in observations.items() if 'tool_outcome' not in item}
     searches = [item['gmail_search_observation'] for item in observations.values()
                 if item.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID]
@@ -34,7 +34,8 @@ def render_private_card(message_id, response, observations, timezone_name):
         if item.get('tool_id') == OWNER_CALENDAR_TOOL_ID:
             calendar = item['calendar_observation']
             if calendar['status'] in {'complete', 'partial'}:
-                return 'calendar', calendar_agenda_surface(message_id, calendar, timezone_name=timezone_name)
+                return 'calendar', calendar_agenda_surface(message_id, calendar, timezone_name=timezone_name,
+                                                           language=language)
     return None
 
 
@@ -304,7 +305,7 @@ def private_cards_for_desktop_history(queue, *, owner, events, timezone_name):
         GMAIL_INBOX_SEARCH_RECEIPT,
         'Gmail Inbox matches were displayed privately in Desktop.',
         'A Gmail label search result was displayed privately in Desktop.',
-        'Google Calendar results were displayed privately in Desktop.',
+        *CALENDAR_RECEIPTS.values(),
         owner_mcp.SETUP_MESSAGE,
     }
     eligible = [event for event in events if event.owner_user_id == owner and event.role == 'assistant'
@@ -328,7 +329,7 @@ def private_cards_for_desktop_history(queue, *, owner, events, timezone_name):
                 finalized = _finalized_owner_reply(conn, message_id, owner=owner, include_selected=True)
                 if finalized is None:
                     continue
-                state, observations, selected = finalized
+                state, observations, selected, language = finalized
                 if state.status != 'completed':
                     continue
                 observations = {ref: item for ref, item in observations.items() if 'tool_outcome' not in item}
@@ -357,7 +358,7 @@ def private_cards_for_desktop_history(queue, *, owner, events, timezone_name):
                         conn, owner, count['arguments'], count['gmail_observation'], presented_at=presented_at)
                     guidance = '' if source_unavailable or count_withdrawn else selected.get(
                         'private_gmail_summary', state.response)
-                    rendered = render_private_card(message_id, guidance, observations, timezone_name)
+                    rendered = render_private_card(message_id, guidance, observations, timezone_name, language=language)
                     if rendered is not None:
                         provider, envelopes = rendered
                         if source_unavailable:

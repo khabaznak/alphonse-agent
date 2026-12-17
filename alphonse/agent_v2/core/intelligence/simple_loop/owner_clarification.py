@@ -154,15 +154,21 @@ def resolve_owner_question(conn: Any, owner: str, message_id: str, *, allow_answ
             (f'inbound:{message_id}', f'outbound:owner:{message_id}')).fetchall()
         entries = {entry['source_message_id']: entry for entry in rows}
         incoming, outgoing = entries[f'inbound:{message_id}'], entries[f'outbound:owner:{message_id}']
+        from .owner_atomic_checkpoint import _recorded_reply_language
         from .owner_clock import display_response
         from .owner_mcp import report_sources
+        sources = report_sources(observations, selected)
+        options = dict(preserve_mixed_report=selected.get('preserve_mixed_report') is True,
+                       status_question=selected.get('status_question') is True,
+                       continued_status=selected.get('continued_status') is True)
+        rendered = display_response(state.response, sources, **options)
+        if (outgoing['content'] != rendered and any(
+                b.get('tool_id') == 'native.owner_calendar_agenda' for b in sources.values())):
+            rendered = display_response(state.response, sources, reply_language=_recorded_reply_language(metadata),
+                                        **options)
         if (len(rows) != 2 or incoming['owner_user_id'] != owner or outgoing['owner_user_id'] != owner
                 or incoming['role'] != 'user' or outgoing['role'] != 'assistant'
-                or incoming['content'] != raw['goal'] or outgoing['content'] != display_response(
-                    state.response, report_sources(observations, selected),
-                    preserve_mixed_report=selected.get('preserve_mixed_report') is True,
-                    status_question=selected.get('status_question') is True,
-                    continued_status=selected.get('continued_status') is True)
+                or incoming['content'] != raw['goal'] or outgoing['content'] != rendered
                 or incoming['sequence'] >= outgoing['sequence']):
             raise ValueError('owner_question_context_unavailable')
         from .owner_private_history import finalized_owner_history_replacement

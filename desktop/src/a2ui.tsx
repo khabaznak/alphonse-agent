@@ -214,9 +214,11 @@ export function A2uiComponentTree({ surface, dataModel, setDataModel, onAction, 
       let contents: ReactNode;
       const groups = componentIds.filter((child) => /^day_\d+$/.test(child));
       if (id === "root" && surface.surfaceId.startsWith("private-calendar:") && groups.length) {
-        contents = <>{componentIds.filter((child) => !groups.includes(child)).map(node)}
+        const labels = surface.components.agenda_columns?.children?.map((key) => surface.components[key]?.text);
+        const headings = labels?.length === 3 && labels.every(Boolean) ? labels : ["Day", "Time", "Event"];
+        contents = <>{componentIds.filter((child) => child !== "agenda_columns" && !groups.includes(child)).map(node)}
           <table className="provider-agenda" aria-labelledby={titleId} aria-describedby={`${privatePresentation.disclosureId}-scope`}>
-            <thead><tr><th scope="col">Day</th><th scope="col">Time</th><th scope="col">Event</th></tr></thead>
+            <thead><tr>{headings.map((label, index) => <th key={index} scope="col">{label}</th>)}</tr></thead>
             <tbody>{groups.flatMap((group) => (surface.components[`${group}_events`]?.children ?? []).map((event) => {
               const detail = surface.components[`${event}_meta`]?.text;
               return <tr key={event}>
