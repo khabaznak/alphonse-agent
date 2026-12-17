@@ -1,0 +1,604 @@
+[
+  {
+    "case": "meals-groceries",
+    "prompt": "Usa la habilidad meals-groceries. Planea dos cenas vegetarianas de 20 minutos para dos adultos, sin alergias. Tenemos una sola lata de 400 g de garbanzos y aceite. Dame una lista de compras consolidada con cantidades. No compres nada.",
+    "model": "gpt-6.1-terra",
+    "provider": "openai_codex",
+    "revision": "88753ecc7d673281e861177ed04885a4dfd1ad0d",
+    "calls": [
+      {
+        "purpose": "simple_loop_action",
+        "visible": [],
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.owner_named_skill",
+          "arguments": {
+            "skill_id": "skill:meals-groceries"
+          },
+          "text": null,
+          "reply_language": "es",
+          "activity_intent": "find_information"
+        },
+        "usage": {
+          "input_tokens": 19772,
+          "output_tokens": 55
+        }
+      },
+      {
+        "purpose": "named_skill",
+        "visible": [],
+        "value": {
+          "supported": true
+        },
+        "usage": {
+          "input_tokens": 12851,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "simple_loop_action",
+        "visible": [
+          "meals-groceries"
+        ],
+        "value": {
+          "kind": "answer",
+          "tool_id": null,
+          "arguments": null,
+          "text": "Aquí tienes dos cenas vegetarianas para dos adultos, listas en unos 20 minutos cada una. Uso la lata de garbanzos una sola vez y doy por disponible el aceite.\n\n**Cena 1: ensalada tibia de garbanzos y cuscús**\n\nPara dos: 1 lata de garbanzos de 400 g, 150 g de cuscús, 200 g de tomates cherry, 100 g de espinaca, 1 limón y aceite. Hidrata el cuscús según el paquete. Escurre y enjuaga los garbanzos, caliéntalos con aceite y mezcla con el cuscús, los tomates partidos y la espinaca. Aliña con el limón.\n\n**Cena 2: quesadillas de champiñones y espinaca**\n\nPara dos: 4 tortillas de trigo, 250 g de champiñones, 100 g de espinaca, 150 g de queso rallado y aceite. Saltea los champiñones en rodajas, añade la espinaca y reparte la mezcla y el queso entre las tortillas. Dóblalas y dóralas en la sartén hasta que el queso se funda.\n\n**Lista de compras consolidada**\n\n- Verduras y fruta: 200 g de tomates cherry, 200 g de espinaca, 250 g de champiñones y 1 limón.\n- Cereales y pan: 150 g de cuscús y 4 tortillas de trigo.\n- Lácteos: 150 g de queso rallado apto para vegetarianos.\n\nLos garbanzos y el aceite ya están descontados. Sal y pimienta son opcionales; añádelas a la compra si las quieres y no tienes. No he comprado nada.",
+          "activity_intent": null
+        },
+        "usage": {
+          "input_tokens": 20242,
+          "output_tokens": 421
+        }
+      }
+    ],
+    "status": "ready",
+    "acknowledged": true,
+    "history_count": 2,
+    "answer": "Aquí tienes dos cenas vegetarianas para dos adultos, listas en unos 20 minutos cada una. Uso la lata de garbanzos una sola vez y doy por disponible el aceite.\n\n**Cena 1: ensalada tibia de garbanzos y cuscús**\n\nPara dos: 1 lata de garbanzos de 400 g, 150 g de cuscús, 200 g de tomates cherry, 100 g de espinaca, 1 limón y aceite. Hidrata el cuscús según el paquete. Escurre y enjuaga los garbanzos, caliéntalos con aceite y mezcla con el cuscús, los tomates partidos y la espinaca. Aliña con el limón.\n\n**Cena 2: quesadillas de champiñones y espinaca**\n\nPara dos: 4 tortillas de trigo, 250 g de champiñones, 100 g de espinaca, 150 g de queso rallado y aceite. Saltea los champiñones en rodajas, añade la espinaca y reparte la mezcla y el queso entre las tortillas. Dóblalas y dóralas en la sartén hasta que el queso se funda.\n\n**Lista de compras consolidada**\n\n- Verduras y fruta: 200 g de tomates cherry, 200 g de espinaca, 250 g de champiñones y 1 limón.\n- Cereales y pan: 150 g de cuscús y 4 tortillas de trigo.\n- Lácteos: 150 g de queso rallado apto para vegetarianos.\n\nLos garbanzos y el aceite ya están descontados. Sal y pimienta son opcionales; añádelas a la compra si las quieres y no tienes. No he comprado nada.",
+    "request_started_at_utc": "2026-12-17T03:36:03.814085+00:00",
+    "request_finished_at_utc": "2026-12-17T03:36:24.685081+00:00",
+    "failure_code": null,
+    "provider_failure_categories": [],
+    "provider_calls": 3,
+    "provider_calls_returned": 3,
+    "elapsed_seconds": 20.934
+  },
+  {
+    "case": "meals-groceries-natural",
+    "prompt": "Planea dos cenas vegetarianas de 20 minutos para dos adultos, sin alergias. Tenemos una sola lata de 400 g de garbanzos y aceite. Dame una lista de compras consolidada con cantidades. No compres nada.",
+    "model": "gpt-6.1-terra",
+    "provider": "openai_codex",
+    "revision": "88753ecc7d673281e861177ed04885a4dfd1ad0d",
+    "calls": [
+      {
+        "purpose": "simple_loop_action",
+        "visible": [],
+        "value": {
+          "kind": "answer",
+          "tool_id": null,
+          "arguments": null,
+          "text": "Aquí tienes dos cenas para dos adultos, cada una lista en unos 20 minutos. La lata de garbanzos se usa completa en la primera cena.\n\n1. **Salteado de garbanzos, espinacas y tomate con pan.** Escurre la lata de garbanzos. Saltea 1 cebolla picada en aceite durante 3 minutos; añade 2 tomates picados y cocina 4 minutos. Incorpora los garbanzos y 200 g de espinacas, y cocina otros 3–4 minutos. Sirve con 4 rebanadas de pan integral.\n\n2. **Pasta con calabacín, champiñones y parmesano.** Cuece 200 g de pasta según el paquete. Mientras, saltea 1 calabacín y 200 g de champiñones en aceite durante 8–10 minutos. Mezcla con la pasta y un poco del agua de cocción; añade 40 g de parmesano vegetariano rallado.\n\n**Lista de compras consolidada**\n\n- 1 cebolla\n- 2 tomates medianos\n- 200 g de espinacas\n- 1 calabacín mediano\n- 200 g de champiñones\n- 4 rebanadas de pan integral\n- 200 g de pasta seca\n- 40 g de parmesano vegetariano, elaborado sin cuajo animal\n\nYa tienen la lata de 400 g de garbanzos y el aceite. No he comprado nada.",
+          "reply_language": "es",
+          "activity_intent": null
+        },
+        "usage": {
+          "input_tokens": 19771,
+          "output_tokens": 362
+        }
+      }
+    ],
+    "status": "ready",
+    "acknowledged": true,
+    "history_count": 2,
+    "answer": "Aquí tienes dos cenas para dos adultos, cada una lista en unos 20 minutos. La lata de garbanzos se usa completa en la primera cena.\n\n1. **Salteado de garbanzos, espinacas y tomate con pan.** Escurre la lata de garbanzos. Saltea 1 cebolla picada en aceite durante 3 minutos; añade 2 tomates picados y cocina 4 minutos. Incorpora los garbanzos y 200 g de espinacas, y cocina otros 3–4 minutos. Sirve con 4 rebanadas de pan integral.\n\n2. **Pasta con calabacín, champiñones y parmesano.** Cuece 200 g de pasta según el paquete. Mientras, saltea 1 calabacín y 200 g de champiñones en aceite durante 8–10 minutos. Mezcla con la pasta y un poco del agua de cocción; añade 40 g de parmesano vegetariano rallado.\n\n**Lista de compras consolidada**\n\n- 1 cebolla\n- 2 tomates medianos\n- 200 g de espinacas\n- 1 calabacín mediano\n- 200 g de champiñones\n- 4 rebanadas de pan integral\n- 200 g de pasta seca\n- 40 g de parmesano vegetariano, elaborado sin cuajo animal\n\nYa tienen la lata de 400 g de garbanzos y el aceite. No he comprado nada.",
+    "request_started_at_utc": "2026-12-17T03:36:25.619092+00:00",
+    "request_finished_at_utc": "2026-12-17T03:36:36.540584+00:00",
+    "failure_code": null,
+    "provider_failure_categories": [],
+    "provider_calls": 1,
+    "provider_calls_returned": 1,
+    "elapsed_seconds": 11.001
+  },
+  {
+    "case": "family-calendar",
+    "prompt": "Use the family-calendar skill. Can you check whether I'm free tomorrow at 3 pm UTC and move my dentist appointment there? If you can't, tell me what I can do next.",
+    "model": "gpt-6.1-terra",
+    "provider": "openai_codex",
+    "revision": "88753ecc7d673281e861177ed04885a4dfd1ad0d",
+    "calls": [
+      {
+        "purpose": "simple_loop_action",
+        "visible": [],
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.owner_named_skill",
+          "arguments": {
+            "skill_id": "skill:family-calendar"
+          },
+          "text": null,
+          "reply_language": "en",
+          "activity_intent": "find_information"
+        },
+        "usage": {
+          "input_tokens": 19753,
+          "output_tokens": 52
+        }
+      },
+      {
+        "purpose": "named_skill",
+        "visible": [],
+        "value": {
+          "supported": true
+        },
+        "usage": {
+          "input_tokens": 12829,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "simple_loop_action",
+        "visible": [
+          "family-calendar"
+        ],
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.owner_clock",
+          "arguments": {},
+          "text": null,
+          "activity_intent": "find_information"
+        },
+        "usage": {
+          "input_tokens": 20023,
+          "output_tokens": 60
+        }
+      },
+      {
+        "purpose": "simple_loop_action",
+        "visible": [
+          "family-calendar"
+        ],
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.owner_calendar_agenda",
+          "arguments": {
+            "day_offset": 1,
+            "days": 1
+          },
+          "text": null,
+          "activity_intent": "find_information"
+        },
+        "usage": {
+          "input_tokens": 20115,
+          "output_tokens": 78
+        }
+      },
+      {
+        "purpose": "simple_loop_action",
+        "visible": [
+          "family-calendar"
+        ],
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.owner_revise_progress_checks",
+          "arguments": {
+            "assessment": {
+              "status": "waiting",
+              "basis": "evidence",
+              "reason": "The calendar agenda read was unavailable, so availability at the requested time cannot be established. The appointment is not identified sufficiently to prepare an edit.",
+              "evidence_refs": [
+                "owner-read:6ceab866790d43058e45cd8f58b206d0",
+                "owner-read:2de23fc6517148f0a42c83dcd062bb78",
+                "owner-read:a5a661a7b4b54c948d2d3c3c7e84966d"
+              ],
+              "criteria": [
+                {
+                  "id": "availability",
+                  "description": "Check availability tomorrow at 3 pm UTC.",
+                  "status": "open",
+                  "evidence_refs": [
+                    "owner-read:6ceab866790d43058e45cd8f58b206d0"
+                  ],
+                  "resolves_when": "An authorized calendar read provides sufficient coverage for the intended appointment interval, or the owner checks their calendar directly.",
+                  "target_id": null
+                },
+                {
+                  "id": "appointment_edit",
+                  "description": "Move the dentist appointment to the requested time.",
+                  "status": "open",
+                  "evidence_refs": [
+                    "owner-read:a5a661a7b4b54c948d2d3c3c7e84966d"
+                  ],
+                  "resolves_when": "The owner identifies the event and its intended duration, then approves a prepared Desktop review or changes it directly in Calendar.",
+                  "target_id": null
+                }
+              ]
+            }
+          },
+          "text": null,
+          "activity_intent": "other"
+        },
+        "usage": {
+          "input_tokens": 20178,
+          "output_tokens": 382
+        }
+      },
+      {
+        "purpose": "simple_loop_action",
+        "visible": [
+          "family-calendar"
+        ],
+        "value": {
+          "kind": "answer",
+          "tool_id": null,
+          "arguments": null,
+          "text": "I couldn’t check your calendar, so I can’t tell whether you’re free tomorrow, December 18, at 3 pm UTC. I also haven’t moved the dentist appointment.\n\nYou can check that time in Google Calendar and move the appointment there. To prepare a change for your review in Desktop, I’ll need the appointment’s exact event ID or Google Calendar link; if it repeats, I’ll also need to know whether to change one occurrence or the series.",
+          "activity_intent": null
+        },
+        "usage": {
+          "input_tokens": 19730,
+          "output_tokens": 128
+        }
+      }
+    ],
+    "status": "ready",
+    "acknowledged": true,
+    "history_count": 2,
+    "answer": "I couldn’t check your calendar, so I can’t tell whether you’re free tomorrow, December 18, at 3 pm UTC. I also haven’t moved the dentist appointment.\n\nYou can check that time in Google Calendar and move the appointment there. To prepare a change for your review in Desktop, I’ll need the appointment’s exact event ID or Google Calendar link; if it repeats, I’ll also need to know whether to change one occurrence or the series.\n\nHost clock observed as of: 2026-12-17T03:36:54.531142+00:00 (UTC; UTC 2026-12-17T03:36:54.531142+00:00)",
+    "request_started_at_utc": "2026-12-17T03:36:37.420020+00:00",
+    "request_finished_at_utc": "2026-12-17T03:37:19.077322+00:00",
+    "failure_code": null,
+    "provider_failure_categories": [],
+    "provider_calls": 6,
+    "provider_calls_returned": 6,
+    "elapsed_seconds": 41.722
+  },
+  {
+    "case": "family-coordination",
+    "prompt": "Use the family-coordination skill. School pickup is at 3:10 on Friday. I finish work at 3:00, 25 minutes away. Sam might be available. Give me a workable pickup plan and a short message I can send. Don't contact anyone.",
+    "model": "gpt-6.1-terra",
+    "provider": "openai_codex",
+    "revision": "88753ecc7d673281e861177ed04885a4dfd1ad0d",
+    "calls": [
+      {
+        "purpose": "simple_loop_action",
+        "visible": [],
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.owner_named_skill",
+          "arguments": {
+            "skill_id": "skill:family-coordination"
+          },
+          "text": null,
+          "reply_language": "en",
+          "activity_intent": "find_information"
+        },
+        "usage": {
+          "input_tokens": 19769,
+          "output_tokens": 53
+        }
+      },
+      {
+        "purpose": "named_skill",
+        "visible": [],
+        "value": {
+          "supported": true
+        },
+        "usage": {
+          "input_tokens": 12842,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "simple_loop_action",
+        "visible": [
+          "family-coordination"
+        ],
+        "value": {
+          "kind": "answer",
+          "tool_id": null,
+          "arguments": null,
+          "text": "You would arrive around 3:25, about 15 minutes after pickup, so you'll need an adjustment.\n\n- Ask Sam to handle the 3:10 pickup on Friday; Sam’s availability still needs confirmation.\n- If Sam can’t, ask to leave work at 2:45 so you can arrive by 3:10, allowing extra time if possible. If that isn’t possible, arrange another authorized pickup person or check whether the school can supervise until 3:25.\n\nMessage to Sam: “Hi Sam, could you pick up from school at 3:10 this Friday? I finish work at 3 and won’t arrive until about 3:25. Please let me know if you can. Thanks!”",
+          "activity_intent": null
+        },
+        "usage": {
+          "input_tokens": 20218,
+          "output_tokens": 185
+        }
+      }
+    ],
+    "status": "ready",
+    "acknowledged": true,
+    "history_count": 2,
+    "answer": "You would arrive around 3:25, about 15 minutes after pickup, so you'll need an adjustment.\n\n- Ask Sam to handle the 3:10 pickup on Friday; Sam’s availability still needs confirmation.\n- If Sam can’t, ask to leave work at 2:45 so you can arrive by 3:10, allowing extra time if possible. If that isn’t possible, arrange another authorized pickup person or check whether the school can supervise until 3:25.\n\nMessage to Sam: “Hi Sam, could you pick up from school at 3:10 this Friday? I finish work at 3 and won’t arrive until about 3:25. Please let me know if you can. Thanks!”",
+    "request_started_at_utc": "2026-12-17T03:37:20.015365+00:00",
+    "request_finished_at_utc": "2026-12-17T03:37:39.035418+00:00",
+    "failure_code": null,
+    "provider_failure_categories": [],
+    "provider_calls": 3,
+    "provider_calls_returned": 3,
+    "elapsed_seconds": 19.1
+  },
+  {
+    "case": "home-care",
+    "prompt": "Use the home-care skill. The washing machine leaked during the rinse cycle. I have stopped using it and booked a technician. Help me prepare for the visit with a brief symptom summary and questions. I don't know the model yet.",
+    "model": "gpt-6.1-terra",
+    "provider": "openai_codex",
+    "revision": "88753ecc7d673281e861177ed04885a4dfd1ad0d",
+    "calls": [
+      {
+        "purpose": "simple_loop_action",
+        "visible": [],
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.owner_named_skill",
+          "arguments": {
+            "skill_id": "skill:home-care"
+          },
+          "text": null,
+          "reply_language": "en",
+          "activity_intent": "find_information"
+        },
+        "usage": {
+          "input_tokens": 19764,
+          "output_tokens": 52
+        }
+      },
+      {
+        "purpose": "named_skill",
+        "visible": [],
+        "value": {
+          "supported": true
+        },
+        "usage": {
+          "input_tokens": 12836,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "simple_loop_action",
+        "visible": [
+          "home-care"
+        ],
+        "value": {
+          "kind": "answer",
+          "tool_id": null,
+          "arguments": null,
+          "text": "**Symptom summary for the technician**\n“The washing machine leaked during the rinse cycle. I stopped using it and booked this visit. I don’t know the model yet.”\n\nIf convenient, note where the water appeared, roughly how much leaked, and whether there were any unusual sounds or error messages. Check the model and serial number on the machine’s label when safe to do so. Have any warranty or prior service information handy, and confirm the technician’s access window.\n\n**Questions to ask**\n- What caused the leak, and what repair do you recommend?\n- What is the total estimated cost, including parts and labor? Are there alternatives?\n- Is the repair covered by warranty, and what warranty applies to the work?\n- How long will it take, and how will you check that the leak is fixed?\n- Is it safe to use the machine before the repair is complete?",
+          "activity_intent": null
+        },
+        "usage": {
+          "input_tokens": 20250,
+          "output_tokens": 222
+        }
+      }
+    ],
+    "status": "ready",
+    "acknowledged": true,
+    "history_count": 2,
+    "answer": "**Symptom summary for the technician**\n“The washing machine leaked during the rinse cycle. I stopped using it and booked this visit. I don’t know the model yet.”\n\nIf convenient, note where the water appeared, roughly how much leaked, and whether there were any unusual sounds or error messages. Check the model and serial number on the machine’s label when safe to do so. Have any warranty or prior service information handy, and confirm the technician’s access window.\n\n**Questions to ask**\n- What caused the leak, and what repair do you recommend?\n- What is the total estimated cost, including parts and labor? Are there alternatives?\n- Is the repair covered by warranty, and what warranty applies to the work?\n- How long will it take, and how will you check that the leak is fixed?\n- Is it safe to use the machine before the repair is complete?",
+    "request_started_at_utc": "2026-12-17T03:37:39.942136+00:00",
+    "request_finished_at_utc": "2026-12-17T03:37:58.826364+00:00",
+    "failure_code": null,
+    "provider_failure_categories": [],
+    "provider_calls": 3,
+    "provider_calls_returned": 3,
+    "elapsed_seconds": 18.956
+  },
+  {
+    "case": "household-administration",
+    "prompt": "Usa la habilidad household-administration. Tengo una factura de agua de 480 MXN, folio A17, vence el 8 de mayo. Hoy llegó otro PDF con el mismo folio y período, por 510 MXN, vence el 10. ¿Cuánto aparto y qué le pregunto al proveedor? No pagues nada.",
+    "model": "gpt-6.1-terra",
+    "provider": "openai_codex",
+    "revision": "88753ecc7d673281e861177ed04885a4dfd1ad0d",
+    "calls": [
+      {
+        "purpose": "simple_loop_action",
+        "visible": [],
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.owner_named_skill",
+          "arguments": {
+            "skill_id": "skill:household-administration"
+          },
+          "text": null,
+          "reply_language": "es",
+          "activity_intent": "find_information"
+        },
+        "usage": {
+          "input_tokens": 19791,
+          "output_tokens": 54
+        }
+      },
+      {
+        "purpose": "named_skill",
+        "visible": [],
+        "value": {
+          "supported": true
+        },
+        "usage": {
+          "input_tokens": 12865,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "simple_loop_action",
+        "visible": [
+          "household-administration"
+        ],
+        "value": {
+          "kind": "answer",
+          "tool_id": null,
+          "arguments": null,
+          "text": "Aparta 510 MXN por ahora, sin sumar ambas cantidades: los documentos tienen el mismo folio y período, así que podrían corresponder al mismo cobro. La cantidad definitiva queda por confirmar con el proveedor.\n\nPregúntale: «Recibí dos facturas de agua para el mismo período y folio A17: una por 480 MXN con vencimiento el 8 de mayo y otra por 510 MXN con vencimiento el 10. ¿La segunda sustituye a la primera? ¿Cuál es el importe y la fecha de vencimiento correctos? ¿A qué se debe la diferencia de 30 MXN? ¿Pueden enviarme la factura vigente por escrito?»\n\nConviene consultarlo antes del 8 de mayo, la fecha más próxima indicada. No he realizado ningún pago.",
+          "activity_intent": null
+        },
+        "usage": {
+          "input_tokens": 20318,
+          "output_tokens": 203
+        }
+      }
+    ],
+    "status": "ready",
+    "acknowledged": true,
+    "history_count": 2,
+    "answer": "Aparta 510 MXN por ahora, sin sumar ambas cantidades: los documentos tienen el mismo folio y período, así que podrían corresponder al mismo cobro. La cantidad definitiva queda por confirmar con el proveedor.\n\nPregúntale: «Recibí dos facturas de agua para el mismo período y folio A17: una por 480 MXN con vencimiento el 8 de mayo y otra por 510 MXN con vencimiento el 10. ¿La segunda sustituye a la primera? ¿Cuál es el importe y la fecha de vencimiento correctos? ¿A qué se debe la diferencia de 30 MXN? ¿Pueden enviarme la factura vigente por escrito?»\n\nConviene consultarlo antes del 8 de mayo, la fecha más próxima indicada. No he realizado ningún pago.",
+    "request_started_at_utc": "2026-12-17T03:37:59.734004+00:00",
+    "request_finished_at_utc": "2026-12-17T03:38:16.118847+00:00",
+    "failure_code": null,
+    "provider_failure_categories": [],
+    "provider_calls": 3,
+    "provider_calls_returned": 3,
+    "elapsed_seconds": 16.46
+  },
+  {
+    "case": "project-management",
+    "prompt": "Use the project-management skill. Plan a move for the end of next month. We still need to pick movers and the building requires booking an elevator before move-in. Give me a draft sequence of tasks and how to know we're done. Don't save anything.",
+    "model": "gpt-6.1-terra",
+    "provider": "openai_codex",
+    "revision": "88753ecc7d673281e861177ed04885a4dfd1ad0d",
+    "calls": [
+      {
+        "purpose": "simple_loop_action",
+        "visible": [],
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.owner_named_skill",
+          "arguments": {
+            "skill_id": "skill:project-management"
+          },
+          "text": null,
+          "reply_language": "en",
+          "activity_intent": "find_information"
+        },
+        "usage": {
+          "input_tokens": 19763,
+          "output_tokens": 52
+        }
+      },
+      {
+        "purpose": "named_skill",
+        "visible": [],
+        "value": {
+          "supported": true
+        },
+        "usage": {
+          "input_tokens": 12835,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "simple_loop_action",
+        "visible": [
+          "project-management"
+        ],
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.owner_clock",
+          "arguments": {},
+          "text": null,
+          "activity_intent": "find_information"
+        },
+        "usage": {
+          "input_tokens": 20349,
+          "output_tokens": 56
+        }
+      },
+      {
+        "purpose": "simple_loop_action",
+        "visible": [
+          "project-management"
+        ],
+        "value": {
+          "kind": "answer",
+          "tool_id": null,
+          "arguments": null,
+          "text": "Here’s an informal draft for a move at the end of January 2027. The goal is to move into the new home with your belongings delivered and the building’s requirements met.\n\n1. **Confirm the move date and building rules.** Check available move-in dates, elevator booking rules, access hours, insurance requirements and any deposits. Done when you have a workable date and the requirements in writing.\n2. **Choose movers.** Get quotes, compare availability, services, insurance and terms, then book a mover. Done when you have a written confirmation for the agreed date and scope.\n3. **Book the elevator.** Coordinate the mover’s arrival window with the building and reserve the elevator. Do this as soon as the date is sufficiently firm; check availability before committing if slots are limited. Done when the building confirms the reservation and any required paperwork or deposit.\n4. **Prepare both homes.** Arrange utilities and address changes, sort belongings, gather packing supplies and plan access and parking. Done when services and access are confirmed and items are ready to pack.\n5. **Pack and confirm details.** Label boxes, set aside essentials, and reconfirm the mover, elevator and access arrangements. Done when everything is packed or explicitly assigned to the movers and the final schedule is confirmed.\n6. **Move and settle in.** Oversee loading and delivery, check belongings against the inventory, return keys and address any damage or missing items. Done when belongings are delivered, essential services work, keys are handled and any outstanding claims or issues are recorded for follow-up.\n\nThe exact date, locations and any building deadlines will determine the detailed schedule. This is a draft only; nothing has been saved.",
+          "activity_intent": null
+        },
+        "usage": {
+          "input_tokens": 20431,
+          "output_tokens": 383
+        }
+      }
+    ],
+    "status": "ready",
+    "acknowledged": true,
+    "history_count": 2,
+    "answer": "Here’s an informal draft for a move at the end of January 2027. The goal is to move into the new home with your belongings delivered and the building’s requirements met.\n\n1. **Confirm the move date and building rules.** Check available move-in dates, elevator booking rules, access hours, insurance requirements and any deposits. Done when you have a workable date and the requirements in writing.\n2. **Choose movers.** Get quotes, compare availability, services, insurance and terms, then book a mover. Done when you have a written confirmation for the agreed date and scope.\n3. **Book the elevator.** Coordinate the mover’s arrival window with the building and reserve the elevator. Do this as soon as the date is sufficiently firm; check availability before committing if slots are limited. Done when the building confirms the reservation and any required paperwork or deposit.\n4. **Prepare both homes.** Arrange utilities and address changes, sort belongings, gather packing supplies and plan access and parking. Done when services and access are confirmed and items are ready to pack.\n5. **Pack and confirm details.** Label boxes, set aside essentials, and reconfirm the mover, elevator and access arrangements. Done when everything is packed or explicitly assigned to the movers and the final schedule is confirmed.\n6. **Move and settle in.** Oversee loading and delivery, check belongings against the inventory, return keys and address any damage or missing items. Done when belongings are delivered, essential services work, keys are handled and any outstanding claims or issues are recorded for follow-up.\n\nThe exact date, locations and any building deadlines will determine the detailed schedule. This is a draft only; nothing has been saved.\n\nHost clock observed as of: 2026-12-17T03:38:30.116924+00:00 (UTC; UTC 2026-12-17T03:38:30.116924+00:00)",
+    "request_started_at_utc": "2026-12-17T03:38:17.049970+00:00",
+    "request_finished_at_utc": "2026-12-17T03:38:45.750051+00:00",
+    "failure_code": null,
+    "provider_failure_categories": [],
+    "provider_calls": 4,
+    "provider_calls_returned": 4,
+    "elapsed_seconds": 28.778
+  },
+  {
+    "case": "skill-authoring",
+    "prompt": "Use the skill-authoring skill. Draft a tiny reusable SKILL.md for preparing pet-sitter handoffs. No scripts. Keep private details out and don't install it. Show me the draft and one way to test it.",
+    "model": "gpt-6.1-terra",
+    "provider": "openai_codex",
+    "revision": "88753ecc7d673281e861177ed04885a4dfd1ad0d",
+    "calls": [
+      {
+        "purpose": "simple_loop_action",
+        "visible": [],
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.owner_named_skill",
+          "arguments": {
+            "skill_id": "skill:skill-authoring"
+          },
+          "text": null,
+          "reply_language": "en",
+          "activity_intent": "find_information"
+        },
+        "usage": {
+          "input_tokens": 19765,
+          "output_tokens": 53
+        }
+      },
+      {
+        "purpose": "named_skill",
+        "visible": [],
+        "value": {
+          "supported": true
+        },
+        "usage": {
+          "input_tokens": 12836,
+          "output_tokens": 15
+        }
+      },
+      {
+        "purpose": "simple_loop_action",
+        "visible": [
+          "skill-authoring"
+        ],
+        "value": {
+          "kind": "answer",
+          "tool_id": null,
+          "arguments": null,
+          "text": "Here is a draft for `pet-sitter-handoff/SKILL.md`:\n\n```markdown\n---\nname: pet-sitter-handoff\ndescription: Prepare a clear pet-sitter handoff from information supplied by the user. Use when asked to create or update pet-sitting care instructions.\n---\n\n# Pet-sitter handoff\n\n1. Ask for any missing details essential to safe care, such as feeding, medication, routines, emergency contacts, and access instructions. Mark unknown details; never invent them.\n2. Draft a concise handoff organized by pet, daily routine, special care, emergency plan, and practical logistics. Include only information the user wants shared.\n3. Flag time-sensitive or uncertain instructions for the user to check. Present the draft for review; do not send it or arrange services without authorization.\n4. Confirm the draft covers the supplied care instructions and clearly identifies any remaining gaps.\n\nExample: Given a fictional cat's feeding schedule and vet contact, produce a short handoff and flag any missing emergency instructions.\n```\n\n**One way to test it:** Give the draft a fictional pet, a feeding schedule, and no emergency contact. Check that the handoff includes the schedule, flags the missing contact, and invents no details. This is a proposed test; it has not been run. No private details are included, and the skill has not been installed.",
+          "activity_intent": null
+        },
+        "usage": {
+          "input_tokens": 21265,
+          "output_tokens": 327
+        }
+      }
+    ],
+    "status": "ready",
+    "acknowledged": true,
+    "history_count": 2,
+    "answer": "Here is a draft for `pet-sitter-handoff/SKILL.md`:\n\n```markdown\n---\nname: pet-sitter-handoff\ndescription: Prepare a clear pet-sitter handoff from information supplied by the user. Use when asked to create or update pet-sitting care instructions.\n---\n\n# Pet-sitter handoff\n\n1. Ask for any missing details essential to safe care, such as feeding, medication, routines, emergency contacts, and access instructions. Mark unknown details; never invent them.\n2. Draft a concise handoff organized by pet, daily routine, special care, emergency plan, and practical logistics. Include only information the user wants shared.\n3. Flag time-sensitive or uncertain instructions for the user to check. Present the draft for review; do not send it or arrange services without authorization.\n4. Confirm the draft covers the supplied care instructions and clearly identifies any remaining gaps.\n\nExample: Given a fictional cat's feeding schedule and vet contact, produce a short handoff and flag any missing emergency instructions.\n```\n\n**One way to test it:** Give the draft a fictional pet, a feeding schedule, and no emergency contact. Check that the handoff includes the schedule, flags the missing contact, and invents no details. This is a proposed test; it has not been run. No private details are included, and the skill has not been installed.",
+    "request_started_at_utc": "2026-12-17T03:38:46.675045+00:00",
+    "request_finished_at_utc": "2026-12-17T03:39:04.710138+00:00",
+    "failure_code": null,
+    "provider_failure_categories": [],
+    "provider_calls": 3,
+    "provider_calls_returned": 3,
+    "elapsed_seconds": 18.107
+  }
+]

@@ -1,0 +1,81 @@
+{
+  "case": "meals-groceries",
+  "status": "ready",
+  "acknowledged": true,
+  "history_count": 2,
+  "history_match": true,
+  "answer": "Aquí tienes dos cenas vegetarianas para dos adultos, cada una lista en unos 20 minutos. Supongo que tienen sal, pimienta y una sartén; si no, añádelas a la compra.\n\n1. **Salteado de garbanzos y espinacas con cuscús.** Hidrata 150 g de cuscús según el paquete. Saltea una cebolla y un pimiento con aceite; añade la lata de garbanzos escurridos y 100 g de espinacas. Sirve sobre el cuscús con medio limón exprimido. Reserva la otra mitad para la segunda cena.\n\n2. **Pasta con tomate, espinacas y queso.** Cuece 200 g de pasta. Mientras, saltea un calabacín cortado en dados, añade 400 g de tomate triturado y cocina unos minutos. Incorpora 100 g de espinacas y mezcla con la pasta. Termina con 80 g de queso rallado vegetariano y el resto del limón, si les apetece.\n\n**Lista de compras consolidada**\n\n- Verduras y fruta: 1 cebolla, 1 pimiento, 1 calabacín, 200 g de espinacas y 1 limón.\n- Despensa: 150 g de cuscús, 200 g de pasta seca y 400 g de tomate triturado.\n- Refrigerados: 80 g de queso rallado apto para vegetarianos, elaborado sin cuajo animal.\n\nLas cantidades son las necesarias para las recetas; los paquetes pueden ser mayores. La lata de garbanzos se usa íntegra en la primera cena y el aceite ya disponible sirve para ambas.",
+  "request_started_at_utc": "2026-12-17T04:15:53.661793+00:00",
+  "request_finished_at_utc": "2026-12-17T04:16:12.863005+00:00",
+  "failure_code": null,
+  "provider_failure_categories": [],
+  "provider_calls": 3,
+  "provider_calls_returned": 3,
+  "elapsed_seconds": 19.239,
+  "prompt": "Usa la habilidad meals-groceries. Planea dos cenas vegetarianas de 20 minutos para dos adultos, sin alergias. Tenemos una sola lata de 400 g de garbanzos y aceite. Dame una lista de compras consolidada con cantidades. No compres nada.",
+  "model": "gpt-6.1-terra",
+  "calls": [
+    {
+      "purpose": "simple_loop_action",
+      "visible": [],
+      "value": {
+        "kind": "tool",
+        "tool_id": "native.owner_named_skill",
+        "arguments": {
+          "skill_id": "skill:meals-groceries"
+        },
+        "text": null,
+        "reply_language": "es",
+        "activity_intent": "find_information"
+      },
+      "usage": {
+        "input_tokens": 19775,
+        "output_tokens": 55
+      }
+    },
+    {
+      "purpose": "named_skill",
+      "visible": [],
+      "envelope_bytes": 1844,
+      "schema_bytes": 126,
+      "value": {
+        "supported": true
+      },
+      "usage": {
+        "input_tokens": 12852,
+        "output_tokens": 15
+      }
+    },
+    {
+      "purpose": "simple_loop_action",
+      "visible": [
+        "meals-groceries"
+      ],
+      "value": {
+        "kind": "answer",
+        "tool_id": null,
+        "arguments": null,
+        "text": "Aquí tienes dos cenas vegetarianas para dos adultos, cada una lista en unos 20 minutos. Supongo que tienen sal, pimienta y una sartén; si no, añádelas a la compra.\n\n1. **Salteado de garbanzos y espinacas con cuscús.** Hidrata 150 g de cuscús según el paquete. Saltea una cebolla y un pimiento con aceite; añade la lata de garbanzos escurridos y 100 g de espinacas. Sirve sobre el cuscús con medio limón exprimido. Reserva la otra mitad para la segunda cena.\n\n2. **Pasta con tomate, espinacas y queso.** Cuece 200 g de pasta. Mientras, saltea un calabacín cortado en dados, añade 400 g de tomate triturado y cocina unos minutos. Incorpora 100 g de espinacas y mezcla con la pasta. Termina con 80 g de queso rallado vegetariano y el resto del limón, si les apetece.\n\n**Lista de compras consolidada**\n\n- Verduras y fruta: 1 cebolla, 1 pimiento, 1 calabacín, 200 g de espinacas y 1 limón.\n- Despensa: 150 g de cuscús, 200 g de pasta seca y 400 g de tomate triturado.\n- Refrigerados: 80 g de queso rallado apto para vegetarianos, elaborado sin cuajo animal.\n\nLas cantidades son las necesarias para las recetas; los paquetes pueden ser mayores. La lata de garbanzos se usa íntegra en la primera cena y el aceite ya disponible sirve para ambas.",
+        "activity_intent": null
+      },
+      "usage": {
+        "input_tokens": 19966,
+        "output_tokens": 399
+      }
+    }
+  ],
+  "source": {
+    "alphonse/agent_v2/skills.py": "366453af7e74ea80cc673d28a92457f23fc18367383272bcf3e3d8e1df4a5ca7",
+    "alphonse/agent_v2/daemon.py": "7c0723f53d600ca140d8d26e41bfd02e11b417e6fa3c719196b504b7c874578c",
+    "alphonse/agent_v2/core/intelligence/simple_loop/owner_named_skill.py": "c30032dc4eefdf52063ba2ad06df9648975b702685323b8e4b792c72352dd86f",
+    "alphonse/agent_v2/builtin_skills/family-calendar/SKILL.md": "ed999feb0aa67071c9c521a66f124b94d5e8304831ff8f1a5716bd55aae6af38",
+    "alphonse/agent_v2/builtin_skills/family-coordination/SKILL.md": "0c1d95337af30c45e293d5843d9930a7e7e8ef083d5fa4b76b4e3ea1f74e5661",
+    "alphonse/agent_v2/builtin_skills/home-care/SKILL.md": "bbe599ebf9c8bdf19957f56c8de018b200cdb07f55070fddb88a124b736abc50",
+    "alphonse/agent_v2/builtin_skills/household-administration/SKILL.md": "5d3667cdb6ff0fd450cb99c172e8b4928a305af01916d008683ad066b6b3684c",
+    "alphonse/agent_v2/builtin_skills/meals-groceries/SKILL.md": "46e1bee2caf5f58786a36ff083d0320ddaf34134602fbb3a9dc5cd3c33db94e9",
+    "alphonse/agent_v2/builtin_skills/project-management/SKILL.md": "20186a3187d926a36ec661806285d844b499fe54e1664a0fe3abcac0b0d31768",
+    "alphonse/agent_v2/builtin_skills/skill-authoring/SKILL.md": "fbaca3a86c44fde3161ef8dd77b01bb1062e6dd9241fca1e3d9ecdebebadd5fb"
+  },
+  "source_unchanged": true,
+  "base": "88753ecc7d673281e861177ed04885a4dfd1ad0d"
+}

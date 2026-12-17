@@ -1,7 +1,13 @@
 """Exercise the supported IPC operations used by Settings with disposable storage."""
+from pathlib import Path
+
 import pytest
 
 from alphonse.agent_v2.artifacts import SQLiteArtifactStore
+from alphonse.agent_v2.core.core import ToolExecutionContext
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_named_skill import read_reviewed_skill
+from alphonse.agent_v2.core.intelligence.task_state import TaskState
+from alphonse.agent_v2.core.messages import InMemoryMessageQueue
 from alphonse.agent_v2.core.scheduled_tasks import ScheduledTaskStore
 from alphonse.agent_v2.daemon import V2Daemon
 from alphonse.agent_v2.runtime import build_runtime_host
@@ -62,6 +68,52 @@ def test_settings_skill_package_lifecycle_and_member_denial(workspace, tmp_path)
     assert "updated fixture" in request("read_skill_file", skill_id=skill_id, path="SKILL.md")["content"]
     request("delete_skill", skill_id=skill_id)
     assert all(s["id"] != skill_id for s in request("skills")["skills"])
+
+
+def test_administrator_revises_and_restores_a_portable_draft(workspace, tmp_path):
+    """Exercise the Skill Authoring handoff independently of model quality."""
+    request, runtime, member = workspace
+    store = runtime.skill_store
+    name = "pet-sitter-handoff"
+    skill_id = f"skill:{name}"
+    definition = (
+        "---\nname: pet-sitter-handoff\ndescription: Prepare pet care instructions.\n---\n"
+        "List feeding times. Flag any missing emergency contact for the owner.\n"
+    )
+    source = tmp_path / "drafts" / name
+    source.mkdir(parents=True)
+    (source / "SKILL.md").write_text(definition)
+    draft = SkillStore(source.parent).get(name)
+    assert draft.instructions
+    assert store.get(name) is None
+
+    record = tmp_path / "workspace" / "feeding.txt"
+    record.write_text("Fictional cat, breakfast at 07:00")
+    request("install_skill", source_directory=str(source))
+    recovery = Path(store.management_status(skill_id)["recovery_directory"])
+    snapshots = set(recovery.glob(f"*/{name}/SKILL.md"))
+    edit = dict(skill_id=skill_id, path="SKILL.md")
+    change = "Ask which feeding times have changed."
+    revision = definition + change + "\n"
+    with pytest.raises(PermissionError, match="admin_required"):
+        request("write_skill_file", actor_user_id=member, content=revision, **edit)
+    assert request("read_skill_file", **edit)["content"] == definition
+    request("write_skill_file", content=revision, **edit)
+
+    def fresh_read():
+        context = ToolExecutionContext(
+            task=TaskState(user=runtime.user_store.admin_user().user_id, goal=f"Use {name}."),
+            messages=InMemoryMessageQueue(), skill_store=SkillStore(store.skills_dir),
+            artifact_resources=runtime.core.artifact_resources, cancellation_checker=lambda: False,
+        )
+        return read_reviewed_skill({"skill_id": skill_id}, context=context)["instructions"]
+
+    assert fresh_read() == draft.instructions + "\n" + change
+    previous, = set(recovery.glob(f"*/{name}/SKILL.md")) - snapshots
+    assert previous.read_text() == definition
+    request("write_skill_file", content=previous.read_text(), **edit)
+    assert fresh_read() == draft.instructions
+    assert record.read_text() == "Fictional cat, breakfast at 07:00"
 
 
 def test_settings_retired_artifact_commands_preserve_files(workspace, tmp_path):

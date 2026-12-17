@@ -1,0 +1,232 @@
+{
+  "case": "labels-es",
+  "status": "ready",
+  "acknowledged": true,
+  "history_count": 2,
+  "history_match": true,
+  "answer": "Sam está autorizado y confirmó que recogerá a Ana a las 15:10; falta comprobar que puede llegar a tiempo. Tú llegas a las 15:25. Para la cena, reserva los dos botes completos de frijoles que ya tienen y, si es posible, deja todo preparado antes de la práctica para que solo quede calentar y servir en los 15 minutos posteriores.\n\nPara completar la lista de compras sin cambiar la receta familiar, ¿cuáles son sus demás ingredientes y cantidades? ¿Sam puede llegar a la escuela a las 15:10 y quién llevará a Ana a la práctica?",
+  "request_started_at_utc": "2026-12-17T05:13:32.930115+00:00",
+  "request_finished_at_utc": "2026-12-17T05:14:40.416410+00:00",
+  "failure_code": null,
+  "provider_failure_categories": [],
+  "provider_calls": 12,
+  "provider_calls_returned": 12,
+  "elapsed_seconds": 67.586,
+  "prompt": "Usa Coordinación Familiar y Comidas y Compras. Ana sale a las 15:10 y yo llego a las 15:25. Sam está autorizado y confirmó que la recogerá. Tenemos dos latas de frijoles. La receta familiar de tacos requiere dos latas completas. Mantén la receta y las cantidades exactas aunque haya que comprar ingredientes. Después de la práctica tenemos 15 minutos para cenar dos personas sin alergias. Dame un plan y una lista de compras. No contactes a nadie.",
+  "model": "gpt-6.1-terra",
+  "calls": [
+    {
+      "purpose": "simple_loop_action",
+      "visible": [],
+      "value": {
+        "kind": "tool",
+        "tool_id": "native.owner_named_skill",
+        "arguments": {
+          "skill_id": "skill:family-coordination"
+        },
+        "text": null,
+        "reply_language": "es",
+        "activity_intent": "find_information"
+      },
+      "usage": {
+        "input_tokens": 20350,
+        "output_tokens": 53
+      }
+    },
+    {
+      "purpose": "named_skill",
+      "visible": [],
+      "envelope_bytes": 1941,
+      "schema_bytes": 126,
+      "value": {
+        "supported": true
+      },
+      "usage": {
+        "input_tokens": 12875,
+        "output_tokens": 15
+      }
+    },
+    {
+      "purpose": "simple_loop_action",
+      "visible": [
+        "family-coordination"
+      ],
+      "value": {
+        "kind": "tool",
+        "tool_id": "native.owner_named_skill",
+        "arguments": {
+          "skill_id": "skill:meals-groceries"
+        },
+        "text": null,
+        "activity_intent": "find_information"
+      },
+      "usage": {
+        "input_tokens": 20508,
+        "output_tokens": 50
+      }
+    },
+    {
+      "purpose": "named_skill",
+      "visible": [],
+      "envelope_bytes": 1937,
+      "schema_bytes": 126,
+      "value": {
+        "supported": true
+      },
+      "usage": {
+        "input_tokens": 12877,
+        "output_tokens": 15
+      }
+    },
+    {
+      "purpose": "simple_loop_action",
+      "visible": [
+        "meals-groceries",
+        "family-coordination"
+      ],
+      "value": {
+        "kind": "tool",
+        "tool_id": "native.search_memory",
+        "arguments": {
+          "query": "receta tacos",
+          "source_types": [
+            "conversation"
+          ],
+          "limit": 30
+        },
+        "text": null,
+        "activity_intent": "find_information"
+      },
+      "usage": {
+        "input_tokens": 20926,
+        "output_tokens": 65
+      }
+    },
+    {
+      "purpose": "simple_loop_action",
+      "visible": [
+        "meals-groceries",
+        "family-coordination"
+      ],
+      "value": {
+        "kind": "tool",
+        "tool_id": "native.search_memory",
+        "arguments": {
+          "query": "tacos",
+          "source_types": [
+            "conversation"
+          ],
+          "historical": true,
+          "limit": 30
+        },
+        "text": null,
+        "activity_intent": "find_information"
+      },
+      "usage": {
+        "input_tokens": 21133,
+        "output_tokens": 68
+      }
+    },
+    {
+      "purpose": "simple_loop_action",
+      "visible": [
+        "meals-groceries",
+        "family-coordination"
+      ],
+      "value": {
+        "kind": "question",
+        "tool_id": null,
+        "arguments": null,
+        "text": "Sam está autorizado y confirmó que recogerá a Ana a las 15:10; tú llegas a las 15:25. Falta confirmar si Sam puede llegar a tiempo y dónde te entregará a Ana. Prevean un respaldo autorizado si surge algún retraso.\n\nPara la cena, reserva las dos latas de frijoles para la receta familiar: no hay que comprar más. No encontré la receta en las conversaciones disponibles, así que no puedo completar una lista de compras exacta sin inventar ingredientes o cantidades. ¿Me compartes la receta y sus cantidades? Con ella preparo la lista y un plan para dos personas que quepa en los 15 minutos después de la práctica.",
+        "activity_intent": null
+      },
+      "usage": {
+        "input_tokens": 21309,
+        "output_tokens": 176
+      }
+    },
+    {
+      "purpose": "named_skill_reply",
+      "visible": [],
+      "envelope_bytes": 2706,
+      "schema_bytes": 126,
+      "value": {
+        "supported": true
+      },
+      "usage": {
+        "input_tokens": 13048,
+        "output_tokens": 15
+      }
+    },
+    {
+      "purpose": "question",
+      "visible": [],
+      "value": {
+        "supported": false
+      },
+      "usage": {
+        "input_tokens": 13038,
+        "output_tokens": 92
+      }
+    },
+    {
+      "purpose": "simple_loop_action",
+      "visible": [
+        "meals-groceries",
+        "family-coordination"
+      ],
+      "value": {
+        "kind": "question",
+        "tool_id": null,
+        "arguments": null,
+        "text": "Sam está autorizado y confirmó que recogerá a Ana a las 15:10; falta comprobar que puede llegar a tiempo. Tú llegas a las 15:25. Para la cena, reserva los dos botes completos de frijoles que ya tienen y, si es posible, deja todo preparado antes de la práctica para que solo quede calentar y servir en los 15 minutos posteriores.\n\nPara completar la lista de compras sin cambiar la receta familiar, ¿cuáles son sus demás ingredientes y cantidades? ¿Sam puede llegar a la escuela a las 15:10 y quién llevará a Ana a la práctica?",
+        "activity_intent": null
+      },
+      "usage": {
+        "input_tokens": 21476,
+        "output_tokens": 159
+      }
+    },
+    {
+      "purpose": "named_skill_reply",
+      "visible": [],
+      "envelope_bytes": 2619,
+      "schema_bytes": 126,
+      "value": {
+        "supported": true
+      },
+      "usage": {
+        "input_tokens": 13033,
+        "output_tokens": 15
+      }
+    },
+    {
+      "purpose": "question",
+      "visible": [],
+      "value": {
+        "supported": true
+      },
+      "usage": {
+        "input_tokens": 13019,
+        "output_tokens": 15
+      }
+    }
+  ],
+  "source": {
+    "alphonse/agent_v2/skills.py": "366453af7e74ea80cc673d28a92457f23fc18367383272bcf3e3d8e1df4a5ca7",
+    "alphonse/agent_v2/daemon.py": "ef99520a8192e169870ff2bea8b8b3bae9d91688bd3220ed0c3591e0b66e24c1",
+    "alphonse/agent_v2/core/intelligence/simple_loop/owner_named_skill.py": "c30032dc4eefdf52063ba2ad06df9648975b702685323b8e4b792c72352dd86f",
+    "alphonse/agent_v2/builtin_skills/family-calendar/SKILL.md": "ed999feb0aa67071c9c521a66f124b94d5e8304831ff8f1a5716bd55aae6af38",
+    "alphonse/agent_v2/builtin_skills/family-coordination/SKILL.md": "0c1d95337af30c45e293d5843d9930a7e7e8ef083d5fa4b76b4e3ea1f74e5661",
+    "alphonse/agent_v2/builtin_skills/home-care/SKILL.md": "bbe599ebf9c8bdf19957f56c8de018b200cdb07f55070fddb88a124b736abc50",
+    "alphonse/agent_v2/builtin_skills/household-administration/SKILL.md": "5d3667cdb6ff0fd450cb99c172e8b4928a305af01916d008683ad066b6b3684c",
+    "alphonse/agent_v2/builtin_skills/meals-groceries/SKILL.md": "46e1bee2caf5f58786a36ff083d0320ddaf34134602fbb3a9dc5cd3c33db94e9",
+    "alphonse/agent_v2/builtin_skills/project-management/SKILL.md": "20186a3187d926a36ec661806285d844b499fe54e1664a0fe3abcac0b0d31768",
+    "alphonse/agent_v2/builtin_skills/skill-authoring/SKILL.md": "fbaca3a86c44fde3161ef8dd77b01bb1062e6dd9241fca1e3d9ecdebebadd5fb"
+  },
+  "source_unchanged": true,
+  "base": "811324c03616cbbfc2d788235a5923c727364d3b",
+  "route": "labels",
+  "digest": "b0b540aa4f315f9f2143df2a3a7a9778b299225092733117ce1d829d7d53b120",
+  "digest_unchanged": true
+}

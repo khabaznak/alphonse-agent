@@ -163,7 +163,8 @@ def test_skill_overview_does_not_inventory_packages_and_detail_is_scoped(store, 
     from alphonse.agent_v2.runtime import build_runtime_host
     from alphonse.agent_v2.users import V2UserStore
 
-    package(store.skills_dir, name='first')
+    package(store._bundled_skills_dir(), name='first')
+    package(store._bundled_skills_dir(), name='second')
     package(store.skills_dir, name='second')
     users = V2UserStore(':memory:')
     users.set_workspace_root(tmp_path)
@@ -178,6 +179,8 @@ def test_skill_overview_does_not_inventory_packages_and_detail_is_scoped(store, 
     params = {'actor_user_id': 'alex'}
     overview = daemon.ipc._dispatch({'method': 'skills_overview', 'params': params})
     assert [item['id'] for item in overview['skills']] == ['skill:first', 'skill:second']
+    assert [item['bundled'] for item in overview['skills']] == [True, False]
+    assert all('directory' not in item for item in overview['skills'])
     assert inspected == []
     detail = daemon.ipc._dispatch({'method': 'skills', 'params': {**params, 'skill_id': 'skill:second'}})
     assert [item['id'] for item in detail['skills']] == ['skill:second']

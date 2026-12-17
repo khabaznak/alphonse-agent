@@ -7,6 +7,7 @@ not dispatch replies, start other integrations, or drain the legacy outbox.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from functools import partial
 import os
 import math
 import threading
@@ -20,7 +21,7 @@ from alphonse.agent_v2.integrations.telegram.runtime import TelegramHttpClient
 
 class TelegramOwnerListener:
     def __init__(self, queue: SQLiteMessageQueue, integration_store, integration_id: str, *,
-                 client_factory: Callable = TelegramHttpClient,
+                 client_factory: Callable = partial(TelegramHttpClient, require_private_receipt=True),
                  clock: Callable = lambda: datetime.now(timezone.utc), poll_interval: float = 1.0,
                  activity_interval: float = 4.0):
         if (type(queue) is not SQLiteMessageQueue or not queue.experimental_claim_fencing

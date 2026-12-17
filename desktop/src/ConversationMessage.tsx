@@ -20,6 +20,21 @@ function sourceLabel(source: string): string {
   return source.replace(/[-_]/g, " ").replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
+// Preserve the original clock notes in history and on demand. Only collapse
+// the exact terminal timestamp format, never additional prose or a quotation.
+const CLOCK_NOTE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?[+-]\d\d:\d\d \([A-Za-z0-9_+./-]+; UTC \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?\+00:00\)$/;
+function AssistantText({ content, markdown }: { content: string; markdown: boolean }) {
+  const prefix = "\n\nHost clock observed as of: ";
+  const index = content.lastIndexOf(prefix);
+  const notes = index > 0 ? content.slice(index + prefix.length).split(/; (?=\d)/) : [];
+  const collapse = notes.length > 0 && notes.every(note => CLOCK_NOTE.test(note));
+  const body = collapse ? content.slice(0, index) : content;
+  return <>
+    {markdown ? <div className="message-markdown"><ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown></div> : body}
+    {collapse && <details className="message-clock"><summary>Clock details</summary>{content.slice(index + 2)}</details>}
+  </>;
+}
+
 function OutlookInboxCount({ result }: { result: OutlookInboxResult }) {
   const count = new Intl.NumberFormat(result.locale).format(result.count);
   const checkedAt = new Intl.DateTimeFormat(result.locale, {
@@ -54,8 +69,8 @@ export function ConversationMessage({ message, timezone, projectName = "", rende
       : message.role === "assistant" && message.private_reply_owner && message.private_reply_surface
         ? <>{message.private_card_companion && <p dir="auto">{message.private_card_companion}</p>}
           <PrivateProviderResult key={message.private_reply_surface.surfaceId} surface={message.private_reply_surface} /></>
-      : message.role === "assistant" && renderMarkdown && !message.private_reply_plain_text
-        ? <div className="message-markdown"><ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>{message.content}</ReactMarkdown></div>
+      : message.role === "assistant" && !message.private_reply_plain_text
+        ? <AssistantText content={message.content} markdown={renderMarkdown} />
         : message.content}
     {message.committed_effect?.kind === "scheduled_task_cancelled" && <aside aria-label="Verified cancellation">
       Scheduled task cancelled: {message.committed_effect.name}.

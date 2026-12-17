@@ -1,0 +1,72 @@
+{
+  "completed_utc": "2026-12-17T05:15:10.775996+00:00",
+  "reports": [
+    {
+      "ack": 1797484500040,
+      "failure": false,
+      "issued": 1,
+      "missed": 0,
+      "playbacks": [],
+      "state": "elapsed",
+      "title": "muted",
+      "visual": 1797484501565
+    },
+    {
+      "ack": 1797484501790,
+      "failure": false,
+      "issued": 1,
+      "missed": 0,
+      "playbacks": [
+        {
+          "end": 1797484504244,
+          "start": 1797484503327
+        }
+      ],
+      "state": "elapsed",
+      "title": "silent",
+      "visual": 1797484503329
+    },
+    {
+      "ack": 1797484504785,
+      "failure": true,
+      "issued": 1,
+      "missed": 0,
+      "playbacks": [
+        {
+          "end": 1797484506414,
+          "error": "Alert playback failed",
+          "start": 1797484506321
+        }
+      ],
+      "state": "elapsed",
+      "title": "invalid",
+      "visual": 1797484506322
+    },
+    {
+      "ack": 1797484506791,
+      "failure": false,
+      "issued": 1,
+      "missed": 0,
+      "playbacks": [
+        {
+          "end": 1797484508860,
+          "start": 1797484508332
+        }
+      ],
+      "state": "elapsed",
+      "title": "default",
+      "visual": 1797484508333
+    }
+  ],
+  "errors": [],
+  "source": {
+    "desktop/src-tauri/src/main.rs": "8f0f83e3cb36922aa3264d545e236d38920b04830d993305daa6e012611bfa72",
+    "desktop/src/OwnerTimers.tsx": "316cf4f7f2b36c2f78af4c2acaf1220cffbe7c355aff5143af1c552988382591",
+    "desktop/src/api.ts": "1a01d947404864ac19c8f2dc4ee1b18be854ebf54ae1f0324cbfd37bb173dd63",
+    "docs/agent-loop/evidence/skills-419-final/audio/probe.tsx": "8b1af432aab83144f36905f6d6cb9b38550fa194e689cd07ee14249f1a05b7cc",
+    "docs/agent-loop/evidence/skills-419-final/audio/observe.ts": "97936e616a78d4f366b8b73e01e428282e656bcf18d9b48812c1d82a6946807b",
+    "docs/agent-loop/evidence/skills-419-final/audio/rehearse.py": "1c05849f7bf0a329a67bd510308042df9d18aaa81b5a2a58a989e57ead0aed46",
+    "alphonse/agent_v2/owner_timers.py": "edf1201257fa29dc95d6ecbf384960780e05066a625a37381d4818e44a818006",
+    "alphonse/agent_v2/timed_sessions.py": "69fb346ccc0adc24d323754ef8e403a194ed31f461e0a145ad4edb96710b3d17"
+  }
+}

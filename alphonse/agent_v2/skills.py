@@ -82,7 +82,7 @@ class SkillStore:
                 if path.name.startswith(".skill-") or not (path.is_dir() or path.is_symlink()):
                     continue
                 try:
-                    record = self._read_skill(path)
+                    record = self._read_installed(path)
                     records[record.skill_id] = record
                 except (OSError, UnicodeDecodeError, ValueError, yaml.YAMLError) as exc:
                     diagnostic = {"directory": str(path), "error": str(exc),
@@ -100,6 +100,44 @@ class SkillStore:
         if not bundled.is_dir() or bundled.is_symlink():
             return None
         return self._read_skill(bundled)
+
+    def resolve_named(self, skill_id: str) -> SkillRecord | None:
+        """Check only the requested package, including possible shadowing entries.
+
+        Directory names are the package identities. Reject ambiguous spellings
+        and never fall through a broken household override to a bundled copy.
+        A catalog-wide scan of package contents is unnecessary for this read.
+        """
+        name = _validate_skill_name(skill_id.removeprefix("skill:"))
+        bundled = self._bundled_skills_dir()
+        target = None
+        try:
+            for root in (self.skills_dir, bundled):
+                match = None
+                try:
+                    for path in root.iterdir():
+                        identity = unicodedata.normalize("NFKC", path.name)
+                        if identity.casefold() != name.casefold():
+                            continue
+                        if identity != name or match is not None:
+                            return None
+                        match = path
+                except FileNotFoundError:
+                    if root != bundled:
+                        return None
+                if target is None:
+                    target = match
+            return self._read_installed(target) if target is not None else None
+        except (OSError, ValueError, yaml.YAMLError):
+            return None
+
+    def _read_installed(self, path: Path) -> SkillRecord:
+        # Inspection and file reads address the canonical path. A normalized
+        # spelling must point at that very entry on this filesystem.
+        canonical = path.with_name(unicodedata.normalize("NFKC", path.name))
+        if canonical != path and not canonical.samefile(path):
+            raise ValueError("skill_directory_name_mismatch")
+        return self._read_skill(path)
 
     def can_use(self, skill_id: str, actor: str) -> bool:
         """Installed packages are household-shared; private data is not package content.

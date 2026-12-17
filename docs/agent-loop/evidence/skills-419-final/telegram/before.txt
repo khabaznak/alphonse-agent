@@ -1,0 +1,32 @@
+{"case": "accepted", "sends": [["123", "Guardé tu recordatorio."], ["123", "Riega las plantas."]], "due": "2026-12-17T05:18:25+00:00", "receipt": ["provider_accepted", "201"], "agenda": "delivered", "model_calls": 3, "blocked": true}
+.{"case": "lost", "sends": [["123", "Guardé tu recordatorio."], ["123", "Riega las plantas."]], "due": "2026-12-17T05:18:26+00:00", "receipt": ["started_unconfirmed", ""], "agenda": "unconfirmed", "model_calls": 2, "blocked": false}
+.{"case": "denied", "sends": [["123", "Guardé tu recordatorio."], ["123", "Riega las plantas."]], "due": "2026-12-17T05:18:27+00:00", "receipt": ["started_unconfirmed", ""], "agenda": "unconfirmed", "model_calls": 2, "blocked": false}
+.{"case": "revoked", "sends": [["123", "Guardé tu recordatorio."]], "due": "2026-12-17T05:18:28+00:00", "receipt": null, "agenda": null, "model_calls": 2, "blocked": false}
+.FFF
+=================================== FAILURES ===================================
+______________ test_owner_reminder_provider_boundary[wrong_chat] _______________
+tests/test_dojo_telegram_reminder_delivery.py:222: in test_owner_reminder_provider_boundary
+    assert receipt() == ('started_unconfirmed', '')
+E   AssertionError: assert ('provider_accepted', '201') == ('started_unconfirmed', '')
+E
+E     At index 0 diff: 'provider_accepted' != 'started_unconfirmed'
+E     Use -v to get more diff
+______________ test_owner_reminder_provider_boundary[invalid_id] _______________
+tests/test_dojo_telegram_reminder_delivery.py:222: in test_owner_reminder_provider_boundary
+    assert receipt() == ('started_unconfirmed', '')
+E   AssertionError: assert ('provider_accepted', 'True') == ('started_unconfirmed', '')
+E
+E     At index 0 diff: 'provider_accepted' != 'started_unconfirmed'
+E     Use -v to get more diff
+______________ test_owner_reminder_provider_boundary[invalid_ok] _______________
+tests/test_dojo_telegram_reminder_delivery.py:222: in test_owner_reminder_provider_boundary
+    assert receipt() == ('started_unconfirmed', '')
+E   AssertionError: assert ('provider_accepted', '201') == ('started_unconfirmed', '')
+E
+E     At index 0 diff: 'provider_accepted' != 'started_unconfirmed'
+E     Use -v to get more diff
+=========================== short test summary info ============================
+FAILED tests/test_dojo_telegram_reminder_delivery.py::test_owner_reminder_provider_boundary[wrong_chat]
+FAILED tests/test_dojo_telegram_reminder_delivery.py::test_owner_reminder_provider_boundary[invalid_id]
+FAILED tests/test_dojo_telegram_reminder_delivery.py::test_owner_reminder_provider_boundary[invalid_ok]
+3 failed, 4 passed, 11 deselected in 8.81s

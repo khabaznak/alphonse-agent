@@ -42,12 +42,14 @@ class TelegramRuntimeStats:
 class TelegramHttpClient:
     """Small Telegram Bot API client."""
 
-    def __init__(self, *, bot_token: str, urlopen: Callable[..., Any] | None = None) -> None:
+    def __init__(self, *, bot_token: str, urlopen: Callable[..., Any] | None = None,
+                 require_private_receipt: bool = False) -> None:
         token = str(bot_token or "").strip()
         if not token:
             raise ValueError("telegram_bot_token_required")
         self.bot_token = token
         self._urlopen = urlopen or request.urlopen
+        self._require_private_receipt = require_private_receipt
 
     def get_updates(self, *, offset: int | None = None, timeout: int = 0) -> list[dict[str, Any]]:
         payload: dict[str, Any] = {
@@ -79,6 +81,14 @@ class TelegramHttpClient:
             )
         body = result.get("result") if isinstance(result, dict) else {}
         message_id = body.get("message_id") if isinstance(body, dict) else ""
+        if self._require_private_receipt:
+            # The owner ledger treats a returned ID as proof of acceptance.
+            # A missing or conflicting receipt must leave that send uncertain.
+            chat = body.get("chat") if isinstance(body, dict) else None
+            if (result.get("ok") is not True or type(message_id) is not int or message_id <= 0
+                    or not isinstance(chat, dict) or chat.get("type") != "private"
+                    or type(chat.get("id")) is not int or str(chat["id"]) != str(chat_id)):
+                raise RuntimeError("telegram_owner_reply_unconfirmed")
         return str(message_id or "").strip()
 
     def describe_inbound(self, raw: dict[str, Any]) -> list[AttachmentDescriptor]:
@@ -110,13 +120,33 @@ class TelegramHttpClient:
         with open(path, "rb") as handle: result = self._post_multipart(endpoint, {"chat_id": str(chat_id), "caption": str(caption or "")}, field, handle.read(), str(getattr(asset, "filename", "attachment")))
         body = result.get("result") if isinstance(result, dict) else {}; return str(body.get("message_id") or "") if isinstance(body, dict) else ""
 
+    def _decode_response(self, endpoint: str, data: bytes) -> Any:
+        if not self._require_private_receipt or endpoint not in ("sendMessage", "sendDocument"):
+            return json.loads(data.decode("utf-8", errors="ignore"))
+
+        def unique_object(pairs):
+            result = dict(pairs)
+            if len(result) != len(pairs):
+                raise ValueError("duplicate receipt field")
+            return result
+
+        try:
+            # Do not repair corrupt bytes or let a later field replace a conflicting one.
+            parsed = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
+            # Reject non-finite numbers and unpaired Unicode escapes anywhere in the response.
+            json.dumps(parsed, allow_nan=False, ensure_ascii=False).encode("utf-8")
+        except (ValueError, RecursionError):
+            raise RuntimeError("telegram_owner_reply_unconfirmed") from None
+        return parsed
+
     def _post_multipart(self, endpoint: str, fields: dict[str, str], field: str, content: bytes, name: str) -> dict[str, Any]:
         boundary = "----alphonse" + secrets.token_hex(16)
         parts: list[bytes] = []
         for key, value in fields.items(): parts.extend([f"--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n".encode()])
         mime = mimetypes.guess_type(name)[0] or "application/octet-stream"; parts.extend([f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n".encode(), content, b"\r\n", f"--{boundary}--\r\n".encode()])
         req = request.Request(f"https://api.telegram.org/bot{self.bot_token}/{endpoint}", data=b"".join(parts), method="POST", headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
-        with self._urlopen(req, timeout=30) as response: parsed = json.loads(response.read().decode("utf-8", errors="ignore"))
+        with self._urlopen(req, timeout=30) as response:
+            parsed = self._decode_response(endpoint, response.read())
         if not isinstance(parsed, dict) or not parsed.get("ok"): raise RuntimeError(f"telegram_{endpoint}_failed")
         return parsed
 
@@ -139,8 +169,7 @@ class TelegramHttpClient:
         data = parse.urlencode(payload).encode("utf-8")
         req = request.Request(url, data=data, method="POST")
         with self._urlopen(req, timeout=10) as response:
-            body = response.read().decode("utf-8", errors="ignore")
-        parsed = json.loads(body)
+            parsed = self._decode_response(endpoint, response.read())
         if not isinstance(parsed, dict) or not parsed.get("ok"):
             description = parsed.get("description") if isinstance(parsed, dict) else "invalid response"
             raise RuntimeError(f"telegram_{endpoint}_failed: {description}")

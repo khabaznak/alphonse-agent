@@ -1,16 +1,47 @@
 # Maintaining existing skill resources
 
-**Current runtime limit:** This document describes a native maintenance workflow
-and historical V3 test evidence. The owner-only simple loop does not yet provide
-general skill resource/script execution or the complete maintenance workflow.
-The package and data recovery rules below remain relevant to supported management
-operations; their presence does not make the conversational workflow available.
+## Desktop administrator workflow
+
+An owner can request a draft or a review in conversation. Loading Skill
+Authoring provides instructions only. If the conversation lacks a supported
+editing tool, hand the administrator the draft or proposed change, the tests
+performed and the remaining checks. Keep publication pending.
+
+1. Open **Settings → Skills & appearances → Manage packages**. Choose **New
+   skill** for plain instructions or **Install package** for a reviewed
+   directory containing `SKILL.md`. Keep private data, credentials and
+   machine configuration outside the package.
+2. To revise a bundled default, select **Package → Customize for household**.
+   Check the active definition, files and revision. Compare existing edits
+   before accepting any replacement. Leave conflicting edits intact until
+   the administrator decides.
+3. Validate the proposed package and behavior using disposable data. After
+   authorization, save focused text changes in **Instructions** or **Files**,
+   or use **Update package** for a complete reviewed directory. Reopen the
+   saved definition and test an ordinary use in a fresh conversation.
+4. If recovery is needed, use **Open recovery folder** in the Package tab
+   where available. Compare the retained files against the active revision.
+   Restore the intended reusable changes through a new reviewed edit and
+   verify the result. Preserve current household data and account bindings.
+   Reverting files cannot undo external actions.
+
+The [Settings checks](../tests/test_desktop_settings_workspace.py) exercise
+this handoff through in-process IPC dispatch with disposable users and
+packages. They verify authorization, saved revisions, fresh guidance reads
+and recovery. The UI and conversational behavior need independent review.
+
+## Historical maintenance tool
+
+The following procedure applies only on hosts that explicitly expose the
+required management and execution tools. The owner loop's named skill reader
+does not provide general resource or script execution. Desktop file edits
+do not automatically run script checks.
 
 Issue [#29](https://github.com/khabaznak/alphonse-agent/issues/29) extends the
 standard package lifecycle with `native.skill_maintain`. Scripts remain ordinary
 skill resources invoked by native Bash, without artifact registration.
 
-## Authorized workflow
+### Authorized workflow
 
 Select the owning skill and relevant additional expertise normally. Inspect the
 failure and source with native Bash and `native.skill_read`. A household
@@ -50,7 +81,7 @@ rejected. Checks are native trusted host Bash, **not an OS sandbox**. They recei
 no newly resolved skill account/data bindings; maintenance grants no additional
 service permissions. Existing account/binding revocation remains effective.
 
-## Provenance, conflicts and recovery
+### Provenance, conflicts and recovery
 
 A bundled skill becomes an explicit household override only after successful
 validation. The bundled original is untouched. Existing provenance and the base
@@ -84,7 +115,7 @@ repeated after an uncertain result. Explain missing dependencies/access and the
 retained recovery location when work cannot continue. Direct trusted Bash and admin
 file edits still require normal care; they do not gain transaction guarantees.
 
-## Acceptance evidence
+### Acceptance evidence
 
 `tests/test_skill_maintenance.py` creates all program, package, user, binding and
 data fixtures in temporary directories. It runs the real V3 processor, native

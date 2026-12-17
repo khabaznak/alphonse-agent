@@ -114,9 +114,16 @@ def test_unrelated_answer_does_not_need_clock_or_timezone(tmp_path, monkeypatch)
 def test_invalid_timezone_does_not_produce_clock_answer(tmp_path, monkeypatch):
     daemon, message_id, status, *_ = run_worker(tmp_path, monkeypatch, invalid_zone=True)
     try:
-        assert status != 'ready'
-        with pytest.raises((ValueError, RuntimeError, OwnerRecoveryUnavailable)):
-            daemon.take_owner_desktop_draft(message_id)
+        # A failed read is an observation (Decision 007). The fixture's
+        # independent answer can still be delivered, without clock evidence.
+        assert status == 'ready'
+        checkpoint, _ = daemon._owner_checkpoints[message_id]
+        _, observations = checkpoint.load(expected_version=checkpoint.version)
+        clocks = [item for item in observations.values() if item.get('tool_id') == 'native.owner_clock']
+        assert len(clocks) == 1
+        assert clocks[0]['tool_outcome'] == {'status': 'failed', 'reason': 'read_unavailable'}
+        assert 'clock_observation' not in clocks[0]
+        assert daemon.take_owner_desktop_draft(message_id)['message'] == 'Synthetic response.'
     finally:
         daemon.stop()
 

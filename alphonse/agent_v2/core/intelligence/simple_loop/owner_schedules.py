@@ -4,6 +4,7 @@ from __future__ import annotations
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 from alphonse.agent_v2.core.scheduled_tasks import ScheduledTaskStore, schedule_summary
 from alphonse.agent_v2.core.tools.registry import ToolDefinition
+from alphonse.agent_v2.desktop_reminder_series import open_rows
 
 OWNER_SCHEDULES_TOOL_ID = 'native.owner_schedules'
 MAX_SCHEDULES = 100
@@ -48,7 +49,7 @@ def execute_owner_schedules(arguments, *, context):
     reminder_store = owner_store if isinstance(owner_store, ScheduledTaskStore) else context.schedule_store
     with reminder_store._connect() as conn:
         table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_desktop_reminders'").fetchone()
-        reminders = conn.execute("SELECT id,message,due_at,state FROM owner_desktop_reminders WHERE owner_id=? AND state IN ('pending','offered') ORDER BY due_at,id LIMIT 101", (owner,)).fetchall() if table else []
+        reminders = open_rows(conn, owner) if table else []
     if context.task.user != owner or context.cancellation_checker() is not False:
         raise ValueError('owner_schedules_unavailable')
     if len(rows) + len(reminders) > MAX_SCHEDULES:
@@ -58,8 +59,7 @@ def execute_owner_schedules(arguments, *, context):
         raise ValueError('owner_schedules_unavailable')
     rows.sort(key=lambda row: (row.next_run_at is None, row.next_run_at or '', row.scheduled_task_id))
     return {'status': 'complete', 'legacy_scheduler_running': False, 'desktop_requires_open': True,
-        'desktop_reminders': [{'id': row[0], 'message': row[1], 'due_at': row[2], 'state': row[3]}
-                              for row in reminders], 'schedules': [
+        'desktop_reminders': reminders, 'schedules': [
         {'id': row.scheduled_task_id, 'name': row.name, 'description': row.description,
          'prompt': row.prompt, 'project_id': row.project_id, 'schedule': schedule_summary(row.schedule),
          'timezone': row.timezone, 'next_run_at': row.next_run_at, 'status': row.status,

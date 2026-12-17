@@ -173,4 +173,6 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
                       and observed_tools.intersection({'native.scheduled_task', OWNER_SCHEDULES_TOOL_ID})):
         return response
     notes = [f"{item['local_time']} ({item['timezone']}; UTC {item['observed_at_utc']})" for item in clocks]
+    if ('native.owner_reminder_create' in observed_tools and (reply_language or '').split('-')[0].lower() == 'es'):
+        return response + '\n\nHora del sistema al consultar el reloj: ' + '; '.join(notes)
     return response + '\n\nHost clock observed as of: ' + '; '.join(notes)

@@ -142,7 +142,7 @@ REJECTION_FEEDBACK = {
     'owner_reminder_time_invalid': 'The proposed reminder time is invalid for the owner clock and timezone. '
                                    'Recompute it or ask about an unresolved time.',
     'owner_reminder_scope_unconfirmed': 'The proposed reminder could not be verified against the owner request. '
-                                         'Recheck whether the content, due time, and one-time scope are clear.',
+                                         'Recheck whether the content, due time, cadence and destination are clear.',
     'owner_reminder_already_saved': 'An exact saved receipt already covers this reminder. Use that receipt '
                                     'to check the outcome, then continue with the remaining work.',
     'owner_reminder_time_expired': 'The reminder became due before it could be saved. '
@@ -167,6 +167,11 @@ REJECTION_FEEDBACK = {
     'owner_defer_invalid': 'The work was not parked. Keep the authorized condition and requested check time. '
                            'Use a condition of 1 to 240 characters and a future ISO datetime with an explicit offset. '
                            'If the window has passed, explain that and choose a later time only if the owner already authorized it.',
+    'owner_timer_invalid': 'No timer change. Check the phase durations, repeat count, operation and current state.',
+    'owner_timer_unavailable': 'No timer change. Timers need the private Desktop owner worker.',
+    'owner_timer_target': 'No timer change. There is no unique matching current timer or saved preset. Clarify the exact title or use Desktop controls.',
+    'owner_timer_preset_exists': 'A preset already has that title. The original is unchanged. Choose a different name.',
+    'owner_timer_scope': 'No timer change. The owner request did not verify this exact action. Respect corrections and distinguish planning from starting.',
     'owner_monitor_arguments_invalid': 'No monitor change was made. Check the literal query and requested action. '
                                        'Ask for an essential missing detail.',
     'owner_monitor_time_invalid': 'The question was not postponed. Use the owner clock to verify the requested return time.',

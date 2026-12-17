@@ -386,11 +386,24 @@ def test_explicit_owner_worker_routes_to_socket_and_saves_history(tmp_path, monk
                                   acknowledgement_token=token)['status'] == 'client_acknowledged'
             assert client.request('experimental_owner_status', message_id=message_id)['status'] == 'client_acknowledged'
             effect_followup = mode in {'effect_claim', 'effect_missing', 'effect_uncertain'}
-            followup_source = 'inbound:' + 'e' * 32
-            assert [(event.role, event.content) for event in conversation.list(owner_user_id=owner.user_id)
-                    if not effect_followup or event.source_message_id != followup_source] == [
-                ('user', 'Synthetic apples.'), ('user', 'Find the apples note.'),
-                ('assistant', 'Which apples?' if is_question else 'Synthetic answer.')]
+            history = conversation.list(owner_user_id=owner.user_id)
+            # Acknowledgment can release one queued turn before this read.
+            # Verify its source, position and text without hiding duplicates.
+            expected = [('user', 'Synthetic apples.'), ('user', 'Find the apples note.'),
+                        ('assistant', 'Which apples?' if is_question else 'Synthetic answer.')]
+            if effect_followup:
+                followup_source = 'inbound:' + 'e' * 32
+                followup_text = 'Save it to the shopping list.'
+            elif mode == 'steer':
+                followup_source = 'inbound:' + steer_followup_id
+                followup_text = 'What about the correction?'
+            elif mode == 'answer':
+                followup_source = 'inbound:' + followup_id
+                followup_text = 'What about those apples?'
+            if (effect_followup or mode in {'steer', 'answer'}) and len(history) > len(expected):
+                assert history[-1].source_message_id == followup_source
+                expected.append(('user', followup_text))
+            assert [(event.role, event.content) for event in history] == expected
             if effect_followup:
                 deadline = time.monotonic() + 5
                 while time.monotonic() < deadline:

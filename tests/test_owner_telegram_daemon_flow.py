@@ -44,9 +44,9 @@ def test_telegram_message_boundary(size):
 
     def post(req, timeout):
         requests.append(req)
-        return BytesIO(b'{"ok":true,"result":{"message_id":27}}')
+        return BytesIO(b'{"ok":true,"result":{"message_id":27,"chat":{"id":123,"type":"private"}}}')
 
-    client = TelegramHttpClient(bot_token='synthetic', urlopen=post)
+    client = TelegramHttpClient(bot_token='synthetic', urlopen=post, require_private_receipt=True)
     text = '🌍' * size
     assert client.send_message(chat_id='123', text=text) == '27'
     req, = requests
@@ -119,7 +119,7 @@ def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(
         def __init__(self):
             self.sent = []
             self.reactions = []
-            super().__init__(bot_token='synthetic', urlopen=self.post)
+            super().__init__(bot_token='synthetic', urlopen=self.post, require_private_receipt=True)
         def get_updates(self, *, offset, timeout):
             # Repeated provider responses test deduplication and offset handling.
             def update(update_id, date, text):
@@ -139,7 +139,7 @@ def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(
                 chat_id, text = data['chat_id'][0], data['text'][0]
             self.sent.append((chat_id, text))
             if uncertain: raise TimeoutError('synthetic timeout')
-            return BytesIO(b'{"ok":true,"result":{"message_id":42}}')
+            return BytesIO(b'{"ok":true,"result":{"message_id":42,"chat":{"id":123,"type":"private"}}}')
         def set_message_reaction(self, **kwargs):
             self.reactions.append(kwargs)
 

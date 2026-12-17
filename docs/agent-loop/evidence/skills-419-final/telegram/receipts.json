@@ -1,0 +1,429 @@
+{
+  "result": "40 passed in 10.87s",
+  "cases": [
+    {
+      "case": "accepted",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ],
+        [
+          "123",
+          "Riega las plantas."
+        ]
+      ],
+      "due": "2026-12-17T05:26:23+00:00",
+      "receipt": [
+        "provider_accepted",
+        "201"
+      ],
+      "due_response": {
+        "ok": true,
+        "result": {
+          "message_id": 201,
+          "chat": {
+            "id": 123,
+            "type": "private"
+          }
+        }
+      },
+      "agenda": "delivered",
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": "Riega las plantas.",
+      "model_calls": 3,
+      "blocked": true
+    },
+    {
+      "case": "lost",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ],
+        [
+          "123",
+          "Riega las plantas."
+        ]
+      ],
+      "due": "2026-12-17T05:26:24+00:00",
+      "receipt": [
+        "started_unconfirmed",
+        ""
+      ],
+      "due_response": null,
+      "agenda": "unconfirmed",
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": null,
+      "model_calls": 2,
+      "blocked": false
+    },
+    {
+      "case": "denied",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ],
+        [
+          "123",
+          "Riega las plantas."
+        ]
+      ],
+      "due": "2026-12-17T05:26:24+00:00",
+      "receipt": [
+        "started_unconfirmed",
+        ""
+      ],
+      "due_response": {
+        "ok": false,
+        "error_code": 403
+      },
+      "agenda": "unconfirmed",
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": null,
+      "model_calls": 2,
+      "blocked": false
+    },
+    {
+      "case": "revoked",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ]
+      ],
+      "due": "2026-12-17T05:26:25+00:00",
+      "receipt": null,
+      "due_response": null,
+      "agenda": null,
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": null,
+      "model_calls": 2,
+      "blocked": false
+    },
+    {
+      "case": "wrong_chat",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ],
+        [
+          "123",
+          "Riega las plantas."
+        ]
+      ],
+      "due": "2026-12-17T05:26:26+00:00",
+      "receipt": [
+        "started_unconfirmed",
+        ""
+      ],
+      "due_response": {
+        "ok": true,
+        "result": {
+          "message_id": 201,
+          "chat": {
+            "id": 999,
+            "type": "private"
+          }
+        }
+      },
+      "agenda": "unconfirmed",
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": null,
+      "model_calls": 2,
+      "blocked": false
+    },
+    {
+      "case": "invalid_id",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ],
+        [
+          "123",
+          "Riega las plantas."
+        ]
+      ],
+      "due": "2026-12-17T05:26:26+00:00",
+      "receipt": [
+        "started_unconfirmed",
+        ""
+      ],
+      "due_response": {
+        "ok": true,
+        "result": {
+          "message_id": true,
+          "chat": {
+            "id": 123,
+            "type": "private"
+          }
+        }
+      },
+      "agenda": "unconfirmed",
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": null,
+      "model_calls": 2,
+      "blocked": false
+    },
+    {
+      "case": "invalid_ok",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ],
+        [
+          "123",
+          "Riega las plantas."
+        ]
+      ],
+      "due": "2026-12-17T05:26:27+00:00",
+      "receipt": [
+        "started_unconfirmed",
+        ""
+      ],
+      "due_response": {
+        "ok": "false",
+        "result": {
+          "message_id": 201,
+          "chat": {
+            "id": 123,
+            "type": "private"
+          }
+        }
+      },
+      "agenda": "unconfirmed",
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": null,
+      "model_calls": 2,
+      "blocked": false
+    },
+    {
+      "case": "invalid_utf8",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ],
+        [
+          "123",
+          "Riega las plantas."
+        ]
+      ],
+      "due": "2026-12-17T05:26:28+00:00",
+      "receipt": [
+        "started_unconfirmed",
+        ""
+      ],
+      "due_response": {
+        "bytes_hex": "7b226f6b223a747275652c22726573756c74223a7b226d6573736167655f6964223a3230312c2263686174223a7b2274797065223a2270726976617465222c226964223a31ff32337d7d7d"
+      },
+      "agenda": "unconfirmed",
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": null,
+      "model_calls": 2,
+      "blocked": false
+    },
+    {
+      "case": "duplicate_ok",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ],
+        [
+          "123",
+          "Riega las plantas."
+        ]
+      ],
+      "due": "2026-12-17T05:26:29+00:00",
+      "receipt": [
+        "started_unconfirmed",
+        ""
+      ],
+      "due_response": {
+        "bytes_hex": "7b226f6b223a66616c73652c226f6b223a747275652c22726573756c74223a7b226d6573736167655f6964223a3230312c2263686174223a7b2274797065223a2270726976617465222c226964223a3132337d7d7d"
+      },
+      "agenda": "unconfirmed",
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": null,
+      "model_calls": 2,
+      "blocked": false
+    },
+    {
+      "case": "duplicate_chat_id",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ],
+        [
+          "123",
+          "Riega las plantas."
+        ]
+      ],
+      "due": "2026-12-17T05:26:29+00:00",
+      "receipt": [
+        "started_unconfirmed",
+        ""
+      ],
+      "due_response": {
+        "bytes_hex": "7b226f6b223a747275652c22726573756c74223a7b226d6573736167655f6964223a3230312c2263686174223a7b2274797065223a2270726976617465222c226964223a3939392c225c753030363964223a3132337d7d7d"
+      },
+      "agenda": "unconfirmed",
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": null,
+      "model_calls": 2,
+      "blocked": false
+    },
+    {
+      "case": "duplicate_result",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ],
+        [
+          "123",
+          "Riega las plantas."
+        ]
+      ],
+      "due": "2026-12-17T05:26:30+00:00",
+      "receipt": [
+        "started_unconfirmed",
+        ""
+      ],
+      "due_response": {
+        "bytes_hex": "7b226f6b223a747275652c22726573756c74223a6e756c6c2c22726573756c74223a7b226d6573736167655f6964223a3230312c2263686174223a7b2274797065223a2270726976617465222c226964223a3132337d7d7d"
+      },
+      "agenda": "unconfirmed",
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": null,
+      "model_calls": 2,
+      "blocked": false
+    },
+    {
+      "case": "invalid_constant",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ],
+        [
+          "123",
+          "Riega las plantas."
+        ]
+      ],
+      "due": "2026-12-17T05:26:31+00:00",
+      "receipt": [
+        "started_unconfirmed",
+        ""
+      ],
+      "due_response": {
+        "bytes_hex": "7b226578747261223a4e614e2c226f6b223a747275652c22726573756c74223a7b226d6573736167655f6964223a3230312c2263686174223a7b2274797065223a2270726976617465222c226964223a3132337d7d7d"
+      },
+      "agenda": "unconfirmed",
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": null,
+      "model_calls": 2,
+      "blocked": false
+    },
+    {
+      "case": "overflow",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ],
+        [
+          "123",
+          "Riega las plantas."
+        ]
+      ],
+      "due": "2026-12-17T05:26:32+00:00",
+      "receipt": [
+        "started_unconfirmed",
+        ""
+      ],
+      "due_response": {
+        "bytes_hex": "7b226578747261223a3165313030302c226f6b223a747275652c22726573756c74223a7b226d6573736167655f6964223a3230312c2263686174223a7b2274797065223a2270726976617465222c226964223a3132337d7d7d"
+      },
+      "agenda": "unconfirmed",
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": null,
+      "model_calls": 2,
+      "blocked": false
+    },
+    {
+      "case": "unpaired_surrogate",
+      "sends": [
+        [
+          "123",
+          "Guardé tu recordatorio."
+        ],
+        [
+          "123",
+          "Riega las plantas."
+        ]
+      ],
+      "due": "2026-12-17T05:26:33+00:00",
+      "receipt": [
+        "started_unconfirmed",
+        ""
+      ],
+      "due_response": {
+        "bytes_hex": "7b226578747261223a225c7564383030222c226f6b223a747275652c22726573756c74223a7b226d6573736167655f6964223a3230312c2263686174223a7b2274797065223a2270726976617465222c226964223a3132337d7d7d"
+      },
+      "agenda": "unconfirmed",
+      "held_group": [
+        "unsupported_or_unauthorized",
+        "{}"
+      ],
+      "scheduled_history": null,
+      "model_calls": 2,
+      "blocked": false
+    }
+  ]
+}

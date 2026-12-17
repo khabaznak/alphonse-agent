@@ -968,3 +968,91 @@ def test_reminder_confirmation_survives_interruption_before_handoff(tmp_path, mo
         assert len(OwnerDesktopReminders(str(path)).list_open(owner.user_id)) == 1
     finally:
         daemon.stop()
+
+
+@pytest.mark.parametrize('changed', [False, True])
+def test_owner_conversation_saves_reviewed_weekday_reminder_and_rechecks(tmp_path, monkeypatch, changed):
+    goal = 'Recuérdame sacar la basura cada lunes, miércoles y viernes a las siete.'
+    args = dict(message='Sacar la basura', weekdays=[0, 2, 4], local_time='07:00', request_quote=goal)
+
+    def review(**evidence):
+        assert evidence['proposed_recurring_weekdays'] == [0, 2, 4]
+        local = datetime.fromisoformat(evidence['proposed_local_due_time'])
+        assert local.hour == 7 and local.weekday() in (0, 2, 4)
+        return True
+
+    daemon, owner, request_id, status, path, _ = worker(tmp_path, monkeypatch, goal=goal, args=args,
+        reminder_judgment=review, timezone_name='America/Mexico_City',
+        decision_override=lambda request, n: (
+            dict(kind='tool', tool_id='native.owner_clock', arguments={}, text=None, reply_language='es-MX')
+            if n == 1 else dict(kind='tool', tool_id='native.owner_reminder_create', arguments=args, text=None)))
+    try:
+        assert status == 'ready', daemon.owner_message_status_payload(request_id)
+        store = OwnerDesktopReminders(path)
+        [item] = store.list_open(owner.user_id)
+        assert item['weekdays'] == [0, 2, 4]
+        if changed:
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable
+            store.control(owner.user_id, item['id'], 'pause', {}, 'c' * 32)
+            with pytest.raises(OwnerRecoveryUnavailable):
+                daemon.take_owner_desktop_draft(request_id)
+        else:
+            saved = daemon.take_owner_desktop_draft(request_id)['message']
+            assert all(value in saved for value in ('lunes, miércoles, viernes', '07:00', 'America/Mexico_City', 'Desktop está abierto', 'Hora del sistema'))
+    finally:
+        daemon.stop()
+
+
+def test_weekday_delivery_does_not_wait_for_owner_inference(tmp_path, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered, release = Event(), Event()
+
+    def blocked(request, call):
+        entered.set()
+        assert release.wait(10)
+        return {'kind': 'answer', 'text': '42', 'arguments': None, 'tool_id': None}
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        running = pool.submit(worker, tmp_path, monkeypatch, goal='What is 17 + 25?', decision_override=blocked,
+                              wait_seconds=12)
+        try:
+            assert entered.wait(5)
+            path = tmp_path / 'fixture.sqlite'
+            owner = V2UserStore(path).admin_user().user_id
+            due = datetime(2026, 3, 9, 7, tzinfo=timezone.utc)
+            store = OwnerDesktopReminders(path)
+            store.create_series(owner, 'Weekday fixture', '07:00', [0, 1, 2, 3, 4], 'c' * 32,
+                                now=due - timedelta(days=2))
+            offered = store.take_due(owner, now=due)['reminder']
+            assert offered['message'] == 'Weekday fixture'
+            ack = store.acknowledge(owner, offered['id'], offered['acknowledgement_token'], now=due)
+            assert ack['status'] == 'client_acknowledged' and not running.done()
+        finally:
+            release.set()
+            daemon, *_ = running.result()
+            daemon.stop()
+
+
+@pytest.mark.parametrize('allowed', [True, False])
+def test_no_receipt_can_only_explain_a_reviewed_limitation(tmp_path, monkeypatch, allowed):
+    text = 'Recurring Telegram reminders are unavailable here.' if allowed else 'Saved on Desktop instead.'
+    goal = 'Remind me on Telegram every Monday at 7 to buy bread. Do not use Desktop.'
+    reviews = []
+
+    def review(**data):
+        reviews.append(data)
+        return allowed
+
+    daemon, owner, mid, status, path, _ = worker(tmp_path, monkeypatch, goal=goal,
+        decision_override={'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': text},
+        freeform_judgment=review)
+    try:
+        assert reviews and reviews[0]['proposed_reply'] == text
+        assert (status == 'ready') == allowed
+        if allowed:
+            assert daemon.take_owner_desktop_draft(mid)['message'].startswith(text)
+        assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []
+    finally:
+        daemon.stop()

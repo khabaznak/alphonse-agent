@@ -1,0 +1,172 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Plus } from "lucide-react";
+import { daemonRequest } from "./api";
+import { readPendingReminder, submitPendingReminder } from "./ownerReminderSubmission";
+
+type Reminder = {
+  id: string; message: string; due_at: string; state: "pending" | "offered";
+  series_id?: string; series_message?: string; weekdays?: number[]; timezone?: string; local_time?: string; paused?: boolean;
+};
+const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+type Edit = { item?: Reminder; series: boolean };
+const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+function localTime(iso?: string) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function ReminderForm({ edit, timezone, busy, cancel, save }: {
+  edit: Edit; timezone: string; busy: boolean; cancel: () => void;
+  save: (series: boolean, fields: Record<string, unknown>) => void;
+}) {
+  const {item} = edit;
+  const [series, setSeries] = useState(edit.series);
+  const [weekdays, setDays] = useState(item?.weekdays || [0,1,2,3,4]);
+  const [error, setError] = useState("");
+  return <form className="time-form" onSubmit={e => {
+    e.preventDefault();
+    const data = new FormData(e.currentTarget);
+    const message = String(data.get("message")).trim();
+    if (!message) return setError("Enter a reminder message.");
+    if (series) return save(true, { message, weekdays, local_time: data.get("time") });
+    const date = new Date(String(data.get("due")));
+    if (!(date.getTime() > Date.now()) || localTime(date.toISOString()) !== data.get("due")) return setError("Choose a valid future time.");
+    if (date.getTime() > Date.now() + 366 * 86400000) return setError("Choose a time within the next 366 days.");
+    save(false, { message, due_at: date.toISOString() });
+  }}>
+    <h3>{item ? series ? "Edit series" : "Edit this alert" : "New reminder"}</h3>
+    <label>Message<input name="message" defaultValue={series ? item?.series_message : item?.message} maxLength={500} required /></label>
+    {!item && <label className="time-check"><input type="checkbox" checked={series} onChange={e => setSeries(e.target.checked)} /> Repeat weekly on selected days</label>}
+    {series ? <>
+      <div className="time-week" role="group" aria-label="Days of week">
+        {days.map((day,i) => <button type="button" key={day} aria-pressed={weekdays.includes(i)}
+          onClick={() => setDays(weekdays.includes(i) ? weekdays.filter(n => n !== i) : [...weekdays,i].sort())}>{day}</button>)}
+      </div>
+      <label>Time · {item?.timezone || timezone}<input required name="time" type="time" defaultValue={item?.local_time || "07:00"} /></label>
+    </> : <label>Date and time · {deviceZone}<input required type="datetime-local" name="due" defaultValue={localTime(item?.due_at)} /></label>}
+    {error && <p role="alert">{error}</p>}
+    <div className="time-row"><button type="button" disabled={busy} onClick={cancel}>Back</button>
+      <button className="time-primary" disabled={busy || (series && !weekdays.length)}>Save {series ? "series" : "reminder"}</button>
+    </div>
+  </form>;
+}
+
+export function ReminderSchedule({ timezone, owner }: { timezone: string; owner: string }) {
+  const [items, setItems] = useState<Reminder[]>();
+  const [edit, setEdit] = useState<Edit>();
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(false);
+  const generation = useRef(0);
+  const retry = useRef<{ key: string; request_id: string } | undefined>(undefined);
+  const refresh = useCallback(async () => {
+    const ticket = ++generation.current;
+    try {
+      const result = await daemonRequest<{reminders: Reminder[]}>("owner_reminder_list");
+      if (ticket !== generation.current) return;
+      if (!Array.isArray(result?.reminders)) throw Error();
+      setItems(result.reminders);
+      setError(false);
+    } catch { if (ticket === generation.current) setError(true); }
+  }, []);
+  useEffect(() => {
+    void refresh();
+    const interval = window.setInterval(refresh, 5000);
+    const changed = () => {
+      setNotice("");
+      setItems(undefined);
+      void refresh();
+    };
+    window.addEventListener("owner-reminders-changed", changed);
+    return () => {
+      ++generation.current;
+      window.clearInterval(interval);
+      window.removeEventListener("owner-reminders-changed", changed);
+    };
+  }, [refresh]);
+
+  async function change(action: string, item?: Reminder, values: Record<string, unknown> = {}) {
+    if (busy) return;
+    const key = JSON.stringify([action, item?.id, values]);
+    const request_id = retry.current?.key === key ? retry.current.request_id : crypto.randomUUID().replaceAll("-", "");
+    retry.current = {key, request_id};
+    setBusy(true);
+    setNotice("");
+    let feedback = "";
+    try {
+      if (action === "create") {
+        const storageKey = "alphonse.desktop.ownerReminder.pending." + owner;
+        const pending = readPendingReminder(localStorage, storageKey);
+        if (pending && pending.request_id !== request_id) {
+          setEdit(undefined);
+          return;
+        }
+        await submitPendingReminder(daemonRequest, localStorage, storageKey, {
+          request_id, message: String(values.message), due_at: String(values.due_at),
+        });
+      } else if (action === "create_series") {
+        const saved = await daemonRequest<Reminder>("owner_reminder_series_create", { ...values, request_id });
+        if (!saved?.series_id || !saved.due_at) throw Error();
+      } else if (action === "cancel" || action === "resolve") {
+        const result = await daemonRequest<{ status: string }>("owner_reminder_" + action, { id: item!.id });
+        if (result?.status !== (action === "cancel" ? "cancelled" : "owner_resolved")) throw Error();
+      } else {
+        const result = await daemonRequest<{ status: string }>("owner_reminder_control", { id: item!.id, action, request_id, values });
+        if (result?.status !== "updated") throw Error();
+      }
+      retry.current = undefined;
+      setEdit(undefined);
+      feedback = action.startsWith("cancel") ? "Cancelled." : "Desktop reminders updated.";
+    } catch {
+      if (action === "create") {
+        setEdit(undefined);
+        retry.current = undefined;
+        try {
+          if (!readPendingReminder(localStorage, "alphonse.desktop.ownerReminder.pending." + owner))
+            feedback = "Save unconfirmed. Check your reminder before trying again.";
+        } catch { feedback = "Reminder storage unavailable. Check your reminders before trying again."; }
+        return;
+      }
+      feedback = "Change unconfirmed. Check the refreshed list before retrying. Changes to one alert must stay before the next one.";
+    } finally {
+      window.dispatchEvent(new Event("owner-reminders-changed"));
+      setNotice(feedback);
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <p>Private alerts on this Desktop while it’s open. Times below use {timezone}.</p>
+    {notice && <p role="status">{notice}</p>}
+    {error && <p role="alert">Reminder status unavailable. <button onClick={refresh}>Retry</button></p>}
+    {edit ? <ReminderForm edit={edit} timezone={timezone} busy={busy || error} cancel={() => setEdit(undefined)}
+      save={(series, fields) => void change((edit.item ? "edit" : "create") + (series ? "_series" : ""), edit.item, fields)} /> :
+    !error && <>
+      <button type="button" disabled={busy} onClick={() => setEdit({series:false})}><Plus /> New reminder</button>
+      {items?.length === 0 && <p>No upcoming Desktop reminders.</p>}
+      {items?.map(item => <article key={item.id} aria-label={item.message} className="time-card">
+        <strong>{item.message}</strong>
+        <p>{item.paused ? "Paused" : (item.state === "offered" ? "Review unconfirmed · " : "Next · ") +
+          new Date(item.due_at).toLocaleString([], { timeZone:timezone, dateStyle:"medium", timeStyle:"short" })}</p>
+        {!item.paused && <div className="time-actions">
+          <button disabled={busy} onClick={() => void change("snooze", item, {minutes:10})}>Snooze 10 min</button>
+          {item.state === "offered" ? <button disabled={busy} onClick={() => void change("resolve", item)}>Mark reviewed</button> : <>
+            <button disabled={busy} onClick={() => setEdit({item, series:false})}>Edit this alert</button>
+            {item.series_id ? <button disabled={busy} onClick={() => void change("skip",item)}>Skip next</button> :
+              <button className="time-stop" disabled={busy} onClick={() => void change("cancel",item)}>Cancel alert</button>}
+          </>}
+        </div>}
+        {item.series_id && <><small>Series · {item.weekdays?.map(day => days[day]).join(", ")} · {item.local_time} {item.timezone}</small>
+          {item.state === "pending" && <div className="time-actions">
+            <button disabled={busy} onClick={() => void change(item.paused ? "resume" : "pause",item)}>{item.paused ? "Resume series" : "Pause series"}</button>
+            <button disabled={busy} onClick={() => setEdit({item, series:true})}>Edit series</button>
+            <button className="time-stop" disabled={busy} onClick={() => {
+              if (window.confirm("Cancel all future alerts in this series?")) void change("cancel_series",item);
+            }}>Cancel series</button>
+          </div>}</>}
+      </article>)}
+    </>}
+  </>;
+}

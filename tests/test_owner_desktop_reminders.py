@@ -148,6 +148,16 @@ def test_socket_authenticates_owner_and_rejects_forged_actor(tmp_path, monkeypat
         assert request('owner_reminder_resolve', {'id': due_row['id'], 'user': 'other'})['ok'] is False
         assert request('owner_reminder_resolve', {'id': due_row['id']})['result']['status'] == 'owner_resolved'
         assert request('owner_reminder_list', {})['result']['reminders'] == []
+        data = dict(message='Wake up', local_time='07:00', weekdays=[0, 2, 4], request_id='1' * 32)
+        assert not request('owner_reminder_series_create', {**data, 'user': 'forged'})['ok']
+        series = request('owner_reminder_series_create', data)['result']
+        assert request('owner_reminder_series_create', data)['result'] == series
+        [row] = request('owner_reminder_list', {})['result']['reminders']
+        assert row['series_id'] == series['series_id'] and row['weekdays'] == [0, 2, 4]
+        pause = dict(id=row['id'], action='pause', values={}, request_id='2' * 32)
+        assert not request('owner_reminder_control', {**pause, 'owner': 'forged'})['ok']
+        assert request('owner_reminder_control', pause)['result']['status'] == 'updated'
+        assert request('owner_reminder_list', {})['result']['reminders'][0]['paused']
     finally:
         server.stop()
         socket_dir.cleanup()

@@ -1,14 +1,8 @@
-"""Real bundled packages, project-free composition, and registry-free extension."""
+"""Clean discovery, linked resources and portable package round trips."""
 from pathlib import Path
 import re
 
-import pytest
-
 from alphonse.agent_v2.skills import SkillStore
-from alphonse.agent_v2.core.core import CoreLoopContext, ToolExecutionContext
-from alphonse.agent_v2.core.intelligence.task_state import TaskState
-from alphonse.agent_v2.core.messages import InMemoryMessageQueue
-from alphonse.agent_v2.skill_resources import read_resource
 
 
 STARTER_NAMES = {
@@ -36,8 +30,6 @@ def test_clean_store_validates_starters_and_linked_resources(tmp_path):
             assert store.read_file(record.skill_id, relative)
 
 
-
-
 def test_third_party_package_roundtrip_without_registry_changes(tmp_path):
     source = tmp_path / 'source' / 'synthetic-checklist'
     (source / 'references').mkdir(parents=True)
@@ -57,3 +49,13 @@ def test_third_party_package_roundtrip_without_registry_changes(tmp_path):
     for path in source.rglob('*'):
         if path.is_file():
             assert (exported / path.relative_to(source)).read_bytes() == path.read_bytes()
+
+
+def test_dojo_time_candidate_is_portable_and_opt_in(tmp_path):
+    source = Path(__file__).resolve().parents[1] / 'docs/agent-loop/evidence/skills-419-wave2/candidates/time-management'
+    store = SkillStore(tmp_path / 'clean')
+    assert {record.name for record in store.list_skills()} == STARTER_NAMES
+    candidate = store.install_directory(source)
+    assert candidate.name == 'time-management' and candidate.instructions
+    assert {record.name for record in store.list_skills()} == STARTER_NAMES | {'time-management'}
+    assert not store.diagnostics

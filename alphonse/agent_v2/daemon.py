@@ -20,7 +20,7 @@ import traceback
 import sys
 import tempfile
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from pathlib import Path
@@ -247,6 +247,7 @@ class V2Daemon:
     daemon_id: str = ""
     experimental_owner_only: bool = False
     owner_telegram_enabled: bool = False
+    owner_timers: Any | None = field(default=None, init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._identity_started_at = datetime.now(timezone.utc).isoformat()
@@ -590,6 +591,12 @@ class V2Daemon:
                         self._owner_telegram_reminder_thread = threading.Thread(
                             target=self._owner_telegram_reminder_loop, name='alphonse-telegram-reminders', daemon=True)
                         self._owner_telegram_reminder_thread.start()
+                if (getattr(getattr(self.runtime, 'user_store', None), 'db_path', None)
+                        and self.runtime.queue.db_path not in (None, ':memory:')
+                        and os.path.realpath(self.runtime.queue.db_path) == os.path.realpath(self.runtime.user_store.db_path)):
+                    from .owner_timers import OwnerTimers
+                    self.owner_timers = OwnerTimers(self.runtime.queue.db_path)
+                    self.owner_timers.worker.start()
                 self.ipc.experimental_owner_ingress = True
                 self.ipc.start()
                 self._processor_thread = threading.Thread(target=self._owner_process_loop_with_release,
@@ -669,6 +676,8 @@ class V2Daemon:
         monitor_worker = getattr(self, '_owner_monitor_thread', None)
         if monitor_worker is not None and monitor_worker.is_alive():
             monitor_worker.join()
+        if self.owner_timers and self.owner_timers.worker.is_alive():
+            self.owner_timers.worker.join()
         listener = getattr(self, '_owner_telegram_listener', None)
         if listener is not None:
             while not listener.stop(timeout=60):
@@ -725,6 +734,7 @@ class V2Daemon:
             owner_calendar_edit_service=self.runtime.integration_management.calendar_edits,
             owner_gmail_search_service=self.runtime.owner_gmail_search_service,
             owner_monitor=getattr(self, 'monitor', None),
+            owner_timers=getattr(self, 'owner_timers', None),
             owner_gmail_interactive_review=gmail_interactive_review,
             owner_gmail_approval_until=gmail_approval_until,
             owner_mcp_service=self.runtime.mcp_management,
@@ -2032,6 +2042,8 @@ class V2Daemon:
                 return
             self._stopped = True
         self._stop.set()
+        if self.owner_timers:
+            self.owner_timers.engine.close()
         self.ipc.stop()
         if self.experimental_owner_only:
             listener = getattr(self, '_owner_telegram_listener', None)
@@ -2053,6 +2065,8 @@ class V2Daemon:
             monitor_worker = getattr(self, '_owner_monitor_thread', None)
             if monitor_worker is not None and monitor_worker.is_alive():
                 monitor_worker.join(timeout=5)
+            if self.owner_timers and self.owner_timers.worker.is_alive():
+                self.owner_timers.worker.join(timeout=5)
             wait = getattr(self.ipc, 'wait_quiescent', None)
             if (listener_stopped and (self._processor_thread is None or not self._processor_thread.is_alive())
                     and (separate is None or not separate.is_alive())
@@ -2060,6 +2074,7 @@ class V2Daemon:
                     and (reminders is None or not reminders.is_alive())
                     and (dreaming is None or not dreaming.worker.is_alive())
                     and (monitor_worker is None or not monitor_worker.is_alive())
+                    and (self.owner_timers is None or not self.owner_timers.worker.is_alive())
                     and callable(wait) and wait(0)):
                 self._release_single_instance_lock()
             else:
@@ -2891,8 +2906,10 @@ class V2Daemon:
 
         self._require_admin(actor_user_id)
         records = self.runtime.skill_store.list_skills()
+        bundled = self.runtime.skill_store._bundled_skills_dir().resolve()
         return {
-            "skills": [{**item.candidate(), "appearance": resolve_appearance(item)} for item in records],
+            "skills": [{**item.candidate(), "bundled": Path(item.directory).parent == bundled,
+                        "appearance": resolve_appearance(item)} for item in records],
             "diagnostics": list(self.runtime.skill_store.diagnostics),
         }
 

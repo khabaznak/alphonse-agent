@@ -511,7 +511,11 @@ class V2DaemonServer:
                         'experimental_owner_questions', 'experimental_owner_dismiss_question'}:
                     result = self._owner_questions(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
+                        'owner_timer_list', 'owner_timer_get', 'owner_timer_start', 'owner_timer_control'}:
+                    result = self._owner_timers(connection, request)
+                elif isinstance(request, dict) and request.get('method') in {
                         'owner_reminder_create', 'owner_reminder_take', 'owner_reminder_ack',
+                        'owner_reminder_series_create', 'owner_reminder_control',
                         'owner_reminder_list', 'owner_reminder_cancel', 'owner_reminder_resolve', 'owner_reminder_lookup'}:
                     result = self._owner_reminders(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
@@ -681,6 +685,23 @@ class V2DaemonServer:
                     item['status'] = 'needs_attention'
         return result
 
+    def _owner_timers(self, connection, request):
+        from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
+
+        if (not self.experimental_owner_ingress or self.daemon.experimental_owner_only is not True
+                or request.get('version') != PROTOCOL_VERSION):
+            raise PermissionError('owner_timer_unavailable')
+        self._local_peer_uid(connection)
+        runtime = self.daemon.runtime
+        timers = getattr(self.daemon, 'owner_timers', None)
+        owner = runtime.user_store.admin_user()
+        if (not timers or not owner or type(runtime.queue) is not SQLiteMessageQueue
+                or runtime.queue.experimental_claim_fencing is not True
+                or not os.path.samefile(runtime.queue.db_path, timers.engine.path)
+                or not os.path.samefile(runtime.user_store.db_path, timers.engine.path)):
+            raise PermissionError('owner_timer_unavailable')
+        return timers.request(owner.user_id, request['method'], request.get('params'))
+
     def _owner_reminders(self, connection, request):
         """Restrict reminder mutation and pickup to the trusted local owner."""
         if not self.experimental_owner_ingress or getattr(self.daemon, 'experimental_owner_only', False) is not True:
@@ -689,6 +710,8 @@ class V2DaemonServer:
             raise ValueError('daemon_protocol_version_unsupported')
         method, params = request.get('method'), request.get('params')
         expected = {'owner_reminder_create': {'message', 'due_at', 'request_id'},
+                    'owner_reminder_series_create': {'message', 'local_time', 'weekdays', 'request_id'},
+                    'owner_reminder_control': {'id', 'action', 'values', 'request_id'},
                     'owner_reminder_take': set(), 'owner_reminder_ack': {'id', 'token'},
                     'owner_reminder_list': set(),
                     'owner_reminder_cancel': {'id'}, 'owner_reminder_resolve': {'id'},
@@ -708,6 +731,10 @@ class V2DaemonServer:
             raise PermissionError('owner_reminder_unavailable')
         from alphonse.agent_v2.owner_desktop_reminders import OwnerDesktopReminders
         reminders = OwnerDesktopReminders(str(users.db_path))
+        if method == 'owner_reminder_series_create':
+            return reminders.create_series(owner.user_id, **params)
+        if method == 'owner_reminder_control':
+            return reminders.control(owner.user_id, params['id'], params['action'], params['values'], params['request_id'])
         if method == 'owner_reminder_create':
             return reminders.create(owner.user_id, params['message'], params['due_at'], params['request_id'])
         if method == 'owner_reminder_take':

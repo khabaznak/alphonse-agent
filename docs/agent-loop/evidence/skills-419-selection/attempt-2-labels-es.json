@@ -1,0 +1,6 @@
+{
+  "case": "labels-es",
+  "route": "direct",
+  "status": "failed",
+  "detail": "First turn failed before delivery, rehearse.py line 77. Failure code and usage not captured. No second turn sent."
+}

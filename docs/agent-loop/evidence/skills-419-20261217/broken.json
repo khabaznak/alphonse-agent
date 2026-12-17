@@ -1,0 +1,1 @@
+{"case":"broken","status":"fixture_error","error":"Unresolved macOS temporary home alias in isolation check, before inference. Fixed by resolving both paths."}

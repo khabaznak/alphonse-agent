@@ -61,7 +61,7 @@ export type DashboardResponse = {
   unavailable: string[];
 };
 
-export type DashboardReminder = { id: string; message: string; due_at: string; state: "pending" | "offered" };
+export type DashboardReminder = { id: string; message: string; due_at: string; state: "pending" | "offered"; paused?: boolean; series_id?: string };
 
 export type DashboardTask = {
   id: string;
@@ -165,10 +165,10 @@ function scheduleTask(schedule: DashboardSchedule, timezone: string, members: Ma
 }
 
 function reminderTask(reminder: DashboardReminder, actor: string, memberName: string, timezone: string): DashboardTask {
-  const timing = dateTime(reminder.due_at, timezone);
+  const timing = reminder.paused ? "Paused" : dateTime(reminder.due_at, timezone);
   return {
-    id: `reminder:${reminder.id}`, name: "Send a Desktop reminder", ownerId: actor, kind: "dated",
-    status: reminder.state === "offered" ? "Pickup unconfirmed" : "Scheduled", timing, trigger: timing,
+    id: `reminder:${reminder.id}`, name: "Send a Desktop reminder", ownerId: actor, kind: reminder.series_id ? "recurring" : "dated",
+    status: reminder.paused ? "Paused" : reminder.state === "offered" ? "Pickup unconfirmed" : "Scheduled", timing, trigger: timing,
     message: reminder.message, delivery: `Private Desktop reminder to ${memberName}`, source: "Desktop reminder",
   };
 }
@@ -273,7 +273,7 @@ export function buildDashboard(
     }
   }
   for (const [reminder, task] of privateReminders) {
-    if (!Number.isFinite(Date.parse(reminder.due_at))) continue;
+    if (reminder.paused || !Number.isFinite(Date.parse(reminder.due_at))) continue;
     const day = dayInZone(timezone, new Date(reminder.due_at));
     if (days.includes(day)) addSlot(task.id, day, task, reminder.due_at, "Reminder", reminder.state === "pending" ? "Planned" : "Pickup unconfirmed");
   }

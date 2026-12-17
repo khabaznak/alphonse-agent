@@ -1,0 +1,44 @@
+FFFFF
+=================================== FAILURES ===================================
+_____________ test_owner_reminder_provider_boundary[invalid_utf8] ______________
+tests/test_dojo_telegram_reminder_delivery.py:259: in test_owner_reminder_provider_boundary
+    assert receipt() == ('started_unconfirmed', '')
+E   AssertionError: assert ('provider_accepted', '201') == ('started_unconfirmed', '')
+E
+E     At index 0 diff: 'provider_accepted' != 'started_unconfirmed'
+E     Use -v to get more diff
+_____________ test_owner_reminder_provider_boundary[duplicate_ok] ______________
+tests/test_dojo_telegram_reminder_delivery.py:259: in test_owner_reminder_provider_boundary
+    assert receipt() == ('started_unconfirmed', '')
+E   AssertionError: assert ('provider_accepted', '201') == ('started_unconfirmed', '')
+E
+E     At index 0 diff: 'provider_accepted' != 'started_unconfirmed'
+E     Use -v to get more diff
+___________ test_owner_reminder_provider_boundary[duplicate_chat_id] ___________
+tests/test_dojo_telegram_reminder_delivery.py:259: in test_owner_reminder_provider_boundary
+    assert receipt() == ('started_unconfirmed', '')
+E   AssertionError: assert ('provider_accepted', '201') == ('started_unconfirmed', '')
+E
+E     At index 0 diff: 'provider_accepted' != 'started_unconfirmed'
+E     Use -v to get more diff
+___________ test_owner_reminder_provider_boundary[duplicate_result] ____________
+tests/test_dojo_telegram_reminder_delivery.py:259: in test_owner_reminder_provider_boundary
+    assert receipt() == ('started_unconfirmed', '')
+E   AssertionError: assert ('provider_accepted', '201') == ('started_unconfirmed', '')
+E
+E     At index 0 diff: 'provider_accepted' != 'started_unconfirmed'
+E     Use -v to get more diff
+___________ test_owner_reminder_provider_boundary[invalid_constant] ____________
+tests/test_dojo_telegram_reminder_delivery.py:259: in test_owner_reminder_provider_boundary
+    assert receipt() == ('started_unconfirmed', '')
+E   AssertionError: assert ('provider_accepted', '201') == ('started_unconfirmed', '')
+E
+E     At index 0 diff: 'provider_accepted' != 'started_unconfirmed'
+E     Use -v to get more diff
+=========================== short test summary info ============================
+FAILED tests/test_dojo_telegram_reminder_delivery.py::test_owner_reminder_provider_boundary[invalid_utf8]
+FAILED tests/test_dojo_telegram_reminder_delivery.py::test_owner_reminder_provider_boundary[duplicate_ok]
+FAILED tests/test_dojo_telegram_reminder_delivery.py::test_owner_reminder_provider_boundary[duplicate_chat_id]
+FAILED tests/test_dojo_telegram_reminder_delivery.py::test_owner_reminder_provider_boundary[duplicate_result]
+FAILED tests/test_dojo_telegram_reminder_delivery.py::test_owner_reminder_provider_boundary[invalid_constant]
+5 failed, 35 deselected in 4.05s

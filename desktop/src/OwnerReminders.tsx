@@ -4,7 +4,7 @@ import type { OwnerRequest } from "./ownerConversation";
 import { readPendingReminder, reconcilePendingReminder, submitPendingReminder, type PendingReminder, type ReminderState } from "./ownerReminderSubmission";
 
 type Offered = { id: string; message: string; due_at: string; acknowledgement_token: string };
-type OpenReminder = { id: string; message: string; due_at: string; state: "pending" | "offered" };
+type OpenReminder = { id: string; message: string; due_at: string; state: "pending" | "offered"; paused?: boolean; series_id?: string };
 
 export function reminderStateMessage(state: ReminderState): string {
   if (state === "cancelled") return "This reminder was already cancelled; it will not appear.";
@@ -32,17 +32,17 @@ export function OwnerReminderRecovery({ reminders, onResolve, onCancel }: {
 }) {
   if (!reminders.length) return null;
   return <details><summary>Upcoming and unconfirmed Desktop reminders</summary>
-    {reminders.map(item => <p key={item.id}>{item.message} — {new Date(item.due_at).toLocaleString()}
+    {reminders.map(item => <p key={item.id}>{item.message} — {item.paused ? "Paused" : new Date(item.due_at).toLocaleString()}
       {item.state === "offered" ? <> · Pickup unconfirmed; it will not be automatically repeated.
         <button type="button" onClick={() => onResolve(item.id)}>Mark reviewed</button></> :
-        <button type="button" onClick={() => onCancel(item.id)}>Cancel</button>}
+        item.series_id ? " · Manage in Reminders & timers" : <button type="button" onClick={() => onCancel(item.id)}>Cancel</button>}
     </p>)}
   </details>;
 }
 
 /** Explicit local-owner reminders. Due reminders are offered only once. */
-export function OwnerReminders({ request, active, ownerId, managementTarget, onAttentionCountChange }: {
-  request: OwnerRequest; active: boolean; ownerId: string; managementTarget?: HTMLElement | null; onAttentionCountChange?: (count: number) => void;
+export function OwnerReminders({ request, active, ownerId, pendingTarget, managementTarget, onAttentionCountChange }: {
+  request: OwnerRequest; active: boolean; ownerId: string; pendingTarget?: HTMLElement | null; managementTarget?: HTMLElement | null; onAttentionCountChange?: (count: number) => void;
 }) {
   const [notice, setNotice] = useState("");
   const [offered, setOffered] = useState<Offered | null>(null);
@@ -56,8 +56,17 @@ export function OwnerReminders({ request, active, ownerId, managementTarget, onA
 
   useEffect(() => {
     if (!active || !ownerId) return;
-    try { setPending(readPendingReminder(window.localStorage, pendingKey)); }
-    catch { setNotice("A pending reminder request cannot be checked. It may already be saved."); }
+    const check = () => {
+      try {
+        const item = readPendingReminder(window.localStorage, pendingKey);
+        setPending(item);
+        setNotice("");
+      }
+      catch { setNotice("A pending reminder request cannot be checked. It may already be saved."); }
+    };
+    check();
+    window.addEventListener("owner-reminders-changed", check);
+    return () => window.removeEventListener("owner-reminders-changed", check);
   }, [active, ownerId, pendingKey]);
 
   useEffect(() => {
@@ -97,7 +106,8 @@ export function OwnerReminders({ request, active, ownerId, managementTarget, onA
     };
     void check();
     const timer = window.setInterval(() => void check(), 5000);
-    return () => { mounted = false; window.clearInterval(timer); };
+    window.addEventListener("owner-reminders-changed", check);
+    return () => { mounted = false; window.clearInterval(timer); window.removeEventListener("owner-reminders-changed", check); };
   }, [active, request]);
 
   const unconfirmed = new Map(reminders.filter(item => item.state === "offered").map(item => [item.id, item]));
@@ -131,7 +141,7 @@ export function OwnerReminders({ request, active, ownerId, managementTarget, onA
     setBusy(true);
     try {
       const state = await submitPendingReminder(request, window.localStorage, pendingKey, item);
-      setPending(null);
+      window.dispatchEvent(new Event("owner-reminders-changed"));
       setNotice(reminderStateMessage(state));
     } catch {
       setNotice("Reminder could not be confirmed. Check it or retry the exact saved request.");
@@ -143,23 +153,33 @@ export function OwnerReminders({ request, active, ownerId, managementTarget, onA
     setBusy(true);
     try {
       const found = await reconcilePendingReminder(request, window.localStorage, pendingKey, pending);
-      if (found) { setPending(null); setNotice(reminderStateMessage(found)); }
+      if (found) {
+        window.dispatchEvent(new Event("owner-reminders-changed"));
+        setNotice(reminderStateMessage(found));
+      }
       else setNotice("The request was not found yet. You can safely retry the exact saved request.");
     } catch { setNotice("The pending reminder could not be checked; it has not been repeated."); }
     finally { setBusy(false); }
   };
 
   if (!active) return null;
-  const management = <section aria-label="Desktop reminder recovery">
+  const recovery = <>
     {pending && <div role="status"><p>A reminder request may already be saved: {pending.message} — {new Date(pending.due_at).toLocaleString()}.</p>
       <button type="button" disabled={busy} onClick={() => void checkPending()}>Check saved reminder</button>
       <button type="button" disabled={busy} onClick={() => void submit(pending)}>Retry same request</button>
       <button type="button" disabled={busy} onClick={() => {
-        try { window.localStorage.removeItem(pendingKey); setPending(null); setNotice("Tracking stopped. If it was saved, the reminder may still appear later."); }
+        try {
+          window.localStorage.removeItem(pendingKey);
+          window.dispatchEvent(new Event("owner-reminders-changed"));
+          setNotice("Tracking stopped. If it was saved, the reminder may still appear later.");
+        }
         catch { setNotice("The pending request could not be cleared."); }
-      }}>Stop tracking; saved reminder may still appear</button>
+      }}>Stop tracking (a saved reminder may still appear)</button>
     </div>}
     {notice && <p role="status">{notice}</p>}
+  </>;
+  const management = <section aria-label="Desktop reminder recovery">
+    {!pendingTarget && recovery}
     <OwnerReminderRecovery reminders={reminders}
       onResolve={id => void request("owner_reminder_resolve", { id })
         .then(() => setReminders(current => current.filter(row => row.id !== id)))
@@ -169,6 +189,7 @@ export function OwnerReminders({ request, active, ownerId, managementTarget, onA
         .catch(() => setNotice("That reminder could not be cancelled; it may already be due."))} />
   </section>;
   return <>
+    {pendingTarget && createPortal(recovery, pendingTarget)}
     {managementTarget && createPortal(management, managementTarget)}
     {offered && typeof document !== "undefined" && createPortal(<div className="owner-reminder-alert">
       <OwnerReminderOffer message={offered.message} onDismiss={() => void dismissOfferedReminder(request, offered)

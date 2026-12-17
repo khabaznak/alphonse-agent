@@ -19,10 +19,15 @@ blank output template in `assets/` only if the script or workflow uses it.
 
 ## Runtime and effects
 
-For a selected installed skill, compose an ordinary `native.bash` call with
-`skill_id`, a quoted command, and optional `runtime` and `required_files`.
-The verified package root supplies cwd; resources resolve relative to it.
-For example, with a documented Python runtime:
+Check whether the current host explicitly supports skill-scoped execution
+before preparing a call. Reading instructions in an owner conversation
+alone provides no script access. If that capability is missing, give the
+administrator the package, prerequisites and proposed checks. Do not
+substitute an unrestricted host shell.
+
+On a host that offers `native.bash` with `skill_id`, the verified package
+root supplies the working directory. An example dependency check using
+a documented Python runtime follows.
 
 ```json
 {

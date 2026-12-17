@@ -80,8 +80,8 @@ def test_private_or_ambiguous_catalog_never_exposes_guidance(setup, monkeypatch)
     context.task.goal = 'Usa la habilidad private.'
     assert read_reviewed_skill({'skill_id': 'skill:private'}, context=context)['status'] == 'unavailable'
     context.task.goal = 'Use the meal-planning skill.'
-    package = store.get('skill:meal-planning')
-    monkeypatch.setattr(store, 'list_skills', lambda: [package, package])
+    # A competing spelling in another root is possible on case-insensitive hosts too.
+    (store._bundled_skills_dir() / 'MEAL-PLANNING').mkdir(parents=True)
     assert read_reviewed_skill({'skill_id': 'skill:meal-planning'}, context=context)['status'] == 'unavailable'
 
 
@@ -107,15 +107,87 @@ def test_cancelled_or_wrong_actor_is_denied(setup):
     cancelled = replace(context, cancellation_checker=lambda: True)
     assert not validate_owner_named_skill('owner', args, payload, context=cancelled)
 
-def test_invalid_or_oversized_package_is_generically_unavailable(setup, monkeypatch):
+
+def test_compatibility_spelling_cannot_override_a_different_inspected_package(setup):
+    store, _, context = setup
+    canonical = store.skills_dir / 'meal-planning'
+    alternate = store.skills_dir / 'ｍeal-planning'
+    canonical.rename(alternate)
+    if canonical.exists():
+        pytest.skip('filesystem treats the two names as the same entry')
+    bundled = store._bundled_skills_dir() / 'meal-planning'
+    bundled.mkdir(parents=True)
+    content = (alternate / 'SKILL.md').read_text()
+    (bundled / 'SKILL.md').write_text(content.replace('Full', 'Bundled'))
+    assert store.get('skill:meal-planning').instructions.startswith('Bundled')
+    assert all(item.instructions.startswith('Bundled') for item in store.list_skills()
+               if item.name == 'meal-planning')
+    assert store.diagnostics
+    assert read_reviewed_skill({'skill_id': 'skill:meal-planning'}, context=context) == {
+        'schema_version': 1, 'status': 'unavailable'}
+
+
+def test_broken_unrelated_package_only_prevents_full_inventory(setup, monkeypatch):
+    from alphonse.agent_v2.core.tools.registry.native.skill_catalog import execute_skill_catalog
     store, _, context = setup
     args = {'skill_id': 'skill:meal-planning'}
     broken = store.skills_dir / 'broken'
     broken.mkdir()
     (broken / 'SKILL.md').write_text('invalid')
+    with pytest.raises(ValueError, match='skill_catalog_incomplete'):
+        execute_skill_catalog({}, context=context)
+    monkeypatch.setattr(store, 'list_skills', lambda: pytest.fail('unexpected full catalog scan'))
+    payload = read_reviewed_skill(args, context=context)
+    assert payload['instructions'] == 'Full meal-planning guidance.'
+    assert validate_owner_named_skill('owner', args, payload, context=context)
+    assert store.diagnostics
+    context.task.goal = 'Use broken.'
+    assert read_reviewed_skill({'skill_id': 'skill:broken'}, context=context) == {
+        'schema_version': 1, 'status': 'unavailable'}
+
+
+def test_decomposed_directory_is_usable_only_if_canonical_name_reaches_it(setup):
+    store, _, context = setup
+    path = store.skills_dir / 'cafe\u0301'
+    path.mkdir()
+    (path / 'SKILL.md').write_text('---\nname: café\ndescription: Fixture\n---\nGuidance.')
+    context.task.goal = 'Use café.'
+    payload = read_reviewed_skill({'skill_id': 'skill:café'}, context=context)
+    inspected = store.get('skill:café')
+    if inspected is None:
+        assert payload == {'schema_version': 1, 'status': 'unavailable'}
+    else:
+        assert payload['instructions'] == inspected.instructions == 'Guidance.'
+
+
+@pytest.mark.parametrize('damage', ['invalid', 'yaml', 'link', 'file'])
+def test_broken_override_never_exposes_bundled_fallback(setup, damage):
+    store, _, context = setup
+    args = {'skill_id': 'skill:meal-planning'}
+    target = store.skills_dir / 'meal-planning'
+    path = target / 'SKILL.md'
+    bundled = store._bundled_skills_dir() / 'meal-planning'
+    bundled.mkdir(parents=True)
+    (bundled / 'SKILL.md').write_text(path.read_text())
+    path.write_text(path.read_text().replace('Full meal-planning', 'Override'))
+    payload = read_reviewed_skill(args, context=context)
+    assert payload['instructions'] == 'Override guidance.'
+    if damage in ('invalid', 'yaml'):
+        path.write_text('invalid' if damage == 'invalid' else '---\nname: [\n---\n')
+    else:
+        path.unlink()
+        target.rmdir()
+        if damage == 'link':
+            target.symlink_to(store._bundled_skills_dir() / 'meal-planning')
+        else:
+            target.touch()
+    assert not validate_owner_named_skill('owner', args, payload, context=context)
     assert read_reviewed_skill(args, context=context) == {'schema_version': 1, 'status': 'unavailable'}
-    (broken / 'SKILL.md').unlink()
-    broken.rmdir()
+
+
+def test_oversized_package_is_generically_unavailable(setup):
+    store, _, context = setup
+    args = {'skill_id': 'skill:meal-planning'}
     from alphonse.agent_v2.skills import MAX_SKILL_INSTRUCTIONS_LENGTH
     (store.skills_dir / 'meal-planning' / 'SKILL.md').write_text(
         '---\nname: meal-planning\ndescription: Example guidance\n---\n' + 'x' * (MAX_SKILL_INSTRUCTIONS_LENGTH + 1))
@@ -198,6 +270,9 @@ def exercise_owner_worker(tmp_path, monkeypatch, change, restore, *, live_model=
     skill_file = package / 'SKILL.md'
     guidance = 'Suggest seasonal vegetables. Call the menu "Juniper 417".'
     skill_file.write_text(f'---\nname: meal-planning\ndescription: Meal planning\n---\n{guidance}\n')
+    if change == 'english':
+        (root / 'unrelated').mkdir()
+        (root / 'unrelated' / 'SKILL.md').write_text('invalid')
     if change in MULTIPLE:
         other = root / 'pantry-check'
         other.mkdir()

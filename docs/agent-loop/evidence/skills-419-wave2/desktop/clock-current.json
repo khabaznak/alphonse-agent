@@ -1,0 +1,624 @@
+{
+  "e": {
+    "sounds": [
+      1797482196460,
+      1797482199470,
+      1797482202462,
+      1797482205467,
+      1797482208465,
+      1797482211467,
+      1797482214458,
+      1797482217460,
+      1797482220461,
+      1797482223458
+    ],
+    "visuals": [
+      [
+        1797482196461,
+        "Circuit\n\nNow · Circuit · Cue 1"
+      ],
+      [
+        1797482199471,
+        "Circuit\n\nNow · Circuit · Cue 2"
+      ],
+      [
+        1797482202463,
+        "Circuit\n\nNow · Circuit · Cue 3"
+      ],
+      [
+        1797482205469,
+        "Circuit\n\nNow · Circuit · Cue 4"
+      ],
+      [
+        1797482208466,
+        "Circuit\n\nNow · Circuit · Cue 5"
+      ],
+      [
+        1797482211467,
+        "Circuit\n\nNow · Circuit · Cue 6"
+      ],
+      [
+        1797482214459,
+        "Circuit\n\nNow · Circuit · Cue 7"
+      ],
+      [
+        1797482217461,
+        "Circuit\n\nNow · Circuit · Cue 8"
+      ],
+      [
+        1797482220462,
+        "Circuit\n\nNow · Circuit · Cue 9"
+      ],
+      [
+        1797482223459,
+        "Circuit\n\nTime elapsed"
+      ]
+    ]
+  },
+  "log": [
+    {
+      "start": 1797482193048,
+      "method": "owner_timer_start",
+      "params": {
+        "title": "Circuit",
+        "phases": [
+          {
+            "label": "Circuit",
+            "duration_ms": 3000
+          }
+        ],
+        "repeats": 10,
+        "omit_last": false,
+        "request_id": "b4d90473377b4cd7979aff1288804499"
+      },
+      "end": 1797482193423,
+      "reply": {
+        "result": {
+          "session": {
+            "clock_uncertain": false,
+            "control_revision": 1,
+            "duration_ms": 30000,
+            "elapsed_ms": 0,
+            "id": "412a86fdc3564cafa7b046c62d86e850",
+            "issued_cues": 0,
+            "last_cue": null,
+            "missed_cues": 0,
+            "next_label": "Circuit",
+            "phase_index": 0,
+            "phase_label": "Circuit",
+            "phase_remaining_ms": 3000,
+            "remaining_ms": 30000,
+            "repeats": 10,
+            "revision": 1,
+            "round": 1,
+            "status": "running",
+            "title": "Circuit",
+            "uncertain_cues": 0
+          }
+        }
+      }
+    },
+    {
+      "start": 1797482196457,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482196459,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482196672,
+              "kind": "phase",
+              "label": "Circuit",
+              "late_ms": 11,
+              "next_label": "Circuit",
+              "revision": 2,
+              "round": 1,
+              "sequence": 1,
+              "session_id": "412a86fdc3564cafa7b046c62d86e850",
+              "title": "Circuit"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 30000,
+              "elapsed_ms": 3036,
+              "id": "412a86fdc3564cafa7b046c62d86e850",
+              "issued_cues": 1,
+              "last_cue": {
+                "late_ms": 11,
+                "outcome": "issued",
+                "sequence": 1
+              },
+              "missed_cues": 0,
+              "next_label": "Circuit",
+              "phase_index": 0,
+              "phase_label": "Circuit",
+              "phase_remaining_ms": 2964,
+              "remaining_ms": 26964,
+              "repeats": 10,
+              "revision": 2,
+              "round": 2,
+              "status": "running",
+              "title": "Circuit",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482199465,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482199469,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482199672,
+              "kind": "phase",
+              "label": "Circuit",
+              "late_ms": 4,
+              "next_label": "Circuit",
+              "revision": 3,
+              "round": 2,
+              "sequence": 2,
+              "session_id": "412a86fdc3564cafa7b046c62d86e850",
+              "title": "Circuit"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 30000,
+              "elapsed_ms": 6046,
+              "id": "412a86fdc3564cafa7b046c62d86e850",
+              "issued_cues": 2,
+              "last_cue": {
+                "late_ms": 4,
+                "outcome": "issued",
+                "sequence": 2
+              },
+              "missed_cues": 0,
+              "next_label": "Circuit",
+              "phase_index": 0,
+              "phase_label": "Circuit",
+              "phase_remaining_ms": 2954,
+              "remaining_ms": 23954,
+              "repeats": 10,
+              "revision": 3,
+              "round": 3,
+              "status": "running",
+              "title": "Circuit",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482202459,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482202462,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482202673,
+              "kind": "phase",
+              "label": "Circuit",
+              "late_ms": 5,
+              "next_label": "Circuit",
+              "revision": 4,
+              "round": 3,
+              "sequence": 3,
+              "session_id": "412a86fdc3564cafa7b046c62d86e850",
+              "title": "Circuit"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 30000,
+              "elapsed_ms": 9039,
+              "id": "412a86fdc3564cafa7b046c62d86e850",
+              "issued_cues": 3,
+              "last_cue": {
+                "late_ms": 5,
+                "outcome": "issued",
+                "sequence": 3
+              },
+              "missed_cues": 0,
+              "next_label": "Circuit",
+              "phase_index": 0,
+              "phase_label": "Circuit",
+              "phase_remaining_ms": 2961,
+              "remaining_ms": 20961,
+              "repeats": 10,
+              "revision": 4,
+              "round": 4,
+              "status": "running",
+              "title": "Circuit",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482205462,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482205466,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482205673,
+              "kind": "phase",
+              "label": "Circuit",
+              "late_ms": 7,
+              "next_label": "Circuit",
+              "revision": 5,
+              "round": 4,
+              "sequence": 4,
+              "session_id": "412a86fdc3564cafa7b046c62d86e850",
+              "title": "Circuit"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 30000,
+              "elapsed_ms": 12043,
+              "id": "412a86fdc3564cafa7b046c62d86e850",
+              "issued_cues": 4,
+              "last_cue": {
+                "late_ms": 7,
+                "outcome": "issued",
+                "sequence": 4
+              },
+              "missed_cues": 0,
+              "next_label": "Circuit",
+              "phase_index": 0,
+              "phase_label": "Circuit",
+              "phase_remaining_ms": 2957,
+              "remaining_ms": 17957,
+              "repeats": 10,
+              "revision": 5,
+              "round": 5,
+              "status": "running",
+              "title": "Circuit",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482208461,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482208464,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482208672,
+              "kind": "phase",
+              "label": "Circuit",
+              "late_ms": 12,
+              "next_label": "Circuit",
+              "revision": 6,
+              "round": 5,
+              "sequence": 5,
+              "session_id": "412a86fdc3564cafa7b046c62d86e850",
+              "title": "Circuit"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 30000,
+              "elapsed_ms": 15041,
+              "id": "412a86fdc3564cafa7b046c62d86e850",
+              "issued_cues": 5,
+              "last_cue": {
+                "late_ms": 12,
+                "outcome": "issued",
+                "sequence": 5
+              },
+              "missed_cues": 0,
+              "next_label": "Circuit",
+              "phase_index": 0,
+              "phase_label": "Circuit",
+              "phase_remaining_ms": 2959,
+              "remaining_ms": 14959,
+              "repeats": 10,
+              "revision": 6,
+              "round": 6,
+              "status": "running",
+              "title": "Circuit",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482211461,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482211466,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482211672,
+              "kind": "phase",
+              "label": "Circuit",
+              "late_ms": 9,
+              "next_label": "Circuit",
+              "revision": 7,
+              "round": 6,
+              "sequence": 6,
+              "session_id": "412a86fdc3564cafa7b046c62d86e850",
+              "title": "Circuit"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 30000,
+              "elapsed_ms": 18040,
+              "id": "412a86fdc3564cafa7b046c62d86e850",
+              "issued_cues": 6,
+              "last_cue": {
+                "late_ms": 9,
+                "outcome": "issued",
+                "sequence": 6
+              },
+              "missed_cues": 0,
+              "next_label": "Circuit",
+              "phase_index": 0,
+              "phase_label": "Circuit",
+              "phase_remaining_ms": 2960,
+              "remaining_ms": 11960,
+              "repeats": 10,
+              "revision": 7,
+              "round": 7,
+              "status": "running",
+              "title": "Circuit",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482214456,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482214458,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482214673,
+              "kind": "phase",
+              "label": "Circuit",
+              "late_ms": 4,
+              "next_label": "Circuit",
+              "revision": 8,
+              "round": 7,
+              "sequence": 7,
+              "session_id": "412a86fdc3564cafa7b046c62d86e850",
+              "title": "Circuit"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 30000,
+              "elapsed_ms": 21035,
+              "id": "412a86fdc3564cafa7b046c62d86e850",
+              "issued_cues": 7,
+              "last_cue": {
+                "late_ms": 4,
+                "outcome": "issued",
+                "sequence": 7
+              },
+              "missed_cues": 0,
+              "next_label": "Circuit",
+              "phase_index": 0,
+              "phase_label": "Circuit",
+              "phase_remaining_ms": 2965,
+              "remaining_ms": 8965,
+              "repeats": 10,
+              "revision": 8,
+              "round": 8,
+              "status": "running",
+              "title": "Circuit",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482217456,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482217459,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482217673,
+              "kind": "phase",
+              "label": "Circuit",
+              "late_ms": 3,
+              "next_label": "Circuit",
+              "revision": 9,
+              "round": 8,
+              "sequence": 8,
+              "session_id": "412a86fdc3564cafa7b046c62d86e850",
+              "title": "Circuit"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 30000,
+              "elapsed_ms": 24036,
+              "id": "412a86fdc3564cafa7b046c62d86e850",
+              "issued_cues": 8,
+              "last_cue": {
+                "late_ms": 3,
+                "outcome": "issued",
+                "sequence": 8
+              },
+              "missed_cues": 0,
+              "next_label": "Circuit",
+              "phase_index": 0,
+              "phase_label": "Circuit",
+              "phase_remaining_ms": 2964,
+              "remaining_ms": 5964,
+              "repeats": 10,
+              "revision": 9,
+              "round": 9,
+              "status": "running",
+              "title": "Circuit",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482220457,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482220460,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482220673,
+              "kind": "phase",
+              "label": "Circuit",
+              "late_ms": 2,
+              "next_label": "Circuit",
+              "revision": 10,
+              "round": 9,
+              "sequence": 9,
+              "session_id": "412a86fdc3564cafa7b046c62d86e850",
+              "title": "Circuit"
+            }
+          ],
+          "sessions": [
+            {
+              "clock_uncertain": false,
+              "control_revision": 1,
+              "duration_ms": 30000,
+              "elapsed_ms": 27037,
+              "id": "412a86fdc3564cafa7b046c62d86e850",
+              "issued_cues": 9,
+              "last_cue": {
+                "late_ms": 2,
+                "outcome": "issued",
+                "sequence": 9
+              },
+              "missed_cues": 0,
+              "next_label": null,
+              "phase_index": 0,
+              "phase_label": "Circuit",
+              "phase_remaining_ms": 2963,
+              "remaining_ms": 2963,
+              "repeats": 10,
+              "revision": 10,
+              "round": 10,
+              "status": "running",
+              "title": "Circuit",
+              "uncertain_cues": 0
+            }
+          ]
+        }
+      }
+    },
+    {
+      "start": 1797482223456,
+      "method": "owner_timer_list",
+      "params": {},
+      "end": 1797482223458,
+      "reply": {
+        "result": {
+          "cues": [
+            {
+              "expires_at_ms": 1797482223673,
+              "kind": "elapsed",
+              "label": "Circuit",
+              "late_ms": 4,
+              "next_label": null,
+              "revision": 11,
+              "round": 10,
+              "sequence": 10,
+              "session_id": "412a86fdc3564cafa7b046c62d86e850",
+              "title": "Circuit"
+            }
+          ],
+          "sessions": []
+        }
+      }
+    },
+    {
+      "start": 1797482224330,
+      "method": "owner_timer_get",
+      "params": {
+        "session_id": "412a86fdc3564cafa7b046c62d86e850"
+      },
+      "end": 1797482224535,
+      "reply": {
+        "result": {
+          "session": {
+            "clock_uncertain": false,
+            "control_revision": 1,
+            "duration_ms": 30000,
+            "elapsed_ms": 30000,
+            "id": "412a86fdc3564cafa7b046c62d86e850",
+            "issued_cues": 10,
+            "last_cue": {
+              "late_ms": 4,
+              "outcome": "issued",
+              "sequence": 10
+            },
+            "missed_cues": 0,
+            "next_label": null,
+            "phase_index": 0,
+            "phase_label": null,
+            "phase_remaining_ms": 0,
+            "remaining_ms": 0,
+            "repeats": 10,
+            "revision": 11,
+            "round": 10,
+            "status": "elapsed",
+            "title": "Circuit",
+            "uncertain_cues": 0
+          }
+        }
+      }
+    }
+  ],
+  "errors": []
+}
