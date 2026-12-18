@@ -49,14 +49,14 @@ def _surface(message_id, provider, components, children):
     return envelopes
 
 
-def _header(components, source, title, *, partial=False, coverage_note=""):
+def _header(components, source, title, *, partial=False, coverage_note="", coverage_label="Partial coverage"):
     heading = ["title"]
     components.extend([_text("source", source),
                        _text("title", title, variant="heading"),
                        {"id": "result_head", "component": "Row", "children": heading}])
     if partial:
         heading.extend(["coverage", "coverage_note"])
-        components.extend([_text("coverage", "Partial coverage", component="Status"),
+        components.extend([_text("coverage", coverage_label, component="Status"),
                            _text("coverage_note", coverage_note)])
 
 
@@ -188,60 +188,78 @@ def _zone(name, *, fallback):
         return ZoneInfo(fallback)
 
 
-def _calendar_event_time(event, zone):
+def _calendar_event_time(event, zone, spanish=False):
     if event["all_day"]:
         start = date.fromisoformat(event["start"])
         last = date.fromisoformat(event["end"]) - timedelta(days=1)
+        if spanish:
+            return start, (0, 0), "Todo el día", f"Hasta el {last:%d/%m/%Y}" if start != last else ""
         detail = f"Continues through {_date_label(last)}" if start != last else ""
         return start, (0, 0), "All day", detail
     start, end = (datetime.fromisoformat(event[key]).astimezone(zone) for key in ("start", "end"))
     when = start.strftime("%H:%M")
     detail = ""
     if event["end_unspecified"]:
-        detail = "End time unspecified"
+        detail = "Sin hora de fin" if spanish else "End time unspecified"
     elif start.date() == end.date():
         when += f"–{end:%H:%M}"
     else:
-        detail = f"Ends {_date_label(end.date())}, {end:%H:%M}"
+        detail = f"Termina el {end:%d/%m/%Y} a las {end:%H:%M}" if spanish else f"Ends {_date_label(end.date())}, {end:%H:%M}"
     return start.date(), (1, start.timestamp()), when, detail
 
 
-def _agenda_title(start, end):
+def _agenda_title(start, end, spanish=False):
     first, last = start.date(), end.date()
     if end.time() == time.min:
         last -= timedelta(days=1)
+    if spanish:
+        return (f"Agenda del {first:%d/%m/%Y}" if first == last
+                else f"Agenda del {first:%d/%m/%Y} al {last:%d/%m/%Y}")
     if first == last:
         return f"{_month_day(first)} schedule"
     ending = str(last.day) if first.month == last.month and first.year == last.year else _month_day(last)
     return f"{_month_day(first)}–{ending} schedule"
 
 
-def calendar_agenda_surface(message_id, observation, *, timezone_name):
+def calendar_agenda_surface(message_id, observation, *, timezone_name, language=None):
     """Group timed events by the Desktop user's local date. Keep all-day dates as given."""
     zone = _zone(timezone_name, fallback=observation["timezone"])
     start, end = (datetime.fromisoformat(value).astimezone(zone) for value in observation["window"])
     city = zone.key.rsplit("/", 1)[-1].replace("_", " ")
-    scope = f"{city} time"
+    spanish = (language or "").split("-")[0].lower() == "es"
+    scope = f"Zona horaria · {zone.key}" if spanish else f"{city} time"
     if start.time() != time.min or end.time() != time.min:
-        scope += f" · {_date_label(start.date())}, {start:%H:%M} – {_date_label(end.date())}, {end:%H:%M}"
+        scope += (f" · {start:%d/%m/%Y %H:%M} – {end:%d/%m/%Y %H:%M}" if spanish else
+                  f" · {_date_label(start.date())}, {start:%H:%M} – {_date_label(end.date())}, {end:%H:%M}")
     components = [_text("scope", scope)]
-    _header(components, "Google Calendar", _agenda_title(start, end),
-            partial=observation["status"] == "partial", coverage_note="Try a shorter date range.")
+    _header(components, "Google Calendar", _agenda_title(start, end, spanish),
+            partial=observation["status"] == "partial",
+            coverage_label="Resultados parciales" if spanish else "Partial coverage",
+            coverage_note="Prueba con un periodo más corto." if spanish else "Try a shorter date range.")
     children = ["source", "result_head", "scope"]
     groups = {}
     for event in observation["events"]:
-        day, order, when, detail = _calendar_event_time(event, zone)
+        day, order, when, detail = _calendar_event_time(event, zone, spanish)
         if day < start.date() and not event["all_day"]:
-            detail = f"Started {_date_label(day)} at {when}. {detail}".strip()
-            when = "Ongoing"
-        groups.setdefault(max(day, start.date()), []).append((order, when, event["title"] or "Title unavailable", detail))
+            detail = (f"Empezó el {day:%d/%m/%Y} a las {when}. {detail}" if spanish else
+                      f"Started {_date_label(day)} at {when}. {detail}").strip()
+            when = "En curso" if spanish else "Ongoing"
+        title = event["title"] or ("Título no disponible" if spanish else "Title unavailable")
+        groups.setdefault(max(day, start.date()), []).append((order, when, title, detail))
+    if groups and spanish:
+        children.append("agenda_columns")
+        components.extend([
+            {"id": "agenda_columns", "component": "Row", "children": ["day_label", "time_label", "event_label"]},
+            _text("day_label", "Día"), _text("time_label", "Hora"), _text("event_label", "Evento"),
+        ])
     for index, (day, events) in enumerate(sorted(groups.items()), 1):
         group = f"day_{index}"
         children.append(group)
         rows = []
         components.extend([
             {"id": group, "component": "Column", "children": [f"{group}_heading", f"{group}_events"]},
-            _text(f"{group}_heading", f"{day:%a}, {_month_day(day)}", variant="subheading"),
+            _text(f"{group}_heading", f"{day:%d/%m}" if spanish else f"{day:%a}, {_month_day(day)}",
+                  variant="subheading"),
             {"id": f"{group}_events", "component": "List", "children": rows},
         ])
         for number, (_, when, title, detail) in enumerate(sorted(events), 1):
@@ -258,7 +276,10 @@ def calendar_agenda_surface(message_id, observation, *, timezone_name):
                 content.append(f"{row}_meta")
                 components.append(_text(content[-1], detail))
     if not groups:
-        components.append(_text("empty", "No events were returned in this window."
-                                if observation["status"] == "complete" else "No events could be verified in this page."))
+        if observation["status"] == "complete":
+            empty = "No se encontraron eventos en este periodo." if spanish else "No events were returned in this window."
+        else:
+            empty = "No se pudieron verificar eventos en esta página." if spanish else "No events could be verified in this page."
+        components.append(_text("empty", empty))
         children.append("empty")
     return _surface(message_id, "calendar", components, children)

@@ -1,0 +1,15 @@
+{
+  "desktop_sha256": "c6f40c7b9fb029fa106295ae029667de5ecfbc6b270536e12c46b366d95e95f2",
+  "daemon_sha256": "9e2f093647d0e47a90df087ec748c251910dd7115811a547078053ae7745ce07",
+  "local_signature_verified": true,
+  "disposable_db_verified": true,
+  "duration_ms": 2000,
+  "pickup_lag_ms": [
+    20.077
+  ],
+  "state": "elapsed",
+  "issued": 1,
+  "missed": 0,
+  "uncertain": 0,
+  "exit_code": 0
+}

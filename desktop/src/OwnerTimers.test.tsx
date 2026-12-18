@@ -96,7 +96,20 @@ it("recovers an interrupted save in Reminders and clears confirmation on cancel"
   await act(async () => root.unmount());
 });
 
+function mockDialog() {
+  const dialog = HTMLDialogElement.prototype;
+  for (const key of ["showModal", "close"] as const) {
+    const original = Object.getOwnPropertyDescriptor(dialog, key);
+    Object.defineProperty(dialog, key, {value:vi.fn(), configurable:true});
+    onTestFinished(() => {
+      if (original) Object.defineProperty(dialog, key, original);
+      else Reflect.deleteProperty(dialog, key);
+    });
+  }
+}
+
 it.each(["elapsed", "cancelled", "late arrival"])("checks a disappeared timer without replay on %s", async status => {
+  mockDialog();
   const host = document.createElement("div");
   const root = createRoot(host);
   const run = {...running, title:"Tea", remaining_ms:1000, phase_remaining_ms:1000, duration_ms:1000};
@@ -110,15 +123,6 @@ it.each(["elapsed", "cancelled", "late arrival"])("checks a disappeared timer wi
     return {sessions:reads === 1 ? [run] : [], cues:reads === 4 && status === "late arrival"
       ? [{...cue, title:"Tea", kind:"elapsed", expires_at_ms:Date.now() + 500}] : []};
   });
-  const dialog = HTMLDialogElement.prototype;
-  for (const key of ["showModal", "close"] as const) {
-    const original = Object.getOwnPropertyDescriptor(dialog, key);
-    Object.defineProperty(dialog, key, {value:vi.fn(), configurable:true});
-    onTestFinished(() => {
-      if (original) Object.defineProperty(dialog, key, original);
-      else Reflect.deleteProperty(dialog, key);
-    });
-  }
   const ui = (connected: boolean) => <OwnerTimers connected={connected} owner="fixture" timezone="UTC"
     preferences={{...DEFAULT_DESKTOP_NOTIFICATION_PREFERENCES, sound:true}} />;
   await act(async () => root.render(ui(true)));
@@ -134,5 +138,61 @@ it.each(["elapsed", "cancelled", "late arrival"])("checks a disappeared timer wi
     await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Dismiss update for Tea"]')!.click());
     expect(document.body.textContent).not.toContain("No final cue");
   }
+  await act(async () => root.unmount());
+});
+
+it.each(["manual", "reconnect", "dismiss"])("keeps unverified timer IDs private across restart and %s", async action => {
+  mockDialog();
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  const id = "b".repeat(32);
+  const item = {...running, id, title:"Tea", remaining_ms:1000, phase_remaining_ms:1000, duration_ms:1000};
+  let active = true;
+  const get = vi.fn().mockResolvedValueOnce({session:{...item, id:"other", status:"elapsed"}})
+    .mockResolvedValue({session:{...item, status:"elapsed"}});
+  vi.spyOn(api, "daemonRequest").mockImplementation(async (method, params) => method === "owner_timer_get"
+    ? get(params) : {sessions:active ? [item] : [], cues:[]});
+  const play = vi.spyOn(api, "playAlertSound").mockResolvedValue();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const render = (owner: string, connected = true) => act(async () => root.render(
+    <OwnerTimers key={owner} connected={connected} owner={owner} timezone="UTC"
+      preferences={{...DEFAULT_DESKTOP_NOTIFICATION_PREFERENCES, sound:true}} />));
+  const open = () => act(async () => host.querySelector("button")!.click());
+  await render("first");
+  expect([...storage.values()]).toEqual([JSON.stringify([id])]);
+  active = false;
+  await render("second");
+  await open();
+  expect(get).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain("Tea");
+  await render("first");
+  await open();
+  expect(get).toHaveBeenCalledWith({session_id:id});
+  expect(document.body.textContent).toContain("Could not verify");
+  expect(document.body.textContent).not.toContain("Tea");
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  expect(get).toHaveBeenCalledTimes(1);
+  if (action === "manual") {
+    await act(async () => Array.from(document.querySelectorAll("button")).find(b => b.textContent === "Check again")!.click());
+  } else if (action === "reconnect") {
+    await render("first", false);
+    await render("first");
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+  } else {
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Dismiss unverified timer checks"]')!.click());
+  }
+  expect(document.body.textContent).not.toContain("Could not verify");
+  if (action !== "dismiss") {
+    expect(document.body.textContent).toContain("No final cue");
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Dismiss update for Tea"]')!.click());
+  }
+  expect(get).toHaveBeenCalledTimes(action === "dismiss" ? 1 : 2);
+  expect(storage.size).toBe(0);
+  expect(play).not.toHaveBeenCalled();
   await act(async () => root.unmount());
 });

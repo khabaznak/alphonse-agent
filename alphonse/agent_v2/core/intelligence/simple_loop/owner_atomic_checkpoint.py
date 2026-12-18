@@ -245,14 +245,19 @@ def _finalized_owner_reply(conn, message_id: str, *, supplied=None, owner=None, 
                    reply_language=_recorded_reply_language(metadata),
                    continued_status=selected.get('continued_status') is True)
     display = display_response(state.response, sources, **options)
+    # Previously the calendar formatter always used the original English
+    # receipt. Recompute it from the same bound observations for old history.
+    if (entries.get(f'outbound:owner:{message_id}') != ('assistant', display, row['owner_id'])
+            and any(b['tool_id'] == 'native.owner_calendar_agenda' for b in sources.values())):
+        display = display_response(state.response, sources, legacy_calendar=True, **options)
     # Older verified history included host scheduling notes in English.
     if (entries.get(f'outbound:owner:{message_id}') != ('assistant', display, row['owner_id'])
             and any(b['tool_id'] in {'native.owner_schedules', 'native.scheduled_task'} for b in sources.values())):
-        display = display_response(state.response, sources, legacy_schedule=True, **options)
+        display = display_response(state.response, sources, legacy_schedule=True, legacy_calendar=True, **options)
     if entries != {f'inbound:{message_id}': ('user', raw['goal'], row['owner_id']),
                        f'outbound:owner:{message_id}': ('assistant', display, row['owner_id'])}:
         return None
-    return (state, observations, selected) if include_selected else (state, observations)
+    return (state, observations, selected, options['reply_language']) if include_selected else (state, observations)
 
 
 class OwnerAtomicCheckpoint:
@@ -877,7 +882,8 @@ class OwnerAtomicCheckpoint:
                     if guidance:
                         response['action_recovery'] = guidance
                 card = render_private_card(self.task.message_id,
-                    state.response if gmail_summary is None else gmail_summary, source_bindings, timezone_name)
+                    state.response if gmail_summary is None else gmail_summary, source_bindings, timezone_name,
+                    language=_recorded_reply_language(raw['metadata']))
                 if card is not None:
                     provider, envelopes = card
                     response['private_' + provider] = True

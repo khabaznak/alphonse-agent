@@ -48,11 +48,17 @@ pauses on a backward clock change. Check the remaining time before resuming.
 Closing Desktop can silence alerts while a session continues. Stopping cancels
 the remaining sequence. Pausing preserves time left.
 
-If Desktop saw a timer running and missed its final cue during a connection
-or display interruption, it checks the saved result. When the daemon confirms
-that time elapsed, the Timers panel shows a quiet update you can dismiss.
-It does not replay the sound. This check depends on keeping the same Desktop
-session open. A new launch has no list of previously observed timers.
+If Desktop saw a timer running and missed its final cue, open **Timers**.
+After a reconnect or relaunch, Desktop checks the saved result for that owner.
+When the daemon confirms that time elapsed, the panel shows a quiet update
+you can dismiss. It does not replay the sound. Cancellation clears the check.
+If the outcome is unavailable, choose **Check again** or reconnect. Dismissing
+the warning clears all unresolved timer checks on this Desktop.
+
+Recovery across launches uses only timer IDs saved in this owner's local
+Desktop profile. Clearing that storage or switching devices can lose these
+checks. A timer that started and ended while Desktop was closed may never
+have been seen here. See the [recovery rehearsal](agent-loop/evidence/verification-431-435/recovery/review.md).
 
 On macOS a player error can trigger a sound warning even after the visual
 alert appears. A successful player exit cannot tell you whether the device

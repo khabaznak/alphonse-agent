@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { Bell, Pause, Play, Plus, SkipForward, Square, Timer, Volume2, VolumeX, X } from "lucide-react";
 import { daemonRequest, playAlertSound } from "./api";
@@ -111,6 +111,40 @@ function TimerCard({ item, disabled, timezone, control }: {
   </article>;
 }
 
+type WatchState = "active" | "missing" | "checking" | "unverified" | "elapsed";
+
+// App keys the panel by owner. Keep only opaque session IDs in the same
+// Desktop profile. Every label and outcome comes from owner-checked IPC.
+function useTimerWatch(owner: string) {
+  const key = "alphonse.desktop.ownerTimers.watch." + owner;
+  const watch = useRef(new Map<string, WatchState>()).current;
+  const [unverified, setUnverified] = useState(false);
+  useEffect(() => {
+    try {
+      const ids = JSON.parse(localStorage.getItem(key) ?? "[]");
+      if (Array.isArray(ids)) for (const id of ids) {
+        if (typeof id === "string" && /^[a-f0-9]{32}$/.test(id)) watch.set(id, "active");
+      }
+    } catch { /* Storage is optional. Live timers still work. */ }
+  }, [key, watch]);
+
+  const track = useCallback((id: string, state?: WatchState) => {
+    const prior = watch.get(id);
+    if (prior === state) return;
+    if (state) watch.set(id, state);
+    else watch.delete(id);
+    if (prior === "unverified" || state === "unverified") {
+      setUnverified([...watch.values()].includes("unverified"));
+    }
+    if (prior && state) return;
+    try {
+      if (watch.size) localStorage.setItem(key, JSON.stringify([...watch.keys()]));
+      else localStorage.removeItem(key);
+    } catch { /* In-memory recovery remains available. */ }
+  }, [key, watch]);
+  return {watch, track, unverified};
+}
+
 export function OwnerTimers({ connected, timezone, preferences, owner, pendingRef }: {
   pendingRef?: React.Ref<HTMLDivElement>;
   connected: boolean; timezone: string; preferences: DesktopNotificationPreferences; owner: string;
@@ -124,9 +158,7 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
   const [notice, setNotice] = useState("");
   const [alerts, setAlerts] = useState<TimerCue[]>([]);
   const [missed, setMissed] = useState<TimerSession[]>([]);
-  // Keep only IDs across a disconnect. Read the final outcome under the
-  // current owner before reporting a timer that vanished without a cue.
-  const watched = useRef(new Map<string, "active" | "missing" | "checking">());
+  const {watch, track, unverified} = useTimerWatch(owner);
   const [muted, setMuted] = useState(false);
   const [soundError, setSoundError] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -162,19 +194,17 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
     }
     let checking = false;
     let previous: TimerSession[] = [];
-    const watch = watched.current;
     const checkEnd = async (id: string) => {
-      watch.set(id, "checking");
+      track(id, "checking");
       try {
         const { session } = await daemonRequest<{session: TimerSession}>("owner_timer_get", {session_id: id});
         if (run !== alive.current || watch.get(id) !== "checking") return;
         if (session.id !== id || !["cancelled", "elapsed"].includes(session.status)) throw Error();
-        watch.delete(id);
+        track(id, session.status === "elapsed" ? "elapsed" : undefined);
         if (session.status === "elapsed") setMissed(old => [...old, session]);
       } catch {
         if (run === alive.current && watch.get(id) === "checking") {
-          watch.delete(id);
-          setNotice("Could not verify how a timer ended.");
+          track(id, "unverified");
         }
       }
     };
@@ -200,7 +230,7 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
             continue;
           }
           if (cue.kind === "elapsed") {
-            watch.delete(cue.session_id);
+            track(cue.session_id);
             setMissed(old => old.filter(item => item.id !== cue.session_id));
           }
           setAlerts(previous => [...previous.filter(a => a.session_id !== cue.session_id), cue]);
@@ -222,13 +252,13 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
         if (previous.some(s => s.status === "running" &&
           !result.sessions.some(row => row.id === s.id && row.revision === s.revision))) delay = 60;
         const active = new Set(result.sessions.map(s => s.id));
-        for (const id of active) watch.set(id, "active");
+        for (const id of active) track(id, "active");
         for (const [id, state] of watch) {
-          if (active.has(id) || state === "checking") continue;
+          if (active.has(id) || (state !== "active" && state !== "missing")) continue;
           // Allow the worker a second poll to enqueue a normal final cue.
           if (state === "missing") void checkEnd(id);
           else {
-            watch.set(id, "missing");
+            track(id, "missing");
             delay = 60;
           }
         }
@@ -239,6 +269,7 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
           setSessions([]);
           setAlerts([]);
           setMissed([]);
+          for (const id of watch.keys()) track(id, "active");
         }
       } finally {
         checking = false;
@@ -250,12 +281,12 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
     window.addEventListener("focus", refresh.current);
     return () => {
       ++alive.current;
-      for (const id of watch.keys()) watch.set(id, "active");
+      for (const id of watch.keys()) track(id, "active");
       window.removeEventListener("focus", refresh.current);
       refresh.current = () => {};
       clearTimeout(timer);
     };
-  }, [connected]);
+  }, [connected, watch, track]);
 
   const send = async (method: string, values: Record<string, unknown>) => {
     if (changing.current || !connected || offline) return;
@@ -273,8 +304,7 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
       if (run !== alive.current) return;
       if (!session?.id || !session.status) throw Error();
       retry.current = undefined;
-      if (session.status === "running" || session.status === "paused") watched.current.set(session.id, "active");
-      else watched.current.delete(session.id);
+      track(session.id, session.status === "running" || session.status === "paused" ? "active" : undefined);
       setAlerts(current => current.filter(a => a.session_id !== session.id));
       setAdding(false);
       setSessions(current => {
@@ -320,10 +350,20 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
       {tab === "timers" ? <>
         {offline && connected && <p role="alert">Timers unavailable. The last state may have changed. <button onClick={() => refresh.current()}>Retry</button></p>}
         {notice && <p role="status">{notice}</p>}
+        {unverified && !unavailable && <div className="time-row" role="alert">
+          <div>Could not verify how a timer ended.</div>
+          <button onClick={() => {
+            for (const [id, state] of watch) if (state === "unverified") track(id, "missing");
+            refresh.current();
+          }}>Check again</button>
+          <button aria-label="Dismiss unverified timer checks" onClick={() => {
+            for (const [id, state] of watch) if (state === "unverified") track(id);
+          }}><X /></button>
+        </div>}
         {missed.map(s => <div key={s.id} className="time-row" role="status">
           <div><strong>{s.title}</strong><p>Time elapsed. No final cue was shown here.</p></div>
           <button aria-label={"Dismiss update for " + s.title}
-            onClick={() => setMissed(old => old.filter(item => item.id !== s.id))}><X /></button>
+            onClick={() => { track(s.id); setMissed(old => old.filter(item => item.id !== s.id)); }}><X /></button>
         </div>)}
         {sessions.map(s => <TimerCard key={s.id} item={s} timezone={timezone} disabled={busy || unavailable}
           control={action => void send("owner_timer_control", { session_id: s.id, action,

@@ -1,0 +1,12 @@
+{
+  "local_signature_verified": true,
+  "release": {
+    "unsigned_desktop_sha256": "0b3a068811edc522c9ed4f4df8ba6076f2735a253c23ad5dd8b8341a05ef63e6",
+    "daemon_sha256": "9e2f093647d0e47a90df087ec748c251910dd7115811a547078053ae7745ce07"
+  },
+  "isolated": {
+    "unsigned_desktop_sha256": "0b3a068811edc522c9ed4f4df8ba6076f2735a253c23ad5dd8b8341a05ef63e6",
+    "daemon_sha256": "9e2f093647d0e47a90df087ec748c251910dd7115811a547078053ae7745ce07"
+  },
+  "isolated_desktop_sha256": "1511ec862152a16b1d3898805aad4be8466b4218c863d1c09cd90f5fb7131409"
+}
