@@ -1,0 +1,15 @@
+{
+  "draft": "Help me review the two affected legacy schedules. Check whether each is eligible for a monthly Desktop reminder and verify its dates. Show me the options and the limitation that Desktop alerts only appear while it is open, so I can decide whether to make any changes.",
+  "reason": "Two legacy schedules are marked missed, with monthly Desktop replacements available for review. Moving eligible reminders to Desktop could help prevent future misses, but Desktop alerts appear only while it is open. I can help you review the affected items, verify their eligibility and dates, and decide what to do.",
+  "sources": [
+    {
+      "date": "2026-12-14",
+      "text": "Legacy schedule · legacy worker · missed · monthly Desktop replacement available for review"
+    },
+    {
+      "date": "2026-12-14",
+      "text": "Legacy schedule · legacy worker · missed · monthly Desktop replacement available for review"
+    }
+  ],
+  "title": "Review the affected reminders"
+}
