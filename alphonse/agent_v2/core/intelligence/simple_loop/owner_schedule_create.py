@@ -41,14 +41,16 @@ def owner_schedule_schema(*, telegram):
         schema['then']['properties']['reminder'] = False
     else:
         properties = schema['properties']
-        properties['operation']['enum'].append('record_completion')
-        properties['operation']['description'] = 'Create a task, cancel it or log an explicitly reported completion.'
-        properties['scheduled_task_id']['description'] = 'Exact owner_schedules ID for cancel or record_completion.'
+        properties['operation']['enum'].extend(['record_completion', 'recover'])
+        properties['action'] = {'type': 'string', 'enum': ['archive', 'cancel', 'replace']}
+        properties['version'] = {'type': 'string', 'description': 'For recover, exact version from the current review.'}
+        properties['operation']['description'] = 'Create a task, cancel it, recover a commitment or log an explicitly reported completion.'
+        properties['scheduled_task_id']['description'] = 'Exact owner_schedules item id for cancel, recover or record_completion.'
         properties['run_at']['description'] = 'First run, ISO datetime with explicit offset.'
         properties['recurrence'] = {'type': 'string', 'enum': ['daily'],
                                     'description': 'Daily at the same local time. Omit for one attempt.'}
         properties['completed_on'] = {'type': 'string', 'description': 'Reported local day YYYY-MM-DD.'}
-        schema['if']['properties']['operation'] = {'enum': ['cancel', 'record_completion']}
+        schema['if']['properties']['operation'] = {'enum': ['cancel', 'record_completion', 'recover']}
         schema['then']['properties']['recurrence'] = False
         schema['else']['properties']['completed_on'] = False
     return schema
@@ -160,6 +162,9 @@ def valid_schedule_locked(conn, actor, arguments, observation, *, task, historic
     try:
         from .candidate_decision_policy import reply_language_tag
         from .owner_schedule_origin import verified_schedule_origin_locked
+        if arguments.get('operation') == 'recover':
+            from .owner_commitments import verified
+            return verified(conn, actor, task, arguments, observation)
         if arguments.get('operation') == 'record_completion':
             return valid_completion_locked(conn, actor, arguments, observation, task=task)
         reminder = telegram_reminder_arguments(arguments)

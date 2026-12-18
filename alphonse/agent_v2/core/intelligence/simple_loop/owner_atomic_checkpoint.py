@@ -2493,11 +2493,13 @@ class OwnerAtomicCheckpoint:
                     raise CheckpointConflict('owner_reminder_unavailable')
                 observation = {'id': effect['id'], 'message': canonical['message'],
                                'due_at': effect['due_at'], 'state': effect['state']}
-                if 'weekdays' in canonical:
+                if 'local_time' in canonical:
                     series_id = series.attach(conn, self.task.user, effect['id'], canonical['message'],
-                                              effect['due_at'], zone, canonical['weekdays'], canonical['local_time'])
-                    observation.update(series_id=series_id, timezone=zone, weekdays=canonical['weekdays'],
-                                       local_time=canonical['local_time'])
+                                              effect['due_at'], zone, canonical.get('weekdays', []),
+                                              canonical['local_time'], month_day=canonical.get('month_day'))
+                    cadence = 'month_day' if 'month_day' in canonical else 'weekdays'
+                    observation.update(series_id=series_id, timezone=zone, local_time=canonical['local_time'])
+                    observation[cadence] = canonical[cadence]
                 ref = 'owner-reminder:' + effect['id']
                 observations[ref] = {'actor': state.actor, 'tool_id': OWNER_REMINDER_CREATE_TOOL_ID,
                     'arguments': deepcopy(args), 'observation_sha256': observation_digest(observation),
@@ -2539,6 +2541,10 @@ class OwnerAtomicCheckpoint:
                 or not isinstance(observed, tuple) or len(observed) != 2):
             raise CheckpointConflict('owner_schedule_cancel_unavailable')
         args = decision['arguments']
+        from .owner_commitments import REVIEW, recover_locked
+        recovery = args.get('operation') == 'recover'
+        if recovery and self.telegram_origin:
+            raise CheckpointConflict('recovery_forbidden')
         evidence_ref, snapshot = observed
         with self._transaction() as conn:
             row, raw, state, budget = self._load(conn, self.version)
@@ -2549,7 +2555,8 @@ class OwnerAtomicCheckpoint:
                     or not _matches_decision(marker, self.receipt, decision, projection_fingerprint)
                     or not isinstance(observations, dict) or set(observations) != set(state.evidence_sources)
                     or not isinstance(binding, dict) or binding.get('actor') != state.actor
-                    or binding.get('tool_id') != OWNER_SCHEDULES_TOOL_ID or binding.get('arguments') != {}
+                    or binding.get('tool_id') != OWNER_SCHEDULES_TOOL_ID
+                    or binding.get('arguments') != (REVIEW if recovery else {})
                     or binding.get('observation_sha256') != observation_digest(snapshot)):
                 raise CheckpointConflict('owner_schedule_cancel_unavailable')
             completion = args.get('operation') == 'record_completion'
@@ -2558,7 +2565,11 @@ class OwnerAtomicCheckpoint:
             reservation = ('completion-' if completion else 'schedule-cancel-') + secrets.token_hex(16)
             budget.reserve(reservation, kind='tool', amounts={'actions': 1, 'model_calls': 0,
                 'input_tokens': 0, 'output_tokens': 0}, now_ms=now_ms)
-            if completion:
+            if recovery:
+                effect = recover_locked(conn, self.task, args, snapshot, self.queue._owner_schedule_clock())
+                verify = valid_schedule_locked
+                ref = 'owner-recovery:' + effect['id'] if effect else None
+            elif completion:
                 effect = record_completion_locked(conn, self.task, args, snapshot, self.queue._owner_schedule_clock())
                 verify = valid_schedule_locked
                 ref = 'owner-completion:' + effect['id'] + ':' + effect['completed_on']
@@ -2566,15 +2577,22 @@ class OwnerAtomicCheckpoint:
                 effect = cancel_schedule_locked(conn, self.task, args, snapshot)
                 verify = valid_cancel_locked
                 ref = 'owner-schedule-cancel:' + effect['id']
-            if context.is_cancelled() is not False or not verify(conn, state.actor, args, effect, task=self.task):
+            stale = recovery and effect is None
+            if context.is_cancelled() is not False or (
+                    not stale and not verify(conn, state.actor, args, effect, task=self.task)):
                 raise CheckpointConflict('owner_schedule_change_unavailable')
             _archive_schedule_reads(raw['metadata'], state, observations)
             raw['metadata'].pop(MODEL_VIEW_KEY, None)
-            observations[ref] = {'actor': state.actor, 'tool_id': SCHEDULED_TASK_TOOL_ID,
-                'arguments': deepcopy(args), 'observation_sha256': observation_digest(effect),
-                'schedule_observation': deepcopy(effect)}
-            state.evidence_sources.append(ref)
-            budget.settle(reservation, outcome='success')
+            if stale:
+                from .prerequisite import proposal_key
+                state.action_rejections[proposal_key(decision)] = {
+                    'tool': SCHEDULED_TASK_TOOL_ID, 'reason': 'owner_recovery_changed'}
+            else:
+                observations[ref] = {'actor': state.actor, 'tool_id': SCHEDULED_TASK_TOOL_ID,
+                    'arguments': deepcopy(args), 'observation_sha256': observation_digest(effect),
+                    'schedule_observation': deepcopy(effect)}
+                state.evidence_sources.append(ref)
+            budget.settle(reservation, outcome='failure' if stale else 'success')
             del raw['metadata']['owner_read_pending_decision']
             result = self.store._write(conn, row, raw, state, budget)
         self.version = result.version

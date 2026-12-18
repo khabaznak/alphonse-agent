@@ -1,4 +1,4 @@
-"""Weekly wall-time rules for the private Desktop reminder inbox.
+"""Weekly and monthly wall-time rules for the private Desktop reminder inbox.
 
 Keep one pending occurrence per series. Advancing the rule and offering its
 current occurrence share a transaction. Old occurrences retain their identity
@@ -18,11 +18,20 @@ from alphonse.agent_v2.core.scheduled_tasks import compute_next_run_at
 DAYS = ('MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU')
 
 
+def _has_month_day(conn):
+    return any(row[1] == 'month_day' for row in conn.execute('PRAGMA table_info(owner_reminder_series)'))
+
+
 def ensure_tables(conn):
     conn.execute("""CREATE TABLE IF NOT EXISTS owner_reminder_series (
         id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, message TEXT NOT NULL, timezone TEXT NOT NULL,
         local_time TEXT NOT NULL, weekdays TEXT NOT NULL, slot TEXT NOT NULL, current_id TEXT UNIQUE,
-        paused INTEGER NOT NULL DEFAULT 0) STRICT""")
+        paused INTEGER NOT NULL DEFAULT 0, month_day INTEGER) STRICT""")
+    if not _has_month_day(conn):
+        if not conn.in_transaction:
+            conn.execute('BEGIN IMMEDIATE')
+        if not _has_month_day(conn):
+            conn.execute('ALTER TABLE owner_reminder_series ADD COLUMN month_day INTEGER')
     conn.execute("""CREATE TABLE IF NOT EXISTS owner_reminder_occurrences (
         id TEXT PRIMARY KEY, series_id TEXT NOT NULL REFERENCES owner_reminder_series(id),
         slot TEXT NOT NULL, disposition TEXT NOT NULL DEFAULT '') STRICT""")
@@ -31,15 +40,22 @@ def ensure_tables(conn):
         result TEXT NOT NULL, PRIMARY KEY(owner_id,request_id)) STRICT""")
 
 
-def next_slot(local_time, weekdays, zone, after):
+def next_slot(local_time, weekdays, zone, after, *, month_day=None):
     """Reuse the scheduler's DST policy. Skip gaps and use the first fold."""
     if (not isinstance(local_time, str) or not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', local_time)
-            or not isinstance(weekdays, list) or not weekdays
-            or any(type(i) is not int or not 0 <= i <= 6 for i in weekdays)
-            or len(weekdays) != len(set(weekdays)) or after.tzinfo is None):
+            or not isinstance(zone, str) or not zone.strip() or after.tzinfo is None):
         raise ValueError('owner_reminder_time_invalid')
     hour, minute = map(int, local_time.split(':'))
-    rule = 'FREQ=WEEKLY;BYDAY=' + ','.join(DAYS[i] for i in weekdays)
+    if month_day is not None:
+        if weekdays != [] or type(month_day) is not int or not (month_day == -1 or 1 <= month_day <= 31):
+            raise ValueError('owner_reminder_time_invalid')
+        rule = f'FREQ=MONTHLY;BYMONTHDAY={month_day}'
+    else:
+        if (not isinstance(weekdays, list) or not weekdays
+                or any(type(i) is not int or not 0 <= i <= 6 for i in weekdays)
+                or len(weekdays) != len(set(weekdays))):
+            raise ValueError('owner_reminder_time_invalid')
+        rule = 'FREQ=WEEKLY;BYDAY=' + ','.join(DAYS[i] for i in weekdays)
     schedule = {'kind': 'rrule', 'rrule': f'{rule};BYHOUR={hour};BYMINUTE={minute};BYSECOND=0'}
     return compute_next_run_at(schedule=schedule, timezone_name=zone, after=after)
 
@@ -69,11 +85,11 @@ def _message(value):
     return value.strip()
 
 
-def attach(conn, owner, reminder_id, message, due_at, zone, weekdays, local_time):
+def attach(conn, owner, reminder_id, message, due_at, zone, weekdays, local_time, *, month_day=None):
     series_id = uuid4().hex
     conn.execute("""INSERT INTO owner_reminder_series
-        (id,owner_id,message,timezone,local_time,weekdays,slot,current_id) VALUES (?,?,?,?,?,?,?,?)""",
-        (series_id, owner, message, zone, local_time, json.dumps(sorted(weekdays)), due_at, reminder_id))
+        (id,owner_id,message,timezone,local_time,weekdays,slot,current_id,month_day) VALUES (?,?,?,?,?,?,?,?,?)""",
+        (series_id, owner, message, zone, local_time, json.dumps(sorted(weekdays)), due_at, reminder_id, month_day))
     _link(conn, series_id, reminder_id, due_at)
     return series_id
 
@@ -95,13 +111,25 @@ def _replace(conn, series, now, *, due_at=None, message=None):
     new_id = _insert(conn, series['owner_id'], message or series['message'], due_at or series['slot'], now)
     _link(conn, series['id'], new_id, series['slot'])
     conn.execute("""UPDATE owner_reminder_series SET current_id=?, slot=?, message=?,
-        weekdays=?, local_time=?, paused=? WHERE id=? AND owner_id=?""",
+        weekdays=?, local_time=?, month_day=?, paused=? WHERE id=? AND owner_id=?""",
         (new_id, series['slot'], series['message'], series['weekdays'], series['local_time'],
-         series['paused'], series['id'], series['owner_id']))
+         series['month_day'], series['paused'], series['id'], series['owner_id']))
 
 
 def _next(series, after):
-    return next_slot(series['local_time'], json.loads(series['weekdays']), series['timezone'], after)
+    return next_slot(series['local_time'], json.loads(series['weekdays']), series['timezone'], after,
+                     month_day=series['month_day'])
+
+
+def replacement_slot(conn, series, local_time, weekdays, month_day, now):
+    """A clock rollback or early offer must never re-arm a delivered slot."""
+    if (series['month_day'] is None) != (month_day is None):
+        raise ValueError('owner_reminder_control_invalid')
+    last = conn.execute("""SELECT max(o.slot) FROM owner_reminder_occurrences o
+        JOIN owner_desktop_reminders r ON o.id=r.id
+        WHERE o.series_id=? AND r.offered_at!=''""", (series['id'],)).fetchone()[0]
+    after = max(now, datetime.fromisoformat(last)) if last else now
+    return next_slot(local_time, weekdays, series['timezone'], after, month_day=month_day)
 
 
 def _retire(conn, reminder_id, reason):
@@ -139,6 +167,8 @@ def open_rows(conn, owner):
     """Shared read-only projection for the owner tool and Desktop, including old stores."""
     installed = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_reminder_series'").fetchone()
     extras = ',s.id AS series_id,s.weekdays,s.local_time,s.timezone,s.paused,s.message AS series_message' if installed else ''
+    if installed:
+        extras += ',s.month_day' if _has_month_day(conn) else ',NULL'
     join = 'LEFT JOIN owner_reminder_series s ON s.current_id=r.id AND s.owner_id=r.owner_id' if installed else ''
     rows = conn.execute(f"""SELECT r.id,r.message,r.due_at,r.state{extras} FROM owner_desktop_reminders r
         {join} WHERE r.owner_id=? AND r.state IN ('pending','offered') ORDER BY r.due_at,r.id LIMIT 101""", (owner,))
@@ -148,6 +178,8 @@ def open_rows(conn, owner):
         if installed and row[4]:
             item.update(series_id=row[4], weekdays=json.loads(row[5]), local_time=row[6],
                         timezone=row[7], paused=bool(row[8]), series_message=row[9])
+            if row[10] is not None:
+                item['month_day'] = row[10]
         result.append(item)
     return result
 
@@ -156,6 +188,10 @@ def control(conn, owner, reminder_id, action, values, now):
     fields = {'pause': set(), 'resume': set(), 'skip': set(), 'cancel_series': set(),
               'edit_series': {'message', 'local_time', 'weekdays'}, 'edit': {'message', 'due_at'},
               'snooze': {'minutes'}}
+    if isinstance(values, dict) and 'month_day' in values:
+        fields['edit_series'].add('month_day')
+        if 'preview' in values:
+            fields['edit_series'].add('preview')
     if (not isinstance(action, str) or not isinstance(values, dict) or fields.get(action) != set(values)
             or not isinstance(reminder_id, str)):
         raise ValueError('owner_reminder_control_invalid')
@@ -210,7 +246,11 @@ def control(conn, owner, reminder_id, action, values, now):
         elif action == 'edit_series':
             series['message'] = _message(values['message'])
             series['local_time'] = values['local_time']
-            series['slot'] = next_slot(values['local_time'], values['weekdays'], series['timezone'], now)
+            series['slot'] = replacement_slot(conn, series, values['local_time'], values['weekdays'],
+                                               values.get('month_day'), now)
+            if 'preview' in values and values['preview'] != {'due_at': series['slot'], 'timezone': series['timezone']}:
+                raise ValueError('owner_reminder_preview_changed')
+            series['month_day'] = values.get('month_day')
             series['weekdays'] = json.dumps(sorted(values['weekdays']))
             _replace(conn, series, now)
         else:

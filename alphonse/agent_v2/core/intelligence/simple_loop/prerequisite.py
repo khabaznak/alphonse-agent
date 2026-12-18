@@ -159,6 +159,10 @@ REJECTION_FEEDBACK = {
     'owner_schedule_cadence_mismatch': 'Nothing was saved. The proposed frequency does not match the request. '
                                        'For daily work set recurrence to daily and run_at to the first requested time. '
                                        'Omitting recurrence creates one run. Clarify unsupported or unclear timing.',
+    'owner_recovery_changed': 'The records changed during review. The host refused the operation before '
+                              'changing anything. Prior observations were withdrawn. Recheck owner_schedules '
+                              'with review_commitments=true. Report the refusal and the current evidence. '
+                              'Do not assume which field changed or transfer consent to a new target.',
     'owner_schedule_reconcile': 'No change made. Check owner_schedules for an existing commitment. '
                                 'Reconcile retries without creating another task. Check the requested cadence, '
                                 'time and scope, or ask about a genuine ambiguity.',

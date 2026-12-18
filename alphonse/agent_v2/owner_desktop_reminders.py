@@ -113,24 +113,60 @@ class OwnerDesktopReminders:
                 (reminder_id, owner, request_id, text, due_text, current.astimezone(timezone.utc).isoformat()))
         return {'id': reminder_id, 'due_at': due_text, 'state': 'pending'}
 
-    def create_series(self, owner, message, local_time, weekdays, request_id, *, now=None):
+    @staticmethod
+    def _zone(conn, owner):
+        row = conn.execute('SELECT timezone FROM v2_user_timezones WHERE user_id=?', (owner,)).fetchone()
+        fallback = conn.execute("SELECT value FROM v2_user_settings WHERE key='timezone'").fetchone()
+        return (row and row[0]) or (fallback and fallback[0]) or 'UTC'
+
+    def preview_monthly(self, owner, reminder_id, local_time, month_day, *, now=None):
+        stamp = now or datetime.now(timezone.utc)
         with connect_database(self.path) as conn:
-            conn.execute('BEGIN IMMEDIATE')
+            conn.execute('BEGIN')
             if not self._owner(conn, owner):
                 raise PermissionError('owner_reminder_unavailable')
+            if reminder_id is None:
+                zone = self._zone(conn, owner)
+                due_at = series.next_slot(local_time, [], zone, stamp, month_day=month_day)
+            else:
+                rule = series.current_series(conn, owner, reminder_id)
+                if not rule:
+                    raise ValueError('owner_reminder_control_invalid')
+                zone = rule['timezone']
+                due_at = series.replacement_slot(conn, rule, local_time, [], month_day, stamp)
+            return {'due_at': due_at, 'timezone': zone}
 
-            def save():
-                stamp = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-                row = conn.execute('SELECT timezone FROM v2_user_timezones WHERE user_id=?', (owner,)).fetchone()
-                fallback = conn.execute("SELECT value FROM v2_user_settings WHERE key='timezone'").fetchone()
-                zone = (row and row[0]) or (fallback and fallback[0]) or 'UTC'
-                due_at = series.next_slot(local_time, weekdays, zone, stamp)
-                receipt = self.create_locked(conn, owner, message, due_at, request_id, now=stamp)
-                receipt['series_id'] = series.attach(conn, owner, receipt['id'], message.strip(),
-                                                      due_at, zone, weekdays, local_time)
-                return receipt
+    def create_series(self, owner, message, local_time, weekdays, request_id, *, now=None, month_day=None, preview=None):
+        with connect_database(self.path) as conn:
+            conn.execute('BEGIN IMMEDIATE')
+            return self.create_series_locked(conn, owner, message, local_time, weekdays, request_id,
+                                             now=now, month_day=month_day, preview=preview)
 
-            return series.command(conn, owner, request_id, ['create', message, local_time, weekdays], save)
+    @staticmethod
+    def create_series_locked(conn, owner, message, local_time, weekdays, request_id, *,
+                             now=None, month_day=None, zone=None, preview=None):
+        """The caller owns the transaction, including retiring any legacy schedule."""
+        if not conn.in_transaction:
+            raise RuntimeError('owner_reminder_transaction_required')
+        if not OwnerDesktopReminders._owner(conn, owner):
+            raise PermissionError('owner_reminder_unavailable')
+        OwnerDesktopReminders.ensure_table(conn)
+
+        def save():
+            stamp = now or datetime.now(timezone.utc)
+            tz = OwnerDesktopReminders._zone(conn, owner) if zone is None else zone
+            due_at = series.next_slot(local_time, weekdays, tz, stamp, month_day=month_day)
+            if preview is not None and preview != {'due_at': due_at, 'timezone': tz}:
+                raise ValueError('owner_reminder_preview_changed')
+            receipt = OwnerDesktopReminders.create_locked(conn, owner, message, due_at, request_id, now=stamp)
+            receipt['series_id'] = series.attach(conn, owner, receipt['id'], message.strip(),
+                                                  due_at, tz, weekdays, local_time, month_day=month_day)
+            return receipt
+
+        payload = ['create', message, local_time, weekdays]
+        if month_day is not None or zone is not None:
+            payload.extend([month_day, zone, preview])
+        return series.command(conn, owner, request_id, payload, save)
 
     def control(self, owner, reminder_id, action, values, request_id, *, now=None):
         with connect_database(self.path) as conn:

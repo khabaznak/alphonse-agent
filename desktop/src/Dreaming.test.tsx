@@ -45,8 +45,34 @@ describe("Dreaming settings", () => {
       await click("Save changes");
       expect(request).toHaveBeenCalledWith("set_dream_settings", {
         revision: 3, provider: settings.provider, start: "22:00", end: "05:00", enabled: true,
-        idle: true, windowed: true, scopes: [...settings.scopes, { frequency: "yearly", days: 90 }],
+        idle: true, commitments: false, windowed: true, scopes: [...settings.scopes, { frequency: "yearly", days: 90 }],
       });
+    } finally { await act(async () => root.unmount()); }
+  });
+
+  it("requires separate consent and verifies withdrawal", async () => {
+    let stored = { ...settings, enabled: true, commitments: false };
+    request.mockReset().mockImplementation(async (_, params) => {
+      stored = { ...stored, ...params };
+      return stored;
+    });
+    const target = document.createElement("div");
+    const root = createRoot(target);
+    try {
+      await act(async () => root.render(<DreamSettings active />));
+      const toggle = () => [...target.querySelectorAll("label")]
+        .find(x => x.textContent?.includes("at-risk commitments"))!.querySelector("input")!;
+      const save = () => act(async () => [...target.querySelectorAll("button")]
+        .find(x => x.textContent === "Save changes")!.click());
+      expect(toggle().checked).toBe(false);
+      await act(async () => toggle().click());
+      await save();
+      expect(request).toHaveBeenCalledWith("set_dream_settings", expect.objectContaining({ commitments: true }));
+      await act(async () => toggle().click());
+      request.mockResolvedValueOnce({ ...settings, enabled: true, commitments: true });
+      await save();
+      expect(request).toHaveBeenLastCalledWith("set_dream_settings", expect.objectContaining({ commitments: false }));
+      expect(target.textContent).toContain("Couldn’t confirm");
     } finally { await act(async () => root.unmount()); }
   });
 

@@ -7,7 +7,7 @@ const frequencies = ["daily", "weekly", "monthly", "quarterly", "yearly"];
 const days = [1, 7, 30, 90, 365];
 type Scope = { frequency: string; days: number };
 type Settings = {
-  revision: number; enabled: boolean; scopes: Scope[]; start: string; end: string;
+  commitments?: boolean; revision: number; enabled: boolean; scopes: Scope[]; start: string; end: string;
   windowed: boolean; idle: boolean; timezone: string; provider: string; status: string; paused: boolean;
 };
 
@@ -33,7 +33,7 @@ export function DreamSettings({ active }: { active: boolean }) {
     setRetry(n => n + 1);
   }
   if (!value) return <p role="status">{notice || "Loading dreaming settings…"} {notice && <button onClick={reload}>Retry</button>}</p>;
-  const { enabled, scopes, windowed, idle, start, end, timezone, provider, revision } = value;
+  const { enabled, commitments, scopes, windowed, idle, start, end, timezone, provider, revision } = value;
   const change = (changes: Partial<Settings>) => {
     setValue({ ...value, ...changes });
     setDirty(true);
@@ -50,8 +50,9 @@ export function DreamSettings({ active }: { active: boolean }) {
     try {
       const result = await daemonRequest<Settings>("set_dream_settings", {
         enabled, scopes, windowed, idle, start, end, revision, provider,
+        commitments: Boolean(enabled && commitments),
       });
-      if (result.enabled !== enabled) throw new Error();
+      if (result.enabled !== enabled || Boolean(result.commitments) !== Boolean(enabled && commitments)) throw new Error();
       lastSaved.current = result;
       setValue(result);
       setDirty(false);
@@ -71,6 +72,11 @@ export function DreamSettings({ active }: { active: boolean }) {
     {enabled && <>
       <section>
         <div className="dream-row"><h2>Dream scopes</h2><small>{scopes.length} of 3</small></div>
+        <label className="dream-rule"><input type="checkbox" checked={value.commitments === true}
+          onChange={e => change({ commitments: e.target.checked })}/>Include missed and at-risk commitments</label>
+        <p>Share dates, channels and failure categories with {provider || "the configured provider"} to spot patterns.
+          These summaries omit names and message text. Alphonse can suggest a change here. You decide whether to act.
+          Local warnings work even with Dreaming off.</p>
         <p>Choose how often to review and how far back to look.</p>
         {scopes.map((scope, i) => {
           const lookback = scope.days === 1 ? "Past 24 hours" : `Past ${scope.days} days`;
@@ -181,7 +187,9 @@ export function DreamSuggestions({ draftId, onDraft, onWithdraw, blocked }: {
       <h2>{item.title}</h2>
       <p>{item.reason}</p>
       <details><summary>Why this suggestion?</summary>
-        {item.sources.map((source, i) => <p key={i}><strong>{source.date}</strong><br/>{source.text}</p>)}
+        {item.sources.map((source, i) => <p key={i}><strong>
+          {item.sources.length > 1 && `Source ${i + 1} · `}{source.date}
+        </strong><br/>{source.text}</p>)}
       </details>
       {draftId === item.id ? <p role="status">Review and edit the request in the message box. Nothing has been sent.</p> : <>
         <div className="dream-actions">

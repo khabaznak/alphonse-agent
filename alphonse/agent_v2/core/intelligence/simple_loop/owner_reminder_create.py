@@ -17,6 +17,7 @@ _SCHEMA = {'type': 'object', 'additionalProperties': False,
                    'due_at': {'type': 'string', 'minLength': 1, 'description': 'ISO 8601 within the next 366 days, '
                               'with the owner timezone’s offset at that instant. Avoid repeated or nonexistent local times.'},
                    'local_time': {'type': 'string', 'description': 'Recurring only. HH:MM in the owner timezone.'},
+                   'month_day': {'type': 'integer', 'description': 'Monthly only. 1–31 skips shorter months. -1 means last day.'},
                    'weekdays': {'type': 'array', 'items': {'type': 'integer', 'minimum': 0, 'maximum': 6},
                                 'description': 'Recurring only. Monday=0 through Sunday=6. All seven for daily.'},
                    'request_quote': {'type': 'string', 'minLength': 1, 'description': 'The entire direct-owner request, verbatim.'}},
@@ -32,7 +33,8 @@ def is_direct_reminder_request(goal):
 def validate_reminder_request(task, arguments, timezone_name, *, observed_at):
     """Bind the proposal to this request and validate its machine-readable time."""
     if not isinstance(arguments, dict) or set(arguments) not in (
-            {'message', 'due_at', 'request_quote'}, {'message', 'local_time', 'weekdays', 'request_quote'}):
+            {'message', 'due_at', 'request_quote'}, {'message', 'local_time', 'weekdays', 'request_quote'},
+            {'message', 'local_time', 'month_day', 'request_quote'}):
         raise ValueError('owner_reminder_request_invalid')
     text, due_text, quote = arguments['message'], arguments.get('due_at', ''), arguments['request_quote']
     goal = getattr(task, 'goal', None)
@@ -42,6 +44,13 @@ def validate_reminder_request(task, arguments, timezone_name, *, observed_at):
         raise ValueError('owner_reminder_request_invalid')
     try:
         clock = datetime.fromisoformat(observed_at)
+        if 'month_day' in arguments:
+            day = arguments['month_day']
+            if type(day) is not int or day != -1 and not 1 <= day <= 31:
+                raise ValueError
+            due_at = series.next_slot(arguments['local_time'], [], timezone_name, clock, month_day=day)
+            return dict(message=text.strip(), due_at=due_at, timezone=timezone_name,
+                        local_time=arguments['local_time'], month_day=day)
         if 'weekdays' in arguments:
             due_at = series.next_slot(arguments['local_time'], arguments['weekdays'], timezone_name, clock)
             return dict(message=text.strip(), due_at=due_at, timezone=timezone_name,
@@ -80,7 +89,15 @@ def reminder_confirmation(receipts, zone, language):
     lines = []
     for item in local_reminder_receipts(receipts, zone):
         cadence = ''
-        if 'weekdays' in item:
+        if 'month_day' in item:
+            day = item['month_day']
+            if spanish:
+                date = 'último día' if day == -1 else f'día {day}'
+                cadence = f"el {date} de cada mes a las {item['local_time']}. Próximo aviso el "
+            else:
+                date = 'the last day' if day == -1 else f'day {day}'
+                cadence = f"on {date} of each month at {item['local_time']}, next "
+        elif 'weekdays' in item:
             days = ', '.join(labels[i] for i in item['weekdays'])
             cadence = (f"{days} a las {item['local_time']}. Próximo aviso el " if spanish
                        else f"every {days} at {item['local_time']}, next ")
@@ -100,6 +117,7 @@ def build_owner_reminder_create_tool_definition():
     descriptor = ToolDescriptor(OWNER_REMINDER_CREATE_TOOL_ID, 'owner_reminder_create', ToolKind.NATIVE,
         'Save a direct owner notification on Desktop. Use due_at alone for one-time reminders. '
         'For ongoing weekly, selected-day or daily reminders use weekdays and local_time instead of due_at. '
+        'For monthly reminders supply local_time and month_day instead. Clarify ambiguous month ends. '
         'A series starts at the next matching time, runs indefinitely and skips missed days. '
         'First call owner_clock for the owner timezone and current time. '
         "Interpret the owner’s words in their language. "
@@ -115,9 +133,10 @@ def valid_reminder_locked(conn, actor, arguments, observation, *, task):
     """Recheck the exact created owner reminder inside a caller's transaction."""
     try:
         fields = {'id', 'message', 'due_at', 'state'}
-        recurring = 'weekdays' in arguments
+        monthly = 'month_day' in arguments
+        recurring = monthly or 'weekdays' in arguments
         if recurring:
-            fields.update({'series_id', 'local_time', 'weekdays', 'timezone'})
+            fields.update({'series_id', 'local_time', 'month_day' if monthly else 'weekdays', 'timezone'})
         if (not isinstance(observation, dict) or set(observation) != fields
                 or observation['state'] != 'pending' or not isinstance(arguments, dict)
                 or not isinstance(observation['id'], str) or not isinstance(actor, str)):
@@ -132,8 +151,10 @@ def valid_reminder_locked(conn, actor, arguments, observation, *, task):
             if (not rule or rule['paused'] or rule['message'] != observation['message']
                     or rule['timezone'] != observation['timezone']
                     or rule['local_time'] != observation['local_time'] or arguments['local_time'] != rule['local_time']
-                    or json.loads(rule['weekdays']) != observation['weekdays']
-                    or sorted(arguments['weekdays']) != observation['weekdays']):
+                    or dict(rule).get('month_day') != arguments.get('month_day')
+                    or arguments.get('month_day') != observation.get('month_day')
+                    or json.loads(rule['weekdays']) != observation.get('weekdays', [])
+                    or sorted(arguments.get('weekdays', [])) != observation.get('weekdays', [])):
                 return False
         return bool(row is not None and row['state'] in {'pending', 'offered', 'acknowledged'}
                     and row['message'] == observation['message'] and row['due_at'] == observation['due_at']

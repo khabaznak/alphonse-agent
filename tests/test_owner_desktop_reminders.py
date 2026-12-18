@@ -158,6 +158,20 @@ def test_socket_authenticates_owner_and_rejects_forged_actor(tmp_path, monkeypat
         assert not request('owner_reminder_control', {**pause, 'owner': 'forged'})['ok']
         assert request('owner_reminder_control', pause)['result']['status'] == 'updated'
         assert request('owner_reminder_list', {})['result']['reminders'][0]['paused']
+        monthly = dict(local_time='09:30', month_day=31)
+        preview = request('owner_reminder_monthly_preview', {**monthly, 'id': None})['result']
+        params = {**monthly, 'message': 'Statement', 'weekdays': [], 'request_id': '3' * 32}
+        assert not request('owner_reminder_series_create', params)['ok']
+        assert not request('owner_reminder_series_create', {**params, 'preview': {}, 'channel': 'telegram'})['ok']
+        saved = request('owner_reminder_series_create', {**params, 'preview': preview})['result']
+        assert saved['due_at'] == preview['due_at']
+        new = dict(local_time='10:30', month_day=-1)
+        preview = request('owner_reminder_monthly_preview', {**new, 'id': saved['id']})['result']
+        edit = dict(id=saved['id'], action='edit_series', request_id='4' * 32,
+                    values={**new, 'message': 'Statement', 'weekdays': [], 'preview': preview})
+        assert request('owner_reminder_control', edit)['ok']
+        [row] = [r for r in request('owner_reminder_list', {})['result']['reminders'] if not r['paused']]
+        assert row['due_at'] == preview['due_at'] and row['month_day'] == -1
     finally:
         server.stop()
         socket_dir.cleanup()

@@ -1056,3 +1056,34 @@ def test_no_receipt_can_only_explain_a_reviewed_limitation(tmp_path, monkeypatch
         assert OwnerDesktopReminders(str(path)).list_open(owner.user_id) == []
     finally:
         daemon.stop()
+
+
+@pytest.mark.parametrize('day,language,goal,description', [
+    (15, 'en', 'Remind me on Desktop to renew my books on the 15th of every month at 9 am.', 'day 15'),
+    (-1, 'es', 'Recuérdame en Desktop renovar los libros el último día de cada mes a las 9.', 'último día'),
+])
+def test_monthly_conversation(tmp_path, monkeypatch, day, language, goal, description):
+    args = dict(message='Renew my books' if language == 'en' else 'Renovar los libros',
+                month_day=day, local_time='09:00', request_quote=goal)
+
+    def review(**evidence):
+        import calendar
+        assert evidence['proposed_month_day'] == day
+        local = datetime.fromisoformat(evidence['proposed_local_due_time'])
+        assert local.hour == 9
+        assert local.day == (day if day > 0 else calendar.monthrange(local.year, local.month)[1])
+        return True
+
+    daemon, owner, request_id, status, path, _ = worker(tmp_path, monkeypatch, goal=goal, args=args,
+        reminder_judgment=review, timezone_name='America/Mexico_City',
+        decision_override=lambda request, n: (
+            dict(kind='tool', tool_id='native.owner_clock', arguments={}, text=None, reply_language=language)
+            if n == 1 else dict(kind='tool', tool_id='native.owner_reminder_create', arguments=args, text=None)))
+    try:
+        assert status == 'ready', daemon.owner_message_status_payload(request_id)
+        [item] = OwnerDesktopReminders(path).list_open(owner.user_id)
+        assert item['month_day'] == day and not item['weekdays']
+        saved = daemon.take_owner_desktop_draft(request_id)['message']
+        assert all(s in saved for s in (description, '09:00', 'America/Mexico_City', 'Desktop'))
+    finally:
+        daemon.stop()

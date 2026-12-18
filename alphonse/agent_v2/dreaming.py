@@ -5,6 +5,7 @@ from datetime import UTC, datetime, timedelta
 import hashlib
 import json
 import os
+import sqlite3
 import uuid
 from zoneinfo import ZoneInfo
 
@@ -48,9 +49,42 @@ def _owner(conn):
     return tuple(row)
 
 
+class CoverageUnavailable(Exception):
+    """A missing operational snapshot cannot be reported as a quiet review."""
+
+
+def _commitments(conn, owner, start, finish, now):
+    from .commitment_recovery import inventory
+    try:
+        rows = inventory(conn, owner, now=now)['items']
+        records = {}
+        zone = ZoneInfo(_owner(conn)[1])
+        for item in rows:
+            # Never export names, instructions, actual IDs, proposed messages,
+            # project records, local aliases or unverified destinations.
+            if not item['private_review_eligible']:
+                continue
+            # A newly missed run can belong to a much older schedule.
+            at = datetime.fromisoformat(item['due_at'] if item['impact'] == 'missed' else item['last_event_at'])
+            if datetime.fromisoformat(start) <= at < datetime.fromisoformat(finish):
+                key = 'risk:' + _digest([owner, item['id']])
+                text = (f"{item['channel']} {item['kind']} · {item['reason'].replace('_', ' ')}"
+                        f" · {item['impact'].replace('_', ' ')}")
+                if item['replacement']:
+                    text += ' · monthly Desktop replacement available for review'
+                day = at.astimezone(zone).replace(hour=0, minute=0, second=0, microsecond=0)
+                records[key] = dict(id=key, role='commitment', date=day.isoformat(), text=text)
+        return records
+    except (sqlite3.Error, ValueError, TypeError, KeyError) as exc:
+        raise CoverageUnavailable from exc
+
+
 def _evidence(conn, owner, start, finish, now):
     # Exclude assistant output, provider snapshots, imported and shared history.
-    records = {}
+    consent = conn.execute('SELECT config FROM v2_dream_policy WHERE owner=?', (owner,)).fetchone()
+    policy = json.loads(consent[0]) if consent else {}
+    records = (_commitments(conn, owner, start, finish, now)
+               if policy.get('enabled') and policy.get('commitments') is True else {})
     items = {}
     for row in conn.execute("""SELECT * FROM v2_conversation_events WHERE owner_user_id=?
             AND role='user' AND speaker_id=? AND provenance='recorded' AND visibility='private'
@@ -195,6 +229,15 @@ class Dreaming:
         return dream_schedule.eligible(policy, self.clock(), not busy)
 
     def tick(self):
+        try:
+            return self._tick()
+        except CoverageUnavailable:
+            with self._connect() as conn:
+                conn.execute("""UPDATE v2_dream_policy SET status='Review incomplete. Commitment evidence unavailable.'
+                    WHERE owner=? AND json_extract(config,'$.commitments')=1 AND json_extract(config,'$.enabled')=1""",
+                    (_owner(conn)[0],))
+
+    def _tick(self):
         now = self.clock()
         with self._connect() as conn:
             conn.execute('BEGIN')

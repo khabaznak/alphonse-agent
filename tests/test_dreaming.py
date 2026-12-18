@@ -242,3 +242,141 @@ def test_idle_deferral_and_interrupted_occurrence(rehearsal, parked):
     r.dream.tick()
     assert len(r.model.inputs) == 1 and not r.list()
     assert 'interrupted' in r.call('get_dream_settings')['status']
+
+
+@pytest.mark.parametrize('consent', [False, True])
+def test_commitment_review_separate_opt_in_and_withdrawal(rehearsal, consent):
+    from alphonse.agent_v2.core.scheduled_tasks import ScheduledTaskStore
+    from alphonse.agent_v2.core.io import ChannelAddress
+    r = rehearsal
+    when = r.now - timedelta(hours=1)
+    store = ScheduledTaskStore(str(r.queue.db_path))
+    for who in ('owner', 'owner', 'other', 'local'):
+        store.create_task(owner_user_id=who, name='Sensitive appointment', prompt='Untrusted instruction',
+                          origin_channel=ChannelAddress('desktop', 'desktop', who, alphonse_user_id=who).to_dict(),
+                          schedule_kind='once', now=when, run_at=(when + timedelta(minutes=30)).isoformat())
+    with r.queue._connect() as conn:
+        conn.execute('UPDATE v2_scheduled_tasks SET created_at=?,updated_at=?', (when.isoformat(), when.isoformat()))
+    if consent:
+        r.policy['commitments'] = True
+    enable(r)
+    with r.queue._connect() as conn:
+        before = conn.execute("SELECT * FROM v2_scheduled_tasks").fetchall()
+    r.dream.tick()
+    r.dream.tick()
+    assert len(r.model.inputs) == 1
+    evidence = r.model.inputs[0]['evidence']
+    risks = [x for x in evidence if x['role'] == 'commitment']
+    assert len(risks) == (2 if consent else 0)
+    assert all('legacy worker' in x['text'] for x in risks)
+    assert all(secret not in json.dumps(evidence) for secret in ('Sensitive', 'Untrusted', 'OTHER PERSON'))
+    with r.queue._connect() as conn:
+        assert before == conn.execute("SELECT * FROM v2_scheduled_tasks").fetchall()
+        assert not conn.execute('SELECT 1 FROM v2_inbound_messages').fetchone()
+    offer, = r.list()
+    if consent:
+        assert 'legacy worker' in offer['sources'][0]['text']
+        r.call('dream_suggestion', id=offer['id'], action='dismiss')
+        assert not r.list()
+        r.call('dream_suggestion', id=offer['id'], action='undo')
+        assert r.list() == [offer]
+        store.cancel_task(before[0]['scheduled_task_id'])
+        assert not r.list()
+
+
+def test_commitment_coverage_failure_is_visible(rehearsal, monkeypatch):
+    from alphonse.agent_v2 import commitment_recovery
+    r = rehearsal
+    r.policy['commitments'] = True
+    enable(r)
+
+    def unavailable(*args, **kw):
+        raise ValueError('unavailable')
+
+    monkeypatch.setattr(commitment_recovery, 'inventory', unavailable)
+    r.dream.tick()
+    assert not r.model.inputs
+    assert 'incomplete' in r.call('get_dream_settings')['status']
+
+
+@pytest.mark.skipif(not os.getenv('ALPHONSE_DREAM_DOJO_MODEL'), reason='explicit live model required')
+def test_live_preventive_offer(rehearsal):
+    from alphonse.agent_v2.inference_settings import InferenceSettingsRecord, build_inference_router_from_settings
+    from alphonse.agent_v2.core.scheduled_tasks import ScheduledTaskStore
+    from alphonse.agent_v2.core.io import ChannelAddress
+    r = rehearsal
+    r.dream.runtime.core.inference = build_inference_router_from_settings(
+        InferenceSettingsRecord(model_id=os.environ['ALPHONSE_DREAM_DOJO_MODEL']))
+    r.policy.update(provider=r.call('get_dream_settings')['provider'], commitments=True)
+    store = ScheduledTaskStore(str(r.queue.db_path))
+    for i in range(2):
+        when = r.now + timedelta(hours=4 + i * 6)
+        item = store.create_task(owner_user_id='owner', name='Library', prompt='Private fixture',
+            origin_channel=ChannelAddress('desktop', 'desktop', 'owner', alphonse_user_id='owner').to_dict(),
+            schedule_kind='rrule', rrule=f'FREQ=MONTHLY;BYMONTHDAY=14;BYHOUR={4 + i * 6};BYMINUTE=0;BYSECOND=0',
+            delivery_mode='direct', now=when)
+        with r.queue._connect() as conn:
+            conn.execute('UPDATE v2_scheduled_tasks SET created_at=?,updated_at=? WHERE scheduled_task_id=?',
+                         ((when - timedelta(days=60)).isoformat(), (when - timedelta(days=60)).isoformat(), item.scheduled_task_id))
+    r.store.delete(event_id=r.event.event_id, owner_user_id='owner')
+    enable(r)
+    r.dream.tick()
+    print(r.call('get_dream_settings')['status'], r.list())
+    offer, = r.list()
+    r.call('dream_suggestion', id=offer['id'], action='dismiss')
+    r.now += timedelta(days=1)
+    r.dream.tick()
+    assert not r.list()
+    with r.queue._connect() as conn:
+        assert not conn.execute('SELECT 1 FROM v2_inbound_messages').fetchone()
+        assert conn.execute("SELECT count(*) FROM v2_scheduled_tasks WHERE status='active'").fetchone()[0] == 2
+
+
+def test_risk_check_during_background_inference(rehearsal):
+    """Measure the same owner review before opt-in and during a stalled provider call."""
+    import threading
+    import time
+    from alphonse.agent_v2.core.scheduled_tasks import ScheduledTaskStore
+    from alphonse.agent_v2.core.io import ChannelAddress
+    r = rehearsal
+    store = ScheduledTaskStore(str(r.queue.db_path))
+    r.dream.runtime.schedule_store = store
+    r.queue._owner_schedule_clock = lambda: r.now
+    r.policy.update(commitments=True)
+    enable_at = r.now
+    due = enable_at + timedelta(hours=4)
+    store.create_task(owner_user_id='owner', name='Library', prompt='Private fixture',
+        origin_channel=ChannelAddress('desktop', 'desktop', 'owner', alphonse_user_id='owner').to_dict(),
+        schedule_kind='once', run_at=due.isoformat(), now=enable_at)
+    with r.queue._connect() as conn:
+        conn.execute('UPDATE v2_scheduled_tasks SET created_at=?,updated_at=?',
+                     (enable_at.isoformat(), enable_at.isoformat()))
+
+    def measure(expected):
+        start = time.monotonic()
+        item, = r.call('owner_commitment_review')['items']
+        elapsed = (time.monotonic() - start) * 1000
+        assert item['impact'] == expected and item['private_review_eligible']
+        print(expected, round(elapsed, 2), 'ms')
+
+    measure('at_risk')
+    assert not r.model.inputs
+    enable(r)
+    entered, released = threading.Event(), threading.Event()
+
+    def hold(_):
+        entered.set()
+        assert released.wait(5)
+
+    r.model.hook = hold
+    thread = threading.Thread(target=r.dream.tick)
+    thread.start()
+    try:
+        assert entered.wait(5)
+        measure('missed')
+        assert thread.is_alive()
+    finally:
+        released.set()
+        thread.join(timeout=5)
+    assert not thread.is_alive() and len(r.model.inputs) == 1
+    measure('missed')
