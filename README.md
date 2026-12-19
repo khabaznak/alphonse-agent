@@ -30,6 +30,10 @@ is `alphonse-v2.sqlite3`; user and project files are kept in `users/`.
 The Desktop app in `desktop/` starts and connects to the daemon. Configure
 integrations, users, scheduled tasks, and settings there.
 
+The owner can [send voice notes, photos and documents](docs/owner-media.md)
+in Desktop and private Telegram conversations. Spoken replies use installed
+system voices. Telegram media processing and voice replies are separate opt-ins.
+
 The current daemon runs the owner-only simpler conversation loop. It does not
 start the legacy scheduler, event workers, integration listeners, or ordinary
 outbox dispatcher. Existing scheduled and queued work is preserved but is not
