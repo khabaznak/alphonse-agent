@@ -94,7 +94,10 @@ def run_media(tmp_path, monkeypatch, mode):
                 (mode == 'cancel' and (tmp_path / 'sent').exists()))
 
     data = (('audio/ogg', b'sound'), ('image/jpeg', b'picture'))
-    monkeypatch.setattr('alphonse.agent_v2.owner_media.current_media', lambda: (data, stop))
+    if mode == 'text_revoked':
+        monkeypatch.setattr('alphonse.agent_v2.owner_media.media_stopped', lambda: True)
+    else:
+        monkeypatch.setattr('alphonse.agent_v2.owner_media.current_media', lambda: (data, stop))
     provider = OpenAICodexProvider(OpenAICodexProviderConfig(cli_bin=str(cli), timeout_seconds=5))
     request = InferenceRequest(prompt='synthetic prompt' * 10000, purpose=InferencePurpose.SIMPLE_LOOP_ACTION,
                                model_profile=ModelProfile('openai_codex', 'selected', 'test'),
@@ -110,6 +113,7 @@ def test_owner_media_signed_in_decision(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize('mode,expected', [('api', 'subscription_auth_unverified'), ('revoke', 'inference_cancelled'),
+                                           ('text_revoked', 'inference_cancelled'),
                                            ('mcp', 'media_unavailable'), ('fallback', 'media_unavailable'),
                                            ('unsupported', 'media_unsupported')])
 def test_owner_media_no_transmission(tmp_path, monkeypatch, mode, expected):

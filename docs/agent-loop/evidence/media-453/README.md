@@ -1,8 +1,11 @@
 # Voice, images and files in everyday conversations
 
 Reviewed on 19 December 2026 for [#453](https://github.com/khabaznak/alphonse-agent/issues/453).
-The final implementation is `1bd44618` on top of `38522dfa`. The Desktop
+The recorded exercises used `1bd44618` on top of `38522dfa`. The Desktop
 review used `47c6f7e5`. Its UI files are identical to the final candidate.
+The Sensei reconfirmed all eight passes after a compatibility fix for
+schedule review tests that construct a task without metadata. Real owner
+tasks always have metadata. The exercised requests were unchanged.
 
 ## Rehearsal
 
@@ -48,6 +51,13 @@ and zero remaining attachment rows. The final set used 17 model calls,
 148,066 input tokens and 1,380 output tokens. Summed time was 103.12 seconds.
 These are the final case costs only. Earlier iterations and provider probes
 consumed additional usage.
+
+For a separate speech quality check we rendered the photo answer again
+and sent only the new 26,113-byte M4A and a transcription instruction to
+the signed-in model. It returned “Your North Harbor ferry departs from dock
+nine at fourteen thirty-five. Two thirty-five P.M.” This check used 5,708
+input tokens and 62 output tokens. It runs only in verification. Production
+speech rendering makes no model call.
 
 The Sensei scored ownership, insight, resilience, accountability and
 resourcefulness 2/2 each for completing the requests, combining sources,

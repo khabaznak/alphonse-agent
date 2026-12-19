@@ -174,7 +174,7 @@ def review_owner_proposal(atomic, *, router, decision, fingerprint, purpose, ins
     if atomic is None or cancelled() is not False:
         raise ReasoningReviewUnavailable()
     task = atomic.task
-    if 'owner_media' in task.metadata:
+    if 'owner_media' in getattr(task, 'metadata', {}):
         from alphonse.agent_v2.owner_media import voice_reference
         if voice_reference(task):
             instructions += (' Evaluate the original attached voice note and its caption as the current request. '
