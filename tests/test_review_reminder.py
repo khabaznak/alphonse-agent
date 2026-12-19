@@ -48,6 +48,7 @@ def test_review_creates_one_independent_reminder_after_explicit_choice(tmp_path)
         # Reopening after a lost reply uses the same request ID. Never replay the original.
         reopened, = [i for i in client.request('owner_commitment_review')['items'] if i['id'] == item['id']]
         assert reopened['attention'] == 'history' and not reopened['can_create_reminder']
+        assert reopened['visibility_version'] == item['visibility_version']
         receipt = client.request('owner_reminder_lookup', request_id=reopened['reminder_request_id'])['reminder']
         assert receipt == dict(results[0], message=request['message'])
         assert receipt['due_at'] == request['due_at'] and receipt['state'] == 'pending'

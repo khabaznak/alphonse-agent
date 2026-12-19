@@ -381,15 +381,77 @@ class _Scan:
 
 
 def inventory(conn, owner, *, now=None):
-    scan = _Scan(conn, owner, now)
+    return _inventory(_Scan(conn, owner, now))
+
+
+def _inventory(scan):
     items = []
     for item, _ in scan.items():
         scan.counts[item['state']] += 1
         items.append(item)
     history = [json.loads(row['result']) for row in scan.rows(
-        'owner_commitment_resolutions', 'owner_id=? ORDER BY resolved_at DESC, request_id', owner)]
+        'owner_commitment_resolutions', 'owner_id=? ORDER BY resolved_at DESC, request_id', scan.owner)]
     scan.counts['resolved'] = len(history)
     return dict(items=items, counts=scan.counts, outbound_counts=scan.outbound_counts, history=history)
+
+
+def desktop_inventory(conn, owner, *, now=None):
+    """Keep Desktop list preferences out of the model and the worker's view."""
+    scan = _Scan(conn, owner, now)
+    report = _inventory(scan)
+    visibility = {r['item_id']: r for r in scan.rows(
+        'owner_commitment_visibility', 'owner_id=?', owner, columns='item_id, cleared_key, revision')}
+    for item in report['items']:
+        if item['attention'] != 'history':
+            continue
+        # Bookkeeping updates do not undo a clear. A stale preview,
+        # including one from before a clear/restore cycle, cannot write.
+        prior = visibility.get(item['id'])
+        item['cleared'] = bool(prior and prior['cleared_key'] == item['attention_key'])
+        # Saving a separate reminder must leave the original preview valid
+        # while Desktop reads the new reminder's receipt.
+        item['visibility_version'] = _digest(item['attention_key'], item['version'], prior['revision'] if prior else 0)
+    return report
+
+
+def set_visibility(conn, owner, *, action, items, now=None):
+    """Move exactly the observed history rows in or out of this owner's cleared list."""
+    if action not in ('clear', 'restore') or not isinstance(items, list) or not items:
+        raise ValueError('recovery_payload_denied')
+    requested = {}
+    for entry in items:
+        if (not isinstance(entry, dict) or set(entry) != {'id', 'visibility_version'}
+                or not all(isinstance(v, str) and re.fullmatch(r'[a-f0-9]{64}', v) for v in entry.values())
+                or entry['id'] in requested):
+            raise ValueError('recovery_payload_denied')
+        requested[entry['id']] = entry['visibility_version']
+
+    clear = action == 'clear'
+    changes = [(owner, row['id'], row['attention_key'] if clear else '')
+               for row in desktop_inventory(conn, owner, now=now)['items']
+               if row['attention'] == 'history' and row['cleared'] != clear
+               and requested.get(row['id']) == row['visibility_version']]
+    if len(changes) != len(requested):
+        raise ValueError('recovery_changed')
+
+    conn.execute('SAVEPOINT commitment_visibility')
+    try:
+        conn.execute("""CREATE TABLE IF NOT EXISTS main.owner_commitment_visibility (
+            owner_id TEXT NOT NULL, item_id TEXT NOT NULL, cleared_key TEXT NOT NULL,
+            revision INTEGER NOT NULL, PRIMARY KEY(owner_id,item_id)) STRICT""")
+        written = conn.executemany("""INSERT INTO main.owner_commitment_visibility
+            (owner_id,item_id,cleared_key,revision) VALUES (?,?,?,1)
+            ON CONFLICT(owner_id,item_id) DO UPDATE SET
+                cleared_key=excluded.cleared_key, revision=revision+1""", changes)
+        _authorize(conn, owner)
+        if written.rowcount != len(changes):
+            raise ValueError('recovery_changed')
+    except BaseException:
+        conn.execute('ROLLBACK TO commitment_visibility')
+        raise
+    finally:
+        conn.execute('RELEASE commitment_visibility')
+    return dict(action=action, ids=list(requested))
 
 
 def receipt(conn, owner, *, id, version, action, request_id):

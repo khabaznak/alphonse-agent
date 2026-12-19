@@ -40,6 +40,42 @@ def home(root):
     return path, owner.user_id
 
 
+def test_clear_selected_history_via_owner_ipc_survives_restart(tmp_path):
+    path, owner = home(tmp_path)
+    clock, model = Clock(), Provider()
+    seed(path, owner, clock())
+    method = 'owner_commitment_visibility'
+    with _worker(tmp_path, router(model), clock, lambda *a, **k: None) as (client, queue):
+        before = snapshot(queue)
+        report = client.request('owner_commitment_review')
+        active, = [i for i in report['items'] if i['attention'] == 'active']
+        quiet = [i for i in report['items'] if i['attention'] == 'history']
+        assert len(quiet) == 3 and not any(i['cleared'] for i in quiet)
+        targets = [dict(id=i['id'], visibility_version=i['visibility_version']) for i in reversed(quiet)]
+        request = dict(action='clear', items=targets)
+        for invalid in [dict(actor_user_id=owner), dict(action='dismiss'), dict(items=[]),
+                        dict(items=targets + targets), dict(items=[None]),
+                        dict(items=[dict(targets[0], version='wrong')]),
+                        dict(items=targets + [dict(id=active['id'], visibility_version=active['version'])]),
+                        dict(items=[targets[0], dict(targets[1], visibility_version='0'*64)])]:
+            with pytest.raises(RuntimeError):
+                client.request(method, **{**request, **invalid})
+        assert client.request('owner_commitment_review') == report
+        assert client.request(method, **request) == dict(action='clear', ids=[i['id'] for i in targets])
+        assert snapshot(queue) == before
+    with _worker(tmp_path, router(model), clock, lambda *a, **k: None) as (client, queue):
+        current = client.request('owner_commitment_review')
+        assert active in current['items'] and current['counts'] == report['counts']
+        hidden = [i for i in current['items'] if i.get('cleared')]
+        assert len(hidden) == 3
+        first = hidden[0]
+        client.request(method, action='restore', items=[dict(id=first['id'], visibility_version=first['visibility_version'])])
+        restored = client.request('owner_commitment_review')
+        assert [i for i in restored['items'] if i.get('cleared')] == hidden[1:]
+        assert snapshot(queue) == before
+    assert not model.calls
+
+
 def test_upgrade_after_preventive_choice_restart_and_lost_ack(tmp_path):
     path, owner = home(tmp_path)
     clock = Clock()

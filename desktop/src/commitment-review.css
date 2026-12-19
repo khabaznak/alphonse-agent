@@ -26,6 +26,12 @@
 .work-dashboard .cr-actions.cr-choices { justify-content: start; }
 .work-dashboard .cr-choices:empty { display: none; }
 .work-dashboard .cr-plan.cr-result { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.work-dashboard .cr-fold { border-top: 1px solid var(--work-line); padding-top: 8px; }
+.work-dashboard .cr-fold > button[aria-expanded] { width: 100%; min-height: 38px; gap: 8px; }
+.work-dashboard .cr-fold > button[aria-expanded="true"] svg { transform: rotate(90deg); }
+.work-dashboard .cr-bulk { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.work-dashboard .cr-bulk p { flex: 1 1 190px; margin: 0; }
+.work-dashboard .cr-row { scroll-margin-top: 76px; }
 @media (max-width: 500px) {
   .work-dashboard .cr-choices button.wd-button { width: 100%; }
 }
