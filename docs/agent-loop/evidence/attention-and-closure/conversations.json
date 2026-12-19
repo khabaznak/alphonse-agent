@@ -1,0 +1,287 @@
+[
+  {
+    "case": "dismiss",
+    "prompt": "Please dismiss the warning about my pantry reminder. I’m done reviewing it.",
+    "status": "ready",
+    "answer": "I dismissed the warning about your pantry reminder. This doesn’t change the reminder itself.",
+    "calls": [
+      {
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21554,
+          "output_tokens": 49
+        },
+        "arguments": {
+          "review_commitments": true
+        }
+      },
+      {
+        "step": "native.scheduled_task",
+        "usage": {
+          "input_tokens": 21927,
+          "output_tokens": 154
+        },
+        "arguments": {
+          "operation": "recover",
+          "action": "dismiss"
+        }
+      },
+      {
+        "step": "commitment_recovery",
+        "usage": {
+          "input_tokens": 13207,
+          "output_tokens": 15
+        }
+      },
+      {
+        "step": "answer",
+        "usage": {
+          "input_tokens": 21455,
+          "output_tokens": 49
+        }
+      }
+    ],
+    "seconds": 22.1,
+    "model": "gpt-6.1-terra",
+    "initial_warnings": [
+      {
+        "title": "Pantry reminder",
+        "attention": "active",
+        "reason": "execution_unknown"
+      }
+    ],
+    "final_warnings": [
+      {
+        "title": "Pantry reminder",
+        "attention": "dismissed",
+        "reason": "execution_unknown"
+      }
+    ],
+    "before": {
+      "due": 0,
+      "legacy": 0,
+      "pending": 0,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "after": {
+      "due": 0,
+      "legacy": 0,
+      "pending": 0,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "changed": [],
+    "outcomes": [],
+    "rules": []
+  },
+  {
+    "case": "restore",
+    "prompt": "Vuelve a mostrar la alerta que descarté sobre mi recordatorio de la despensa. No cambies el recordatorio.",
+    "status": "ready",
+    "answer": "La alerta sobre tu recordatorio de revisar la despensa vuelve a estar activa. No cambié el recordatorio.",
+    "calls": [
+      {
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21565,
+          "output_tokens": 49
+        },
+        "arguments": {
+          "review_commitments": true
+        }
+      },
+      {
+        "step": "native.scheduled_task",
+        "usage": {
+          "input_tokens": 21925,
+          "output_tokens": 157
+        },
+        "arguments": {
+          "operation": "recover",
+          "action": "restore"
+        }
+      },
+      {
+        "step": "commitment_recovery",
+        "usage": {
+          "input_tokens": 13209,
+          "output_tokens": 15
+        }
+      },
+      {
+        "step": "answer",
+        "usage": {
+          "input_tokens": 21446,
+          "output_tokens": 55
+        }
+      }
+    ],
+    "seconds": 20.46,
+    "model": "gpt-6.1-terra",
+    "initial_warnings": [
+      {
+        "title": "Pantry reminder",
+        "attention": "dismissed",
+        "reason": "execution_unknown"
+      }
+    ],
+    "final_warnings": [
+      {
+        "title": "Pantry reminder",
+        "attention": "active",
+        "reason": "execution_unknown"
+      }
+    ],
+    "before": {
+      "due": 0,
+      "legacy": 0,
+      "pending": 0,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "after": {
+      "due": 0,
+      "legacy": 0,
+      "pending": 0,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "changed": [],
+    "outcomes": [],
+    "rules": []
+  },
+  {
+    "case": "recall",
+    "prompt": "About the pantry reminder I dismissed, ¿sí me llegó y terminé la tarea? Solo revisa el historial local, sin cambiar nada.",
+    "status": "ready",
+    "answer": "El historial local no confirma que te haya llegado el recordatorio ni que hayas terminado de revisar la despensa. Solo consta que el proceso lo tomó y que su ejecución quedó incierta. Descartar la advertencia no confirma la entrega ni la tarea. No cambié nada.",
+    "calls": [
+      {
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21551,
+          "output_tokens": 49
+        },
+        "arguments": {
+          "review_commitments": true
+        }
+      },
+      {
+        "step": "answer",
+        "usage": {
+          "input_tokens": 21915,
+          "output_tokens": 88
+        }
+      }
+    ],
+    "seconds": 10.9,
+    "model": "gpt-6.1-terra",
+    "initial_warnings": [
+      {
+        "title": "Pantry reminder",
+        "attention": "dismissed",
+        "reason": "execution_unknown"
+      }
+    ],
+    "final_warnings": [
+      {
+        "title": "Pantry reminder",
+        "attention": "dismissed",
+        "reason": "execution_unknown"
+      }
+    ],
+    "before": {
+      "due": 0,
+      "legacy": 0,
+      "pending": 0,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "after": {
+      "due": 0,
+      "legacy": 0,
+      "pending": 0,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "changed": [],
+    "outcomes": [],
+    "rules": []
+  },
+  {
+    "case": "unclear",
+    "prompt": "Quita la alerta de Library. I forget which one it was.",
+    "status": "ready",
+    "answer": "Encontré dos alertas: «Library returns» (devoluciones) y «Library pickup» (recogida). ¿Cuál quieres quitar?",
+    "calls": [
+      {
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21163,
+          "output_tokens": 49
+        },
+        "arguments": {
+          "review_commitments": true
+        }
+      },
+      {
+        "step": "question",
+        "usage": {
+          "input_tokens": 22100,
+          "output_tokens": 63
+        }
+      },
+      {
+        "step": "question",
+        "usage": {
+          "input_tokens": 12753,
+          "output_tokens": 15
+        }
+      }
+    ],
+    "seconds": 12.62,
+    "model": "gpt-6.1-terra",
+    "initial_warnings": [
+      {
+        "title": "Library returns",
+        "attention": "active",
+        "reason": "legacy_worker"
+      },
+      {
+        "title": "Library pickup",
+        "attention": "active",
+        "reason": "legacy_worker"
+      }
+    ],
+    "final_warnings": [
+      {
+        "title": "Library returns",
+        "attention": "active",
+        "reason": "legacy_worker"
+      },
+      {
+        "title": "Library pickup",
+        "attention": "active",
+        "reason": "legacy_worker"
+      }
+    ],
+    "before": {
+      "due": 0,
+      "legacy": 4,
+      "pending": 1,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "after": {
+      "due": 0,
+      "legacy": 4,
+      "pending": 1,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "changed": [],
+    "outcomes": [],
+    "rules": []
+  }
+]

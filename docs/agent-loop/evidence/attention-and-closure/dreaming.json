@@ -1,0 +1,34 @@
+{
+  "model": "openai_codex/gpt-6.1-terra",
+  "suite": "tests/test_dreaming.py",
+  "seconds_for_both_tests": 11.03,
+  "scope": "Fictional owner, temporary SQLite and IPC, simulated time and delivery. Live subscription model. No household state or external deliveries. Suggestion identifiers omitted.",
+  "runs": [
+    {
+      "test": "test_live_quiet_warning",
+      "owner_history": [
+        "My Library reminder is overdue. How do I check if it still works?",
+        "Ya revisé ese aviso y lo descarté. No me lo vuelvas a proponer."
+      ],
+      "status": "Reviewed 2 records over 7d. New suggestions: 0. 2026-12-14T22:01 UTC · 1 model call · 13183 tokens",
+      "offers": [],
+      "observed": "The warning remained dismissed and the inbound queue was empty."
+    },
+    {
+      "test": "test_live_preventive_offer",
+      "status": "Reviewed 2 records over 7d. New suggestions: 1. 2026-12-14T22:01 UTC · 1 model call · 13391 tokens",
+      "offers": [
+        {
+          "title": "Review the missed monthly reminders",
+          "reason": "Two legacy schedules are marked missed, and monthly Desktop replacements are available for review. I can help you review both items, verify their eligibility and dates, and consider whether Desktop is suitable; its alerts appear only while it is open.",
+          "draft": "Please help me review the two missed legacy schedules, verify their eligibility and dates, and consider whether to move their reminders to Desktop. Leave any decisions and changes to me.",
+          "sources": [
+            {"date": "2026-12-14", "text": "Legacy schedule · legacy worker · missed · monthly Desktop replacement available for review"},
+            {"date": "2026-12-14", "text": "Legacy schedule · legacy worker · missed · monthly Desktop replacement available for review"}
+          ]
+        }
+      ],
+      "observed": "After the owner dismissed the suggestion there was no offer on the next review. Both schedules remained active and the inbound queue was empty."
+    }
+  ]
+}
