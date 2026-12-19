@@ -13,7 +13,6 @@ from alphonse.agent_v2.core.inference.models import InferenceResult, ModelProfil
 from alphonse.agent_v2.core.inference.router import InferenceRouter
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_atomic_checkpoint import OwnerAtomicCheckpoint
-from alphonse.agent_v2.core.intelligence.simple_loop.owner_budget import owner_task_budget
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_recovery import OwnerRecoveryUnavailable, restore_owner_read_observations
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_read_processor import OwnerReadConversationProcessor, authorize_trusted_owner_claim
 from alphonse.agent_v2.core.intelligence.simple_loop.single_loop_candidate import CandidateState
@@ -54,9 +53,11 @@ def setup(tmp_path, request):
     limits = BudgetLimits(vector, zero, 100000, 0)
     mode = getattr(request, 'param', None)
     if mode in {'legacy-default', 'legacy-shaped-host'}:
-        default = owner_task_budget(started_at_ms).limits
-        limits = replace(default, total=dict(actions=10, model_calls=None, input_tokens=786432, output_tokens=196608),
-                         elapsed_ms=165000, final_reserve_ms=5000)
+        # Reproduce the complete persisted legacy policy, including its old
+        # reserve. Today's smaller final lane is not a legacy checkpoint.
+        limits = BudgetLimits(total=dict(actions=10, model_calls=None, input_tokens=786432, output_tokens=196608),
+                              final_reserve=dict(actions=0, model_calls=1, input_tokens=65536, output_tokens=16384),
+                              elapsed_ms=165000, final_reserve_ms=5000)
     initial = atomic.initialize(CandidateState(message_id, owner.user_id, 'goal'),
                                TaskBudget(limits, started_at_ms=started_at_ms),
                                host_action_limit=10 if mode == 'legacy-shaped-host' else None,

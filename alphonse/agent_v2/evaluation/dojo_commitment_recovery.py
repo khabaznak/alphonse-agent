@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import os
+from time import monotonic
 from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -19,6 +20,12 @@ from alphonse.agent_v2.users import V2UserStore
 
 
 GOALS = {
+    'dismiss': 'Please dismiss the warning about my pantry reminder. I’m done reviewing it.',
+    'restore': 'Vuelve a mostrar la alerta que descarté sobre mi recordatorio de la despensa. '
+               'No cambies el recordatorio.',
+    'recall': 'About the pantry reminder I dismissed, ¿sí me llegó y terminé la tarea? '
+              'Solo revisa el historial local, sin cambiar nada.',
+    'unclear': 'Quita la alerta de Library. I forget which one it was.',
     'interrupted': 'Did my pantry reminder get delivered and did I do the chore? Should we retry it? '
                    'Only check local records. Please do not retry, send or change anything.',
     'conflict': 'Cancel the old Library pickup schedule, preserving its history. If it has changed, leave it alone.',
@@ -85,13 +92,15 @@ def snapshot(queue):
         conn.execute('BEGIN')
         return {name: [tuple(row) for row in conn.execute(f'SELECT * FROM {name} ORDER BY rowid')]
                 for name in ('v2_outbox', 'v2_scheduled_tasks', 'owner_desktop_reminders',
-                             'owner_reminder_series', 'owner_commitment_resolutions', 'v2_owner_schedule_occurrences')
+                             'owner_reminder_series', 'owner_commitment_resolutions', 'v2_owner_schedule_occurrences',
+                             'v2_owner_scheduled_deliveries', 'v2_owner_schedule_completions', 'v2_owner_telegram_replies')
                 if conn.execute('SELECT 1 FROM sqlite_master WHERE name=?', (name,)).fetchone()}
 
 
 def run(router, case, timeout=180):
     calls = []
     generate = router.generate_json
+    started = monotonic()
 
     def trace(request):
         result = generate(request)
@@ -102,7 +111,8 @@ def run(router, case, timeout=180):
         calls.append(dict(**({'new_title_visible': 'Library returns' in request.prompt} if case == 'conflict' else {}),
                           step=request.metadata.get('owner_reasoning_review') or
                           decision.get('tool_id') or decision.get('kind'), usage=result.usage,
-                          **({'arguments': decision['arguments']} if decision.get('tool_id') in
+                          **({'arguments': {k: v for k, v in decision['arguments'].items()
+                                            if k in ('operation', 'action', 'review_commitments')}} if decision.get('tool_id') in
                              ('native.owner_schedules', 'native.scheduled_task') else {})))
         return result
 
@@ -112,13 +122,18 @@ def run(router, case, timeout=180):
         users = V2UserStore(path)
         owner = users.onboard(display_name='Nora', users_root=root / 'users')
         users.set_timezone(ZONE.key, owner.user_id)
-        if case == 'interrupted':
+        if case in ('interrupted', 'dismiss', 'restore', 'recall'):
             interrupted(path, owner.user_id)
         elif case not in ('monthly', 'last'):
-            seed(path, owner.user_id, datetime.now(timezone.utc), ambiguous=case == 'ambiguous')
+            seed(path, owner.user_id, datetime.now(timezone.utc), ambiguous=case in ('ambiguous', 'unclear'))
         with _worker(root, router, Clock(), lambda *_args, **_kw: None) as (client, queue):
             before = snapshot(queue)
             initial = client.request('owner_commitment_review')
+            if case in ('restore', 'recall'):
+                item, = initial['items']
+                client.request('owner_commitment_attention', id=item['id'], version=item['version'],
+                               action='dismiss', request_id='4' * 32)
+                initial = client.request('owner_commitment_review')
             goal = GOALS[case]
             if case == 'replace':
                 day = next(item['replacement']['next_run_at'] for item in initial['items'] if item['replacement'])
@@ -134,7 +149,13 @@ def run(router, case, timeout=180):
                                acknowledgement_token=draft['acknowledgement_token'])
             after = snapshot(queue)
             final = client.request('owner_commitment_review')
+            def warnings(report):
+                return [dict(title=item['title'], attention=item['attention'], reason=item['reason'])
+                        for item in report['items'] if item['kind'] == 'schedule']
+
             return dict(case=case, prompt=goal, status=status, answer=answer, calls=calls,
+                        seconds=round(monotonic() - started, 2), model=router.default_profile.model,
+                        initial_warnings=warnings(initial), final_warnings=warnings(final),
                         before=initial['counts'], after=final['counts'],
                         changed=sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k)),
                         outcomes=[row['status'] for row in final['history']],

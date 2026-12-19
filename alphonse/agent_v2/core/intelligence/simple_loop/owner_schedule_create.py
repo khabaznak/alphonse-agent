@@ -42,7 +42,8 @@ def owner_schedule_schema(*, telegram):
     else:
         properties = schema['properties']
         properties['operation']['enum'].extend(['record_completion', 'recover'])
-        properties['action'] = {'type': 'string', 'enum': ['archive', 'cancel', 'replace']}
+        properties['action'] = {'type': 'string', 'enum': ['archive', 'cancel', 'replace', 'dismiss', 'restore'],
+                                'description': 'For recover only. Dismiss and restore affect only the warning.'}
         properties['version'] = {'type': 'string', 'description': 'For recover, exact version from the current review.'}
         properties['operation']['description'] = 'Create a task, cancel it, recover a commitment or log an explicitly reported completion.'
         properties['scheduled_task_id']['description'] = 'Exact owner_schedules item id for cancel, recover or record_completion.'

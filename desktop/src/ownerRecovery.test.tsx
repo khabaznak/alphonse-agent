@@ -70,6 +70,17 @@ describe("owner request recovery", () => {
     expect(html).toContain("Find my note");
   });
 
+  it("keeps past failures and expired approvals in history without asking for another decision", () => {
+    const html = renderToStaticMarkup(<OwnerRecovery items={[
+      { message_id: id, prompt: "Review delivery", status: "failed", can_abandon: false },
+      { message_id: "2".repeat(32), prompt: "Check another route", status: "continuation_expired", can_abandon: false },
+    ]} stopping="" onStop={() => {}} onShow={() => {}} />);
+    expect(html).toContain("Other earlier requests (2)");
+    expect(html).toContain("Request failed");
+    expect(html).toContain("Earlier activity is still in history");
+    expect(html).not.toMatch(/needs attention|needs review|Stop request/);
+  });
+
   it("offers an explicit show action for a listed ready answer", () => {
     const html = renderToStaticMarkup(<OwnerRecovery items={[
       { message_id: id, prompt: "Find my note", status: "ready", can_abandon: false },

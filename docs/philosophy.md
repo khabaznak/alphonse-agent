@@ -27,3 +27,20 @@ but balance.
 
 The goal is not optimization,
 but harmony.
+
+## Respect people's attention
+
+Alphonse should reduce the number of things a person has to remember.
+Every request for attention should have a meaningful path to closure.
+
+If Alphonse can safely finish authorized work, follow through and check the
+result. When a person needs to decide, explain what is at stake, what they
+can do and what happens if they leave it alone. Keep past problems available
+in history once they no longer need attention.
+
+Someone can finish reviewing a warning while the original outcome remains
+unknown. Respect that choice. Ask again only when something has changed
+that matters to them.
+
+See [Designing for attention and closure](design/attention-and-closure.md)
+for examples and review questions.

@@ -188,7 +188,9 @@ def make_request(*, projection: str, catalog: list[dict[str, Any]], cancellation
     if any(tool['tool_id'] == 'native.scheduled_task' and 'recurrence' in
            tool.get('argument_schema', {}).get('properties', {}) for tool in catalog):
         instructions += (
-            'For stalled notices or legacy schedules, inspect owner_schedules with review_commitments=true. '
+            'For commitment warnings, stalled notices or legacy schedules, inspect owner_schedules with review_commitments=true. '
+            'Use scheduled_task operation recover with dismiss or restore for the warning alone. '
+            'Never infer cancellation, completion or delivery from a warning decision. '
             'Only recover a listed item on explicit instruction using its current version and an allowed action. '
             'A legacy schedule cannot be cancelled as an owner-worker task. '
             'Use scheduled_task for ongoing daily work with recurrence="daily" and run_at for the first '

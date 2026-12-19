@@ -5,7 +5,7 @@ import sqlite3
 
 import pytest
 
-from alphonse.agent_v2.commitment_recovery import inventory, receipt, resolve
+from alphonse.agent_v2.commitment_recovery import inventory, receipt, resolve, set_attention
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_origin import stage_due_occurrence_locked
 from alphonse.agent_v2.core.io import ChannelAddress
 from alphonse.agent_v2.core.io.outbox import SQLiteOutboundStore
@@ -229,7 +229,8 @@ def test_current_outbound_counts_exclude_expired_claims(home):
     assert item['reason'] == 'delivery_unknown' and item['actions'] == []
 
 
-def test_telegram_attempt_and_acceptance_do_not_prove_acknowledgement(telegram):
+@pytest.mark.parametrize("restore_history", [False, True])
+def test_telegram_attempt_and_acceptance_do_not_prove_acknowledgement(telegram, restore_history):
     from types import SimpleNamespace
     from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_origin import create_schedule_origin_locked
     from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_delivery import ensure_schema, stage_locked
@@ -263,7 +264,201 @@ def test_telegram_attempt_and_acceptance_do_not_prove_acknowledgement(telegram):
             item, = report['items']
             assert item['reason'] == reason and item['actions'] == []
             assert item['private_review_eligible'] == (state == 'started_unconfirmed')
-        conn.execute('UPDATE v2_user_addresses SET is_active=0')
-        blocked, = inventory(conn, owner, now=due)['items']
-        assert blocked['reason'] == 'unverified_origin' and not blocked['private_review_eligible']
-        assert 'Synthetic Telegram reminder' not in json.dumps(blocked)
+        if not restore_history:
+            conn.execute('UPDATE v2_user_addresses SET is_active=0')
+            blocked, = inventory(conn, owner, now=due)['items']
+            assert blocked['reason'] == 'unverified_origin' and not blocked['private_review_eligible']
+            assert 'Synthetic Telegram reminder' not in json.dumps(blocked)
+            return
+        assert item['attention'] == 'history'
+
+    # Resume the regular worker after acceptance but before saving history.
+    from alphonse.agent_v2.conversations import SQLiteConversationStore
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_reminders import deliver_due_reminders
+    queue._owner_schedule_clock = lambda: due
+    conversation = SQLiteConversationStore(queue.db_path)
+    for _ in range(2):
+        deliver_due_reminders(queue, conversation, integration_id='telegram-test',
+                              send=lambda **kw: pytest.fail('unexpected repeat send'), stopping=lambda: False)
+    assert schedules.get_task(sid).status == 'completed'
+    with queue._connect() as conn:
+        conn.execute('BEGIN')
+        assert inventory(conn, owner, now=due)['items'] == []
+        assert conn.execute("SELECT count(*) FROM v2_conversation_events WHERE source_message_id=?",
+                            (f'outbound:scheduled:{sid}',)).fetchone()[0] == 1
+
+
+def test_attention_survives_restart_and_undo_preserves_the_household(home):
+    conn, owner, outbox, schedules = home
+    _schedule(schedules, owner)
+    _notice(outbox, owner)
+    conn.execute('BEGIN IMMEDIATE')
+    notice, warning = inventory(conn, owner, now=NOW)['items']
+    assert warning['attention'] == 'active' and warning['dismissible']
+    assert notice['attention'] == 'history' and not notice['dismissible']
+    with pytest.raises(ValueError, match='forbidden'):
+        set_attention(conn, owner, now=NOW, **_request(notice, 'dismiss'))
+    resolve(conn, owner, now=NOW, **_request(notice, 'archive'))
+    with pytest.raises(ValueError, match='changed'):
+        set_attention(conn, owner, now=NOW, **_request(warning, 'dismiss'))
+
+    def records(db):
+        return [line for line in db.iterdump() if 'owner_commitment_attention' not in line]
+
+    before = records(conn)
+    request = {**_request(warning, 'dismiss'), 'request_id': 'a' * 32}
+    result = set_attention(conn, owner, now=NOW, **request)
+    assert result == dict(id=warning['id'], action='dismiss', attention='dismissed')
+    conn.commit()  # Lost reply after commit
+    with sqlite3.connect(conn.execute('PRAGMA database_list').fetchone()[2]) as restarted:
+        restarted.row_factory = sqlite3.Row
+        restarted.execute('BEGIN IMMEDIATE')
+        assert set_attention(restarted, owner, now=NOW, **request) == result
+        dismissed, = inventory(restarted, owner, now=NOW)['items']
+        assert dismissed['attention'] == 'dismissed' and not dismissed['private_review_eligible']
+        assert not dismissed['dismissible'] and dismissed['actions'] == warning['actions']
+        assert dismissed['version'] != warning['version']
+        with pytest.raises(ValueError, match='changed'):
+            resolve(restarted, owner, now=NOW, **{**_request(warning, 'cancel'), 'request_id': 'c' * 32})
+        undo = {**_request(dismissed, 'restore'), 'request_id': 'c' * 32}
+        assert set_attention(restarted, owner, now=NOW, **undo)['attention'] == 'active'
+        # An old request ID retrieves its receipt without reversing the undo.
+        assert set_attention(restarted, owner, now=NOW, **request) == result
+        with pytest.raises(ValueError, match='changed'):
+            set_attention(restarted, owner, now=NOW, **{**request, 'request_id': 'd' * 32})
+        active, = inventory(restarted, owner, now=NOW)['items']
+        assert active['attention'] == 'active' and active['private_review_eligible']
+        assert active['attention_key'] == warning['attention_key']
+        assert records(restarted) == before
+
+
+def test_material_changes_resurface_but_bookkeeping_and_preview_updates_do_not(home):
+    conn, owner, _, schedules = home
+    _schedule(schedules, owner)
+    conn.execute('BEGIN IMMEDIATE')
+    item, = inventory(conn, owner, now=NOW)['items']
+    set_attention(conn, owner, now=NOW, **_request(item, 'dismiss'))
+    later = NOW + timedelta(days=4)
+    conn.execute("UPDATE v2_scheduled_tasks SET name='Renamed',updated_at=?", (later.isoformat(),))
+    old, = inventory(conn, owner, now=later)['items']
+    assert old['replacement'] != item['replacement']
+    assert old['attention_key'] == item['attention_key'] and old['attention'] == 'dismissed'
+    conn.execute('UPDATE v2_scheduled_tasks SET next_run_at=?', (item['replacement']['next_run_at'],))
+    new, = inventory(conn, owner, now=later)['items']
+    assert new['attention_key'] != old['attention_key'] and new['attention'] == 'active'
+    with pytest.raises(ValueError, match='changed'):
+        set_attention(conn, owner, now=later, **{**_request(old, 'restore'), 'request_id': 'e' * 32})
+
+
+def test_route_fault_remains_broken_and_new_attempt_can_warn_again(home):
+    conn, owner, outbox, _ = home
+    outbox.enqueue(address=ChannelAddress('offline', 'telegram', 'target', alphonse_user_id=owner),
+                   message='Sensitive', audience_user_id=owner)
+    conn.execute('BEGIN IMMEDIATE')
+    warning, = inventory(conn, owner, now=NOW)['items']
+    assert warning['reason'] == 'route_unavailable' and not warning['actions'] and warning['dismissible']
+    set_attention(conn, owner, now=NOW, **_request(warning, 'dismiss'))
+    report = inventory(conn, owner, now=NOW)
+    quiet, = report['items']
+    assert not report['history'] and report['counts']['pending'] == 0
+    assert quiet['reason'] == 'route_unavailable' and quiet['attention'] == 'dismissed'
+    conn.execute("UPDATE v2_outbox SET status='unconfirmed',attempt_count=1")
+    uncertain, = inventory(conn, owner, now=NOW)['items']
+    assert uncertain['reason'] == 'delivery_unknown' and uncertain['attention'] == 'active'
+    assert 'Sensitive' not in json.dumps(uncertain)
+
+
+def test_dismissal_requires_current_owner_and_verified_write(home):
+    conn, owner, _, schedules = home
+    _schedule(schedules, owner)
+    conn.execute('BEGIN IMMEDIATE')
+    item, = inventory(conn, owner, now=NOW)['items']
+    request = _request(item, 'dismiss')
+    with pytest.raises(ValueError, match='forbidden'):
+        set_attention(conn, 'member', now=NOW, **request)
+    set_attention(conn, owner, now=NOW, **request)
+    conn.execute("UPDATE v2_users SET is_active=0")
+    assert receipt(conn, owner, **request) is None
+    with pytest.raises(ValueError, match='forbidden'):
+        set_attention(conn, owner, now=NOW, **request)
+    conn.execute("UPDATE v2_users SET is_active=1")
+    quiet, = inventory(conn, owner, now=NOW)['items']
+    restore = {**_request(quiet, 'restore'), 'request_id': 'f' * 32}
+    conn.execute("""CREATE TEMP TRIGGER fail_save BEFORE INSERT ON owner_commitment_attention
+        BEGIN SELECT RAISE(IGNORE); END""")
+    with pytest.raises(ValueError, match='changed'):
+        set_attention(conn, owner, now=NOW, **restore)
+    assert receipt(conn, owner, **restore) is None
+    assert inventory(conn, owner, now=NOW)['items'] == [quiet]
+
+
+def test_concurrent_writers_cannot_overrule_an_attention_decision(home):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    conn, owner, _, schedules = home
+    _schedule(schedules, owner)
+    conn.execute('BEGIN')
+    item, = inventory(conn, owner, now=NOW)['items']
+    path = conn.execute('PRAGMA database_list').fetchone()[2]
+    conn.commit()
+    ready = Barrier(3)
+
+    def submit(key):
+        with sqlite3.connect(path) as db:
+            db.row_factory = sqlite3.Row
+            ready.wait(timeout=5)
+            db.execute('BEGIN IMMEDIATE')
+            try:
+                return set_attention(db, owner, now=NOW, **{**_request(item, 'dismiss'),
+                                                            'request_id': key * 32})['attention']
+            except ValueError as error:
+                return str(error)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        assert sorted(pool.map(submit, 'abc')) == ['dismissed', 'recovery_changed', 'recovery_changed']
+    assert conn.execute('SELECT count(*) FROM owner_commitment_attention').fetchone()[0] == 1
+
+
+def test_only_retired_past_private_one_time_reminders_are_quiet_by_default(home):
+    conn, owner, _, schedules = home
+    for offset in (-1, 1):
+        _schedule(schedules, owner, schedule_kind='once', rrule='',
+                  run_at=(NOW + timedelta(days=offset)).isoformat())
+    conn.execute('BEGIN')
+    items = sorted(inventory(conn, owner, now=NOW)['items'], key=lambda item: item['due_at'])
+    past, future = items
+    assert past['attention'] == 'history' and past['can_create_reminder'] and past['reminder_request_id']
+    assert not past['private_review_eligible'] and not past['dismissible']
+    assert future['attention'] == 'active' and not future['can_create_reminder']
+
+
+def test_quiet_interruption_requires_verified_marker_and_no_outstanding_effect(desktop_schedule):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_recovery import record_uncertain_schedule
+    from alphonse.agent_v2.core.intelligence.task_state import TaskState
+    from alphonse.agent_v2.core.messages.queue import MessageSelector
+
+    queue, record, due = desktop_schedule
+    queue._owner_schedule_clock = lambda: due
+    owner = record.owner_user_id
+    with queue._connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        mid = stage_due_occurrence_locked(conn, record.scheduled_task_id, now=due)
+    acquired = queue.claim_next(selector=MessageSelector(message_id=mid), lease_owner='synthetic', lease_seconds=180)
+    task = TaskState.from_message(acquired.message, message_id=mid)
+    task.task_id = mid
+    record_uncertain_schedule(queue, acquired.claim_receipt, task)
+    with queue._connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        now = due + timedelta(days=1)
+        active, = inventory(conn, owner, now=now)['items']
+        assert active['dismissible'] and not active['can_create_reminder']
+        conn.execute('UPDATE v2_inbound_messages SET lease_expires_at=? WHERE message_id=?',
+                     ((datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat(), mid))
+        quiet, = inventory(conn, owner, now=now)['items']
+        assert quiet['reason'] == 'execution_unknown' and quiet['attention'] == 'history'
+        assert quiet['can_create_reminder'] and not quiet['private_review_eligible']
+        conn.execute('CREATE TABLE v2_owner_mcp_effect_fences(message_id,owner_id,reservation_id,resolution)')
+        conn.execute("INSERT INTO v2_owner_mcp_effect_fences VALUES (?,?,'sample',NULL)", (mid, owner))
+        open_risk, = inventory(conn, owner, now=now)['items']
+        assert open_risk['attention'] == 'active' and not open_risk['can_create_reminder']

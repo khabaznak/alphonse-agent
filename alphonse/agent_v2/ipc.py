@@ -499,7 +499,8 @@ class V2DaemonServer:
                 elif isinstance(request, dict) and request.get('method') in {'experimental_owner_continuation_list', 'experimental_owner_continuation_choose'}:
                     result = self._owner_continuation(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
-                        'owner_commitment_review', 'owner_commitment_resolve'}:
+                        'owner_commitment_review', 'owner_commitment_resolve',
+                        'owner_commitment_attention', 'owner_commitment_reminder'}:
                     result = self._owner_commitments(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
                         'get_dream_settings', 'set_dream_settings', 'list_dream_suggestions', 'dream_suggestion'}:
@@ -874,10 +875,19 @@ class V2DaemonServer:
         return outbox.archive_legacy_tui_owner_item(owner.user_id, params['message_id'], params['review_token'])
 
     def _owner_commitments(self, connection, request):
-        from .commitment_recovery import inventory, resolve
-        write = request['method'] == 'owner_commitment_resolve'
+        from .commitment_recovery import inventory, resolve, set_attention
+        from .review_reminder import create_from_review
+        operation = {
+            'owner_commitment_review': inventory,
+            'owner_commitment_resolve': resolve,
+            'owner_commitment_attention': set_attention,
+            'owner_commitment_reminder': create_from_review,
+        }[request['method']]
+        write = operation is not inventory
         params = request.get('params')
         expected = {'id', 'version', 'action', 'request_id'} if write else set()
+        if operation is create_from_review:
+            expected = {'id', 'version', 'message', 'due_at', 'request_id'}
         if not isinstance(params, dict) or set(params) != expected or not all(
                 isinstance(value, str) and value for value in params.values()):
             raise ValueError('recovery_payload_denied')
@@ -891,9 +901,7 @@ class V2DaemonServer:
         with queue._connect() as conn:
             conn.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
             now = queue._owner_schedule_clock()
-            if write:
-                return resolve(conn, actor, now=now, **params)
-            return inventory(conn, actor, now=now)
+            return operation(conn, actor, now=now, **params)
 
     def _legacy_state_inventory(self, connection, request):
         """Return bounded owner-only counts; never replay or change stored work."""

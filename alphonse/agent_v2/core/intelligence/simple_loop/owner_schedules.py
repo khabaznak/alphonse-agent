@@ -93,7 +93,7 @@ def build_owner_schedules_tool_definition():
     schema = {'type': 'object', 'properties': {'review_commitments': {'const': True}}, 'additionalProperties': False}
     return ToolDefinition(descriptor=ToolDescriptor(tool_id=OWNER_SCHEDULES_TOOL_ID, name='owner_schedules',
         kind=ToolKind.NATIVE, description='List the owner’s new scheduled tasks, active or paused older schedules, retained completion logs and Desktop reminders. '
-        'An uncertain execution needs attention; it does not prove whether any effect happened. '
+        'An uncertain execution proves neither an effect nor a need to alert the owner. '
         'The legacy scheduler no longer runs; new Desktop reminders appear only while Desktop is open. More than 100 records are unavailable; '
         'this tool cannot create or change schedules.', argument_schema=schema,
         capabilities=('scheduling',), read_only=True), callable=execute_owner_schedules,

@@ -67,7 +67,9 @@ def _commitments(conn, owner, start, finish, now):
             # A newly missed run can belong to a much older schedule.
             at = datetime.fromisoformat(item['due_at'] if item['impact'] == 'missed' else item['last_event_at'])
             if datetime.fromisoformat(start) <= at < datetime.fromisoformat(finish):
-                key = 'risk:' + _digest([owner, item['id']])
+                # A future occurrence of the same schedule is new evidence.
+                # Keep the ledger identity private and ignore incidental refreshes.
+                key = 'risk:' + _digest([owner, item['attention_key']])
                 text = (f"{item['channel']} {item['kind']} · {item['reason'].replace('_', ' ')}"
                         f" · {item['impact'].replace('_', ' ')}")
                 if item['replacement']:
@@ -114,7 +116,7 @@ def _evidence(conn, owner, start, finish, now):
     return records
 
 
-def _offers(conn, owner, now, *, visible_only=False, selected=None):
+def _offers(conn, owner, now, *, visible_only=False, selected=None, cited=None):
     snapshots = {}
     for row in conn.execute("SELECT * FROM v2_dream_offers WHERE owner=? ORDER BY rowid DESC", (owner,)).fetchall():
         if (visible_only and row['dismissed']) or (selected is not None and row['id'] != selected):
@@ -124,7 +126,21 @@ def _offers(conn, owner, now, *, visible_only=False, selected=None):
             records = _evidence(conn, owner, *bounds, now)
             snapshots[bounds] = records, _digest(records)
         records, digest = snapshots[bounds]
+        proposal = json.loads(row['proposal'])
+        citation_digest = proposal.pop('_citation_digest', None)
         if row['digest'] != digest:
+            # Withdraw the whole draft, which may contain uncited context.
+            # Keep only source references for still-current dismissed suggestions.
+            # Clearing one warning must not invite a repeat about another.
+            if row['dismissed']:
+                sources = proposal['source_ids']
+                if sources and citation_digest == _digest([records.get(k) for k in sources]):
+                    if cited is not None:
+                        cited.update(sources)
+                    if row['digest']:
+                        conn.execute("UPDATE v2_dream_offers SET digest='', proposal=? WHERE id=?",
+                                     (json.dumps(dict(source_ids=sources, _citation_digest=citation_digest)), row['id']))
+                    continue
             conn.execute('DELETE FROM v2_dream_offers WHERE id=?', (row['id'],))
             continue
         # A new owner statement could be a correction. Withhold pending
@@ -135,7 +151,7 @@ def _offers(conn, owner, now, *, visible_only=False, selected=None):
                 (owner, row['finish'])).fetchone():
             conn.execute('DELETE FROM v2_dream_offers WHERE id=?', (row['id'],))
             continue
-        yield row, json.loads(row['proposal']), records
+        yield row, proposal, records
 
 
 class Dreaming:
@@ -193,12 +209,14 @@ class Dreaming:
                 return {'items': items}
             elif method == 'dream_suggestion' and active and set(params) == {'id','action'}:
                 action = params['action']
-                for offer, _, _ in _offers(conn, owner, self.clock(), selected=params['id']):
+                for offer, proposal, evidence in _offers(conn, owner, self.clock(), selected=params['id']):
                     if offer['id'] != params['id'] or bool(offer['dismissed']) != (action == 'undo'):
                         continue
                     if action in ('undo', 'dismiss'):
-                        conn.execute('UPDATE v2_dream_offers SET dismissed=? WHERE id=?',
-                                     (int(action == 'dismiss'), offer['id']))
+                        if action == 'dismiss':
+                            proposal['_citation_digest'] = _digest([evidence[k] for k in proposal['source_ids']])
+                        conn.execute('UPDATE v2_dream_offers SET dismissed=?, proposal=? WHERE id=?',
+                                     (int(action == 'dismiss'), json.dumps(proposal), offer['id']))
                     elif action not in ('draft', 'validate'):
                         raise ValueError('dream_action_invalid')
                     return {'ok': True}
@@ -264,7 +282,7 @@ class Dreaming:
             start, finish = (now - timedelta(days=days)).isoformat(), now.isoformat()
             evidence = _evidence(conn, owner, start, finish, now)
             prior, existing, cited = [], set(), set()
-            for _, proposal, records in _offers(conn, owner, now):
+            for _, proposal, records in _offers(conn, owner, now, cited=cited):
                 existing.add(proposal['draft'].strip().casefold())
                 cited.update(proposal['source_ids'])
                 # Never transmit older out-of-scope context to suppress an idea.

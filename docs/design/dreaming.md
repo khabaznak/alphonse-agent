@@ -22,6 +22,15 @@ The following implementation choices supersede the corresponding parts of the pr
 - Any newer private owner message can invalidate an open offer, even when unrelated. Deleted or superseded evidence withdraws dependent offers. A dismissal retains its proposal privately for suppression and undo. Previous prose is sent for comparison only if all its inputs remain in the current evidence. Exact draft and repeated citation checks can still suppress repeats. Different wording with new evidence can recur after older material leaves scope. Saving settings resets suggestions and dismissals.
 - The UI checks availability before opening and submitting a draft. Validation, normal submission and subsequent dismissal are separate requests. A source change between validation and enqueue can race submission. A successful send with a failed dismissal reports the failure. No request is automatically sent.
 
+When an owner dismisses a commitment warning, its risk summary leaves the
+next review. A change to the evidence withdraws old drafts, including their
+Undo action. If a separately dismissed suggestion still has exactly the
+same cited evidence, Alphonse can suppress a repeat using source references
+and a digest alone. The old wording stays out of subsequent model requests.
+Another occurrence of the same schedule can supply new evidence. This
+protection applies to dismissals recorded with the citation digest. Earlier
+dismissals lack that information and may expire when their snapshot changes.
+
 See the [live daemon rehearsal](../agent-loop/evidence/dream-runtime.md), [independent runtime checks](../agent-loop/evidence/dream-tester.md), [Sensei review](../agent-loop/evidence/dream-sensei.md) and [rendered Desktop review](../agent-loop/evidence/dream-critic.md).
 
 ## What the two screens control
