@@ -38,7 +38,8 @@ def validate_reminder_request(task, arguments, timezone_name, *, observed_at):
         raise ValueError('owner_reminder_request_invalid')
     text, due_text, quote = arguments['message'], arguments.get('due_at', ''), arguments['request_quote']
     goal = getattr(task, 'goal', None)
-    if (not isinstance(goal, str) or not isinstance(quote, str) or not quote.strip() or quote != goal
+    from alphonse.agent_v2.owner_media import request_matches
+    if (not isinstance(goal, str) or not isinstance(quote, str) or not quote.strip() or not request_matches(task, quote)
             or not isinstance(text, str) or not text.strip() or len(text) > 500
             or not isinstance(due_text, str) or not isinstance(timezone_name, str)):
         raise ValueError('owner_reminder_request_invalid')

@@ -3,6 +3,6 @@
 <plist version="1.0">
 <dict>
   <key>NSMicrophoneUsageDescription</key>
-  <string>Alphonse uses your microphone only to record a short local test for speech-to-text verification.</string>
+  <string>Record a voice note for Alphonse. It stays on your device until you send it to OpenAI for processing.</string>
 </dict>
 </plist>

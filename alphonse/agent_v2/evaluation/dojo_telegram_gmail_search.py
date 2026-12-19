@@ -317,7 +317,7 @@ def run(case='authorized', *, router=None, timeout=120):
                     channel[0] = 'telegram'
                     private_dispatch_intercepted = []
 
-                    def dispatch(checkpoint, context, *, send):
+                    def dispatch(checkpoint, context, *, send, prepare_send=None):
                         # The real worker has already staged its candidate. Revoke
                         # through authenticated Settings before its send fence.
                         if case in {'revoked-delivery', 'replaced-delivery'}:
@@ -331,7 +331,7 @@ def run(case='authorized', *, router=None, timeout=120):
                         if case == 'revoked-grant':
                             _optional(client, 'revoke_grant', grant_id=GRANT, expected_revision=revision)
                             private_dispatch_intercepted.append(True)
-                        return original_dispatch(checkpoint, context, send=send)
+                        return original_dispatch(checkpoint, context, send=send, prepare_send=prepare_send)
 
                     if case == 'wrong-chat':
                         telegram.submit(update_id=41, kind='group')

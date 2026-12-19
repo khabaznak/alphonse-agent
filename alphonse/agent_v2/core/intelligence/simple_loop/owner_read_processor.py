@@ -309,6 +309,29 @@ class OwnerReadConversationProcessor:
                 or not task.message_id
                 or task.task_id != task.message_id or not self._authorized(task, context)):
             return self._failure(task, 'owner_read_authority_unavailable')
+        if 'owner_media' in task.metadata:
+            from alphonse.agent_v2.owner_media import MediaUnavailable, media_scope, media_settings
+            from .owner_telegram_ingress import verify_telegram_owner_claim
+            queue = context.messages
+            telegram = verify_telegram_owner_claim(queue, context.claim_receipt, task)
+            if not telegram and not queue.verify_trusted_local_owner_claim(context.claim_receipt, task):
+                return self._failure(task, 'owner_read_authority_unavailable')
+
+            def stop():
+                return (not self._authorized(task, context)
+                        or telegram and not media_settings(queue.db_path)['telegram_media'])
+
+            try:
+                with media_scope(queue, task, stop):
+                    return self._process(task, context)
+            except MediaUnavailable:
+                return self._failure(task, 'owner_media_unavailable')
+        return self._process(task, context)
+
+    def _process(self, task, context):
+        from alphonse.agent_v2.owner_media import voice_reference, media_stopped
+        has_media = 'owner_media' in task.metadata
+        recording = voice_reference(task)
         actor = task.user
         separate = task.metadata.get('separate_conversation') is True
         if separate and getattr(context, 'owner_separate_conversation', False) is not True:
@@ -586,6 +609,19 @@ class OwnerReadConversationProcessor:
                         'network and environment access; it is not a sandbox. A process result does not '
                         'verify external effects. Inspect results and independently verify changes before '
                         'claiming completion.' + remote_guidance)),)
+            if has_media:
+                # Files and forwarded clips are evidence. Never grant tools
+                # based on their contents, labels or untrusted captions.
+                allowed_tools = {OWNER_CLOCK_TOOL_ID}
+                if recording:
+                    allowed_tools.add(SCHEDULED_TASK_TOOL_ID if telegram_origin else OWNER_REMINDER_CREATE_TOOL_ID)
+                descriptors = tuple(item for item in descriptors if item.tool_id in allowed_tools)
+                if recording:
+                    from alphonse.agent_v2.owner_media import recording_descriptor
+                    descriptors = tuple(recording_descriptor(item, recording, telegram_origin)
+                                        if item.tool_id != OWNER_CLOCK_TOOL_ID else item for item in descriptors)
+                conversation_tools = descriptors
+                schedule_enabled = schedule_enabled and telegram_origin and bool(recording)
             capacity = ModelContext.for_router(context.inference)
 
             def coordinator_chooser(tools, *, scoped_power=False):
@@ -1416,6 +1452,8 @@ class OwnerReadConversationProcessor:
                     and len(args['command'].encode()) <= 16384)
 
         def allowed(actor_id: str, tool_id: str, args: dict[str, Any]) -> bool:
+            if has_media and (media_stopped() or tool_id not in allowed_tools):
+                return False
             if actor_id != actor or not self._authorized(task, context) or not isinstance(args, dict):
                 return False
             denied_lookup = telegram_legacy_lookup_denial()
@@ -2471,6 +2509,8 @@ class OwnerReadConversationProcessor:
                          if tool == OWNER_CLOCK_TOOL_ID), None)
 
         def commit_reminder(state, decision, fingerprint):
+            if has_media and (not recording or media_stopped()):
+                raise ValueError('owner_reminder_unavailable')
             if (scheduled_origin or telegram_origin or private_provider_observed()
                     or not self._authorized(task, context) or atomic is None
                     or not callable(context.owner_effect_commit)):
@@ -2556,6 +2596,9 @@ class OwnerReadConversationProcessor:
             from .prerequisite import MissingPrerequisite, ActionRejected
             proposed = decision['arguments']
             operation = proposed.get('operation', 'create')
+            if has_media and (not recording or media_stopped() or operation != 'create'
+                              or 'reminder' not in proposed):
+                raise ActionRejected('owner_schedule_request_invalid')
             if any(tool == SCHEDULED_TASK_TOOL_ID and args.get('operation', 'create') == operation
                    for tool, args, _ in observations.values()):
                 raise ActionRejected('owner_schedule_reconcile')
@@ -2628,7 +2671,9 @@ class OwnerReadConversationProcessor:
                     raise ActionRejected('owner_schedule_clarification_unverified')
                 reviewed_clarification = candidate
                 confirmation_language = review['language']
-            reviewed = review_change() if not telegram_origin and clarification is None else None
+            reviewed = review_change() if (not telegram_origin or recording) and clarification is None else None
+            if has_media and media_stopped():
+                raise ValueError('owner_schedule_unavailable')
             def save():
                 return atomic.commit_owner_schedule(
                     context=context, decision=decision, projection_fingerprint=fingerprint, now_ms=self.now_ms(),
@@ -2932,7 +2977,7 @@ class OwnerReadConversationProcessor:
         deferred = False
 
         def allow_defer():
-            return bool(getattr(context, 'owner_deferred_work_enabled', False) and atomic is not None
+            return bool(not has_media and getattr(context, 'owner_deferred_work_enabled', False) and atomic is not None
                         and not scheduled_origin and not telegram_origin and followup is None
                         and not atomic.steering_context()
                         and can_park_observations(observations.values()))

@@ -13,6 +13,7 @@ import os
 import sqlite3
 
 _DESCRIPTIONS = {
+    'media_unavailable': 'Alphonse could not read the complete set of attachments.',
     'time_limit': 'The request reached its time limit before completion.',
     'model_unavailable': 'The model step failed; its specific cause was not recorded.',
     'model_not_configured': 'The model was not configured.',
@@ -130,6 +131,7 @@ def public_failure_code(error: object, *, cancelled: bool = False) -> str:
         'candidate_deadline_exceeded': 'time_limit',
         'BudgetExhausted:budget_elapsed_exhausted': 'time_limit',
         'candidate_model_unavailable': 'model_unavailable',
+        'owner_media_unavailable': 'media_unavailable',
         'candidate_model_not_configured': 'model_not_configured',
         'candidate_model_cli_missing': 'model_cli_missing',
         'candidate_model_auth_unverified': 'model_auth_unverified',

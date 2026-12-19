@@ -1271,7 +1271,8 @@ class V2Daemon:
                 )
                 try:
                     stage_telegram_reply(pair[0], pair[1])
-                    telegram_status = dispatch_telegram_reply(pair[0], pair[1], send=listener.send_reply)
+                    telegram_status = dispatch_telegram_reply(pair[0], pair[1], send=listener.send_reply,
+                        prepare_send=getattr(listener, 'prepare_reply', None))
                     if telegram_status == 'provider_accepted':
                         finalize_telegram_reply(pair[0], pair[1])
                 except Exception:
@@ -1304,6 +1305,8 @@ class V2Daemon:
                     self._owner_failure_codes[message_id] = ('needs_attention' if claim_lost.is_set()
                         else _owner_public_failure_code(
                             result.error, cancelled=cancelled.is_set() or result.status == ProcessingStatus.CANCELLED))
+                    if 'owner_media' in task.metadata and self._owner_failure_codes[message_id] == 'model_unavailable':
+                        self._owner_failure_codes[message_id] = 'media_unavailable'
             if scheduled_occurrence and not is_ready and not scheduled_recorded:
                 try:
                     from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_recovery import record_uncertain_schedule

@@ -139,11 +139,13 @@ def schedule_clock_is_fresh(observed_at, *, now):
 
 
 def validate_schedule_request(task, arguments, timezone_name, *, observed_at, now):
+    from alphonse.agent_v2.owner_media import request_matches
     if (not isinstance(arguments, dict) or (set(arguments) - {'operation', 'reminder', 'recurrence'}) != {'run_at', 'request_quote'}
             or ('recurrence' in arguments and (arguments['recurrence'] != 'daily' or 'reminder' in arguments))
             or arguments.get('operation', 'create') != 'create'
             or not isinstance(task.goal, str) or not task.goal.strip()
-            or arguments['request_quote'] != task.goal or not isinstance(arguments['run_at'], str)):
+            or not request_matches(task, arguments['request_quote']) or not isinstance(arguments['run_at'], str)
+            or ('owner_media' in getattr(task, 'metadata', {}) and 'reminder' not in arguments)):
         raise ValueError('owner_schedule_request_invalid')
     try:
         zone = ZoneInfo(timezone_name)
@@ -160,6 +162,7 @@ def validate_schedule_request(task, arguments, timezone_name, *, observed_at, no
 
 
 def valid_schedule_locked(conn, actor, arguments, observation, *, task, historical=False):
+    from alphonse.agent_v2.owner_media import request_matches
     try:
         from .candidate_decision_policy import reply_language_tag
         from .owner_schedule_origin import verified_schedule_origin_locked
@@ -178,7 +181,7 @@ def valid_schedule_locked(conn, actor, arguments, observation, *, task, historic
                 return False
             fields.add('clarification_language')
         if (not isinstance(observation, dict) or set(observation) != fields
-                or arguments.get('request_quote') != task.goal):
+                or not request_matches(task, arguments.get('request_quote'))):
             return False
         row = verified_schedule_origin_locked(conn, observation['id'])
         if (row is None or row['request_message_id'] != task.message_id or row['owner_user_id'] != actor

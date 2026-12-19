@@ -197,6 +197,15 @@ class OpenAICodexProvider:
                         raise ValueError("openai_codex_subscription_auth_unverified")
                     if request.cancel_checker is not None and request.cancel_checker():
                         raise ValueError("inference_cancelled")
+                    if request.purpose == InferencePurpose.SIMPLE_LOOP_ACTION:
+                        from alphonse.agent_v2.owner_media import current_media, media_stopped
+                        if media_stopped():
+                            raise ValueError('inference_cancelled')
+                        media = current_media()
+                        if media is not None:
+                            from .codex_media import media_decision
+                            return media_decision(cli_bin, options, env, workdir, request, model,
+                                                  prompt, media, self.config.timeout_seconds)
                 output_path = Path(workdir) / "last-message.txt"
                 if collect_usage:
                     command.extend(["--json", "--output-last-message", str(output_path)])

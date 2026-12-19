@@ -70,6 +70,97 @@ describe("confirmed conversation sends", () => {
     service.ackDraft.mockResolvedValue({ status: "client_acknowledged" });
   });
   afterEach(() => vi.restoreAllMocks());
+  it("keeps a rejected image and caption together and retries only on explicit Send", async () => {
+    service.ingress.mockRejectedValueOnce(new Error("ValueError: owner_media_invalid")).mockResolvedValue({ message_id: "a".repeat(32) });
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      await act(async () => { await flush(); });
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      const paste = Object.assign(new Event("paste", { bubbles: true, cancelable: true }),
+        { clipboardData: { files: [new File(["test"], "pic.png", { type: "image/png" })] } });
+      await act(async () => { typeValue(textarea, "What do you see?"); textarea.dispatchEvent(paste); await flush(); });
+      expect(paste.defaultPrevented).toBe(true);
+      expect(element.textContent).toContain("OpenAI");
+      expect(service.ingress).not.toHaveBeenCalled();
+      const submit = () => act(async () => { textarea.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
+      await submit();
+      expect(service.ingress).toHaveBeenCalledExactlyOnceWith({ prompt: "What do you see?",
+        attachments: [{ name: "pic.png", mime_type: "image/png", data_base64: "dGVzdA==", kind: "file" }] });
+      expect(element.querySelector('button[aria-label="Remove pic.png"]')).toBeTruthy();
+      expect(textarea.value).toBe("What do you see?");
+      await submit();
+      expect(service.ingress).toHaveBeenCalledTimes(2);
+      expect(element.querySelector(".attachment-chip")).toBeNull();
+      expect(textarea.value).toBe("");
+      expect(element.textContent).toContain("[pic.png]");
+    } finally { await act(async () => root.unmount()); element.remove(); }
+  });
+  it("sends a recorded command with no caption and releases the mic before submitting", async () => {
+    const stop = vi.fn();
+    const stream = { getTracks: () => [{ stop }] };
+    const previous = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
+    Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: async () => stream } });
+    vi.stubGlobal("MediaRecorder", class {
+      static isTypeSupported(type: string) { return type === "audio/mp4"; }
+      stream = stream;
+      state = "inactive";
+      ondataavailable?: (event: { data: Blob }) => void;
+      onstop?: () => void;
+      start() { this.state = "recording"; }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob(["audio"]) });
+        this.onstop?.();
+      }
+    });
+    service.ingress.mockResolvedValue({ message_id: "a".repeat(32) });
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    const click = (name: string) => act(async () => {
+      element.querySelector<HTMLButtonElement>('button[aria-label="' + name + '"]')!.click();
+      await flush();
+    });
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      await act(async () => { await flush(); });
+      await click("Record voice note");
+      expect(element.querySelector<HTMLButtonElement>(".composer .send")?.disabled).toBe(true);
+      await click("Stop recording");
+      expect(stop).toHaveBeenCalled();
+      expect(element.querySelector(".composer audio")).toBeTruthy();
+      expect(service.ingress).not.toHaveBeenCalled();
+      await click("Send");
+      expect(service.ingress).toHaveBeenCalledExactlyOnceWith({ prompt: "",
+        attachments: [{ name: "Voice note.m4a", kind: "voice", mime_type: "audio/mp4", data_base64: "YXVkaW8=" }] });
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      vi.unstubAllGlobals();
+      if (previous) Object.defineProperty(navigator, "mediaDevices", previous);
+      else Reflect.deleteProperty(navigator, "mediaDevices");
+    }
+  });
+  it("blocks the caption alone after an unsupported drop until the owner dismisses it", async () => {
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      await act(async () => { await flush(); });
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      await act(async () => {
+        typeValue(textarea, "Please make a booking from this itinerary.");
+        textarea.dispatchEvent(Object.assign(new Event("drop", { bubbles: true, cancelable: true }),
+          { dataTransfer: { files: [new File(["test"], "trip.zip")] } }));
+        await flush();
+      });
+      expect(element.querySelector(".media-preview [role=alert]")?.textContent).toContain("Choose");
+      await act(async () => { textarea.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
+      expect(service.ingress).not.toHaveBeenCalled();
+      expect(textarea.value).toContain("booking");
+    } finally { await act(async () => root.unmount()); element.remove(); }
+  });
   it.each([true, false])("reviews a dream draft and checks access before sending (valid=%s)", async valid => {
     const item = { id: "offer", title: "Prepare a list?", reason: "You asked last week.", draft: "Make a list on Friday.", sources: [{ date: "Monday", text: "I keep rebuilding my list." }] };
     let dismissed = false;

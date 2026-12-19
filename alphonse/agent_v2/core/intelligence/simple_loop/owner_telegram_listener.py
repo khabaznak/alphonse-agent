@@ -81,7 +81,9 @@ class TelegramOwnerListener:
             client = self.client_factory(bot_token=token)
             now = self.clock()
             self._poller = TelegramOwnerPoller(self.queue, self.integration_id, client, activated_at=now,
-                                                on_accepted=self._queue_receipt)
+                                                on_accepted=self._queue_receipt,
+                                                current=lambda: not self._stop.is_set()
+                                                and self._record_revision(self._current()) == revision)
             self._revision = revision
             self.last_error = None
             self._stop.clear()
@@ -101,7 +103,23 @@ class TelegramOwnerListener:
             raise PermissionError('telegram_owner_listener_configuration_changed')
         return self._poller.poll_once()
 
-    def send_reply(self, *, integration_id: str, chat_id: str, text: str) -> str:
+    def prepare_reply(self, text: str) -> Callable:
+        """Prefer one voice with a complete caption, otherwise use the normal text path."""
+        from alphonse.agent_v2.owner_media import media_settings, render_voice
+        from alphonse.agent_v2.integrations.telegram.runtime import _CAPTION_LIMIT
+
+        if (self._poller is None or len(text) > _CAPTION_LIMIT
+                or not callable(getattr(self._poller.client, 'send_voice', None))):
+            return self.send_reply
+        try:
+            if media_settings(self.queue.db_path)['telegram_voice']:
+                return partial(self.send_reply, audio=render_voice(text))
+        except Exception:
+            # No network delivery has started, so the complete text is safe.
+            return self.send_reply
+        return self.send_reply
+
+    def send_reply(self, *, integration_id: str, chat_id: str, text: str, audio: bytes | None = None) -> str:
         """Send one previously authorized, durably marked reply.
 
         The caller must bind the exact recipient and commit its one-shot send
@@ -114,13 +132,19 @@ class TelegramOwnerListener:
             raise PermissionError('telegram_owner_reply_unavailable')
         if self._record_revision(self._current()) != self._revision or self._stop.is_set():
             raise PermissionError('telegram_owner_listener_configuration_changed')
+        payload = {'chat_id': chat_id, 'text': text}
         sender = getattr(self._poller.client, 'send_message', None)
+        if audio:
+            from alphonse.agent_v2.owner_media import media_settings
+            if media_settings(self.queue.db_path)['telegram_voice']:
+                sender = self._poller.client.send_voice
+                payload['audio'] = audio
         if not callable(sender):
             raise RuntimeError('telegram_owner_reply_unavailable')
         # Never expose client exception text, which can contain credentials or
         # private payloads. A failure here is an uncertain provider outcome.
         try:
-            result = sender(chat_id=chat_id, text=text)
+            result = sender(**payload)
         except Exception:
             raise RuntimeError('telegram_owner_reply_unconfirmed') from None
         if not isinstance(result, str) or not result.strip():

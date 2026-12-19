@@ -1,4 +1,5 @@
 /** Opt-in owner-conversation transport; the daemon remains the authority. */
+import type { Attachment } from "./ConversationMedia";
 import type { CommittedEffect, McpSetupDraft, OutlookInboxOutcome, OutlookInboxResult, OutlookInboxStatus, OutlookIndependentFindings } from "./types";
 import { decodePrivateProviderSurface, type A2uiSurface } from "./a2ui";
 import { decodeFailureRecovery, decodePartialReport, decodeScheduleNotice, isGmailReviewDisposition, type FailureRecovery, type PartialReport, type ScheduleNotice } from "./conversationFailures";
@@ -206,6 +207,9 @@ export function ownerFailureMessage(code?: string): string {
   const messages: Record<string, string> = {
     cancel_requested: "Cancellation was requested.",
     time_limit: "The request reached its time limit before completion.",
+    media_unavailable: separateConversationCopy().language === "es"
+      ? "Alphonse no pudo leer los archivos adjuntos. Revisa el historial antes de volver a intentarlo con un modelo compatible, un archivo más claro o un mensaje de texto."
+      : "Alphonse couldn’t read the attachments. Check the conversation history before trying again with a compatible model, a clearer file or a text message.",
     model_unavailable: "The model step failed; its specific cause was not recorded.",
     model_not_configured: "No model is configured for this request. Check inference settings.",
     model_cli_missing: "The configured model command could not be found. Check the Codex CLI installation and inference settings.",
@@ -368,8 +372,11 @@ export class OwnerConversation {
 
   async send(
     prompt: string, replyToMessageId?: string, failedRequestMessageId?: string, separateFromMessageId?: string,
-    maxToolActions?: number, pendingQuestion?: { message: string; revision?: string },
+    maxToolActions?: number, pendingQuestion?: { message: string; revision?: string }, attachments?: Attachment[],
   ): Promise<OwnerIngressReply> {
+    if (attachments?.length && (replyToMessageId || failedRequestMessageId || separateFromMessageId || pendingQuestion)) {
+      throw new Error("Send attachments in a new message.");
+    }
     const blocked = this.blockingState();
     if (separateFromMessageId !== undefined) {
       if (replyToMessageId || failedRequestMessageId || !this.canSendSeparateRequest(separateFromMessageId)) {
@@ -397,7 +404,8 @@ export class OwnerConversation {
       if (capability.processing_ready !== true) throw new Error(ownerUnavailableMessage(capability.blocking_reason));
       try {
         queued = await this.request("experimental_owner_ingress", {
-          prompt, ...(replyToMessageId === undefined ? {} : { reply_to_message_id: replyToMessageId }),
+          prompt, ...(attachments?.length ? { attachments } : {}),
+          ...(replyToMessageId === undefined ? {} : { reply_to_message_id: replyToMessageId }),
           ...(failedRequestMessageId === undefined ? {} : { failed_request_message_id: failedRequestMessageId }),
           ...(separateFromMessageId === undefined ? {} : { separate_conversation: true }),
           ...(maxToolActions === undefined ? {} : { max_tool_actions: maxToolActions }),
@@ -406,6 +414,14 @@ export class OwnerConversation {
         });
       } catch (cause) {
         // This exact daemon rejection is issued before enqueue; transport failures remain uncertain.
+        if (attachments?.length && cause instanceof Error) {
+          if (["ValueError: owner_media_unsupported", "ValueError: owner_media_invalid", "ValueError: owner_media_too_large"].includes(cause.message)) {
+            throw new Error("Couldn’t attach these files. Check the file types and sizes, then try again. Your draft was kept.");
+          }
+          if (["ValueError: owner_media_unavailable", "ValueError: owner_ingress_payload_denied"].includes(cause.message)) {
+            throw new Error("Attachments are unavailable. Your draft was kept. Remove the files to send just the text.");
+          }
+        }
         if (failedRequestMessageId && cause instanceof Error && cause.message === "ValueError: owner_failure_reference_unavailable") {
           throw new FailedReferenceUnavailableError();
         }

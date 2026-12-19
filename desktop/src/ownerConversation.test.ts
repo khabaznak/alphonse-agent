@@ -770,3 +770,13 @@ it("keeps a private reply hidden when the ACK transport is lost and checks its e
     ["experimental_owner_ack_draft", { message_id: id, acknowledgement_token: token }],
   ]);
 });
+
+it("rejects a mixed attachment and reply before contacting the daemon", async () => {
+  const request = vi.fn();
+  const owner = new OwnerConversation(request);
+  await expect(owner.send("", id, undefined, undefined, undefined, undefined, [
+    { name: "invoice.txt", mime_type: "text/plain", kind: "file", data_base64: "YQ==" },
+  ])).rejects.toThrow("new message");
+  expect(request).not.toHaveBeenCalled();
+  expect(ownerFailureMessage("media_unavailable")).toMatch(/attachments.+history.+compatible model/);
+});

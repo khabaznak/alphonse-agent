@@ -140,6 +140,12 @@ class RouterCandidateChooser:
             schema = (action_schema(include_activity_intent=bool(self._catalog), include_reply_language=True,
                                     include_mcp_inventory_check=POST_WRITE_CHECK in self._output_schema.get('properties', {}))
                       if reply_language_sink is not None else deepcopy(self._output_schema))
+            if 'owner_media' in self._task.metadata:
+                from alphonse.agent_v2.owner_media import media_guidance
+                guidance = media_guidance()
+                if not guidance:
+                    raise ValueError('owner_media_unavailable')
+                projection += guidance
             request = make_request(projection=projection, catalog=self._catalog, output_schema=schema,
                 cancellation_checker=self.cancellation_checker,
                 task_id=self._identity[0], user=self._identity[1], project_id=self._identity[2],

@@ -22,7 +22,7 @@ from alphonse.agent_v2.integrations.presence import PresenceState
 from alphonse.agent_v2.integrations.presence import PresenceProjector
 from alphonse.agent_v2.integrations.store import IntegrationConfigRecord
 from alphonse.agent_v2.services.project_sessions import ProjectInboundRouter
-from alphonse.agent_v2.assets import AttachmentDescriptor
+from alphonse.agent_v2.assets import AttachmentDescriptor, MAX_ATTACHMENT_BYTES
 
 
 # https://core.telegram.org/bots/api#sendmessage and #senddocument
@@ -79,6 +79,22 @@ class TelegramHttpClient:
                 "sendDocument", {"chat_id": str(chat_id), "caption": preview.rstrip() + "…"},
                 "document", text.encode("utf-8"), "Alphonse.txt",
             )
+        return self._receipt(result, chat_id)
+
+    def send_voice(self, *, chat_id: str, text: str, audio: bytes) -> str:
+        """Keep the full approved answer as the caption of one voice message."""
+        if not self._require_private_receipt or not audio or len(text) > _CAPTION_LIMIT:
+            raise ValueError("telegram_voice_unavailable")
+        result = self._post_multipart("sendVoice", {"chat_id": chat_id, "caption": text},
+                                      "voice", audio, "Alphonse.m4a")
+        message_id = self._receipt(result, chat_id)
+        voice = result["result"].get("voice")
+        if (not isinstance(voice, dict) or not isinstance(voice.get("file_id"), str)
+                or not voice["file_id"].strip() or result["result"].get("caption") != text):
+            raise RuntimeError("telegram_owner_reply_unconfirmed")
+        return message_id
+
+    def _receipt(self, result, chat_id):
         body = result.get("result") if isinstance(result, dict) else {}
         message_id = body.get("message_id") if isinstance(body, dict) else ""
         if self._require_private_receipt:
@@ -91,7 +107,8 @@ class TelegramHttpClient:
                 raise RuntimeError("telegram_owner_reply_unconfirmed")
         return str(message_id or "").strip()
 
-    def describe_inbound(self, raw: dict[str, Any]) -> list[AttachmentDescriptor]:
+    @staticmethod
+    def describe_inbound(raw: dict[str, Any]) -> list[AttachmentDescriptor]:
         message = raw.get("message") if isinstance(raw.get("message"), dict) else raw
         caption = str(message.get("caption") or "")
         entries: list[tuple[str, dict[str, Any]]] = []
@@ -106,12 +123,22 @@ class TelegramHttpClient:
             result.append(AttachmentDescriptor(name, mime, int(item.get("file_size") or 0), str(item.get("file_id") or ""), caption, kind))
         return result
 
-    def download(self, descriptor: AttachmentDescriptor) -> bytes:
+    def download(self, descriptor: AttachmentDescriptor, *, max_bytes: int = MAX_ATTACHMENT_BYTES,
+                 authorize: Callable[[], None] | None = None) -> bytes:
         result = self._post("getFile", {"file_id": descriptor.provider_file_id})
         body = result.get("result") if isinstance(result, dict) else {}
         path = str(body.get("file_path") or "") if isinstance(body, dict) else ""
         if not path: raise RuntimeError("telegram_file_path_missing")
-        with self._urlopen(f"https://api.telegram.org/file/bot{self.bot_token}/{path}", timeout=30) as response: return bytes(response.read())
+        if (body.get("file_id", descriptor.provider_file_id) != descriptor.provider_file_id
+                or int(body.get("file_size") or 0) > max_bytes):
+            raise ValueError("telegram_file_invalid")
+        if authorize:
+            authorize()
+        with self._urlopen(f"https://api.telegram.org/file/bot{self.bot_token}/{path}", timeout=30) as response:
+            data = response.read(max_bytes + 1)
+        if not data or len(data) > max_bytes or (descriptor.size_bytes and len(data) != descriptor.size_bytes):
+            raise ValueError("telegram_file_invalid")
+        return data
 
     def send_asset(self, *, chat_id: str, asset: Any, caption: str = "") -> str:
         mime = str(getattr(asset, "mime_type", "") or "")
@@ -121,7 +148,7 @@ class TelegramHttpClient:
         body = result.get("result") if isinstance(result, dict) else {}; return str(body.get("message_id") or "") if isinstance(body, dict) else ""
 
     def _decode_response(self, endpoint: str, data: bytes) -> Any:
-        if not self._require_private_receipt or endpoint not in ("sendMessage", "sendDocument"):
+        if not self._require_private_receipt or endpoint not in ("sendMessage", "sendDocument", "sendVoice"):
             return json.loads(data.decode("utf-8", errors="ignore"))
 
         def unique_object(pairs):
@@ -143,7 +170,8 @@ class TelegramHttpClient:
         boundary = "----alphonse" + secrets.token_hex(16)
         parts: list[bytes] = []
         for key, value in fields.items(): parts.extend([f"--{boundary}\r\nContent-Disposition: form-data; name=\"{key}\"\r\n\r\n{value}\r\n".encode()])
-        mime = mimetypes.guess_type(name)[0] or "application/octet-stream"; parts.extend([f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n".encode(), content, b"\r\n", f"--{boundary}--\r\n".encode()])
+        mime = "audio/mp4" if endpoint == "sendVoice" and name == "Alphonse.m4a" else mimetypes.guess_type(name)[0] or "application/octet-stream"
+        parts.extend([f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{name}\"\r\nContent-Type: {mime}\r\n\r\n".encode(), content, b"\r\n", f"--{boundary}--\r\n".encode()])
         req = request.Request(f"https://api.telegram.org/bot{self.bot_token}/{endpoint}", data=b"".join(parts), method="POST", headers={"Content-Type": f"multipart/form-data; boundary={boundary}"})
         with self._urlopen(req, timeout=30) as response:
             parsed = self._decode_response(endpoint, response.read())

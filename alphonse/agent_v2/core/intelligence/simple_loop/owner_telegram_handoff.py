@@ -175,11 +175,25 @@ def stage_telegram_reply(checkpoint, context):
     return reply['message_id']
 
 
-def dispatch_telegram_reply(checkpoint, context, *, send):
+def dispatch_telegram_reply(checkpoint, context, *, send, prepare_send=None):
     """Reauthorize sources and destination; dispatch at most once."""
     restore_owner_read_observations(checkpoint, context, expected_version=checkpoint.version, allow_completed=True)
+    selected = None
+    if prepare_send is not None:
+        # Render outside the write transaction. dispatch_once rechecks the
+        # exact answer, sources, owner and cancellation after rendering.
+        with checkpoint._transaction() as conn:
+            row = conn.execute('SELECT status FROM v2_owner_telegram_replies WHERE message_id=?',
+                               (checkpoint.receipt.message_id,)).fetchone()
+            if row is None:
+                raise TelegramReplyUnavailable('telegram_reply_unavailable')
+            if row['status'] != 'pending':
+                return row['status']
+            selected = _reply_locked(conn, checkpoint, context)
+        send = prepare_send(selected['text'])
     return dispatch_once(checkpoint.queue.db_path, checkpoint.receipt.message_id,
-        verify=lambda conn, candidate: _reply_locked(conn, checkpoint, context) == candidate, send=send)
+        verify=lambda conn, candidate: (selected is None or selected == candidate)
+        and _reply_locked(conn, checkpoint, context) == candidate, send=send)
 
 
 def finalize_telegram_reply(checkpoint, context):
@@ -263,6 +277,8 @@ def verify_finalized_telegram_reply_locked(conn, message_id):
         budget = TaskBudget.from_dict(md[STATE_KEY]['budget'])
         selected, observations, marker = md['owner_read_selected_draft'], md['owner_read_observations'], md['owner_telegram_finalized']
         metadata = {key: md[key] for key in ('intelligence_engine', 'intelligence_schema_version', 'routing_disposition')}
+        if 'owner_media' in md:
+            metadata['owner_media'] = md['owner_media']
         payload = [message_id, incoming['created_at'], raw['goal'], raw['user'], raw['project_id'], raw['tag'],
                    raw['correlation_id'], raw['memory_session_id'], json.dumps(metadata, sort_keys=True)]
         expected = _digest([payload, origin['integration_id'], origin['provider_user_id'], origin['chat_id'],
@@ -394,9 +410,14 @@ def send_failure_reply(queue, receipt, task, *, cancelled, send):
                        and item['arguments'].get('reply_language', '').split('-')[0].lower() == 'es'
                        for item in observations.values()):
                     return 'No pude verificar la entrega del resultado de Gmail en este chat.'
-                return _interrupted_text(conn, raw, receipt.message_id)
+                interrupted = _interrupted_text(conn, raw, receipt.message_id)
+                if not task.metadata.get('owner_media') or interrupted != _FAILURE_REPLY:
+                    return interrupted
             except (AttributeError, KeyError, TypeError, ValueError):
                 pass
+        if task.metadata.get('owner_media'):
+            return (_FAILURE_REPLY + ' Check for changes before retrying. Check Telegram media permissions '
+                    'in Desktop settings, send a smaller attachment or describe it in text.')
         return _FAILURE_REPLY
 
     def verify(conn, candidate):

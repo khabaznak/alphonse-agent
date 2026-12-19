@@ -88,13 +88,6 @@ export type SystemOneSettings = {
   check_completion_threshold: number; task_admission_threshold: number;
   validated_at: string; validation_error: string; updated_at: string;
 };
-export type VerificationState = { ready: boolean; verified_at: string; error: string; preview: string };
-export type MediaToolsSettings = {
-  platform: string; say_available: boolean;
-  tts: { enabled: boolean; model_id: string; device_map: string; dtype: string; language: string; speaker: string; instruct: string; attn_implementation: string; local_files_only: boolean; available: boolean; verification: VerificationState };
-  stt: { enabled: boolean; executable_path: string; model: string; default_language: string; available: boolean; verification: VerificationState };
-};
-
 export type CommittedEffect = {
   kind: "scheduled_task_cancelled";
   schedule_id: string;
