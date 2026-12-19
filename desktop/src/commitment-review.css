@@ -18,3 +18,14 @@
 .work-dashboard .cr-row small { display: block; margin-top: 4px; font-size: 12px; }
 .work-dashboard .cr-group summary { cursor: pointer; color: var(--work-green); font-weight: bold; }
 .work-dashboard .cr-group p { margin-top: 8px; }
+.work-dashboard .cr-detail .cr-outcome { color: var(--work-ink); }
+.work-dashboard .cr-details { border-top: 1px solid var(--work-line); padding-top: 10px; }
+.work-dashboard .cr-details summary { cursor: pointer; width: fit-content; color: var(--work-green); font-weight: 650; }
+.work-dashboard .cr-details summary:focus-visible { outline: 2px solid var(--work-focus); outline-offset: 2px; }
+.work-dashboard .cr-details .cr-facts { border: 0; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+.work-dashboard .cr-actions.cr-choices { justify-content: start; }
+.work-dashboard .cr-choices:empty { display: none; }
+.work-dashboard .cr-plan.cr-result { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+@media (max-width: 500px) {
+  .work-dashboard .cr-choices button.wd-button { width: 100%; }
+}

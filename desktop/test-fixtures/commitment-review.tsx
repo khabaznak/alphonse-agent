@@ -13,28 +13,39 @@ const schedule: Commitment = {
   state: "legacy", reason: "legacy_worker", impact: "missed", channel: "Legacy", timezone,
   last_event: "created", last_event_at: "2026-08-12T12:00:00Z", due_at: "2026-11-30T15:00:00Z", attempts: 0,
   private_review_eligible: true, actions: ["cancel", "replace"],
+  attention: "active", dismissible: true, can_create_reminder: false,
   replacement: { message: "Reminder: Pick up library holds", day: -1, local_time: "09:00", timezone, next_run_at: "2026-12-31T15:00:00Z" },
 };
 const notice: Commitment = {
   ...schedule, id: "2".repeat(64), schedule_id: null, kind: "notice", title: "Retired sign-in notice", reason: "retired_route",
   impact: "history", private_review_eligible: false, timezone: null, due_at: null, actions: ["archive"], replacement: null,
+  attention: "history", dismissible: false,
 };
 let items: Commitment[] = [
   schedule,
   { ...schedule, id: "3".repeat(64), schedule_id: "garden", title: "Water the garden", impact: "at_risk", due_at: "2026-12-25T13:00:00Z",
     replacement: null, actions: ["cancel"], reason: "unsupported_recurrence" },
-  { ...schedule, id: "4".repeat(64), schedule_id: "piano", title: "Piano practice", impact: "paused", private_review_eligible: false, due_at: null, replacement: null, actions: ["cancel"] },
+  { ...schedule, id: "4".repeat(64), schedule_id: "piano", title: "Piano practice", impact: "paused", private_review_eligible: false, due_at: null, replacement: null, actions: ["cancel"], attention: "history", dismissible: false },
   notice,
   { ...notice, id: "5".repeat(64), state: "uncertain", title: "Retired notification", reason: "unverified_recipient", actions: [] },
 ];
 if (state === "offline-route") items = [{ ...notice, state: "uncertain", title: "Outbound notification",
-  reason: "route_unavailable", channel: "Telegram", impact: "at_risk", actions: [] }];
-if (state === "interrupted") items = [{ ...schedule, state: "uncertain", title: "Pantry reminder",
-  last_event: "worker_claimed", last_event_at: "2026-11-30T15:01:00Z", attempts: 1, reason: "execution_unknown", channel: "Desktop",
-  impact: "at_risk", actions: [], replacement: null }];
+  reason: "route_unavailable", channel: "Telegram", impact: "at_risk", actions: [], attention: "active", dismissible: true }];
+const interrupted: Commitment = { ...schedule, state: "uncertain", title: "Check the library book return slot",
+  last_event: "worker_claimed", last_event_at: "2026-11-30T15:01:00Z", attempts: 1, reason: "execution_unknown", channel: "Telegram",
+  impact: "at_risk", actions: [], replacement: null };
+if (state === "interrupted") items = [interrupted];
+if (state === "warnings") items = [
+  interrupted,
+  { ...interrupted, id: "6".repeat(64), schedule_id: "climbing", channel: "Desktop",
+    title: "Check whether the climbing club has space for another beginner on the Saturday morning trip" },
+  { ...interrupted, id: "7".repeat(64), schedule_id: "pantry", title: "Pantry reminder", attention: "history",
+    dismissible: false, private_review_eligible: false, can_create_reminder: true, reminder_request_id: "d".repeat(32) },
+];
 if (state === "empty") items = [];
 if (state === "quiet") items = items.slice(2);
 let revoked = false;
+let savedReminder: { id: string; due_at: string; message: string; state: string } | undefined;
 const history: Inventory["history"] = [];
 mockWindows("main");
 mockIPC(async (command, payload) => {
@@ -54,7 +65,8 @@ mockIPC(async (command, payload) => {
     case "work_dashboard": {
       const tasks = items.filter(item => item.kind === "schedule").map(item => ({
         scheduled_task_id: item.schedule_id, name: item.title, owner_user_id: user.user_id, project_id: "", timezone,
-        status: item.impact === "paused" ? "paused" : "active", schedule: { kind: "rrule", rrule: "FREQ=MONTHLY" }, next_run_at: item.due_at,
+        status: item.impact === "paused" ? "paused" : "active", schedule: item.reminder_request_id
+          ? { kind: "once", run_at: item.due_at } : { kind: "rrule", rrule: "FREQ=MONTHLY" }, next_run_at: item.due_at,
         prompt: "Synthetic reminder",
       }));
       return method === "scheduled_tasks" ? { tasks } : { members: [user, guest], projects: [], work_items: [], project_summaries: {},
@@ -68,11 +80,31 @@ mockIPC(async (command, payload) => {
     case "experimental_owner_status": return { processing_ready: state !== "offline-model", owner_only: true, paused_legacy_requests: 0 };
     case "experimental_owner_questions": return { questions: [] };
     case "owner_scheduled_results_list": return { results: [] };
-    case "owner_reminder_list": return { reminders: [] };
+    case "owner_reminder_list": return { reminders: savedReminder ? [savedReminder] : [] };
+    case "owner_reminder_lookup": return { reminder: savedReminder ?? null };
+    case "owner_commitment_reminder": {
+      const item = items.find(i => i.id === params.id && i.version === params.version);
+      if (!item?.can_create_reminder || savedReminder || item.reminder_request_id !== params.request_id) throw new Error("Changed draft");
+      item.can_create_reminder = false;
+      savedReminder = { id: "9".repeat(32), message: params.message, due_at: params.due_at, state: "pending" };
+      return savedReminder;
+    }
     case "owner_commitment_review":
       if (revoked) throw new Error("Access denied");
       return structuredClone({ items, counts: { legacy: items.filter(i => i.state === "legacy").length,
         uncertain: items.filter(i => i.state === "uncertain").length, pending: 0, due: 0, resolved: history.length }, history });
+    case "owner_commitment_attention": {
+      const item = items.find(i => i.id === params.id && i.version === params.version);
+      if (!item || !(params.action === "dismiss" ? item.dismissible : params.action === "restore" && item.attention === "dismissed"))
+        throw new Error("Invalid selection");
+      if (state === "conflict") { item.version = "b".repeat(64); throw new Error("Conflict"); }
+      if (state === "revoked") { revoked = true; throw new Error("Access denied"); }
+      item.attention = params.action === "dismiss" ? "dismissed" : "active";
+      item.dismissible = item.attention === "active";
+      item.private_review_eligible = item.dismissible && item.reason !== "route_unavailable";
+      item.version = params.request_id.repeat(2);
+      return { id: item.id, action: params.action, attention: item.attention };
+    }
     case "owner_commitment_resolve": {
       const item = items.find(i => i.id === params.id && i.version === params.version);
       const action = params.action as Commitment["actions"][number];

@@ -10,7 +10,7 @@ from alphonse.agent_v2.core.inference.router import InferenceRouter
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedules import execute_owner_schedules
 from alphonse.agent_v2.core.scheduled_tasks import ScheduledTaskStore
 from alphonse.agent_v2.evaluation.dojo_commitment_recovery import (
-    Clock, GOALS, V2UserStore, ZONE, _wait, _worker, seed, snapshot,
+    Clock, GOALS, V2UserStore, ZONE, _wait, _worker, interrupted, seed, snapshot,
 )
 from alphonse.agent_v2.owner_desktop_reminders import OwnerDesktopReminders
 
@@ -89,6 +89,51 @@ def test_normal_schedule_read_protects_linked_source():
     context = SimpleNamespace(task=SimpleNamespace(user='owner'), schedule_store=store, cancellation_checker=lambda: False)
     result = execute_owner_schedules({}, context=context)
     assert result['schedules'] == [{'status': 'protected', 'reason': 'project_access_required'}]
+
+
+@pytest.mark.parametrize('action', ['dismiss', 'restore'])
+def test_owner_warning_change_with_dreaming_off(tmp_path, action):
+    path, owner = home(tmp_path)
+    interrupted(path, owner)
+    expected = 'dismissed' if action == 'dismiss' else 'active'
+
+    def reply(request, call):
+        if call == 1:
+            return dict(kind='tool', tool_id='native.owner_schedules', arguments={'review_commitments': True}, text=None)
+        if call == 2:
+            assert item['version'] in request.prompt
+            assert item['attention_key'] not in request.prompt
+            return dict(kind='tool', tool_id='native.scheduled_task', text=None, arguments=dict(
+                operation='recover', action=action, scheduled_task_id=item['id'], version=item['version'],
+                request_quote=GOALS[action]))
+        if request.metadata.get('owner_reasoning_review') == 'commitment_recovery':
+            assert action in request.prompt
+            return {'supported': True}
+        assert expected in request.prompt
+        return dict(kind='answer', tool_id=None, arguments=None, text='Only the warning has changed.')
+
+    model = Provider(reply)
+    with _worker(tmp_path, router(model), Clock(), lambda *a, **k: None) as (client, queue):
+        assert not client.request('get_dream_settings')['enabled']
+        item, = client.request('owner_commitment_review')['items']
+        assert item['attention'] == 'active' and item['dismissible']
+        baseline = snapshot(queue)
+        if action == 'restore':
+            client.request('owner_commitment_attention', id=item['id'], version=item['version'],
+                           action='dismiss', request_id='7' * 32)
+            item, = client.request('owner_commitment_review')['items']
+        mid = client.request('experimental_owner_ingress', prompt=GOALS[action])['message_id']
+        assert _wait(client, mid, 8)['status'] == 'ready', model.calls
+        assert 'commitment_recovery' in model.calls
+        result = client.request('experimental_owner_take_draft', message_id=mid)
+        assert result['message'] == 'Only the warning has changed.'
+        client.request('experimental_owner_ack_draft', message_id=mid,
+                       acknowledgement_token=result['acknowledgement_token'])
+    with _worker(tmp_path, router(model), Clock(), lambda *a, **k: None) as (client, queue):
+        updated, = client.request('owner_commitment_review')['items']
+        assert updated['attention'] == expected
+        assert updated['reason'] == item['reason'] == 'execution_unknown'
+        assert snapshot(queue) == baseline
 
 
 @pytest.mark.parametrize('change', ['target', 'unrelated', 'denied'])

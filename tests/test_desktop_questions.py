@@ -245,3 +245,45 @@ def test_delayed_question_delivery_stays_on_question_day(desktop):
     second = daemon.desktop_conversation_history(user=owner, local_date="2026-10-29")
     assert [item["id"] for item in first] == [f"question:{question.question_id}"]
     assert second == []
+
+
+@pytest.mark.parametrize("problem", ["cancelled", "failed", "done", "missing", "retired"])
+def test_only_resumable_questions_need_input_after_reconnect(desktop, problem):
+    _, store, owner, member, request = desktop
+    old = store.create_question(task=TaskState(task_id="old", user=owner, goal="Old delivery"),
+                                respondent_user_id=owner, question="Old window?")
+    live = store.create_question(task=TaskState(task_id="new", user=owner, goal="Current delivery"),
+                                 respondent_user_id=owner, question="Approve this delivery?", kind="yes_no")
+    if problem == "missing":
+        with store._connect() as conn:
+            conn.execute("DELETE FROM v2_task_checkpoints WHERE task_id='old'")
+    elif problem == "retired":
+        with store._connect() as conn:
+            conn.execute("""UPDATE v2_task_checkpoints SET task_state_json=json_set(task_state_json,
+                '$.intelligence_engine','hierarchical_v3') WHERE task_id='old'""")
+    else:
+        assert store.mark_task_checkpoint_terminal(old.task_id, status=problem)
+    for client in ("first", "reconnected"):
+        assert [q["question_id"] for q in poll(request, owner, client=client)["questions"]] == [live.question_id]
+    assert not store.list_pending_for_respondent(member)
+    assert {q.question_id for q in store.list_for_conversation(owner)} == {old.question_id, live.question_id}
+    assert store.route_answer(respondent_user_id=owner, text="Yes").ambiguous
+    assert store.get_question(live.question_id).status == "pending"
+
+
+@pytest.mark.parametrize("operation", ["cancel", "expire"])
+def test_superseded_question_cannot_close_or_resume_the_current_decision(desktop, operation):
+    _, store, owner, _, request = desktop
+    task = TaskState(task_id="same", user=owner, goal="Arrange pickup")
+    old = store.create_question(task=task, question="Earlier slot?")
+    current = store.create_question(task=task, question="Later slot?")
+    assert [q["question_id"] for q in poll(request, owner)["questions"]] == [current.question_id]
+    assert not store.route_answer(respondent_user_id=owner, question_id=old.question_id, text="Yes").handled
+    if operation == "cancel":
+        assert store.cancel_question(old.question_id)
+    else:
+        with store._connect() as conn:
+            conn.execute("UPDATE v2_questions SET expires_at='2000-01-01T00:00:00+00:00' WHERE question_id=?", (old.question_id,))
+        store.expire_questions()
+    assert [q.question_id for q in store.list_pending_for_respondent(owner)] == [current.question_id]
+    assert store.route_answer(respondent_user_id=owner, question_id=current.question_id, text="Tomorrow").answer

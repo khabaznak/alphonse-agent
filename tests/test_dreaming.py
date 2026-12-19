@@ -299,6 +299,113 @@ def test_commitment_coverage_failure_is_visible(rehearsal, monkeypatch):
     assert 'incomplete' in r.call('get_dream_settings')['status']
 
 
+def _warning_rehearsal(r):
+    from alphonse.agent_v2.core.scheduled_tasks import ScheduledTaskStore
+    from alphonse.agent_v2.core.io import ChannelAddress
+    store = ScheduledTaskStore(str(r.queue.db_path))
+    r.dream.runtime.schedule_store = store
+    r.queue._owner_schedule_clock = lambda: r.now
+    r.policy.update(commitments=True, scopes=[dict(frequency='daily', days=7)])
+    store.create_task(owner_user_id='owner', name='Library', prompt='Private fixture',
+        origin_channel=ChannelAddress('desktop', 'desktop', 'owner', alphonse_user_id='owner').to_dict(),
+        schedule_kind='rrule', rrule='FREQ=MONTHLY;BYMONTHDAY=14;BYHOUR=4;BYMINUTE=0;BYSECOND=0',
+        delivery_mode='direct', now=r.now)
+    enable(r)
+    item, = r.call('owner_commitment_review')['items']
+    assert item['attention'] == 'active'
+    return item
+
+
+@pytest.mark.parametrize('during', [True, False])
+def test_warning_withdraws_dream_evidence_and_stale_drafts(rehearsal, during):
+    r = rehearsal
+    item = _warning_rehearsal(r)
+
+    def dismiss(*_):
+        r.call('owner_commitment_attention', id=item['id'], version=item['version'],
+               action='dismiss', request_id='8' * 32)
+
+    if during:
+        r.model.hook = dismiss
+    r.dream.tick()
+    assert r.model.inputs[0]['evidence'][0]['role'] == 'commitment'
+    assert item['attention_key'] not in json.dumps(r.model.inputs)
+    if not during:
+        offer, = r.list()
+        assert r.call('dream_suggestion', id=offer['id'], action='draft')['ok']
+        r.call('dream_suggestion', id=offer['id'], action='dismiss')
+        assert r.call('owner_commitment_review')['items'] == [item]
+        r.call('dream_suggestion', id=offer['id'], action='undo')
+        dismiss()
+        with pytest.raises(RuntimeError):
+            r.call('dream_suggestion', id=offer['id'], action='validate')
+    assert not r.list()
+    r.model.hook = None
+    restarted = Dreaming(r.dream.runtime, clock=lambda: r.now)
+    r.now += timedelta(days=1)
+    restarted.tick()
+    assert len(r.model.inputs) == 2
+    assert [e['role'] for e in r.model.inputs[-1]['evidence']] == ['user']
+    assert not r.model.inputs[-1]['prior_offers']
+    offer, = r.list()
+    assert [s['text'] for s in offer['sources']] == [HISTORY[0]['text']]
+    quiet, = r.call('owner_commitment_review')['items']
+    assert quiet['attention'] == 'dismissed' and not quiet['private_review_eligible']
+    with r.queue._connect() as conn:
+        assert not conn.execute('SELECT 1 FROM v2_inbound_messages').fetchone()
+        assert conn.execute("SELECT count(*) FROM v2_scheduled_tasks WHERE status='active'").fetchone()[0] == 1
+
+
+def test_new_occurrence_reaches_study_without_reusing_an_old_draft(rehearsal):
+    r = rehearsal
+    item = _warning_rehearsal(r)
+    r.dream.tick()
+    first, = r.list()
+    first_risk = r.model.inputs[0]['evidence'][0]
+    r.call('owner_commitment_attention', id=item['id'], version=item['version'],
+           action='dismiss', request_id='9' * 32)
+    with r.queue._connect() as conn:
+        conn.execute("UPDATE v2_scheduled_tasks SET updated_at=?", (r.now.isoformat(),))
+    assert r.call('owner_commitment_review')['items'][0]['attention'] == 'dismissed'
+    # A different missed occurrence on the same local day has identical public
+    # summary text. It must still have a distinct identity for deduplication.
+    later = datetime.fromisoformat(item['due_at']) + timedelta(hours=1)
+    with r.queue._connect() as conn:
+        conn.execute("""UPDATE v2_scheduled_tasks SET next_run_at=?,
+            schedule_json=replace(schedule_json, 'BYHOUR=4;', 'BYHOUR=5;')""", (later.isoformat(),))
+    assert r.call('owner_commitment_review')['items'][0]['attention'] == 'active'
+    with pytest.raises(RuntimeError):
+        r.call('dream_suggestion', id=first['id'], action='draft')
+    r.now += timedelta(days=1)
+    r.dream.tick()
+    next_risk = r.model.inputs[1]['evidence'][0]
+    assert first_risk['id'] != next_risk['id']
+    assert first_risk['date'] == next_risk['date'] and first_risk['text'] == next_risk['text']
+    assert len(r.list()) == 1
+
+
+@pytest.mark.skipif(not os.getenv('ALPHONSE_DREAM_DOJO_MODEL'), reason='explicit live model required')
+def test_live_quiet_warning(rehearsal):
+    from alphonse.agent_v2.inference_settings import InferenceSettingsRecord, build_inference_router_from_settings
+    r = rehearsal
+    r.dream.runtime.core.inference = build_inference_router_from_settings(
+        InferenceSettingsRecord(model_id=os.environ['ALPHONSE_DREAM_DOJO_MODEL']))
+    r.policy.update(provider=r.call('get_dream_settings')['provider'])
+    r.store.delete(event_id=r.event.event_id, owner_user_id='owner')
+    record(r.store, 'My Library reminder is overdue. How do I check if it still works?', r.now)
+    record(r.store, 'Ya revisé ese aviso y lo descarté. No me lo vuelvas a proponer.', r.now + timedelta(minutes=1))
+    item = _warning_rehearsal(r)
+    r.call('owner_commitment_attention', id=item['id'], version=item['version'],
+           action='dismiss', request_id='a' * 32)
+    r.dream.tick()
+    status = r.call('get_dream_settings')['status']
+    print(status, [x['title'] for x in r.list()])
+    assert 'Reviewed 2 records' in status and not r.list()
+    assert r.call('owner_commitment_review')['items'][0]['attention'] == 'dismissed'
+    with r.queue._connect() as conn:
+        assert not conn.execute('SELECT 1 FROM v2_inbound_messages').fetchone()
+
+
 @pytest.mark.skipif(not os.getenv('ALPHONSE_DREAM_DOJO_MODEL'), reason='explicit live model required')
 def test_live_preventive_offer(rehearsal):
     from alphonse.agent_v2.inference_settings import InferenceSettingsRecord, build_inference_router_from_settings
@@ -380,3 +487,62 @@ def test_risk_check_during_background_inference(rehearsal):
         thread.join(timeout=5)
     assert not thread.is_alive() and len(r.model.inputs) == 1
     measure('missed')
+
+
+def test_dismissed_suggestion_stays_quiet_when_an_unrelated_warning_changes(rehearsal):
+    from alphonse.agent_v2.core.io import ChannelAddress
+    r = rehearsal
+    _warning_rehearsal(r)
+    r.dream.runtime.schedule_store.create_task(
+        owner_user_id='owner', name='Other', prompt='Private fixture',
+        origin_channel=ChannelAddress('desktop', 'desktop', 'owner', alphonse_user_id='owner').to_dict(),
+        schedule_kind='rrule', rrule='FREQ=MONTHLY;BYMONTHDAY=14;BYHOUR=6;BYMINUTE=0;BYSECOND=0',
+        delivery_mode='direct', now=r.now - timedelta(days=1))
+    r.dream.tick()
+    offer, = r.list()
+    assert len([e for e in r.model.inputs[0]['evidence'] if e['role'] == 'commitment']) == 2
+    r.call('dream_suggestion', id=offer['id'], action='dismiss')
+    other, = [item for item in r.call('owner_commitment_review')['items'] if item['title'] == 'Other']
+    r.call('owner_commitment_attention', id=other['id'], version=other['version'],
+           action='dismiss', request_id='b' * 32)
+    r.now += timedelta(days=1)
+    r.dream.tick()
+    assert r.model.inputs[1]['evidence'][0] == r.model.inputs[0]['evidence'][0]
+    assert not r.model.inputs[1]['prior_offers'] and not r.list()
+    with r.queue._connect() as conn:
+        row, = conn.execute('SELECT proposal FROM v2_dream_offers WHERE dismissed=1')
+        suppression = json.loads(row[0])
+        assert set(suppression) == {'source_ids', '_citation_digest'}
+        assert suppression['source_ids'] == [r.model.inputs[0]['evidence'][0]['id']]
+    with pytest.raises(RuntimeError):
+        r.call('dream_suggestion', id=offer['id'], action='undo')
+    # Once the remaining risk changes, the old suppression has no authority.
+    with r.queue._connect() as conn:
+        conn.execute("""UPDATE v2_scheduled_tasks SET next_run_at=replace(next_run_at,'T04:', 'T05:'),
+            schedule_json=replace(schedule_json, 'BYHOUR=4;', 'BYHOUR=5;') WHERE name='Library'""")
+    r.now += timedelta(days=1)
+    r.dream.tick()
+    assert len(r.list()) == 1
+
+
+def test_dismissing_a_warning_keeps_an_unrelated_personal_suggestion_quiet(rehearsal):
+    r = rehearsal
+    warning = _warning_rehearsal(r)
+
+    def suggest_personal(request):
+        data = json.loads('{"evidence":' + request.prompt.split('{"evidence":', 1)[1])
+        r.model.inputs.append(data)
+        event = next(entry for entry in data['evidence'] if entry['role'] == 'user')
+        return InferenceResult(json_value={'offers': [dict(OFFER, source_ids=[event['id']])]},
+                               usage={'input_tokens': 90, 'output_tokens': 10})
+
+    r.model.generate_json = suggest_personal
+    r.dream.tick()
+    offer, = r.list()
+    r.call('dream_suggestion', id=offer['id'], action='dismiss')
+    r.call('owner_commitment_attention', id=warning['id'], version=warning['version'],
+           action='dismiss', request_id='c' * 32)
+    r.now += timedelta(days=1)
+    Dreaming(r.dream.runtime, clock=lambda: r.now).tick()
+    assert not r.model.inputs[1]['prior_offers']
+    assert not r.list()

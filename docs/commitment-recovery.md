@@ -6,6 +6,10 @@ schedule or creates a table. A problem with one commitment does not stop
 unrelated work. Keep a record unchanged when ownership or an earlier effect
 is uncertain.
 
+The [attention and closure principle](design/attention-and-closure.md)
+guides how warnings should be presented. [Issue #446](https://github.com/khabaznak/alphonse-agent/issues/446)
+tracks dismissal and restoration separately from the recovery actions below.
+
 ## What the numbers mean
 
 The [shared inventory](../alphonse/agent_v2/commitment_recovery.py) reads
@@ -21,7 +25,7 @@ optional aware clock value. A query-only transaction is sufficient for
 | `outbound_counts` | The same total split into pending, claimed and retry_wait states. |
 | `counts.due` | Verified owner prompt schedules or direct Telegram reminders due for dispatch. A staged occurrence belongs to the inbound queue and is counted there once. |
 | `counts.legacy` | Retired-route notices and old schedules identified as legacy work. Some are linked or paused and have limited actions. |
-| `counts.uncertain` | Records requiring review, including unknown effects, failed attempts and unverifiable recipients. These are disjoint from the legacy total. |
+| `counts.uncertain` | Records with unknown effects, failed attempts or unverifiable recipients, including dismissed warnings. These are disjoint from the legacy total. |
 | `counts.resolved` | Decisions committed through this recovery flow. Their receipts appear in `history`. |
 
 These figures cover the owner's outbox and prompt and Telegram schedules.
@@ -32,12 +36,48 @@ identifies a terminal notice.
 
 Each entry in `items` has an opaque ID, a version, a title, a reason, its
 impact and channel, relevant UTC timestamps, and the available actions.
-An empty action list means review only. The summary distinguishes a missed
+An empty action list means no repair is available. The summary distinguishes a missed
 slot from an interrupted attempt. A provider accepting a message proves
 neither human receipt nor completion of the activity. The `local` alias
 does not establish a current owner. Protected notices carry no body.
 `private_review_eligible` restricts optional background study to personal
 risks. It grants no authority to change records or contact someone.
+
+## Finishing a review
+
+The warning count includes only items with `attention=active`. In **Work →
+Review commitments**, choose **Dismiss warning** to keep a record in history
+without changing the work. Choose **Undo** immediately or open the record
+later and choose **Restore warning**. Back and Escape leave the decision
+open. In private conversation, the owner can ask Alphonse to dismiss or
+restore a specific warning. Ask about earlier delivery at any time.
+
+The owner IPC method `owner_commitment_attention` takes the observed `id`,
+`version`, `action` (dismiss or restore) and a stable `request_id`. Each
+decision is separate from resolution history. The daemon checks authority
+and the exact preview when saving. It binds dismissal to the person,
+occurrence and risk. Renaming an item or refreshing the screen keeps that
+decision. A new attempt, a changed risk or a new occurrence can warrant
+another warning. Dismissing a connection warning leaves the channel's
+actual state visible in Settings. **Check integrations** opens that view
+without changing any settings.
+
+A verified past one-time reminder can go straight to history when the old
+worker has retired or a stopped occurrence has no remaining path to run
+and no outstanding effects. A passed due date alone is insufficient.
+Where eligible, **New reminder…** opens an editable draft. Choose a
+future time in the computer's time zone and review the private Desktop
+destination. Times that repeat or disappear at a clock change need another
+choice. Desktop must be open to show the alert.
+
+Only explicit confirmation calls `owner_commitment_reminder` with the
+observed `id`, `version`, edited `message`, `due_at` and the preview's
+`reminder_request_id` as `request_id`. The daemon verifies eligibility and
+saves through the usual reminder store under one write lock. The same
+occurrence keeps its request ID across restarts. Desktop checks the saved
+message and time through `owner_reminder_lookup` even if the reply was lost.
+Reopening the record offers the saved receipt. The original schedule stays
+unchanged.
 
 ## Decisions and interruption recovery
 

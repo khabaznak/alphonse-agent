@@ -8,7 +8,7 @@ import "./ownerRecoveryPanel.css";
 const labels: Record<string, string> = {
   pending: "Pending or in progress",
   ready: "An answer is ready",
-  failed: "Request needs attention",
+  failed: "Request failed",
   started_unconfirmed: "Answer delivery is unconfirmed",
   action_unconfirmed: "An action may have happened; its result is unknown",
   telegram_delivery_unconfirmed: "Telegram delivery is unconfirmed",
@@ -65,7 +65,7 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
     if (confirming && !canStop) setConfirming(false);
   }, [showConfirmation, canStop, confirming]);
   const status = actionCopy?.title ?? (item.status === "ready" && item.can_abandon
-    ? "Answer unavailable; request expired" : (labels[item.status] || "Request needs attention"));
+    ? "Answer unavailable; request expired" : (labels[item.status] || "Outcome unavailable"));
   const statusId = `owner-recovery-status-${item.message_id}`;
   const detailsId = `owner-recovery-details-${item.message_id}`;
   const description = readback?.guidance ?? (item.status === "action_unconfirmed"
@@ -81,7 +81,7 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
             : item.status === "continuation_declined"
               ? "Earlier work remains recorded."
               : item.status === "continuation_expired"
-                ? "Earlier work needs review."
+                ? "Earlier activity is still in history."
                 : "");
   return <li ref={cardRef} className="owner-request-card" id={`owner-recovery-${item.message_id}`} tabIndex={-1}
     aria-labelledby={`owner-recovery-prompt-${item.message_id}`} aria-describedby={description || deferral ? `${statusId} ${detailsId}` : statusId}

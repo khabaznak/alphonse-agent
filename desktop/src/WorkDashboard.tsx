@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { agendaRange, CALENDAR_CONFIGURATION_CHANGED, dayInZone, type AgendaResult } from "./agendaDates";
 import { daemonRequest } from "./api";
 import { questionPreview } from "./ownerQuestions";
-import { CommitmentBanner, CommitmentPanel, type Commitment, type CommitmentReview } from "./CommitmentReview";
+import { CommitmentBanner, CommitmentPanel, scheduleReviewStatus, type Commitment, type CommitmentReview } from "./CommitmentReview";
 import { WorkDashboardAgenda, type DashboardOccurrence } from "./WorkDashboardAgenda";
 import { WorkDashboardIcon, workDashboardKindIcons } from "./WorkDashboardIcon";
 import { buildDashboard, dashboardTimezone, formatDashboardDay, ownerInitials, workKindLabel, type DashboardEvidence, type DashboardKind, type DashboardReminder, type DashboardResponse, type DashboardSlot, type DashboardTask } from "./workDashboardData";
@@ -234,7 +234,7 @@ function todayNote(count: number) {
   return count === 1 ? "1 item needs your input" : `${count} items need your input`;
 }
 
-export function WorkDashboard({ active, connected, actor, commitments, memberName, timezone, ownerRemindersEnabled, questions, questionsReady, destination, onAsk, onQuestion, onDismissQuestion, onConversation, renderScheduleManager, renderProjectManager, widgetDetail, onRefreshQuestions }: {
+export function WorkDashboard({ active, connected, actor, commitments, onOpenIntegrations, memberName, timezone, ownerRemindersEnabled, questions, questionsReady, destination, onAsk, onQuestion, onDismissQuestion, onConversation, renderScheduleManager, renderProjectManager, widgetDetail, onRefreshQuestions }: {
   active: boolean;
   connected: boolean;
   actor: string;
@@ -242,6 +242,7 @@ export function WorkDashboard({ active, connected, actor, commitments, memberNam
   timezone: string;
   ownerRemindersEnabled: boolean;
   commitments?: CommitmentReview;
+  onOpenIntegrations?: (channel: string) => void;
   questions: DashboardQuestion[];
   questionsReady: boolean;
   destination?: { view: DashboardDestination; revision: number };
@@ -394,7 +395,8 @@ export function WorkDashboard({ active, connected, actor, commitments, memberNam
     else if (!task.closed && task.blockedCriterion) evidence.push({ tone: "blocked", label: "Blocked", detail: questionPreview(task.blockedCriterion, 100) });
     else if (active) evidence.push({ tone: "active", label: "In progress" });
     const timing = task.latest || (task.scheduleId && !task.message ? task.timing : undefined);
-    const subtitle = recoveryFor(task) ? "Schedule · Review required" : [workKindLabel[task.kind], linked.length || task.expiredQuestionAt || active ? undefined : task.status, timing].filter(Boolean).join(" · ");
+    const recovery = recoveryFor(task);
+    const subtitle = recovery ? "Schedule · " + scheduleReviewStatus(recovery) : [workKindLabel[task.kind], linked.length || task.expiredQuestionAt || active ? undefined : task.status, timing].filter(Boolean).join(" · ");
     return <Row key={task.id} label={task.name} subtitle={subtitle} evidence={evidence} kind={task.kind}
       owner={ownerName(task.ownerId)} initials={initialsFor(task.ownerId)} shared={task.ownerId !== actor}
       onOpen={() => choose({ kind: "task", id: task.id })} onReply={reply} />;
@@ -412,7 +414,7 @@ export function WorkDashboard({ active, connected, actor, commitments, memberNam
       : linked.length === 1 ? linked[0] : undefined;
     const title = question ? questionDetailTitle(question, task.name) : task.name;
     const recovery = recoveryFor(task);
-    const status = recovery ? "Review required" : occurrence?.status || (linked.length ? "Needs your reply" : task.expiredQuestionAt ? "Question expired" : task.status);
+    const status = recovery ? scheduleReviewStatus(recovery) : occurrence?.status || (linked.length ? "Needs your reply" : task.expiredQuestionAt ? "Question expired" : task.status);
     const occurrenceLabel = occurrence?.relation.startsWith("To ") ? "Appointment" : occurrence?.relation;
     const occurrenceTime = occurrence ? `${formatDashboardDay(occurrence.day)} · ${occurrence.timing}` : undefined;
     const trigger = task.trigger && occurrence
@@ -442,7 +444,8 @@ export function WorkDashboard({ active, connected, actor, commitments, memberNam
   function renderDialog() {
     if (!view || !active) return null;
     if (view.kind === "commitments") return <WorkDialog eyebrow="Only you" title="Commitment review" kind="ongoing" onClose={close}>
-      {review ? <CommitmentPanel key={review.scope} review={review} initial={view.item} onChanged={refresh} />
+      {review ? <CommitmentPanel key={review.scope} review={review} initial={view.item} onChanged={refresh}
+        onOpenIntegrations={onOpenIntegrations && (channel => { close(); onOpenIntegrations(channel); })} />
         : <p role="status">Reconnect as the owner to review your commitments.</p>}
     </WorkDialog>;
     if (view.kind === "attention") return <WorkDialog eyebrow="Input requests" title="Needs your input" kind="attention" onClose={close} entryFocus={dismissalNotice ? dismissalStatus : undefined}>

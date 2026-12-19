@@ -13,7 +13,7 @@ import { OptionalAccounts, ProjectCheckPanel, CheckAgenda } from "./OptionalInte
 import { appendWidgetDraft, CoordinationList, type CoordinationData } from "./CoordinationWidgets";
 import { authorizedWidgets, type WidgetContext } from "./widgetContext";
 import { WorkDashboard, type DashboardDestination, type DashboardQuestion } from "./WorkDashboard";
-import { useCommitments, type Commitment } from "./CommitmentReview";
+import { useCommitments, scheduleReviewStatus, type Commitment } from "./CommitmentReview";
 import { WorkDashboardIcon } from "./WorkDashboardIcon";
 import { ownerInitials, statusName } from "./workDashboardData";
 import { CalendarApprovalCard, CalendarEditReviews, useCalendarApprovalHistory, type CalendarApproval } from "./CalendarEditReviews";
@@ -180,9 +180,10 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const [isAdmin, setIsAdmin] = useState(false);
   const workspaceHostRef = useRef<HTMLDivElement>(null);
   const drawerToggleRef = useRef<HTMLButtonElement>(null);
-  const navigationFocus = useRef<"composer" | "outlook-settings" | "mcp-setup-review" | "gmail-recovery" | "gmail-settings" | undefined>(undefined);
+  type NavigationFocus = "composer" | "outlook-settings" | "mcp-setup-review" | "gmail-recovery" | "gmail-settings" | "telegram-settings";
+  const navigationFocus = useRef<NavigationFocus | undefined>(undefined);
   const mcpReturnMessageId = useRef("");
-  const navigate = (next: Workspace, focus?: "composer" | "outlook-settings" | "mcp-setup-review" | "gmail-recovery" | "gmail-settings") => {
+  const navigate = (next: Workspace, focus?: NavigationFocus) => {
     if (workspaceRequired && next !== "settings") return;
     navigationFocus.current = focus;
     if (next === "settings" && focus !== "gmail-settings") gmailReturnMessageId.current = "";
@@ -241,6 +242,15 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     if (gmailReturn?.classList.contains("integration-diagnostic-card")) gmailReturn.scrollIntoView?.({ block: "nearest" });
     if (focus === "gmail-recovery") gmailReturnMessageId.current = "";
     (gmailReturn ?? target ?? panel)?.focus({ preventScroll: true });
+    if (focus === "telegram-settings" && workspace === "settings" && panel) {
+      // Settings mounts a newly visited section after it selects the tab.
+      const frame = requestAnimationFrame(() => {
+        const manage = panel.querySelector<HTMLButtonElement>("[data-manage-channel=telegram]");
+        manage?.focus({ preventScroll: true });
+        manage?.scrollIntoView?.({ block: "center" });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
   }, [workspace, settingsTab]);
   const [modal, setModal] = useState<Modal>(null);
   const [user, setUser] = useState("");
@@ -1536,8 +1546,8 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
                 {id === "work" && workAttentionCount > 0 && <small className="work-navigation-count" aria-hidden="true">{workAttentionCount}</small>}
               </button>)}
             {workspace !== "work" && commitments.risks > 0 && <button type="button" className="cr-nav"
-              title="Review missed or at-risk commitments" aria-label="Review missed or at-risk commitments"
-              onClick={() => openWork({ kind: "commitments" })}><WorkDashboardIcon name="flag" /><span>Check commitments</span></button>}
+              title="Review missed or at-risk commitments" aria-label={`Review missed or at-risk commitments (${commitments.risks})`}
+              onClick={() => openWork({ kind: "commitments" })}><WorkDashboardIcon name="flag" /><span>Check commitments</span><small className="work-navigation-count" aria-hidden="true">{commitments.risks}</small></button>}
             {workspace !== "work" && <div className="in-progress-projects"><small>In progress</small>{contextProjects.filter((item) => item.status === "active" && !item.is_system_home && item.name.toLowerCase().includes(navigationQuery.trim().toLowerCase())).map((item) => <button key={item.project_id} title={item.name} onClick={() => openWork({ kind: "project", id: item.project_id })}><i className="project-status-dot" aria-hidden="true" /><span>{item.name}</span></button>)}</div>}
           </>}
           {isAdmin && user && !workspaceRequired && <OwnerTimers pendingRef={setPendingTarget} key={user} owner={user} timezone={timezone}
@@ -1625,6 +1635,14 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         </section>}
         {visited.has("work") && <section className="workspace-panel work-dashboard-workspace" tabIndex={-1} aria-label="Alphonse’s work workspace" hidden={workspace !== "work"}>
           <WorkDashboard key={user} active={workspace === "work"} connected={connected} actor={user} memberName={memberName} timezone={timezone}
+            onOpenIntegrations={isAdmin ? channel => {
+              setGmailSettingsOwner("");
+              setMcpSetupRequest(undefined);
+              setOutlookSettingsRequested(false);
+              setIntegrationsOverviewRevision(revision => revision + 1);
+              setSettingsTab("integrations");
+              navigate("settings", channel === "Telegram" ? "telegram-settings" : undefined);
+            } : undefined}
             commitments={commitments.scope ? commitments : undefined} ownerRemindersEnabled={isAdmin && ownerOnly} questions={dashboardQuestions}
             questionsReady={connected && questionsMember === user && (!ownerOnly || ownerQuestionScope === user)}
             destination={workDestination?.actor === user ? workDestination : undefined}
@@ -2141,12 +2159,13 @@ function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", on
     {isAdmin && <div className="form-field"><label htmlFor="scheduled-owner">User</label><select id="scheduled-owner" disabled={mutating} value={ownerId} onChange={(event) => { setOwnerId(event.target.value); setSelected(null); setExecutions([]); }}>{users.map((item) => <option key={item.user_id} value={item.user_id}>{item.display_name}</option>)}</select></div>}
     <div className="form-field"><label htmlFor="scheduled-status">Status</label><select id="scheduled-status" disabled={mutating} value={status} onChange={(event) => { setStatus(event.target.value); setSelected(null); setExecutions([]); }}><option value="">All statuses</option>{["active", "paused", "completed", "cancelled", "failed"].map((value) => <option key={value} value={value}>{value}</option>)}</select></div>
     <div className="stack scheduled-task-list">{loading ? <p role="status">Loading schedules…</p> : tasks.length ? tasks.map((task) => {
-      const blocked = !!recoveryFor(task);
+      const blocked = recoveryFor(task);
       const calendar = calendarDateLabel(blocked ? null : task.next_run_at, task.timezone);
-      const noNextRun = blocked || task.status === "cancelled" || task.status === "completed" || task.status === "failed" || task.status === "paused";
+      const noNextRun = blocked?.state === "legacy" || task.status === "cancelled" || task.status === "completed" || task.status === "failed" || task.status === "paused";
+      const next = calendar.pending ? (noNextRun ? "No next run" : blocked ? "Next run unconfirmed" : "Schedule pending") : "";
       return <button className={`scheduled-task-row${task.scheduled_task_id === selected?.scheduled_task_id ? " selected" : ""}`} key={task.scheduled_task_id} disabled={mutating} onClick={() => void select(task)}>
-        <span className="scheduled-task-row-calendar" aria-label={calendar.pending ? (noNextRun ? "No next run" : "Schedule pending") : `Next run on ${calendar.month} ${calendar.day}`}><span>{calendar.month}</span><strong>{calendar.day}</strong></span>
-        <span className="scheduled-task-row-summary"><span className="scheduled-task-row-title"><strong>{task.name}</strong><small className="scheduled-task-row-status">{blocked ? "Review required" : task.status}</small></span><small>{calendar.pending ? (noNextRun ? "No next run" : "Schedule pending") : `Next: ${dateLabel(task.next_run_at, task.timezone)}`}</small><small>{scheduleLabel(task.schedule)} · {task.timezone}</small><small>Owner: {users.find((item) => item.user_id === task.owner_user_id)?.display_name || task.owner_user_id} · Latest: {task.reminder_delivery_status ? statusName(task.reminder_delivery_status) : task.latest_execution?.status || "not run"}</small></span>
+        <span className="scheduled-task-row-calendar" aria-label={next || `Next run on ${calendar.month} ${calendar.day}`}><span>{calendar.month}</span><strong>{calendar.day}</strong></span>
+        <span className="scheduled-task-row-summary"><span className="scheduled-task-row-title"><strong>{task.name}</strong><small className="scheduled-task-row-status">{blocked ? scheduleReviewStatus(blocked) : task.status}</small></span><small>{next || `Next: ${dateLabel(task.next_run_at, task.timezone)}`}</small><small>{scheduleLabel(task.schedule)} · {task.timezone}</small><small>Owner: {users.find((item) => item.user_id === task.owner_user_id)?.display_name || task.owner_user_id} · Latest: {task.reminder_delivery_status ? statusName(task.reminder_delivery_status) : task.latest_execution?.status || "not run"}</small></span>
       </button>;
     }) : <p>No scheduled tasks match this filter.</p>}</div>
     {tasks.length >= 1000 && <p role="status">Showing up to 1,000 schedules. Filter by status to narrow the list.</p>}
@@ -2154,7 +2173,7 @@ function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", on
       <div className="form-field"><label htmlFor="scheduled-name">Task name</label><input id="scheduled-name" value={name} disabled={!editable || mutating} onChange={(event) => setName(event.target.value)} /></div>
       <div className="form-field"><label htmlFor="scheduled-prompt">Stored prompt</label><textarea id="scheduled-prompt" value={prompt} disabled={!editable || mutating} onChange={(event) => setPrompt(event.target.value)} rows={6} /></div>
       <div className="form-field task-readonly"><label>Owner</label><output>{users.find((item) => item.user_id === selected.owner_user_id)?.display_name || selected.owner_user_id}</output><small>{selected.owner_user_id}</small></div>
-      <div className="form-field task-readonly"><label>Status</label><output>{recovery ? "Review required" : selected.status}</output></div>
+      <div className="form-field task-readonly"><label>Status</label><output>{recovery ? scheduleReviewStatus(recovery) : selected.status}</output></div>
       <div className="form-field task-readonly"><label>Schedule</label><output>{scheduleLabel(selected.schedule)} ({selected.timezone})</output><small>Next run: {recovery ? recovery.state === "legacy" ? "None" : "Unconfirmed" : dateLabel(selected.next_run_at)} · Last run: {dateLabel(selected.last_run_at)}</small></div>
       {recovery && <button className="wd-button" onClick={() => review(recovery)}>Review this schedule</button>}
       {readOnly && !recovery && <p>Changes require a current review by the schedule owner.</p>}
@@ -2430,7 +2449,7 @@ export function IntegrationsWorkspace({ user, isAdmin, active = true, calendarRe
       return <article className="mcp-row" key={id}>
         <IntegrationIcon service={id} /><div><h3>{name}</h3><small>Household channel</small></div>
         <div className="mcp-row-actions"><McpStatus label={status} tone={enabled ? undefined : "neutral"} />
-          {isAdmin && <button type="button" aria-label={`Manage ${name}`} onClick={() => setSelected(id)}>Manage</button>}
+          {isAdmin && <button type="button" data-manage-channel={id} aria-label={`Manage ${name}`} onClick={() => setSelected(id)}>Manage</button>}
         </div>
       </article>;
     })}</div>

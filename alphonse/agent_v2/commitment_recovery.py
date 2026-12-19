@@ -1,7 +1,7 @@
 """Owner review of commitments. Scanning never initializes stores or dispatches work.
 
 Callers authenticate the local owner and hold a transaction on one database
-(BEGIN IMMEDIATE for resolve). Versions bind the decision to the observed
+(BEGIN IMMEDIATE for decisions). Versions bind the decision to the observed
 evidence, including the exact next local occurrence. They grant no authority.
 """
 from __future__ import annotations
@@ -61,7 +61,8 @@ def _object(value):
 
 
 def _preview(row, kind, key, title, state, reason, impact, channel, attempts, *,
-             events=(), actions=(), schedule_id=None, replacement=None, evidence=(), private=False):
+             events=(), actions=(), schedule_id=None, replacement=None, evidence=(), private=False,
+             risk=(), can_create_reminder=False):
     created = _stamp(row['created_at']) or ''
     last_at, last = max([(created, 'created'), (_stamp(row['updated_at']) or '', 'updated'),
                          *((_stamp(at) or '', event) for at, event in events)], key=lambda pair: pair[0])
@@ -73,6 +74,12 @@ def _preview(row, kind, key, title, state, reason, impact, channel, attempts, *,
     item['private_review_eligible'] = bool(private and impact in ('missed', 'at_risk') and reason in (
         'legacy_worker', 'unsupported_recurrence', 'failed_execution', 'delivery_unknown', 'execution_unknown'))
     item['version'] = _digest(item, dict(row), evidence)
+    # The preview must reject stale writes even on small edits. A saved
+    # dismissal, however, survives bookkeeping, new titles and recalculated
+    # replacement dates. Only a change in the underlying risk reopens it.
+    item['attention_key'] = _digest(item['id'], reason, impact, channel, item['due_at'],
+                                    attempts, row['status'], risk)
+    item['can_create_reminder'] = can_create_reminder
     return item
 
 
@@ -117,7 +124,8 @@ def _notice(row, owner, now, linked, routes):
     return _preview(row, 'notice', row['outbox_message_id'], title,
                     'legacy' if retired and not attempted and targeted else 'uncertain', reason,
                     'history' if retired else 'at_risk', channel, row['attempt_count'],
-                    events=[(row['claimed_at'], 'attempted')], actions=actions, evidence=linked)
+                    events=[(row['claimed_at'], 'attempted')], actions=actions, evidence=linked,
+                    risk=(row['integration_id'], row['provider_key'], row['channel_target'], bool(receipt)))
 
 
 def _owner_route(channel, owner):
@@ -191,6 +199,31 @@ class _Scan:
         return [dict(row) for row in self.conn.execute(f'SELECT {columns} FROM main.{table} WHERE {where}', args)]
 
     def items(self):
+        decisions = {r['item_id']: r for r in self.rows(
+            'owner_commitment_attention', 'owner_id=? ORDER BY seq', self.owner,
+            columns='item_id, attention_key, request_id, action')}
+        for item, row in self._records():
+            prior = decisions.get(item['id'])
+            item['attention_key'] = _digest(self.owner, item['attention_key'])
+            active = item['private_review_eligible'] or (
+                item['impact'] == 'at_risk' and item['reason'] in ('route_unavailable', 'delivery_unknown'))
+            item['attention'] = 'active' if active else 'history'
+            if prior:
+                # After Undo a stale client still cannot dismiss the
+                # restored warning using a preview from before the change.
+                item['version'] = _digest(item['version'], prior['request_id'])
+                if active and prior['attention_key'] == item['attention_key'] and prior['action'] == 'dismiss':
+                    item['attention'] = 'dismissed'
+                    item['private_review_eligible'] = False
+            item['dismissible'] = item['attention'] == 'active'
+            if item['can_create_reminder']:
+                rid = _digest('review-reminder', self.owner, item['id'], item['due_at'])[:32]
+                item['reminder_request_id'] = rid
+                item['can_create_reminder'] = not self.rows('owner_desktop_reminders',
+                    'owner_id=? AND request_id=?', self.owner, rid, columns='id')
+            yield item, row
+
+    def _records(self):
         owner = self.owner
         routes = {(r['integration_id'], r['provider_key']) for r in self.rows(
             'v2_integrations', 'enabled=1', columns='integration_id, provider_key')}
@@ -235,6 +268,10 @@ class _Scan:
         events = [(r['finished_at'] or r['started_at'], 'executed') for r in executions]
         attempts = sum(max(1, r['attempt_count']) for r in executions)
         evidence = [origins, executions, occurrences, replies]
+        risk = [rule, [(r['message_id'], r['due_at']) for r in occurrences], [r['status'] for r in replies]]
+        past_once = (due is not None and due < self.now and row['status'] == 'active'
+                     and rule == {'kind': 'once', 'run_at': row['next_run_at']})
+        can_create = False
         state, route = 'uncertain', 'Legacy'
         title = 'Schedule'
         if origins or direct or occurrences or row['idempotency_key'].startswith('owner-schedule:'):
@@ -257,7 +294,11 @@ class _Scan:
             elif occurrences:
                 reason = 'execution_unknown'
                 for occ in occurrences:
-                    if self.interrupted(occ, events, evidence) or occ['due_at'] != row['next_run_at']:
+                    interrupted, fenced = self.interrupted(occ, events, evidence, risk)
+                    if interrupted or occ['due_at'] != row['next_run_at']:
+                        can_create = (private and past_once and fenced and len(occurrences) == 1
+                                      and not replies and not self.linked_notice(sid)
+                                      and not self.linked_notice(occ['message_id']))
                         break
                 else:
                     return None  # Already queued. Count once in the inbound queue.
@@ -284,6 +325,7 @@ class _Scan:
             if not paused and due and due <= self.now:
                 impact = 'missed'
             actions.append('cancel')
+            can_create = past_once and row['delivery_mode'] == 'direct'
             if not paused and rule.get('kind') == 'rrule':
                 if row['delivery_mode'] == 'direct':
                     replacement = _monthly(row, rule, self.now)
@@ -291,9 +333,9 @@ class _Scan:
                     actions.append('replace')
                 else:
                     reason = 'unsupported_recurrence'
-        return _preview(row, 'schedule', sid, title, state, reason, impact, route, attempts,
+        return _preview(row, 'schedule', sid, title, state, reason, 'history' if can_create else impact, route, attempts,
                         schedule_id=sid, replacement=replacement, events=events, actions=actions,
-                        evidence=evidence, private=private)
+                        evidence=evidence, private=private, risk=risk, can_create_reminder=can_create)
 
     def pending_reply(self, sid, reply, due, direct):
         if not direct or not due or reply['status'] != 'pending' or reply['reply_provider_message_id']:
@@ -308,10 +350,10 @@ class _Scan:
             WHERE task_id=? OR (CASE WHEN json_valid(metadata_json)
             THEN json_extract(metadata_json,'$.scheduled_task_id') END)=? LIMIT 1""", (sid, sid)).fetchone()
 
-    def interrupted(self, occurrence, events, evidence):
+    def interrupted(self, occurrence, events, evidence, risk):
         mid, owner = occurrence['message_id'], self.owner
         queue = self.rows('v2_inbound_messages', 'message_id=? AND user_id=?', mid, owner,
-                          columns='status,lease_expires_at,processing_at')
+                          columns='status,lease_expires_at,processing_at,attempt_count,claim_generation')
         markers = self.rows('v2_owner_schedule_attention', 'message_id=? AND owner_id=?', mid, owner)
         checkpoints = self.rows('v2_task_checkpoints', 'task_id=? AND owner_id=?', mid, owner, columns='task_id')
         deliveries = self.rows('v2_owner_scheduled_deliveries', 'message_id=? AND owner_id=?', mid, owner,
@@ -320,15 +362,22 @@ class _Scan:
                             mid, owner, columns='reservation_id')
         replies = self.rows('v2_owner_telegram_replies', 'message_id=? AND owner_id=?', mid, owner, columns='status')
         evidence.extend([queue, markers, checkpoints, deliveries, effects, replies])
+        risk.extend([[(q['status'], q['attempt_count']) for q in queue], deliveries, effects, replies])
         events.extend((m['recorded_at'], 'attention') for m in markers)
         events.extend((q['processing_at'], 'worker_claimed') for q in queue)
-        if (occurrence['owner_id'] != owner or markers or not queue
+        if (occurrence['owner_id'] != owner or not queue
                 or not verified_occurrence_locked(self.conn, mid, now=self.now)):
-            return True
+            return True, False
         if queue[0]['status'] == 'processing':
             lease = _time(queue[0]['lease_expires_at'])
-            return not lease or lease <= self.now
-        return bool(queue[0]['status'] != 'pending' or checkpoints or deliveries or effects or replies)
+            # A marker records the worker stopping under its claim. The
+            # occurrence prevents restaging. Also require an expired lease
+            # on the host clock and no outstanding effect or delivery.
+            fenced = bool(markers and queue[0]['claim_generation'] and lease
+                          and lease <= min(self.now, datetime.now(timezone.utc))
+                          and not (checkpoints or deliveries or effects or replies))
+            return bool(markers or not lease or lease <= self.now), fenced
+        return bool(markers or queue[0]['status'] != 'pending' or checkpoints or deliveries or effects or replies), False
 
 
 def inventory(conn, owner, *, now=None):
@@ -349,6 +398,14 @@ def receipt(conn, owner, *, id, version, action, request_id):
         _authorize(conn, owner)
     except ValueError:
         return None
+    if action in ('dismiss', 'restore'):
+        if not conn.execute("""SELECT 1 FROM main.sqlite_master WHERE type='table'
+                AND name='owner_commitment_attention'""").fetchone():
+            return None
+        record = conn.execute("""SELECT 1 FROM main.owner_commitment_attention
+            WHERE owner_id=? AND request_id=? AND item_id=? AND version=? AND action=?""",
+            (owner, request_id, id, version, action)).fetchone()
+        return dict(id=id, action=action, attention='dismissed' if action == 'dismiss' else 'active') if record else None
     if not conn.execute("SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='owner_commitment_resolutions'").fetchone():
         return None
     record = conn.execute("""SELECT result FROM main.owner_commitment_resolutions
@@ -388,22 +445,59 @@ def _replace(conn, owner, spec, request_id, now):
     return created['series_id']
 
 
-def resolve(conn, owner, *, id, version, action, request_id, now=None):
-    """Recheck eligibility under the caller's lock. A failure leaves both ledgers intact."""
-    scan = _Scan(conn, owner, now)
+def _decision(scan, id, version, action, request_id, allowed):
     if (not all(isinstance(s, str) and re.fullmatch(r'[a-f0-9]{64}', s) for s in (id, version))
             or not isinstance(request_id, str) or not re.fullmatch(r'[a-f0-9]{32}', request_id)
-            or action not in ('archive', 'cancel', 'replace')):
+            or action not in allowed):
         raise ValueError('recovery_unavailable')
-    prior = receipt(conn, owner, id=id, version=version, action=action, request_id=request_id)
+    prior = receipt(scan.conn, scan.owner, id=id, version=version, action=action, request_id=request_id)
     if prior:
-        return prior
-    if scan.rows('owner_commitment_resolutions', 'owner_id=? AND request_id=?', owner, request_id):
+        return prior, None, None
+    if any(scan.rows(table, 'owner_id=? AND request_id=?', scan.owner, request_id)
+           for table in ('owner_commitment_resolutions', 'owner_commitment_attention')):
         raise ValueError('recovery_changed')
     selected = next(((i, row) for i, row in scan.items() if i['id'] == id), None)
     if not selected or selected[0]['version'] != version:
         raise ValueError('recovery_changed')
-    item, row = selected
+    return None, *selected
+
+
+def set_attention(conn, owner, *, id, version, action, request_id, now=None):
+    """Record only this person's decision about this risk. No work is dispatched."""
+    scan = _Scan(conn, owner, now)
+    prior, item, _ = _decision(scan, id, version, action, request_id, ('dismiss', 'restore'))
+    if prior:
+        return prior
+    if item['attention'] != ('active' if action == 'dismiss' else 'dismissed'):
+        raise ValueError('recovery_forbidden')
+    conn.execute('SAVEPOINT commitment_attention')
+    try:
+        conn.execute("""CREATE TABLE IF NOT EXISTS main.owner_commitment_attention (
+            seq INTEGER PRIMARY KEY, owner_id TEXT NOT NULL, request_id TEXT NOT NULL,
+            item_id TEXT NOT NULL, version TEXT NOT NULL, attention_key TEXT NOT NULL,
+            action TEXT NOT NULL CHECK(action IN ('dismiss','restore')), recorded_at TEXT NOT NULL,
+            UNIQUE(owner_id,request_id)) STRICT""")
+        conn.execute("""INSERT INTO main.owner_commitment_attention
+            (owner_id,request_id,item_id,version,attention_key,action,recorded_at) VALUES (?,?,?,?,?,?,?)""",
+            (owner, request_id, id, version, item['attention_key'], action, scan.now.astimezone(timezone.utc).isoformat()))
+        _authorize(conn, owner)
+        result = receipt(conn, owner, id=id, version=version, action=action, request_id=request_id)
+        if not result:
+            raise ValueError('recovery_changed')
+    except BaseException:
+        conn.execute('ROLLBACK TO commitment_attention')
+        raise
+    finally:
+        conn.execute('RELEASE commitment_attention')
+    return result
+
+
+def resolve(conn, owner, *, id, version, action, request_id, now=None):
+    """Recheck eligibility under the caller's lock. A failure leaves both ledgers intact."""
+    scan = _Scan(conn, owner, now)
+    prior, item, row = _decision(scan, id, version, action, request_id, ('archive', 'cancel', 'replace'))
+    if prior:
+        return prior
     if action not in item['actions']:
         raise ValueError('recovery_forbidden')
     stamp = scan.now.astimezone(timezone.utc).isoformat()

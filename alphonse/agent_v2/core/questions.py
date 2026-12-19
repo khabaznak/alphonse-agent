@@ -50,6 +50,23 @@ _LIVE_WORK_QUESTION = """
 """
 
 
+# A pending row can outlive its task or be superseded by another question.
+# Match the same checkpoint at presentation and again when saving an answer.
+_QUESTION_CAN_RESUME = f"""
+    EXISTS (
+        SELECT 1 FROM v2_task_checkpoints
+        WHERE task_id = v2_questions.task_id AND status = 'waiting_user'
+          AND owner_id = v2_questions.originator_user_id
+          AND COALESCE(project_id, '') = v2_questions.project_id
+          AND ({_ACTIVE_WORK_CHECKPOINT})
+          AND CASE WHEN json_valid(task_state_json) THEN
+            json_extract(task_state_json, '$.metadata.pending_question_id') = v2_questions.question_id
+            AND json_type(task_state_json, '$.metadata.v3_browser_workflow') IS NULL
+          END
+    )
+"""
+
+
 def _live_queued_work_clause(conn: sqlite3.Connection) -> str:
     tables = {row["name"] for row in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table' "
@@ -657,6 +674,9 @@ class SQLiteQuestionStore:
         return _question_from_row(row) if row is not None else None
 
     def list_pending_for_respondent(self, respondent_user_id: str, *, project_id: str | None = None) -> list[QuestionInterrupt]:
+        return self._pending(respondent_user_id, project_id=project_id, actionable=True)
+
+    def _pending(self, respondent_user_id: str, *, project_id: str | None = None, actionable: bool) -> list[QuestionInterrupt]:
         self.expire_questions()
         project_filter = " AND project_id = ?" if project_id is not None else ""
         values: tuple[str, ...] = (str(respondent_user_id or "").strip(),)
@@ -668,6 +688,7 @@ class SQLiteQuestionStore:
                 SELECT * FROM v2_questions
                 WHERE respondent_user_id = ? AND status = 'pending'
                   {project_filter}
+                  {"AND " + _QUESTION_CAN_RESUME if actionable else ""}
                 ORDER BY created_at ASC
                 """,
                 values,
@@ -790,12 +811,11 @@ class SQLiteQuestionStore:
         now = _now().isoformat()
         with self._connect() as conn:
             cursor = conn.execute(
-                """
+                f"""
                 UPDATE v2_questions
                 SET status = 'answered', answer_json = ?, updated_at = ?
                 WHERE question_id = ? AND respondent_user_id = ? AND status = 'pending' AND expires_at > ?
-                  AND EXISTS (SELECT 1 FROM v2_task_checkpoints
-                              WHERE task_id = v2_questions.task_id AND status = 'waiting_user')
+                  AND {_QUESTION_CAN_RESUME}
                 """,
                 (
                     json.dumps(answer, sort_keys=True),
@@ -846,12 +866,14 @@ class SQLiteQuestionStore:
                     """
                     UPDATE v2_task_checkpoints SET status='cancelled', updated_at=?
                     WHERE status='waiting_user' AND (
-                      task_id=? OR task_id IN (
+                      (task_id=? AND CASE WHEN json_valid(task_state_json) THEN
+                        json_extract(task_state_json, '$.metadata.pending_question_id')=? END)
+                      OR task_id IN (
                         SELECT child_task_id FROM v2_task_dependencies WHERE question_id=?
                       )
                     )
                     """,
-                    (now, str(row["task_id"]) if row is not None else "", normalized_question_id),
+                    (now, str(row["task_id"]) if row is not None else "", normalized_question_id, normalized_question_id),
                 )
             return cursor.rowcount == 1
 
@@ -873,12 +895,14 @@ class SQLiteQuestionStore:
                     """
                     UPDATE v2_task_checkpoints SET status='cancelled', updated_at=?
                     WHERE status='waiting_user' AND (
-                      task_id=? OR task_id IN (
+                      (task_id=? AND CASE WHEN json_valid(task_state_json) THEN
+                        json_extract(task_state_json, '$.metadata.pending_question_id')=? END)
+                      OR task_id IN (
                         SELECT child_task_id FROM v2_task_dependencies WHERE question_id=?
                       )
                     )
                     """,
-                    (current, task_id, question_id),
+                    (current, task_id, question_id, question_id),
                 )
                 conn.execute(
                     """
@@ -920,7 +944,8 @@ class SQLiteQuestionStore:
             if row is not None:
                 return _question_from_row(row)
 
-        pending = self.list_pending_for_respondent(respondent_user_id)
+        # A stale question must never redirect an unaddressed answer to a different task.
+        pending = self._pending(respondent_user_id, actionable=False)
         if len(pending) == 1:
             return pending[0]
         if len(pending) > 1:
