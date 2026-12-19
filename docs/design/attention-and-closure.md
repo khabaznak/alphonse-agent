@@ -38,6 +38,13 @@ Keep technical references, duplicate timestamps and worker events under
 reminder is safe, offer a separate draft with a new date, destination and
 explicit confirmation. Never replay the uncertain attempt.
 
+Check what the person sees when they return. Removing a badge still
+leaves work for them if every old notice fills the review again. Show
+current decisions first and keep history closed until requested. Let
+the person clear older records individually or together, even when the
+underlying record is protected. Make clearing reversible and keep active
+warnings out of that group.
+
 Remember dismissal for that person, occurrence and risk. Once saved, remove
 the demand for attention everywhere it appears. Keep uncertainty visible
 in history. A dismissal cannot grant permission, answer a pending question,
@@ -62,3 +69,6 @@ person to finish reviewing two uncertain reminders and return the next day.
 - Does a new risk surface with a clear reason while old warnings stay quiet?
 - Does a genuine pending decision remain available even when a related
   warning has been dismissed?
+- With one active warning and a backlog of protected notices and paused
+  schedules, can they clear the backlog in one step, see the warning,
+  then come back tomorrow to a quiet list after dismissing it?

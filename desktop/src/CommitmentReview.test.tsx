@@ -13,11 +13,15 @@ const item: Commitment = {
   channel: "Legacy", last_event: "created", last_event_at: "2026-12-01T18:00:00Z", due_at: null,
   timezone: null, reason: "retired_route", state: "legacy", impact: "history", actions: ["archive"],
   schedule_id: null, private_review_eligible: false, attempts: 0, replacement: null,
-  attention: "history", dismissible: false, can_create_reminder: false,
+  attention: "history", dismissible: false, can_create_reminder: false, cleared: false, visibility_version: "a".repeat(64),
 };
 const risk: Commitment = { ...item, title: "Library pickup", kind: "schedule", schedule_id: "library", channel: "Telegram",
   state: "uncertain", reason: "execution_unknown", impact: "at_risk", last_event: "worker_claimed", attempts: 1,
-  actions: [], attention: "active", dismissible: true };
+  actions: [], attention: "active", dismissible: true, cleared: undefined, visibility_version: undefined };
+const protectedNotice: Commitment = { ...item, id: "4".repeat(64), title: "Retired notification", reason: "linked_record", actions: [] };
+const paused: Commitment = { ...item, id: "5".repeat(64), title: "Paused schedule", kind: "schedule", schedule_id: "paused",
+  impact: "paused", reason: "unverified_recipient", actions: [], visibility_version: "b".repeat(64) };
+const target = ({ id, visibility_version }: Commitment) => ({ id, visibility_version });
 const dismissed: Commitment = { ...risk, attention: "dismissed", dismissible: false, version: "3".repeat(64) };
 const initial: Inventory = { items: [item], history: [], counts: { legacy: 1, uncertain: 0, pending: 0, due: 0, resolved: 0 } };
 const archived = { id: item.id, title: item.title, status: "archived", action: "archive", resolved_at: "2026-12-18T12:00:00Z" };
@@ -50,7 +54,7 @@ describe("private commitment review", () => {
   const mount = async (owner = "first") => act(async () => root.render(<Fixture owner={owner} />));
   const button = (label: string) => [...el.querySelectorAll("button")].find(node => node.textContent?.includes(label))!;
   const click = async (label: string) => act(async () => button(label).click());
-  const preview = async () => { await mount(); await click(item.title); await click("Preview archive"); };
+  const preview = async () => { await mount(); await click("Other records"); await click(item.title); await click("Preview archive"); };
 
   it("keeps history quiet, previews without effects and requires independent readback for success", async () => {
     request.mockResolvedValueOnce(initial).mockResolvedValueOnce(archived).mockResolvedValueOnce({
@@ -68,6 +72,7 @@ describe("private commitment review", () => {
     expect(request.mock.calls.map(([name]) => name)).toEqual(["owner_commitment_review", "owner_commitment_resolve", "owner_commitment_review"]);
     expect(request.mock.calls[1][1]).toEqual({ id: item.id, version: item.version, action: "archive", request_id: expect.stringMatching(/^[a-f0-9]{32}$/) });
     expect(el.textContent).toContain("Archived without sending");
+    await click("History");
     expect(el.textContent).toContain("1 resolved");
     expect(changed).toHaveBeenCalledOnce();
   });
@@ -93,7 +98,7 @@ describe("private commitment review", () => {
     expect(el.textContent).not.toContain("private server error");
   });
 
-  it("shows only one risk warning and offers no action for an ambiguous record", async () => {
+  it("keeps protected records clearable without offering recovery actions", async () => {
     request.mockResolvedValueOnce({ ...initial, items: [item,
       { ...item, id: "3".repeat(64), title: "Unknown", impact: "at_risk", reason: "unverified_recipient", actions: [] },
       { ...item, id: "4".repeat(64), impact: "missed", private_review_eligible: true, attention: "active" },
@@ -103,8 +108,10 @@ describe("private commitment review", () => {
     await mount();
     expect(el.querySelectorAll(".cr-warning")).toHaveLength(1);
     expect(el.textContent).toContain("2 commitments");
+    await click("Other records");
     await click("Unknown");
     expect(el.textContent).toContain("withheld");
+    expect(button("Clear from review")).toBeDefined();
     expect(button("Preview")).toBeUndefined();
     await mount("");
     expect(el.textContent).toEqual("");
@@ -141,7 +148,7 @@ describe("private commitment review", () => {
       id: risk.id, version: risk.version, action: "dismiss", request_id: expect.stringMatching(/^[0-9a-f]{32}$/),
     }]);
     expect(el.textContent).toContain("1 commitment at risk");
-    expect(el.textContent).toContain("Warning dismissed · Delivery unconfirmed");
+    expect(button(risk.title)).toBeUndefined();
     expect(scheduleReviewStatus(items[0])).toBe("Warning dismissed");
     await click("Undo");
     expect(el.textContent).toContain("Needs attention (2)");
@@ -153,6 +160,8 @@ describe("private commitment review", () => {
     await act(async () => { window.dispatchEvent(new Event("focus")); });
     expect(el.querySelector(".cr-warning")).toBeNull();
     expect(button("Undo")).toBeUndefined();
+    await click("History");
+    expect(el.textContent).toContain("Warning dismissed · Delivery unconfirmed");
     await click(risk.title);
     await click("Restore warning");
     expect(el.textContent).toContain("Needs attention (1)");
@@ -201,6 +210,7 @@ describe("private commitment review", () => {
     await mount();
     expect(el.textContent).toContain("Needs attention (1)");
     expect(scheduleReviewStatus(old)).toBe("Delivery unconfirmed");
+    await click("Other records");
     await click(old.title);
     expect(button("Dismiss warning")).toBeUndefined();
     expect(button("New reminder…")).toBeDefined();
@@ -209,6 +219,124 @@ describe("private commitment review", () => {
     await click("Check integrations");
     expect(integrations).toHaveBeenCalledExactlyOnceWith(unavailable.channel);
     expect(request).toHaveBeenCalledOnce();
+  });
+
+  it("clears a protected notice and restores it later without changing an active warning", async () => {
+    const cleared = { ...protectedNotice, cleared: true, visibility_version: "c".repeat(64) };
+    const before = { ...initial, items: [risk, protectedNotice, paused] };
+    const after = { ...initial, items: [risk, cleared, paused] };
+    request.mockResolvedValueOnce(before)
+      .mockResolvedValueOnce({ action: "clear", ids: [protectedNotice.id] }).mockResolvedValueOnce(after)
+      .mockResolvedValueOnce(after)
+      .mockResolvedValueOnce({ action: "restore", ids: [protectedNotice.id] }).mockResolvedValueOnce({
+        ...before, items: [risk, { ...protectedNotice, visibility_version: "d".repeat(64) }, paused],
+      });
+    await mount();
+    expect(button(risk.title)).toBeDefined();
+    expect(button(protectedNotice.title)).toBeUndefined();
+    await click("Other records");
+    await click(protectedNotice.title);
+    expect(button("Dismiss warning")).toBeUndefined();
+    expect(button("Preview")).toBeUndefined();
+    await click("Back to review");
+    expect(request).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(button(protectedNotice.title));
+    await click(protectedNotice.title);
+    await click("Clear from review");
+    expect(button("Undo")).toBeDefined();
+    expect(button(protectedNotice.title)).toBeUndefined();
+    expect(el.textContent).toContain("Needs attention (1)");
+    await mount("");
+    await mount();
+    expect(button("Undo")).toBeUndefined();
+    expect(button(protectedNotice.title)).toBeUndefined();
+    await click("History");
+    await click(protectedNotice.title);
+    expect(button("Restore warning")).toBeUndefined();
+    await click("Restore to review");
+    expect(el.textContent).toContain("Needs attention (1)");
+    expect(button(protectedNotice.title)).toBeDefined();
+    expect(button(paused.title)).toBeDefined();
+    expect(request.mock.calls.filter(([method]) => method !== "owner_commitment_review")).toEqual([
+      ["owner_commitment_visibility", { action: "clear", items: [target(protectedNotice)] }],
+      ["owner_commitment_visibility", { action: "restore", items: [target(cleared)] }],
+    ]);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("clears and undoes only the visible other records in one operation each", async () => {
+    const older = { ...item, id: "6".repeat(64), cleared: true };
+    const quiet = [protectedNotice, paused];
+    const cleared = quiet.map(row => ({ ...row, cleared: true, visibility_version: "c".repeat(64) }));
+    const report = (rows: Commitment[]) => ({ ...initial, items: [risk, ...rows, older, { ...dismissed, id: "7".repeat(64) }] });
+    const ids = quiet.map(row => row.id);
+    request.mockResolvedValueOnce(report(quiet))
+      .mockResolvedValueOnce({ action: "clear", ids }).mockResolvedValueOnce(report(cleared))
+      .mockResolvedValueOnce({ action: "restore", ids }).mockResolvedValueOnce(report(quiet.map(row => ({
+        ...row, visibility_version: "d".repeat(64),
+      }))));
+    await mount();
+    await click("Other records");
+    expect(button(paused.title)).toBeDefined();
+    expect(button(older.title)).toBeUndefined();
+    const clear = button("Clear all 2");
+    await act(async () => { clear.click(); clear.click(); });
+    expect(button("Other records")).toBeUndefined();
+    expect(button(protectedNotice.title)).toBeUndefined();
+    expect(button(paused.title)).toBeUndefined();
+    expect(el.textContent).toContain("Needs attention (1)");
+    await click("Undo");
+    expect(button(protectedNotice.title)).toBeDefined();
+    expect(button(paused.title)).toBeDefined();
+    expect(request.mock.calls.filter(([method]) => method !== "owner_commitment_review")).toEqual([
+      ["owner_commitment_visibility", { action: "clear", items: quiet.map(target) }],
+      ["owner_commitment_visibility", { action: "restore", items: cleared.map(target) }],
+    ]);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("withdraws the clear control if a second window has already cleared the selected record", async () => {
+    request.mockResolvedValueOnce(initial)
+      .mockResolvedValueOnce({ ...initial, items: [{ ...item, cleared: true, visibility_version: "c".repeat(64) }] });
+    await mount();
+    await click("Other records");
+    await click(item.title);
+    expect(button("Clear from review")).toBeDefined();
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(el.textContent).toContain("has changed");
+    expect(button("Clear from review")).toBeUndefined();
+    expect(button("Restore to review")).toBeUndefined();
+    expect(button("Refresh review")).toBeDefined();
+  });
+
+  it("rejects a partial readback and keeps a newly active warning visible", async () => {
+    const renewed = { ...risk, id: paused.id, title: "Renewed warning" };
+    request.mockResolvedValueOnce({ ...initial, items: [protectedNotice, paused] })
+      .mockResolvedValueOnce({ action: "clear", ids: [protectedNotice.id, paused.id] })
+      .mockResolvedValueOnce({ ...initial, items: [{ ...protectedNotice, cleared: true, visibility_version: "c".repeat(64) }, renewed] });
+    await mount();
+    await click("Other records");
+    await click("Clear all");
+    expect(el.textContent).toContain("couldn’t be verified");
+    expect(button("Undo")).toBeUndefined();
+    expect(button(renewed.title)).toBeDefined();
+    expect(el.textContent).toContain("Needs attention (1)");
+  });
+
+  it("withdraws a prior owner's pending Undo and private rows on switch", async () => {
+    request.mockResolvedValueOnce({ ...initial, items: [protectedNotice] })
+      .mockResolvedValueOnce({ action: "clear", ids: [protectedNotice.id] })
+      .mockResolvedValueOnce({ ...initial, items: [{ ...protectedNotice, cleared: true, visibility_version: "c".repeat(64) }] })
+      .mockResolvedValueOnce({ ...initial, items: [] });
+    await mount();
+    await click("Other records");
+    await click(protectedNotice.title);
+    await click("Clear from review");
+    expect(button("Undo")).toBeDefined();
+    await mount("second");
+    expect(button("Undo")).toBeUndefined();
+    expect(button("History")).toBeUndefined();
+    expect(el.textContent).not.toContain(protectedNotice.title);
   });
 
   it("discards late reports on owner or daemon change", async () => {

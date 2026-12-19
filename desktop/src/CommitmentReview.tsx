@@ -12,6 +12,7 @@ export type Commitment = {
   channel: string; last_event_at: string; last_event: string; due_at: string | null; timezone: string | null;
   private_review_eligible: boolean; attempts: number; actions: Action[]; replacement: Replacement | null;
   attention: "active" | "dismissed" | "history"; dismissible: boolean; can_create_reminder: boolean;
+  cleared?: boolean; visibility_version?: string;
   reminder_request_id?: string;
 };
 export type Inventory = {
@@ -71,11 +72,11 @@ const impact = { history: "History", paused: "Paused", missed: "Missed", at_risk
 const reasons: Record<string, string> = {
   route_unavailable: "The connection is missing or disabled. Check Integrations before trying again.",
   retired_route: "The earlier delivery route is retired. This notice won’t be sent.",
-  linked_record: "A linked or protected record needs separate review. Changes are unavailable here.",
-  unverified_recipient: "The original recipient can’t be verified. Contents and controls are withheld.",
+  linked_record: "This record is protected or linked to other work. The original stays unchanged.",
+  unverified_recipient: "I can’t verify the original recipient. The contents are withheld.",
   legacy_worker: "The earlier scheduler no longer runs. This schedule can’t resume.",
   unsupported_recurrence: "The earlier scheduler no longer runs. Its recurrence can’t be converted or resumed.",
-  unverified_origin: "The original schedule’s ownership or source can’t be verified. Changes are restricted.",
+  unverified_origin: "I can’t verify who created this schedule, so I can’t change it.",
   provider_accepted: "Telegram accepted the message. That doesn’t confirm anyone saw it. Alphonse can finish recording the receipt without sending again.",
   failed_execution: "The last run failed. Check the result before arranging a replacement.",
 };
@@ -125,7 +126,10 @@ function Evidence({ item }: { item: Commitment }) {
   return <>
     <p className="cr-outcome">{unconfirmed
       ? item.channel === "Telegram" ? "I can’t confirm whether this reached Telegram." : "I can’t confirm whether this was delivered."
-      : reasons[item.reason] || "This item needs separate review."}</p>
+      : reasons[item.reason] || "The original outcome is unknown."}</p>
+    {item.attention === "history" && item.visibility_version && <p>{item.cleared
+      ? "Cleared from review. Restoring puts this back in Other records without creating a warning."
+      : "Clear this from review to keep it in History. Nothing will be sent, cancelled or rescheduled."}</p>}
     {item.dismissible && <p>Dismissing this warning keeps the record in history. It won’t send, cancel or reschedule anything.</p>}
     {item.attention === "dismissed" && <p>Warning dismissed. Restoring it brings it back to your attention without changing the original record.</p>}
     {item.kind === "schedule" && item.state === "legacy" && !item.replacement && !item.reminder_request_id && item.actions.includes("cancel") &&
@@ -150,6 +154,20 @@ function Details({ item }: { item: Commitment }) {
 
 type Selection = { item: Commitment; action?: Action | "new" };
 type AttentionChange = { id: string; action: "dismiss" | "restore"; attention: Commitment["attention"] };
+type VisibilityChange = { action: "clear" | "restore"; ids: string[] };
+const inHistory = (item: Commitment) => item.attention === "dismissed" || (item.attention === "history" && item.cleared);
+
+function RecordGroup({ title, expanded, toggle, children }: {
+  title: string; expanded: boolean; toggle: () => void; children: React.ReactNode;
+}) {
+  return <section className="cr-group cr-fold">
+    <button className="wd-text-button" type="button" aria-expanded={expanded} onClick={toggle}>
+      <WorkDashboardIcon name="right" />{title}
+    </button>
+    {expanded && children}
+  </section>;
+}
+
 export function CommitmentPanel({ review, initial, onChanged, onOpenIntegrations }: {
   review: CommitmentReview; initial?: Commitment; onChanged: () => void; onOpenIntegrations?: (channel: string) => void;
 }) {
@@ -157,6 +175,9 @@ export function CommitmentPanel({ review, initial, onChanged, onOpenIntegrations
   const [selection, setSelection] = useState<Selection | undefined>(initial && { item: initial });
   const [notice, setNotice] = useState("");
   const [dismissed, setDismissed] = useState<Commitment>();
+  const [cleared, setCleared] = useState<Commitment[]>([]);
+  const [group, setGroup] = useState<"other" | "history" | undefined>(
+    initial && !isRisk(initial) ? inHistory(initial) ? "history" : "other" : undefined);
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
@@ -166,8 +187,11 @@ export function CommitmentPanel({ review, initial, onChanged, onOpenIntegrations
   const action = selection?.action;
   const selected = selection && data?.items.find(row => row.id === selection.item.id);
   const stale = !!selection && (!selected || selected.version !== selection.item.version
+    || selected.visibility_version !== selection.item.visibility_version
     || (action === "new" ? !selected.reminder_request_id : action && !selected.actions.includes(action)));
   const undo = dismissed && data?.items.find(row => row.id === dismissed.id && row.version === dismissed.version && row.attention === "dismissed");
+  const clearedVersions = new Map(data?.items.filter(row => row.cleared).map(row => [row.id, row.visibility_version]));
+  const canUndoClear = cleared.length > 0 && cleared.every(saved => clearedVersions.get(saved.id) === saved.visibility_version);
   useLayoutEffect(() => {
     if (!selection && !notice && opener.current) {
       opener.current.focus();
@@ -178,10 +202,38 @@ export function CommitmentPanel({ review, initial, onChanged, onOpenIntegrations
     target.focus({ preventScroll: true });
     const dialog = target.closest("dialog");
     if (dialog) dialog.scrollTop = 0;
-  }, [selection, notice, stale, !!data]);
+  }, [selection, notice, stale, !!data, busy]);
   function back() {
     setSelection(undefined);
     setNotice("");
+  }
+  async function changeVisibility(rows: Commitment[], action: VisibilityChange["action"]) {
+    if (pending.current || !rows.length || rows.some(row => row.attention !== "history" || !row.visibility_version)) return;
+    pending.current = true;
+    setBusy(true);
+    const items = rows.map(({ id, visibility_version }) => ({ id, visibility_version }));
+    let receipt: VisibilityChange | undefined;
+    try {
+      receipt = await daemonRequest<VisibilityChange>("owner_commitment_visibility", { action, items });
+    } catch { /* Reconcile against the current view even after a dropped reply. */ }
+    const current = await refresh();
+    const clearing = action === "clear";
+    const updated = new Map(current?.items.map(row => [row.id, row]));
+    const verified = receipt?.action === action && receipt.ids?.length === items.length && items.every((item, index) => {
+      const row = updated.get(item.id);
+      return receipt.ids[index] === item.id && row?.attention === "history" && row.cleared === clearing
+        && row.visibility_version && row.visibility_version !== item.visibility_version;
+    });
+    setDismissed(undefined);
+    setCleared(verified && clearing ? items.map(item => updated.get(item.id)!) : []);
+    setConflict(!verified);
+    setNotice(!verified ? "The change couldn’t be verified. Review the latest records before trying again."
+      : clearing ? (items.length === 1 ? "Record moved to History." : items.length + " records moved to History.")
+        : items.length === 1 ? "Record restored to Other records." : items.length + " records restored to Other records.");
+    if (verified) setGroup(!clearing || current?.items.some(row => row.attention === "history" && !row.cleared) ? "other" : undefined);
+    setSelection(undefined);
+    pending.current = false;
+    setBusy(false);
   }
   async function changeAttention(item: Commitment, action: AttentionChange["action"]) {
     if (pending.current) return;
@@ -198,6 +250,8 @@ export function CommitmentPanel({ review, initial, onChanged, onOpenIntegrations
     const row = current?.items.find(record => record.id === item.id && record.attention === expected);
     const verified = row && reply?.id === item.id && reply.action === action && reply.attention === expected;
     setDismissed(verified && action === "dismiss" ? row : undefined);
+    setCleared([]);
+    if (verified) setGroup(undefined);
     setConflict(!verified);
     setNotice(!verified ? "The change couldn’t be verified. Check the latest warning before trying again."
       : action === "dismiss" ? "Warning dismissed. Record kept in history." : "Warning restored.");
@@ -240,7 +294,7 @@ export function CommitmentPanel({ review, initial, onChanged, onOpenIntegrations
   if (!data || stale) return <>
     <p role="status">{!data ? data === null ? "Couldn’t check your records. Check your connection and owner access." : "Checking your records…"
       : "This item has changed or is no longer available. Review the latest records before making a change."}</p>
-    {conflict && notice && <p role="status">{notice}</p>}
+    {conflict && notice && <p role="status">{data ? notice : "The change couldn’t be verified."}</p>}
     {(data === null || stale) && <button className="wd-button" onClick={() => { setSelection(undefined); void refresh(); }}>Refresh review</button>}
   </>;
   if (action === "new") return selected && <NewReminderFromReview item={selected} onBack={() => setSelection({ item: selected })}
@@ -261,6 +315,10 @@ export function CommitmentPanel({ review, initial, onChanged, onOpenIntegrations
         <button type="button" className="wd-button wd-primary" onClick={() => void resolve(selected, action)}>{actionLabels[action]}</button></div>
     </> : <>
       <div className="cr-actions cr-choices">
+        {selected.attention === "history" && selected.visibility_version &&
+          <button type="button" className="wd-button wd-primary" onClick={() => void changeVisibility([selected], selected.cleared ? "restore" : "clear")}>
+            {selected.cleared ? "Restore to review" : "Clear from review"}
+          </button>}
         {selected.dismissible && <button type="button" className="wd-button wd-primary" onClick={() => void changeAttention(selected, "dismiss")}>Dismiss warning</button>}
         {selected.attention === "dismissed" && <button type="button" className="wd-button" onClick={() => void changeAttention(selected, "restore")}>Restore warning</button>}
         {selected.reason === "route_unavailable" && onOpenIntegrations &&
@@ -278,27 +336,47 @@ export function CommitmentPanel({ review, initial, onChanged, onOpenIntegrations
     </>}
   </section>;
   const { counts, items } = data;
+  const active = items.filter(isRisk);
+  const other = items.filter(row => row.attention === "history" && !row.cleared);
+  const history = items.filter(inHistory);
+  const record = (item: Commitment) => <button type="button" className="cr-row" key={item.id}
+    ref={item.id === opened.current ? opener : undefined}
+    onClick={() => {
+      opened.current = item.id;
+      setNotice(""); setDismissed(undefined); setCleared([]); setSelection({ item });
+    }}>
+    <span><strong>{item.title}</strong><small>
+      {item.attention === "dismissed" && "Warning dismissed · "}
+      {labelFor(item) !== "History" && labelFor(item) + " · "}
+      {item.channel} · {when(item.due_at || item.last_event_at, item.timezone, true)}
+    </small></span>
+    <WorkDashboardIcon name="right" />
+  </button>;
   return <>
     <h3 tabIndex={-1} ref={heading}>Schedules and notices</h3>
-    {notice && (!dismissed || undo) && <div className={conflict ? "wd-question-confirmation" : "cr-plan cr-result"}>
+    {notice && (!dismissed || undo) && (!cleared.length || canUndoClear) && <div className={conflict ? "wd-question-confirmation" : "cr-plan cr-result"}>
       <p role="status">{notice}</p>
       {undo && <button type="button" className="wd-text-button" onClick={() => void changeAttention(undo, "restore")}>Undo</button>}
+      {canUndoClear && <button type="button" className="wd-text-button" onClick={() => void changeVisibility(cleared, "restore")}>Undo</button>}
     </div>}
     <p>{review.risks ? "These records don’t block unrelated work. Review one to see your options." : "No schedules or notices need review."}</p>
-    {[true, false].map(risk => {
-      const rows = items.filter(item => isRisk(item) === risk);
-      return rows.length ? <section className="cr-group" key={String(risk)}>
-        <h3>{risk ? "Needs attention (" + rows.length + ")" : "Other records and history"}</h3>
-        {rows.map(item => <button type="button" className="cr-row" key={item.id}
-          ref={item.id === opened.current ? opener : undefined}
-          onClick={() => { opened.current = item.id; setNotice(""); setDismissed(undefined); setSelection({ item }); }}>
-          <span><strong>{item.title}</strong><small>{item.attention === "dismissed" && "Warning dismissed · "}{labelFor(item)} · {item.channel} · {when(item.due_at || item.last_event_at, item.timezone, true)}</small></span>
-          <WorkDashboardIcon name="right" />
-        </button>)}
-      </section> : null;
-    })}
-    {!!data.history.length && <details className="cr-group"><summary>Resolution history ({counts.resolved} resolved)</summary>
-      {data.history.map(row => <p key={row.id}><strong>{row.title}</strong> · {row.status} · {when(row.resolved_at, "UTC")}</p>)}
-    </details>}
+    {!!active.length && <section className="cr-group"><h3>Needs attention ({active.length})</h3>{active.map(record)}</section>}
+    {!!other.length && <RecordGroup title="Other records" expanded={group === "other"}
+      toggle={() => setGroup(group === "other" ? undefined : "other")}>
+      {other.every(row => row.visibility_version) && <div className="cr-bulk">
+        <p>Move {other.length === 1 ? "this record" : "these records"} to History. Warnings and schedules stay unchanged.</p>
+        <button type="button" className="wd-button" onClick={() => void changeVisibility(other, "clear")}>
+          {other.length === 1 ? "Clear from review" : "Clear all " + other.length}
+        </button>
+      </div>}
+      {other.map(record)}
+    </RecordGroup>}
+    {!!(history.length || data.history.length) && <RecordGroup title="History" expanded={group === "history"}
+      toggle={() => setGroup(group === "history" ? undefined : "history")}>
+      {history.map(record)}
+      {!!data.history.length && <details><summary>Resolution history ({counts.resolved} resolved)</summary>
+        {data.history.map(row => <p key={row.id}><strong>{row.title}</strong> · {row.status} · {when(row.resolved_at, "UTC")}</p>)}
+      </details>}
+    </RecordGroup>}
   </>;
 }

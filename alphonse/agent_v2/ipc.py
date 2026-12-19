@@ -499,7 +499,7 @@ class V2DaemonServer:
                 elif isinstance(request, dict) and request.get('method') in {'experimental_owner_continuation_list', 'experimental_owner_continuation_choose'}:
                     result = self._owner_continuation(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
-                        'owner_commitment_review', 'owner_commitment_resolve',
+                        'owner_commitment_review', 'owner_commitment_resolve', 'owner_commitment_visibility',
                         'owner_commitment_attention', 'owner_commitment_reminder'}:
                     result = self._owner_commitments(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
@@ -893,21 +893,24 @@ class V2DaemonServer:
         return outbox.archive_legacy_tui_owner_item(owner.user_id, params['message_id'], params['review_token'])
 
     def _owner_commitments(self, connection, request):
-        from .commitment_recovery import inventory, resolve, set_attention
+        from .commitment_recovery import desktop_inventory, resolve, set_attention, set_visibility
         from .review_reminder import create_from_review
         operation = {
-            'owner_commitment_review': inventory,
+            'owner_commitment_review': desktop_inventory,
+            'owner_commitment_visibility': set_visibility,
             'owner_commitment_resolve': resolve,
             'owner_commitment_attention': set_attention,
             'owner_commitment_reminder': create_from_review,
         }[request['method']]
-        write = operation is not inventory
+        write = operation is not desktop_inventory
         params = request.get('params')
         expected = {'id', 'version', 'action', 'request_id'} if write else set()
         if operation is create_from_review:
             expected = {'id', 'version', 'message', 'due_at', 'request_id'}
-        if not isinstance(params, dict) or set(params) != expected or not all(
-                isinstance(value, str) and value for value in params.values()):
+        if operation is set_visibility:
+            expected = {'action', 'items'}
+        if (not isinstance(params, dict) or set(params) != expected or
+                (operation is not set_visibility and not all(isinstance(v, str) and v for v in params.values()))):
             raise ValueError('recovery_payload_denied')
         owner = self.daemon.runtime.user_store.admin_user()
         if owner is None:

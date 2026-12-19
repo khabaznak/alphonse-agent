@@ -48,9 +48,26 @@ risks. It grants no authority to change records or contact someone.
 The warning count includes only items with `attention=active`. In **Work →
 Review commitments**, choose **Dismiss warning** to keep a record in history
 without changing the work. Choose **Undo** immediately or open the record
-later and choose **Restore warning**. Back and Escape leave the decision
+later under **History** and choose **Restore warning**. Back and Escape leave the decision
 open. In private conversation, the owner can ask Alphonse to dismiss or
 restore a specific warning. Ask about earlier delivery at any time.
+
+Only active warnings appear expanded when the panel opens. Expand **Other
+records** to see older notices and schedules, including protected records.
+Choose **Clear from review** on one record or **Clear all** for the group.
+Both move records to **History**. Choose **Undo** to reverse the last clear,
+or open a record in **History** and choose **Restore to review** later.
+This returns it to **Other records** without creating a warning.
+
+Desktop saves this list preference separately for each owner. It leaves
+outbox entries, schedules, delivery evidence and permissions intact.
+The `owner_commitment_visibility` request takes an action (`clear` or
+`restore`) and the selected IDs with their observed `visibility_version`.
+The daemon checks all selected records in a single write transaction.
+A stale record or an active warning invalidates the whole request.
+New arrivals stay outside the selection. Desktop checks the result against
+a fresh inventory. The preference survives restart and never suppresses
+a new active warning.
 
 The owner IPC method `owner_commitment_attention` takes the observed `id`,
 `version`, `action` (dismiss or restore) and a stable `request_id`. Each

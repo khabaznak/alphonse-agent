@@ -5,7 +5,9 @@ import sqlite3
 
 import pytest
 
-from alphonse.agent_v2.commitment_recovery import inventory, receipt, resolve, set_attention
+from alphonse.agent_v2.commitment_recovery import (
+    desktop_inventory, inventory, receipt, resolve, set_attention, set_visibility,
+)
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_origin import stage_due_occurrence_locked
 from alphonse.agent_v2.core.io import ChannelAddress
 from alphonse.agent_v2.core.io.outbox import SQLiteOutboundStore
@@ -45,6 +47,68 @@ def _schedule(store, owner, **overrides):
 
 def _request(item, action):
     return dict(id=item['id'], version=item['version'], action=action, request_id='b' * 32)
+
+
+def _visibility(items):
+    return [dict(id=item['id'], visibility_version=item['visibility_version']) for item in items]
+
+
+def test_clear_history_retains_protected_records_and_never_silences_new_risk(home):
+    conn, owner, outbox, schedules = home
+    _notice(outbox, owner, task_id='linked')
+    _notice(outbox, 'local')
+    _schedule(schedules, owner, project_id='revoked')
+    paused = _schedule(schedules, owner, enabled=False)
+    conn.execute('BEGIN IMMEDIATE')
+    before = inventory(conn, owner, now=NOW)
+    items = desktop_inventory(conn, owner, now=NOW)['items']
+    assert len(items) == 4
+    assert all(item['attention'] == 'history' and not item['cleared'] for item in items)
+    assert 'Private' not in json.dumps(items)
+    assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='owner_commitment_visibility'").fetchone()
+    request = _visibility(items)
+    with pytest.raises(ValueError, match='forbidden'):
+        set_visibility(conn, 'member', action='clear', items=request, now=NOW)
+    set_visibility(conn, owner, action='clear', items=request, now=NOW)
+    assert inventory(conn, owner, now=NOW) == before
+    conn.execute("UPDATE v2_scheduled_tasks SET updated_at=?", (NOW.isoformat(),))
+    hidden = desktop_inventory(conn, owner, now=NOW)['items']
+    assert all(item['cleared'] for item in hidden)
+    conn.execute("UPDATE v2_scheduled_tasks SET status='active' WHERE scheduled_task_id=?", (paused,))
+    rows = desktop_inventory(conn, owner, now=NOW)['items']
+    active, = [item for item in rows if item['attention'] == 'active']
+    assert active['schedule_id'] == paused and 'cleared' not in active and 'visibility_version' not in active
+    for action in ('clear', 'restore'):
+        with pytest.raises(ValueError, match='changed'):
+            set_visibility(conn, owner, action=action, items=_visibility(hidden), now=NOW)
+    assert desktop_inventory(conn, owner, now=NOW)['items'] == rows
+    conn.execute("UPDATE v2_users SET is_active=0 WHERE user_id=?", (owner,))
+    with pytest.raises(ValueError, match='forbidden'):
+        set_visibility(conn, owner, action='restore', items=_visibility(hidden[:1]), now=NOW)
+
+
+def test_clear_history_is_atomic_and_rejects_old_clear_after_undo(home):
+    conn, owner, outbox, _ = home
+    _notice(outbox, owner)
+    _notice(outbox, owner, task_id='linked')
+    conn.execute('BEGIN IMMEDIATE')
+    items = desktop_inventory(conn, owner)['items']
+    request = _visibility(items)
+    set_visibility(conn, owner, action='clear', items=request)
+    hidden = desktop_inventory(conn, owner)['items']
+    conn.execute("""CREATE TEMP TRIGGER skip_second BEFORE UPDATE ON owner_commitment_visibility
+        WHEN (SELECT COUNT(*) FROM owner_commitment_visibility WHERE cleared_key='')=1
+        BEGIN SELECT RAISE(IGNORE); END""")
+    with pytest.raises(ValueError, match='changed'):
+        set_visibility(conn, owner, action='restore', items=_visibility(hidden))
+    assert desktop_inventory(conn, owner)['items'] == hidden
+    conn.execute('DROP TRIGGER skip_second')
+    set_visibility(conn, owner, action='restore', items=_visibility(hidden))
+    restored = desktop_inventory(conn, owner)['items']
+    assert not any(row['cleared'] for row in restored)
+    with pytest.raises(ValueError, match='changed'):
+        set_visibility(conn, owner, action='clear', items=request)
+    assert desktop_inventory(conn, owner)['items'] == restored
 
 
 def test_fresh_read_only_repeatable_scans(home):

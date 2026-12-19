@@ -35,6 +35,20 @@ const interrupted: Commitment = { ...schedule, state: "uncertain", title: "Check
   last_event: "worker_claimed", last_event_at: "2026-11-30T15:01:00Z", attempts: 1, reason: "execution_unknown", channel: "Telegram",
   impact: "at_risk", actions: [], replacement: null };
 if (state === "interrupted") items = [interrupted];
+if (state === "backlog") {
+  const quiet: Commitment = { ...schedule, attention: "history", dismissible: false, state: "uncertain",
+    title: "Schedule", private_review_eligible: false, actions: [], replacement: null };
+  items = [
+    interrupted,
+    ...["07-01", "07-13", "07-22", "08-24", "10-17"].map((day, index): Commitment => ({
+      ...notice, id: String(index + 2).repeat(64), title: "Retired notification", reason: "linked_record",
+      last_event_at: `2026-${day}T15:20:00Z`, actions: [],
+    })),
+    { ...quiet, id: "7".repeat(64), schedule_id: "paused", impact: "paused", reason: "linked_record", due_at: null },
+    { ...quiet, id: "8".repeat(64), schedule_id: "unknown", impact: "at_risk", reason: "execution_unknown", attempts: 1 },
+    { ...quiet, id: "9".repeat(64), schedule_id: "unverified", impact: "paused", reason: "unverified_recipient", due_at: "2026-10-03T17:00:00Z" },
+  ];
+}
 if (state === "warnings") items = [
   interrupted,
   { ...interrupted, id: "6".repeat(64), schedule_id: "climbing", channel: "Desktop",
@@ -44,6 +58,13 @@ if (state === "warnings") items = [
 ];
 if (state === "empty") items = [];
 if (state === "quiet") items = items.slice(2);
+const visibilityVersion = () => crypto.randomUUID().replaceAll("-", "").repeat(2);
+for (const item of items) {
+  if (item.attention === "history") {
+    item.cleared = false;
+    item.visibility_version = visibilityVersion();
+  }
+}
 let revoked = false;
 let savedReminder: { id: string; due_at: string; message: string; state: string } | undefined;
 const history: Inventory["history"] = [];
@@ -93,6 +114,25 @@ mockIPC(async (command, payload) => {
       if (revoked) throw new Error("Access denied");
       return structuredClone({ items, counts: { legacy: items.filter(i => i.state === "legacy").length,
         uncertain: items.filter(i => i.state === "uncertain").length, pending: 0, due: 0, resolved: history.length }, history });
+    case "owner_commitment_visibility": {
+      const { action, items: targets } = params as unknown as {
+        action: string; items: { id: string; visibility_version: string }[];
+      };
+      if (revoked || state === "revoked") { revoked = true; throw new Error("Access denied"); }
+      if (!["clear", "restore"].includes(action) || !targets.length || new Set(targets.map(t => t.id)).size !== targets.length)
+        throw new Error("Invalid selection");
+      const selected = targets.map(target => {
+        const item = items.find(i => i.id === target.id && i.visibility_version === target.visibility_version);
+        if (!item || item.attention !== "history" || item.cleared !== (action === "restore")) throw new Error("Invalid selection");
+        return item;
+      });
+      if (state === "conflict") { selected[0].visibility_version = visibilityVersion(); throw new Error("Conflict"); }
+      for (const item of selected) {
+        item.cleared = action === "clear";
+        item.visibility_version = visibilityVersion();
+      }
+      return { action, ids: selected.map(item => item.id) };
+    }
     case "owner_commitment_attention": {
       const item = items.find(i => i.id === params.id && i.version === params.version);
       if (!item || !(params.action === "dismiss" ? item.dismissible : params.action === "restore" && item.attention === "dismissed"))
