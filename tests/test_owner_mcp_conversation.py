@@ -745,9 +745,9 @@ def test_telegram_uses_shared_tool_access_for_lookup_and_control(owner_worker, m
         from alphonse.agent_v2.core.intelligence.simple_loop import owner_telegram_handoff
         dispatch = owner_telegram_handoff.dispatch_telegram_reply
 
-        def revoke_then_dispatch(checkpoint, context, *, send):
+        def revoke_then_dispatch(checkpoint, context, *, send, prepare_send=None):
             revoke_access()
-            return dispatch(checkpoint, context, send=send)
+            return dispatch(checkpoint, context, send=send, prepare_send=prepare_send)
 
         monkeypatch.setattr(owner_telegram_handoff, 'dispatch_telegram_reply', revoke_then_dispatch)
     reply = turn('La del porche.')

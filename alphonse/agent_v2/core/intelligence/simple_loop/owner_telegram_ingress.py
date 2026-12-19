@@ -70,8 +70,9 @@ def _allowed(conn, integration_id, provider_user_id, chat_id):
     return row
 
 
-def enqueue_telegram_owner(queue: SQLiteMessageQueue, *, integration_id: str, update: dict) -> str:
-    """Persist one authenticated-by-caller text update, without dispatching it.
+def enqueue_telegram_owner(queue: SQLiteMessageQueue, *, integration_id: str, update: dict,
+                           attachment=None, expected_owner=None) -> str:
+    """Persist one authenticated-by-caller update, without dispatching it.
 
     Identity, integration, inbox and history are checked and written in a
     single transaction. Duplicate updates resolve to the original message;
@@ -89,10 +90,18 @@ def enqueue_telegram_owner(queue: SQLiteMessageQueue, *, integration_id: str, up
     if (not isinstance(sender, dict) or sender.get('is_bot') is True or not isinstance(chat, dict)
             or chat.get('type') != 'private' or type(sender.get('id')) is not int
             or type(chat.get('id')) is not int or type(msg.get('message_id')) is not int
-            or not isinstance(msg.get('text'), str) or not msg['text'].strip()):
+            or (attachment is None and (not isinstance(msg.get('text'), str) or not msg['text'].strip()))):
         raise ValueError('telegram_owner_update_invalid')
     provider_user_id, chat_id, provider_message_id = str(sender['id']), str(chat['id']), str(msg['message_id'])
-    prompt, integration_id = msg['text'].strip(), integration_id.strip()
+    integration_id = integration_id.strip()
+    media_metadata = {}
+    if attachment is None:
+        prompt = msg['text'].strip()
+    else:
+        from alphonse.agent_v2.owner_media import prepare_media
+        if expected_owner is None:
+            raise PermissionError('telegram_owner_identity_denied')
+        prompt, media_metadata = prepare_media(msg.get('caption', ''), [attachment])
     update_digest = _digest([integration_id, update_id, provider_user_id, chat_id, provider_message_id, prompt])
     with queue._connect() as conn:
         conn.execute('BEGIN IMMEDIATE')
@@ -101,7 +110,7 @@ def enqueue_telegram_owner(queue: SQLiteMessageQueue, *, integration_id: str, up
         ensure_telegram_origin_schema(conn)
         ensure_telegram_receipt_schema(conn)
         owner = _allowed(conn, integration_id, provider_user_id, chat_id)
-        if owner is None:
+        if owner is None or (expected_owner is not None and dict(owner) != expected_owner):
             raise PermissionError('telegram_owner_identity_denied')
         previous = conn.execute('''SELECT o.*,q.prompt FROM v2_owner_telegram_ingress o
             LEFT JOIN v2_inbound_messages q ON q.message_id=o.message_id
@@ -115,12 +124,15 @@ def enqueue_telegram_owner(queue: SQLiteMessageQueue, *, integration_id: str, up
         message_id, event_id = uuid4().hex, str(uuid4())
         timestamp = datetime.now(timezone.utc).isoformat()
         metadata = json.dumps({'intelligence_engine': 'single_loop_experimental',
-            'intelligence_schema_version': 1, 'routing_disposition': 'pdca_task'}, sort_keys=True)
+            'intelligence_schema_version': 1, 'routing_disposition': 'pdca_task', **media_metadata}, sort_keys=True)
         payload = [message_id, timestamp, prompt, owner['user_id'], '', '', '', '', metadata]
         conn.execute('''INSERT INTO v2_inbound_messages
             (message_id,sequence,timestamp,prompt,user_id,project_id,tag,correlation_id,memory_session_id,
              metadata_json,queued_at,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending')''',
             (message_id, time.time_ns(), timestamp, prompt, owner['user_id'], '', '', '', '', metadata, timestamp))
+        if attachment is not None:
+            from alphonse.agent_v2.owner_media import store_media
+            store_media(conn, message_id, [attachment])
         from alphonse.agent_v2.conversations import SQLiteConversationStore
         event = SQLiteConversationStore._record(conn, event_id=event_id, owner=owner['user_id'],
             project='', session='', role='user', message=prompt, source='telegram',

@@ -68,7 +68,7 @@ def resolve_owner_question(conn: Any, owner: str, message_id: str, *, allow_answ
         selected = metadata['owner_read_selected_draft']
         pickup = metadata['owner_read_desktop_pickup_started']
         observations = metadata['owner_read_observations']
-        allowed_metadata = {'intelligence_engine', 'intelligence_schema_version', 'routing_disposition',
+        allowed_metadata = {'intelligence_engine', 'intelligence_schema_version', 'routing_disposition', 'owner_media',
                             'owner_clarification', 'owner_followup', 'owner_failed_request', 'owner_steering_included_projection', 'owner_host_bash_history', STATE_KEY, 'owner_read_observations',
                             'owner_read_selected_draft', 'owner_read_desktop_pickup_started', 'owner_household_view',
                             ACTION_LIMIT_KEY, HOST_ACTION_LIMIT_KEY, HOST_TOKEN_LIMITS_KEY, OWNER_REPLY_LANGUAGE_KEY}

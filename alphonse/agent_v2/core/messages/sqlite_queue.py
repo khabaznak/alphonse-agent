@@ -102,6 +102,7 @@ class SQLiteMessageQueue:
         return queued
 
     def enqueue_trusted_local_owner(self, *, prompt: str, peer_uid: int,
+                                    attachments: list[dict] | None = None,
                                     reply_to_message_id: str | None = None,
                                     require_pending_question: bool = False,
                                     pending_question_text: str | None = None,
@@ -120,6 +121,13 @@ class SQLiteMessageQueue:
             raise ValueError('owner_ingress_unavailable')
         if type(peer_uid) is not int or peer_uid != os.getuid():
             raise PermissionError('owner_ingress_peer_denied')
+        media = {}
+        if attachments is not None:
+            if separate_conversation or any(item is not None for item in (
+                    reply_to_message_id, failed_request_message_id, _authority_binding)):
+                raise ValueError('owner_media_invalid')
+            from alphonse.agent_v2.owner_media import prepare_media, store_media
+            prompt, media = prepare_media(prompt, attachments)
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError('prompt_required')
         if type(return_receipt) is not bool:
@@ -161,7 +169,7 @@ class SQLiteMessageQueue:
                 raise PermissionError('owner_ingress_admin_unavailable')
             actor = str(admin['user_id'])
             metadata_fields = {'intelligence_engine': 'single_loop_experimental',
-                'intelligence_schema_version': 1, 'routing_disposition': 'pdca_task'}
+                'intelligence_schema_version': 1, 'routing_disposition': 'pdca_task', **media}
             if separate_conversation:
                 metadata_fields['separate_conversation'] = True
             if max_tool_actions is not None:
@@ -185,6 +193,8 @@ class SQLiteMessageQueue:
                 (message_id,sequence,timestamp,prompt,user_id,project_id,tag,correlation_id,memory_session_id,
                  metadata_json,queued_at,status) VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending')""",
                 (message_id, time.time_ns(), timestamp, prompt.strip(), actor, '', '', '', '', metadata, timestamp))
+            if attachments is not None:
+                store_media(conn, message_id, attachments)
             # Conversation schema must already be initialized by the host. A
             # failed history write rolls back queue and origin together; never
             # initialize a second store or project files from inside this lock.
@@ -412,6 +422,10 @@ class SQLiteMessageQueue:
                        'tag', 'correlation_id', 'memory_session_id', 'metadata_json')]
             expected_metadata = {'intelligence_engine': 'single_loop_experimental',
                                  'intelligence_schema_version': 1, 'routing_disposition': 'pdca_task'}
+            if _owner_ingress_matches(conn, row, payload):
+                original = json.loads(row['metadata_json'])
+                if 'owner_media' in original:
+                    expected_metadata['owner_media'] = original['owner_media']
             if (not _owner_ingress_matches(conn, row, payload)
                     or row['metadata_json'] != json.dumps(expected_metadata, sort_keys=True)
                     or row['status'] not in {'pending', 'processing'}
@@ -1319,7 +1333,7 @@ def finalized_owner_history_matches(conn: sqlite3.Connection, message_id: str, o
             return False
         metadata = raw['metadata']
         source_metadata = {key: metadata[key] for key in ('intelligence_engine', 'intelligence_schema_version', 'routing_disposition')}
-        optional = ('owner_clarification', 'owner_followup', 'owner_failed_request',
+        optional = ('owner_media', 'owner_clarification', 'owner_followup', 'owner_failed_request',
                     'separate_conversation', 'max_tool_actions')
         source_metadata.update({key: metadata[key] for key in optional if key in metadata})
         payload = [message_id, origin['created_at'], raw['goal'], raw['user'], raw['project_id'],

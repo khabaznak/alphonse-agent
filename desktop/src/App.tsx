@@ -2,6 +2,8 @@ import { useIntegrationRecovery } from "./useIntegrationRecovery";
 import { INTEGRATION_AUTHORITY_CHANGED, type DiagnosticSettingsTarget } from "./integrationDiagnostic";
 import { draftQuestionAboutRequest, quotedRequestText } from "./conversationFollowup";
 import { FailedReferenceNotice } from "./FailedReferenceNotice";
+import { MediaToolsSettingsSection, useConversationMedia } from "./ConversationMedia";
+import { ReadingOwner, VoicePreference, stopReading } from "./ReadAloud";
 import { ConversationComposer } from "./ConversationComposer";
 import { ConversationSuggestion } from "./ConversationSuggestion";
 import { draftTaskChanged, readConversationSendMode, writeConversationSendMode, type ConversationSendMode, type DraftTask } from "./conversationSendMode";
@@ -74,7 +76,7 @@ import { readDismissedScheduledSurfaces, rememberDismissedScheduledSurface, with
 import { avatarState, avatarStateLabel, capdActivityLabel, canOpenSettingsSection, isCurrentDesktopAdmin, type Workspace, SETTINGS_SECTIONS } from "./layoutState";
 import { DesktopPollCycle, pollForKnownUser, reconcileQuestionSurfaces, reuseQuestions, withoutTaskProgressSurfaces } from "./pollState";
 import { appendQueueSample, type QueueSample } from "./queueHistory";
-import type { ActivityEvent, ChatMessage, CodeModeSettings, MediaToolsSettings, MemorySettings, Project, Question, SystemOneSettings, WebToolsSettings } from "./types";
+import type { ActivityEvent, ChatMessage, CodeModeSettings, MemorySettings, Project, Question, SystemOneSettings, WebToolsSettings } from "./types";
 
 type Modal = "onboarding" | null;
 type SettingsTab = (typeof SETTINGS_SECTIONS)[number][0];
@@ -1157,6 +1159,11 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     }
   }, [prompt, dreamDraft, user, isAdmin, connected]);
   const killSwitchRequested = !dreamDraft && command === "/killswitch" && !selectedFailure;
+  const canAttach = connected && ownerOnly && isAdmin && !ownerConversationBusy && !activeConversationMessageId
+    && !ownerReplyTarget && !selectedFailure && !dreamDraft && !composerProject && !command.startsWith("/");
+  const [sendingMedia, setSendingMedia] = useState(false);
+  const media = useConversationMedia(isAdmin ? user : "", workspace === "conversation", canAttach, sendingMedia);
+  useEffect(() => stopReading, [user, workspace, connected, isAdmin]);
   const reviewDraft = Boolean(prompt.trim()) && !killSwitchRequested && (draftNeedsReview || draftTaskChanged(draftTask, activeConversationMessageId));
   useEffect(() => {
     if (!prompt.trim()) { setDraftTask(undefined); setDraftNeedsReview(false); }
@@ -1178,12 +1185,14 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     const draftSnapshot = prompt;
     const limitSnapshot = toolActionLimit;
     const value = draftSnapshot.trim();
-    if (!value) return;
+    if (!killSwitchRequested && (media.blockSend || (media.pending && mode !== "normal"))) return;
+    if (!value && !media.attachments.length) return;
     if (dreamDraft && (dreamDraft.owner !== user || !connected || !isAdmin || value.startsWith("/") || mode !== "normal" || ownerReplyTarget || selectedFailure)) {
       setError("Send this suggestion as a new everyday request after other work finishes.");
       return;
     }
     if (killSwitchRequested) {
+      media.cancel();
       setPrompt("");
       try {
         const result = await daemonRequest<{ status: string }>("trigger_killswitch", { actor_user_id: user });
@@ -1283,8 +1292,12 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         }
         setOwnerConversationBusy(true);
         const submittedAt = new Date().toISOString();
+        if (media.attachments.length) setSendingMedia(true);
         const queued = await ownerConversation.send(messagePrompt, ownerReplyTarget || undefined, selectedFailure?.id,
-          mode === "separate" ? expectedActiveMessageId : undefined, maxToolActions, workReply);
+          mode === "separate" ? expectedActiveMessageId : undefined, maxToolActions, workReply, media.attachments)
+          .finally(() => setSendingMedia(false));
+        if (ownerConversationRef.current !== ownerConversation) return;
+        media.accepted();
         if (dreamDraft) {
           setDreamDraft(undefined);
           void dreamAction(dreamDraft.id, "dismiss").catch(() => setError("Request submitted. Couldn’t dismiss the suggestion."));
@@ -1300,7 +1313,8 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         const acceptedDay = messageLocalDay(acceptedAt, timezone) || localDay(timezone);
         conversationDayRef.current = acceptedDay;
         setConversationDay(acceptedDay);
-        appendMessage({ id: queued.message_id, role: "user", content: messagePrompt,
+        const submitted = [messagePrompt, media.attachments.map(file => "[" + file.name + "]").join("\n")].join("\n\n").trim();
+        appendMessage({ id: queued.message_id, role: "user", content: submitted,
           created_at: acceptedAt, project_id: "", source: "desktop" });
         setActivity("doing");
         await Promise.all([poll(), ownerReplyTarget ? refreshOwnerQuestions() : undefined]);
@@ -1577,12 +1591,12 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         </header>
         {error && <div className="error" role="alert">{error}</div>}
         <div id="conversation-timeline" className="timeline" ref={timelineRef} tabIndex={-1} aria-live="polite" onScroll={rememberPosition}>
-          {timelineNodes}
+          <ReadingOwner.Provider value={user}>{timelineNodes}</ReadingOwner.Provider>
           {calendarHistory.truncated && <p>Showing the latest 100 Calendar approvals for this day.</p>}
           {ownerConversationWorking && !activeTimelineMessageId && conversationDay === localDay(timezone) && <ConversationActivity startedAt={activityStartedAt} />}
           {isAdmin && connected && workspace === "conversation" && conversationDay === localDay(timezone) &&
             <DreamSuggestions key={`dream:${user}`} draftId={dreamDraft?.id}
-              blocked={!!(prompt || ownerReplyTarget || composerProject || activeConversationMessageId || ownerConversationBusy || dreamDraft)}
+              blocked={!!(prompt || media.pending || ownerReplyTarget || composerProject || activeConversationMessageId || ownerConversationBusy || dreamDraft)}
               onWithdraw={() => { setPrompt(""); setDreamDraft(undefined); setError("This suggestion is no longer available. Its draft was removed."); }}
               onDraft={(id, draft) => {
                 setDreamDraft({ owner: user, id });
@@ -1602,7 +1616,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             <A2uiSurfaceView surface={activeSurface} clientId={clientId} user={user} onDone={poll} onDismiss={dismissScheduledSurface} onAction={(result) => { if (result.action === "view_scheduled_task" && typeof result.scheduled_task_id === "string") { dismissScheduledSurface(activeSurface.surfaceId); openWork({ kind: "schedule", id: result.scheduled_task_id }); } }} />
           )}
           {activeConversationMessageId && !connected && <p className="conversation-active-task" role="status">Connection lost. The status of this request is unknown until Alphonse reconnects.</p>}
-          <OwnerSavedDrafts items={ownerDrafts} prompt={prompt} onCheck={(draft) => { void daemonRequest("experimental_owner_composer_reconcile", {id: draft.id}).then(() => { if (uncertainFollowup.current?.id === draft.id) uncertainFollowup.current = null; return poll(); }).catch(() => setError("Submission could not be checked.")); }} onRestore={(draft) => { setPrompt(draft.prompt); }} onDelete={(draft) => { void daemonRequest("experimental_owner_composer_delete", {id: draft.id}).then(() => poll()).catch(() => setError("The saved draft could not be deleted.")); }} />
+          <OwnerSavedDrafts items={ownerDrafts} prompt={prompt} mediaPending={media.pending} onCheck={(draft) => { void daemonRequest("experimental_owner_composer_reconcile", {id: draft.id}).then(() => { if (uncertainFollowup.current?.id === draft.id) uncertainFollowup.current = null; return poll(); }).catch(() => setError("Submission could not be checked.")); }} onRestore={(draft) => { setPrompt(draft.prompt); }} onDelete={(draft) => { void daemonRequest("experimental_owner_composer_delete", {id: draft.id}).then(() => poll()).catch(() => setError("The saved draft could not be deleted.")); }} />
           <OwnerSteering items={ownerSteering.user === user ? ownerSteering.items : []} onRemove={(id) => { void daemonRequest("experimental_owner_steer_remove", {id}).then(() => poll()).catch(() => setError("Steering could not be cleared; the request or a dependent follow-up may still need it.")); }} />
           <OwnerFollowups items={ownerFollowups} onRemove={(id) => { void daemonRequest("experimental_owner_followup_remove", { id }).then(() => poll()).catch(() => setError("The follow-up could not be removed; refresh its status.")); }} />
           {selectedFailure && <FailedReferenceNotice id={selectedFailure.id} createdAt={selectedFailure.createdAt} timezone={timezone} unavailable={failedReferenceError === selectedFailure.id} removeRef={failedReferenceRemoveRef} onRemove={() => { setFailedReference(null); setFailedReferenceError(""); textareaRef.current?.focus(); }} />}
@@ -1610,7 +1624,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             pendingQuestion={liveWorkReply.current?.id === ownerReplyTarget ? liveWorkReply.current : undefined} disabled={ownerConversationBusy}
             onSelect={() => { liveWorkReply.current = undefined; setOwnerReplyTarget(""); setOwnerClarificationNotice(""); textareaRef.current?.focus(); }} />}
           </div>
-          <ConversationComposer prompt={prompt} task={activeConversationMessageId}
+          <ConversationComposer media={isAdmin && ownerOnly ? media : undefined} prompt={prompt} task={activeConversationMessageId}
             actionLimit={ownerConversation && (!activeConversationMessageId || toolActionLimit.trim()
               || ownerConversation.canSendSeparateRequest(activeConversationMessageId))
               ? { value: toolActionLimit, onChange: changeToolActionLimit } : undefined}
@@ -1813,6 +1827,8 @@ function SettingsWorkspace({ active, isAdmin, canEditHousehold, onRefreshHouseho
     </div>}
     {visitedSections.has("appearance") && <div hidden={tab !== "appearance"}><AppearanceSettingsSection value={desktopStyle} onChange={onDesktopStyleChange} mascotMotion={mascotMotion} onMascotMotionChange={onMascotMotionChange} onSkills={isAdmin ? () => onNavigate("skills") : undefined} onWidgets={onWidgets} /></div>}
     {visitedSections.has("tools") && isAdmin && <div hidden={tab !== "tools"} className="tools-settings">
+      <VoicePreference owner={user} />
+      <MediaToolsSettingsSection />
       <TrustedLocalBashSettings />
       <OwnerContinuationSettings />
       <CodeModeSettingsSection user={user} />
@@ -1828,7 +1844,6 @@ function SettingsWorkspace({ active, isAdmin, canEditHousehold, onRefreshHouseho
         </>}
         {!web && webNotice && <p role="status">{webNotice}</p>}
       </section>
-      <div className="setting-group"><MediaToolsSettingsSection /></div>
     </div>}
     {visitedSections.has("integrations") && <div hidden={tab !== "integrations"} className="mcp-workspace"><IntegrationsWorkspace key={`${user}:${integrationsOverviewRevision}:${calendarTarget.revision}`} calendarRequested={calendarTarget.capability} user={user} isAdmin={isAdmin} active={active && tab === "integrations"} outlookRequested={outlookRequested} onOutlookOpened={onOutlookOpened} gmailRequested={gmailRequested} onGmailOpened={onGmailOpened} diagnosticTarget={diagnosticTarget} onCompleteDiagnostic={onCompleteDiagnostic} onReturnDiagnostic={onReturnDiagnostic} mcpSetupRequest={mcpSetupRequest} onCancelMcpSetup={onCancelMcpSetup} onConversation={onConversation} /></div>}
     {visitedSections.has("dreaming") && isAdmin && <div hidden={tab !== "dreaming"}><DreamSettings key={user} active={active && tab === "dreaming"} /></div>}
@@ -1956,71 +1971,6 @@ function AppearanceSettingsSection({ value, onChange, mascotMotion, onMascotMoti
     <div className="mockup-settings-row"><div><h3>Widget drawer</h3><p>Keep useful widgets at hand.</p></div><button onClick={onWidgets}>Explore widgets</button></div>
     <p className="mockup-settings-note">Motion follows your system’s reduced-motion preference. Fonts are available offline.</p>
   </section>;
-}
-
-function MediaToolsSettingsSection() {
-  const [settings, setSettings] = useState<MediaToolsSettings | null>(null); const [notice, setNotice] = useState(""); const [verifying, setVerifying] = useState<"" | "tts" | "stt">(""); const [samples, setSamples] = useState<Record<string, string>>({ tts: "Alphonse text-to-speech verification.", stt: "" });
-  const [recording, setRecording] = useState(false); const recorder = useRef<MediaRecorder | null>(null); const recordingStartedAt = useRef(0); const recordingTimeout = useRef<number | null>(null);
-  const load = async () => { const current = await daemonRequest<{ user: { user_id: string } | null }>("current_user"); if (!current.user) return; const result = await daemonRequest<{ settings: MediaToolsSettings }>("media_tools_settings", { actor_user_id: current.user.user_id }); setSettings(result.settings); };
-  useEffect(() => { void load().catch((cause: unknown) => setNotice(cause instanceof Error ? cause.message : "Media Tools unavailable")); }, []);
-  const save = async (kind: "tts" | "stt") => { if (!settings) return; try { const current = await daemonRequest<{ user: { user_id: string } | null }>("current_user"); if (!current.user) return; const result = await daemonRequest<{ settings: MediaToolsSettings }>("save_media_tools_settings", { actor_user_id: current.user.user_id, kind, values: settings[kind] }); setSettings(result.settings); setNotice(`${kind.toUpperCase()} saved; verify it to mark it ready.`); } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Save failed"); } };
-  const verify = async (kind: "tts" | "stt") => { setVerifying(kind); setNotice(`Verifying ${kind.toUpperCase()}… this may take a while while the local model loads.`); try { const current = await daemonRequest<{ user: { user_id: string } | null }>("current_user"); if (!current.user) return; const result = await daemonRequest<{ settings: MediaToolsSettings; result: { exception?: { message?: string } } }>("verify_media_tools", { actor_user_id: current.user.user_id, kind, sample: samples[kind] }); setSettings(result.settings); setNotice(result.result.exception?.message || `${kind.toUpperCase()} verified.`); } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Verification failed"); } finally { setVerifying(""); } };
-  const stopTracks = (stream: MediaStream | null) => stream?.getTracks().forEach((track) => track.stop());
-  const stopRecording = () => { if (recordingTimeout.current !== null) { window.clearTimeout(recordingTimeout.current); recordingTimeout.current = null; } if (recorder.current?.state === "recording") recorder.current.stop(); };
-  const startRecording = async () => {
-    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") { setNotice("This Alphonse Desktop build does not expose microphone capture. Update or rebuild the desktop app so macOS can grant microphone access."); return; }
-    try {
-      const current = await daemonRequest<{ user: { user_id: string } | null }>("current_user"); if (!current.user || !settings) return;
-      const saved = await daemonRequest<{ settings: MediaToolsSettings }>("save_media_tools_settings", { actor_user_id: current.user.user_id, kind: "stt", values: settings.stt }); setSettings(saved.settings);
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const preferredType = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"].find((value) => MediaRecorder.isTypeSupported(value)) || "";
-      const chunks: BlobPart[] = []; const instance = new MediaRecorder(stream, preferredType ? { mimeType: preferredType } : undefined);
-      recorder.current = instance; recordingStartedAt.current = Date.now(); setRecording(true); setNotice("Recording… speak a short message, then stop and verify.");
-      instance.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-      instance.onerror = () => { stopTracks(stream); setRecording(false); setNotice("The microphone recording failed."); };
-      instance.onstop = async () => {
-        recorder.current = null; stopTracks(stream); setRecording(false);
-        const durationMs = Date.now() - recordingStartedAt.current; const blob = new Blob(chunks, { type: instance.mimeType || preferredType });
-        if (!blob.size) { setNotice("No audio was recorded. Please try again."); return; }
-        setVerifying("stt"); setNotice("Transcribing your recording…");
-        try {
-          const current = await daemonRequest<{ user: { user_id: string } | null }>("current_user"); if (!current.user) return;
-          const result = await daemonRequest<{ settings: MediaToolsSettings; result: { exception?: { message?: string } } }>("verify_stt_recording", { actor_user_id: current.user.user_id, audio_base64: await blobToBase64(blob), mime_type: blob.type || preferredType, duration_ms: durationMs });
-          setSettings(result.settings); setNotice(result.result.exception?.message || `STT verified. Transcript: ${result.settings.stt.verification.preview}`);
-        } catch (cause) { setNotice(cause instanceof Error ? cause.message : "STT verification failed"); } finally { setVerifying(""); }
-      };
-      instance.start(); recordingTimeout.current = window.setTimeout(stopRecording, 30_000);
-    } catch (cause) { setRecording(false); setNotice(cause instanceof DOMException && cause.name === "NotAllowedError" ? "Microphone permission was denied. Allow microphone access and try again." : cause instanceof Error ? cause.message : "Could not start the microphone."); }
-  };
-  useEffect(() => () => { if (recordingTimeout.current !== null) window.clearTimeout(recordingTimeout.current); stopRecording(); }, []);
-  if (!settings) return <section><h3>Local Media Tools</h3><p>{notice || "Loading…"}</p></section>;
-  const field = (kind: "tts" | "stt", key: string, label: string, type = "text") => <div className="input-row"><label>{label}<input type={type} value={String((settings[kind] as Record<string, unknown>)[key] ?? "")} onChange={(event) => setSettings({ ...settings, [kind]: { ...settings[kind], [key]: type === "number" ? Number(event.target.value) : event.target.value } })} /></label></div>;
-  const toggle = (kind: "tts" | "stt", key: string, label: string) => <label className="setting-row"><input type="checkbox" checked={Boolean((settings[kind] as Record<string, unknown>)[key])} onChange={(event) => setSettings({ ...settings, [kind]: { ...settings[kind], [key]: event.target.checked } })} /> {label}</label>;
-  const verification = (kind: "tts" | "stt") => <p>{verifying === kind && <><span className="verification-spinner" aria-label="Verifying" /> Verifying {kind.toUpperCase()}… </>}Ready: {String(settings[kind].available)}. {settings[kind].verification.error || settings[kind].verification.preview || "Not yet verified."}</p>;
-  const verifyLabel = (kind: "tts" | "stt", label: string) => verifying === kind ? `Verifying ${kind.toUpperCase()}…` : label;
-  return <section className="media-tools-settings">
-    <div className="setting-group-heading"><h3>Local Media Tools</h3><p>Install models and runtimes separately, then save and verify each backend. Images are processed by the selected inference model; skills guide their interpretation.</p></div>
-    <section className="media-tool-panel">
-      <div className="media-tool-panel-heading"><h4>Qwen TTS</h4><span className={`feature-status ${settings.tts.enabled ? "enabled" : "disabled"}`}>{settings.tts.enabled ? "Enabled" : "Disabled"}</span></div>{toggle("tts", "enabled", "Enable Qwen TTS")}{field("tts", "model_id", "Model ID or local path")}{field("tts", "device_map", "Device map")}{field("tts", "dtype", "Precision")}{field("tts", "language", "Language")}{field("tts", "speaker", "Speaker")}{field("tts", "instruct", "Voice instruction")}{field("tts", "attn_implementation", "Attention implementation")}{toggle("tts", "local_files_only", "Use local model files only")}{verification("tts")}
-      <div className="input-row"><label>Test phrase<input disabled={verifying !== ""} value={samples.tts} onChange={(event) => setSamples({ ...samples, tts: event.target.value })} /></label></div>
-      <div className="settings-save-actions"><button disabled={verifying !== ""} onClick={() => void save("tts")}>Save TTS</button><button disabled={verifying !== ""} onClick={() => void verify("tts")}>{verifyLabel("tts", "Verify Qwen TTS")}</button></div>
-      {settings.platform === "darwin" && <p>macOS say fallback: {settings.say_available ? "available" : "not found"}.</p>}
-    </section>
-    <section className="media-tool-panel">
-      <div className="media-tool-panel-heading"><h4>Whisper STT</h4><span className={`feature-status ${settings.stt.enabled ? "enabled" : "disabled"}`}>{settings.stt.enabled ? "Enabled" : "Disabled"}</span></div>{toggle("stt", "enabled", "Enable Whisper STT")}{field("stt", "executable_path", "Whisper executable")}{field("stt", "model", "Model")}{field("stt", "default_language", "Default language")}{verification("stt")}
-      <p>Record a short message to confirm that Whisper can hear and transcribe it. The recording is deleted immediately after verification.</p>
-      <div className="settings-save-actions"><button disabled={verifying !== ""} onClick={() => void (recording ? stopRecording() : startRecording())}>{recording ? "Stop & verify recording" : "Start microphone test"}</button></div>
-      <div className="input-row"><label>Audio sample path (advanced)<input disabled={verifying !== "" || recording} value={samples.stt} onChange={(event) => setSamples({ ...samples, stt: event.target.value })} /></label></div>
-      <div className="settings-save-actions"><button disabled={verifying !== "" || recording} onClick={() => void save("stt")}>Save STT</button><button disabled={verifying !== "" || recording} onClick={() => void verify("stt")}>{verifyLabel("stt", "Verify Whisper file")}</button></div>
-    </section>
-    {notice && <p role="status">{notice}</p>}
-  </section>;
-}
-
-async function blobToBase64(blob: Blob): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer()); let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-  return btoa(binary);
 }
 
 type ManagedAddress = { address_id: string; integration_id: string; provider_key: string; provider_user_id: string; channel_target: string; is_preferred: boolean };

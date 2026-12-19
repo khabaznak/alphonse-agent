@@ -509,6 +509,8 @@ class V2DaemonServer:
                         raise PermissionError('dream_unavailable')
                     self._local_peer_uid(connection)
                     result = self.daemon.dreaming.request(request['method'], request.get('params'))
+                elif isinstance(request, dict) and request.get('method') in {'owner_media_settings', 'save_owner_media_settings'}:
+                    result = self._owner_media_settings(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {'get_owner_continuation_settings', 'set_owner_continuation_settings'}:
                     result = self._owner_continuation_settings(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
@@ -791,13 +793,25 @@ class V2DaemonServer:
             return {'results': deliveries.list_pending(owner.user_id)}
         return deliveries.acknowledge(owner.user_id, params['id'])
 
+    def _owner_media_settings(self, connection, request):
+        from alphonse.agent_v2.owner_media import media_settings
+        if (not self.experimental_owner_ingress or not self.daemon.experimental_owner_only
+                or request.get('version') != PROTOCOL_VERSION):
+            raise PermissionError('owner_media_unavailable')
+        self._local_peer_uid(connection)
+        params = request.get('params')
+        save = request['method'] == 'save_owner_media_settings'
+        if not isinstance(params, dict) or set(params) != ({'telegram_media', 'telegram_voice'} if save else set()):
+            raise ValueError('owner_media_invalid')
+        return media_settings(self.daemon.runtime.queue.db_path, values=params if save else None)
+
     def _owner_ingress(self, connection, request):
         if not self.experimental_owner_ingress:
             raise PermissionError('owner_ingress_unavailable')
         if request.get('version') != PROTOCOL_VERSION:
             raise ValueError('daemon_protocol_version_unsupported')
         params = request.get('params')
-        allowed_fields = {'prompt', 'reply_to_message_id', 'failed_request_message_id',
+        allowed_fields = {'prompt', 'attachments', 'reply_to_message_id', 'failed_request_message_id',
                           'separate_conversation', 'max_tool_actions',
                           'require_pending_question', 'pending_question_text', 'pending_question_revision'}
         if self.experimental_authority_ingress:
@@ -805,6 +819,9 @@ class V2DaemonServer:
         if (not isinstance(params, dict) or 'prompt' not in params
                 or set(params) - allowed_fields):
             raise ValueError('owner_ingress_payload_denied')
+        if 'attachments' in params and (not isinstance(params['attachments'], list)
+                or not getattr(self.daemon, 'experimental_owner_only', False) or self.experimental_authority_ingress):
+            raise ValueError('owner_media_invalid')
         if 'separate_conversation' in params and (params['separate_conversation'] is not True
                 or self.experimental_authority_ingress
                 or not getattr(self.daemon, 'experimental_owner_only', False)
@@ -844,6 +861,7 @@ class V2DaemonServer:
         if type(queue) is not SQLiteMessageQueue:
             raise PermissionError('owner_ingress_unavailable')
         return queue.enqueue_trusted_local_owner(prompt=params['prompt'], peer_uid=uid,
+                    attachments=params.get('attachments'),
                     reply_to_message_id=params.get('reply_to_message_id'),
                     require_pending_question=require_pending_question,
                     pending_question_text=params.get('pending_question_text'),

@@ -1271,7 +1271,8 @@ class V2Daemon:
                 )
                 try:
                     stage_telegram_reply(pair[0], pair[1])
-                    telegram_status = dispatch_telegram_reply(pair[0], pair[1], send=listener.send_reply)
+                    telegram_status = dispatch_telegram_reply(pair[0], pair[1], send=listener.send_reply,
+                        prepare_send=getattr(listener, 'prepare_reply', None))
                     if telegram_status == 'provider_accepted':
                         finalize_telegram_reply(pair[0], pair[1])
                 except Exception:

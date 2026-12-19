@@ -57,13 +57,14 @@ def test_telegram_message_boundary(size):
         assert decode_document(req) == ('123', text[:1023] + '…', text)
 
 
-@pytest.mark.parametrize('uncertain,bash_enabled,crash,long_answer', [
-    (False, False, False, False), (True, False, False, False), (False, True, False, False),
-    (True, True, False, False), (False, False, True, False),
-    (False, True, False, True), (True, True, False, True),
+@pytest.mark.parametrize('uncertain,bash_enabled,crash,long_answer,voice', [
+    (False, False, False, False, False), (True, False, False, False, False), (False, True, False, False, False),
+    (True, True, False, False, False), (False, False, True, False, False),
+    (False, True, False, True, False), (True, True, False, True, False),
+    (False, False, False, False, True),
 ])
 def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(
-        tmp_path, monkeypatch, uncertain, bash_enabled, crash, long_answer):
+        tmp_path, monkeypatch, uncertain, bash_enabled, crash, long_answer, voice):
     preview = 'Revisión del proyecto 🟡 75/100'
     reply = ((preview + '\n\n' + 'Hallazgo número uno. ' * 400)[:6558] + '\n\nCierre'
              if long_answer else 'Synthetic reply')
@@ -78,6 +79,11 @@ def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(
                  enabled=True, config={'allowed_chat_ids': ['123']})
     monkeypatch.setattr(store, 'resolve_credentials', lambda _: {'bot_token': 'synthetic'})
     queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
+    if voice:
+        from alphonse.agent_v2 import owner_media
+        from test_owner_telegram_media import OGG
+        owner_media.media_settings(path, values={'telegram_media': True, 'telegram_voice': True})
+        monkeypatch.setattr(owner_media, 'render_voice', lambda answer: b'rendered ' + answer.encode())
     conversation = SQLiteConversationStore(path)
     tools = InMemoryToolRegistry()
     tools.register(build_search_memory_tool_definition())
@@ -85,7 +91,7 @@ def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(
     tools.register(build_bash_tool_definition())
 
     # Accelerate one lease in a real daemon turn without changing work budget.
-    slow = not crash and not uncertain and not bash_enabled
+    slow = not crash and not uncertain and not bash_enabled and not voice
     if slow:
         from alphonse.agent_v2.core.intelligence.simple_loop import owner_claim_continuity
         monkeypatch.setattr(owner_claim_continuity, 'OWNER_WORKER_LEASE', timedelta(seconds=2))
@@ -105,6 +111,9 @@ def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(
                     renewed = conn.execute('SELECT lease_expires_at FROM v2_inbound_messages').fetchone()[0]
                 assert datetime.fromisoformat(prior) < datetime.now(timezone.utc) < datetime.fromisoformat(renewed)
             assert 'Synthetic incoming message' in request.prompt
+            if voice:
+                files, stop = owner_media.current_media()
+                assert files == (('audio/ogg', OGG),) and not stop()
             assert ('native.bash' in request.prompt) is bash_enabled
             if self.calls == 1 and bash_enabled:
                 value = {'kind': 'tool', 'tool_id': 'native.bash', 'arguments': {'command': 'printf synthetic-check'}, 'text': None}
@@ -125,10 +134,28 @@ def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(
             def update(update_id, date, text):
                 return {'update_id': update_id, 'message': {'date': date, 'message_id': update_id,
                     'text': text, 'from': {'id': 123}, 'chat': {'id': 123, 'type': 'private'}}}
-            return [update(40, 999, 'Old message must be held'), update(41, 1001, 'Synthetic incoming message')]
+            incoming = update(41, 1001, 'Synthetic incoming message')
+            if voice:
+                msg = incoming['message']
+                msg.update(caption=msg.pop('text'), voice={'file_id': 'note'})
+            return [update(40, 999, 'Old message must be held'), incoming]
         def send_chat_action(self, **kwargs):
             pass
         def post(self, req, timeout):
+            if voice:
+                if isinstance(req, str) and req.endswith('/media/note'):
+                    return BytesIO(OGG)
+                if req.full_url.endswith('/getFile'):
+                    return BytesIO(b'{"ok":true,"result":{"file_id":"note","file_path":"media/note"}}')
+                assert req.full_url.endswith('/sendVoice')
+                request = BytesParser(policy=policy.default).parsebytes(
+                    f"Content-Type: {req.get_header('Content-type')}\r\n\r\n".encode() + req.data)
+                chat, caption, audio = request.iter_parts()
+                assert audio.get_payload(decode=True) == b'rendered ' + reply.encode()
+                self.sent.append((chat.get_payload(), caption.get_payload()))
+                return BytesIO(json.dumps({'ok': True, 'result': {'message_id': 42,
+                    'chat': {'id': 123, 'type': 'private'}, 'caption': reply,
+                    'voice': {'file_id': 'reply'}}}).encode())
             if long_answer:
                 chat_id, caption, text = decode_document(req)
                 assert caption == preview + '…'
@@ -188,6 +215,11 @@ def test_telegram_update_through_real_owner_worker_is_delivered_at_most_once(
             with queue._connect() as conn:
                 message_id = conn.execute('SELECT message_id FROM v2_owner_telegram_ingress').fetchone()[0]
             assert daemon._owner_telegram_listener.begin_activity(message_id) is None
+            if voice:
+                from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_handoff import verify_finalized_telegram_reply
+                assert verify_finalized_telegram_reply(queue, message_id)
+                with queue._connect() as conn:
+                    assert conn.execute('SELECT count(*) FROM v2_owner_media').fetchone()[0] == 0
         receipt_gate.set()
         if not crash:
             deadline = time.monotonic() + 3

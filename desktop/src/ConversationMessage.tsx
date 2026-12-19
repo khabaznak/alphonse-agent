@@ -1,4 +1,5 @@
-import { memo } from "react";
+import { ReadAloud } from "./ReadAloud";
+import { memo, useRef } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { FileText } from "lucide-react";
 import remarkGfm from "remark-gfm";
@@ -23,14 +24,16 @@ function sourceLabel(source: string): string {
 // Preserve the original clock notes in history and on demand. Only collapse
 // the exact terminal timestamp format, never additional prose or a quotation.
 const CLOCK_NOTE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?[+-]\d\d:\d\d \([A-Za-z0-9_+./-]+; UTC \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?\+00:00\)$/;
-function AssistantText({ content, markdown }: { content: string; markdown: boolean }) {
+function AssistantText({ content, markdown, canRead }: { content: string; markdown: boolean; canRead: boolean }) {
+  const rendered = useRef<HTMLDivElement>(null);
   const prefix = "\n\nHost clock observed as of: ";
   const index = content.lastIndexOf(prefix);
   const notes = index > 0 ? content.slice(index + prefix.length).split(/; (?=\d)/) : [];
   const collapse = notes.length > 0 && notes.every(note => CLOCK_NOTE.test(note));
   const body = collapse ? content.slice(0, index) : content;
   return <>
-    {markdown ? <div className="message-markdown"><ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown></div> : body}
+    {markdown ? <div className="message-markdown" ref={rendered}><ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown></div> : body}
+    {canRead && body.trim() && <ReadAloud text={body} rendered={rendered} />}
     {collapse && <details className="message-clock"><summary>Clock details</summary>{content.slice(index + 2)}</details>}
   </>;
 }
@@ -70,7 +73,8 @@ export function ConversationMessage({ message, timezone, projectName = "", rende
         ? <>{message.private_card_companion && <p dir="auto">{message.private_card_companion}</p>}
           <PrivateProviderResult key={message.private_reply_surface.surfaceId} surface={message.private_reply_surface} /></>
       : message.role === "assistant" && !message.private_reply_plain_text
-        ? <AssistantText content={message.content} markdown={renderMarkdown} />
+        ? <AssistantText content={message.content} markdown={renderMarkdown}
+          canRead={message.id.startsWith("owner:") && !message.private_reply_owner && !message.committed_effect} />
         : message.content}
     {message.committed_effect?.kind === "scheduled_task_cancelled" && <aside aria-label="Verified cancellation">
       Scheduled task cancelled: {message.committed_effect.name}.
