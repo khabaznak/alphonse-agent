@@ -198,7 +198,9 @@ class OpenAICodexProvider:
                     if request.cancel_checker is not None and request.cancel_checker():
                         raise ValueError("inference_cancelled")
                     if request.purpose == InferencePurpose.SIMPLE_LOOP_ACTION:
-                        from alphonse.agent_v2.owner_media import current_media
+                        from alphonse.agent_v2.owner_media import current_media, media_stopped
+                        if media_stopped():
+                            raise ValueError('inference_cancelled')
                         media = current_media()
                         if media is not None:
                             from .codex_media import media_decision

@@ -310,7 +310,7 @@ class OwnerReadConversationProcessor:
                 or task.task_id != task.message_id or not self._authorized(task, context)):
             return self._failure(task, 'owner_read_authority_unavailable')
         if 'owner_media' in task.metadata:
-            from alphonse.agent_v2.owner_media import media_scope, media_settings
+            from alphonse.agent_v2.owner_media import MediaUnavailable, media_scope, media_settings
             from .owner_telegram_ingress import verify_telegram_owner_claim
             queue = context.messages
             telegram = verify_telegram_owner_claim(queue, context.claim_receipt, task)
@@ -321,8 +321,11 @@ class OwnerReadConversationProcessor:
                 return (not self._authorized(task, context)
                         or telegram and not media_settings(queue.db_path)['telegram_media'])
 
-            with media_scope(queue, task, stop):
-                return self._process(task, context)
+            try:
+                with media_scope(queue, task, stop):
+                    return self._process(task, context)
+            except MediaUnavailable:
+                return self._failure(task, 'owner_media_unavailable')
         return self._process(task, context)
 
     def _process(self, task, context):
@@ -613,6 +616,10 @@ class OwnerReadConversationProcessor:
                 if recording:
                     allowed_tools.add(SCHEDULED_TASK_TOOL_ID if telegram_origin else OWNER_REMINDER_CREATE_TOOL_ID)
                 descriptors = tuple(item for item in descriptors if item.tool_id in allowed_tools)
+                if recording:
+                    from alphonse.agent_v2.owner_media import recording_descriptor
+                    descriptors = tuple(recording_descriptor(item, recording, telegram_origin)
+                                        if item.tool_id != OWNER_CLOCK_TOOL_ID else item for item in descriptors)
                 conversation_tools = descriptors
                 schedule_enabled = schedule_enabled and telegram_origin and bool(recording)
             capacity = ModelContext.for_router(context.inference)
@@ -2970,7 +2977,7 @@ class OwnerReadConversationProcessor:
         deferred = False
 
         def allow_defer():
-            return bool(getattr(context, 'owner_deferred_work_enabled', False) and atomic is not None
+            return bool(not has_media and getattr(context, 'owner_deferred_work_enabled', False) and atomic is not None
                         and not scheduled_origin and not telegram_origin and followup is None
                         and not atomic.steering_context()
                         and can_park_observations(observations.values()))

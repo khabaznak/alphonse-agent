@@ -416,8 +416,8 @@ def send_failure_reply(queue, receipt, task, *, cancelled, send):
             except (AttributeError, KeyError, TypeError, ValueError):
                 pass
         if task.metadata.get('owner_media'):
-            return (_FAILURE_REPLY + ' Check for changes before retrying. If the selected model cannot '
-                    'read this attachment, describe it in text or select a compatible model in Desktop.')
+            return (_FAILURE_REPLY + ' Check for changes before retrying. Check Telegram media permissions '
+                    'in Desktop settings, send a smaller attachment or describe it in text.')
         return _FAILURE_REPLY
 
     def verify(conn, candidate):

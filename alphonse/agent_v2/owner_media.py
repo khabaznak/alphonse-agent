@@ -164,6 +164,26 @@ def request_matches(task, quote):
     return bool(quote and quote == voice_reference(task))
 
 
+def recording_descriptor(tool, reference, telegram):
+    """Offer only the reminder operations that can bind to this recording."""
+    from dataclasses import replace
+    from copy import deepcopy
+    schema = deepcopy(tool.argument_schema)
+    properties = schema['properties']
+    properties['request_quote'] = {'type': 'string', 'enum': [reference]}
+    if telegram:
+        properties = {k: properties[k] for k in ('request_quote', 'reminder', 'run_at')}
+        properties['operation'] = {'type': 'string', 'enum': ['create']}
+        schema = {'type': 'object', 'additionalProperties': False, 'properties': properties,
+                  'required': ['request_quote', 'reminder', 'run_at']}
+    channel = ('Save a one-time reminder to this chat. Confirm only the save.' if telegram else
+               'Save a reminder that appears while Desktop is open. Use due_at for one-time reminders, '
+               'or local_time and either weekdays or month_day for a recurring request.')
+    return replace(tool, argument_schema=schema, description=channel +
+                   ' Check owner_clock first. Use the recording reference as request_quote. '
+                   'Clarify unclear timing or intent before acting.')
+
+
 def media_stopped():
     active = _active.get()
     return active is not None and active.stop()
@@ -220,9 +240,16 @@ def _inputs(queue, task, stop):
     return _Inputs(tuple(files), guidance, stop)
 
 
+class MediaUnavailable(ValueError):
+    """The current owner inputs could not be prepared as a complete set."""
+
+
 @contextmanager
 def media_scope(queue, task, stop):
-    inputs = _inputs(queue, task, stop)
+    try:
+        inputs = _inputs(queue, task, stop)
+    except (ValueError, OSError, sqlite3.Error, KeyError, TypeError):
+        raise MediaUnavailable('owner_media_unavailable') from None
     token = _active.set(inputs)
     try:
         yield

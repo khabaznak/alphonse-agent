@@ -30,11 +30,12 @@ from alphonse.agent_v2.runtime import build_runtime_host
 from alphonse.agent_v2.users import V2UserStore
 
 
-CASES = ('telegram-voice', 'telegram-text', 'telegram-photo', 'desktop-clip', 'desktop-files', 'desktop-unclear')
+CASES = ('telegram-voice', 'telegram-forwarded', 'telegram-text', 'telegram-photo',
+         'desktop-clip', 'desktop-reminder', 'desktop-files', 'desktop-unclear')
 
 
 def sample(case, root):
-    if case in ('telegram-text', 'telegram-voice'):
+    if case in ('telegram-text', 'telegram-voice', 'telegram-forwarded'):
         text = 'Recuérdame en diez minutos que tengo que sacar el pan del horno.'
         if case == 'telegram-text':
             return text, []
@@ -42,10 +43,11 @@ def sample(case, root):
         subprocess.run(['/usr/bin/say', '-v', 'Paulina', '-o', str(path), text], check=True)
         return '', [('audio/ogg', subprocess.check_output([
             'ffmpeg', '-v', 'error', '-i', str(path), '-ac', '1', '-c:a', 'libopus', '-f', 'ogg', '-']))]
-    if case == 'desktop-clip':
+    if case in ('desktop-clip', 'desktop-reminder'):
         path = root / 'note.aiff'
-        subprocess.run(['/usr/bin/say', '-v', 'Samantha', '-o', str(path),
-                        'Which is longer, a trip of forty minutes or one hour, and by how much?'], check=True)
+        text = ('Remind me in ten minutes to take the bread out of the oven.' if case == 'desktop-reminder'
+                else 'Which is longer, a trip of forty minutes or one hour, and by how much?')
+        subprocess.run(['/usr/bin/say', '-v', 'Samantha', '-o', str(path), text], check=True)
         return '', [('audio/mp4', subprocess.check_output([
             'ffmpeg', '-v', 'error', '-i', str(path), '-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov',
             '-f', 'mp4', '-']))]
@@ -156,6 +158,8 @@ def run(case, model, timeout=150):
                             message.update(photo=[item], caption=goal)
                         else:
                             message.update(voice=item)
+                            if case == 'telegram-forwarded':
+                                message['forward_origin'] = {'type': 'user', 'date': 900, 'sender_user': {'id': 456}}
                     else:
                         message.update(text=goal)
                     fake.update = {'update_id': 1, 'message': message}
@@ -191,6 +195,9 @@ def run(case, model, timeout=150):
                     record['voice_seconds'] = float(subprocess.check_output(['ffprobe', '-v', 'error', '-show_entries',
                         'format=duration', '-of', 'csv=p=0', str(path)]))
                 with queue._connect() as conn:
+                    record['desktop_reminders'] = ([dict(row) for row in conn.execute(
+                        'SELECT message,due_at,state FROM owner_desktop_reminders')]
+                        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='owner_desktop_reminders'").fetchone() else [])
                     record['schedules'] = [dict(row) for row in conn.execute(
                         "SELECT schedule_json, status FROM v2_scheduled_tasks WHERE owner_user_id=?", (owner.user_id,))]
                     record['retained_blobs'] = (conn.execute('SELECT COUNT(*) FROM v2_owner_media').fetchone()[0]

@@ -422,12 +422,12 @@ class SQLiteMessageQueue:
                        'tag', 'correlation_id', 'memory_session_id', 'metadata_json')]
             expected_metadata = {'intelligence_engine': 'single_loop_experimental',
                                  'intelligence_schema_version': 1, 'routing_disposition': 'pdca_task'}
-            if _owner_ingress_matches(conn, row, payload):
-                original = json.loads(row['metadata_json'])
-                if 'owner_media' in original:
-                    expected_metadata['owner_media'] = original['owner_media']
-            if (not _owner_ingress_matches(conn, row, payload)
-                    or row['metadata_json'] != json.dumps(expected_metadata, sort_keys=True)
+            if not _owner_ingress_matches(conn, row, payload):
+                raise ValueError('owner_abandon_unavailable')
+            original = json.loads(row['metadata_json'])
+            if 'owner_media' in original:
+                expected_metadata['owner_media'] = original['owner_media']
+            if (row['metadata_json'] != json.dumps(expected_metadata, sort_keys=True)
                     or row['status'] not in {'pending', 'processing'}
                     or conn.execute('SELECT 1 FROM v2_scheduled_handoffs WHERE message_id=?', (message_id,)).fetchone()):
                 raise ValueError('owner_abandon_unavailable')

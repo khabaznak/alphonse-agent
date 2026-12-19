@@ -76,6 +76,8 @@ def settings(monkeypatch):
 
 @pytest.mark.parametrize('item,data,kind', [
     (media_update(voice={'file_id': 'media'}), OGG, 'voice'),
+    (media_update(voice={'file_id': 'media'}, forward_origin={'type': 'user'}), OGG, 'file'),
+    (media_update(voice={'file_id': 'media'}, via_bot={'id': 456}), OGG, 'file'),
     (media_update(audio={'file_id': 'media', 'mime_type': 'audio/ogg'}, caption='Please transcribe'), OGG, 'file'),
     (media_update(photo=[{'file_id': 'small'}, {'file_id': 'media'}], caption='¿Qué color es?'), JPEG, 'file'),
     (media_update(document={'file_id': 'media', 'file_name': 'train.txt'}, caption='When?'), b'At 11:30', 'file'),
