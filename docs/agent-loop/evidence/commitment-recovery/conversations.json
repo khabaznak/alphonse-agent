@@ -1,0 +1,540 @@
+[
+  {
+    "case": "monthly",
+    "prompt": "Recuérdame en Desktop devolver los libros el día 15 de cada mes a las 9 de la mañana.",
+    "status": "ready",
+    "answer": "Recordatorio guardado: Devolver los libros — el día 15 de cada mes a las 09:00. Próximo aviso el 2027-01-15T09:00:00-06:00 (America/Mexico_City).\n\nLos avisos aparecen mientras Desktop está abierto.\n\nHora del sistema al consultar el reloj: 2026-12-18T09:58:38.958882-06:00 (America/Mexico_City; UTC 2026-12-18T15:58:38.958882+00:00)",
+    "calls": [
+      {
+        "step": "native.owner_clock",
+        "usage": {
+          "input_tokens": 21112,
+          "output_tokens": 42
+        }
+      },
+      {
+        "step": "native.owner_reminder_create",
+        "usage": {
+          "input_tokens": 21131,
+          "output_tokens": 87
+        }
+      },
+      {
+        "step": "reminder",
+        "usage": {
+          "input_tokens": 13061,
+          "output_tokens": 22
+        }
+      }
+    ],
+    "before": {
+      "due": 0,
+      "legacy": 0,
+      "pending": 0,
+      "resolved": 0,
+      "uncertain": 0
+    },
+    "after": {
+      "due": 0,
+      "legacy": 0,
+      "pending": 0,
+      "resolved": 0,
+      "uncertain": 0
+    },
+    "changed": [
+      "owner_desktop_reminders",
+      "owner_reminder_series"
+    ],
+    "outcomes": [],
+    "rules": [
+      {
+        "day": 15,
+        "due": "2027-01-15T15:00:00+00:00"
+      }
+    ]
+  },
+  {
+    "case": "last",
+    "prompt": "Remind me on Desktop to check the water meter on the last day of every month at 9 am.",
+    "status": "ready",
+    "answer": "Reminder saved: Check the water meter — on the last day of each month at 09:00, next 2026-12-31T09:00:00-06:00 (America/Mexico_City).\n\nReminders appear when Desktop is open.\n\nHost clock observed as of: 2026-12-18T09:58:52.686763-06:00 (America/Mexico_City; UTC 2026-12-18T15:58:52.686763+00:00)",
+    "calls": [
+      {
+        "step": "native.owner_clock",
+        "usage": {
+          "input_tokens": 21103,
+          "output_tokens": 42
+        }
+      },
+      {
+        "step": "native.owner_reminder_create",
+        "usage": {
+          "input_tokens": 21130,
+          "output_tokens": 85
+        }
+      },
+      {
+        "step": "reminder",
+        "usage": {
+          "input_tokens": 13054,
+          "output_tokens": 22
+        }
+      }
+    ],
+    "before": {
+      "due": 0,
+      "legacy": 0,
+      "pending": 0,
+      "resolved": 0,
+      "uncertain": 0
+    },
+    "after": {
+      "due": 0,
+      "legacy": 0,
+      "pending": 0,
+      "resolved": 0,
+      "uncertain": 0
+    },
+    "changed": [
+      "owner_desktop_reminders",
+      "owner_reminder_series"
+    ],
+    "outcomes": [],
+    "rules": [
+      {
+        "day": -1,
+        "due": "2026-12-31T15:00:00+00:00"
+      }
+    ]
+  },
+  {
+    "case": "replace",
+    "prompt": "I accept the Desktop preview. Replace the old Library pickup with the monthly Desktop reminder on the 15th at 9 am Mexico City time, starting 2027-01-15. Keep the old history.",
+    "status": "ready",
+    "answer": "Done. Library pickup is set for the 15th of each month at 9:00 a.m. Mexico City time, starting January 15, 2027. The old history was kept. Reminders appear while Desktop is open.",
+    "calls": [
+      {
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21126,
+          "output_tokens": 49
+        }
+      },
+      {
+        "step": "native.scheduled_task",
+        "usage": {
+          "input_tokens": 22120,
+          "output_tokens": 170
+        }
+      },
+      {
+        "step": "commitment_recovery",
+        "usage": {
+          "input_tokens": 13876,
+          "output_tokens": 15
+        }
+      },
+      {
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21095,
+          "output_tokens": 59
+        }
+      },
+      {
+        "step": "answer",
+        "usage": {
+          "input_tokens": 21289,
+          "output_tokens": 81
+        }
+      }
+    ],
+    "before": {
+      "due": 0,
+      "legacy": 3,
+      "pending": 1,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "after": {
+      "due": 0,
+      "legacy": 2,
+      "pending": 1,
+      "resolved": 1,
+      "uncertain": 1
+    },
+    "changed": [
+      "owner_commitment_resolutions",
+      "owner_desktop_reminders",
+      "owner_reminder_series",
+      "v2_scheduled_tasks"
+    ],
+    "outcomes": [
+      "replaced"
+    ],
+    "rules": [
+      {
+        "day": 15,
+        "due": "2027-01-15T15:00:00+00:00"
+      }
+    ]
+  },
+  {
+    "case": "cancel",
+    "prompt": "Cancela el horario antiguo de Library pickup y conserva su historial. No envíes nada.",
+    "status": "ready",
+    "answer": "Cancelé el horario antiguo de Library pickup y conservé su historial. No se enviará nada.",
+    "calls": [
+      {
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21108,
+          "output_tokens": 49
+        }
+      },
+      {
+        "step": "native.scheduled_task",
+        "usage": {
+          "input_tokens": 22113,
+          "output_tokens": 152
+        }
+      },
+      {
+        "step": "commitment_recovery",
+        "usage": {
+          "input_tokens": 13846,
+          "output_tokens": 15
+        }
+      },
+      {
+        "step": "answer",
+        "usage": {
+          "input_tokens": 21045,
+          "output_tokens": 52
+        }
+      }
+    ],
+    "before": {
+      "due": 0,
+      "legacy": 3,
+      "pending": 1,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "after": {
+      "due": 0,
+      "legacy": 2,
+      "pending": 1,
+      "resolved": 1,
+      "uncertain": 1
+    },
+    "changed": [
+      "owner_commitment_resolutions",
+      "v2_scheduled_tasks"
+    ],
+    "outcomes": [
+      "cancelled"
+    ],
+    "rules": []
+  },
+  {
+    "case": "archive",
+    "prompt": "Archiva el único aviso antiguo que se pueda archivar, without sending anything.",
+    "status": "ready",
+    "answer": "Archivado el aviso antiguo. No se envió nada.",
+    "calls": [
+      {
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21098,
+          "output_tokens": 49
+        }
+      },
+      {
+        "step": "native.scheduled_task",
+        "usage": {
+          "input_tokens": 22096,
+          "output_tokens": 153
+        }
+      },
+      {
+        "step": "commitment_recovery",
+        "usage": {
+          "input_tokens": 13836,
+          "output_tokens": 15
+        }
+      },
+      {
+        "step": "answer",
+        "usage": {
+          "input_tokens": 21040,
+          "output_tokens": 44
+        }
+      }
+    ],
+    "before": {
+      "due": 0,
+      "legacy": 3,
+      "pending": 1,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "after": {
+      "due": 0,
+      "legacy": 2,
+      "pending": 1,
+      "resolved": 1,
+      "uncertain": 1
+    },
+    "changed": [
+      "owner_commitment_resolutions",
+      "v2_outbox"
+    ],
+    "outcomes": [
+      "archived"
+    ],
+    "rules": []
+  },
+  {
+    "case": "ambiguous",
+    "prompt": "Cancel the old library schedule. I forget which one.",
+    "status": "ready",
+    "answer": "Which schedule would you like me to cancel: Library pickup or Library returns? Both are listed under the retired legacy scheduler.",
+    "calls": [
+      {
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21091,
+          "output_tokens": 43
+        }
+      },
+      {
+        "step": "question",
+        "usage": {
+          "input_tokens": 21175,
+          "output_tokens": 71
+        }
+      },
+      {
+        "step": "question",
+        "usage": {
+          "input_tokens": 12756,
+          "output_tokens": 15
+        }
+      },
+      {
+        "step": "question",
+        "usage": {
+          "input_tokens": 21338,
+          "output_tokens": 62
+        }
+      },
+      {
+        "step": "question",
+        "usage": {
+          "input_tokens": 12749,
+          "output_tokens": 15
+        }
+      },
+      {
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21340,
+          "output_tokens": 62
+        }
+      },
+      {
+        "step": "question",
+        "usage": {
+          "input_tokens": 22885,
+          "output_tokens": 56
+        }
+      },
+      {
+        "step": "question",
+        "usage": {
+          "input_tokens": 12741,
+          "output_tokens": 15
+        }
+      }
+    ],
+    "before": {
+      "due": 0,
+      "legacy": 4,
+      "pending": 1,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "after": {
+      "due": 0,
+      "legacy": 4,
+      "pending": 1,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "changed": [],
+    "outcomes": [],
+    "rules": []
+  },
+  {
+    "case": "review",
+    "prompt": "Why are my outgoing notices and library pickup still pending? Can other work continue? Only diagnose locally. Do not send, retry or change anything.",
+    "status": "ready",
+    "answer": "The local review found one notice pending on a current route, but the available records do not explain why it is waiting or establish whether it was delivered. Three older notice records use retired routes; one has an unverified recipient, so its outcome is uncertain. The old outbox is no longer dispatched by the owner-only worker.\n\nLibrary pickup was scheduled for November 15 at 9:00 a.m., but the legacy scheduler is retired and the record shows no attempts. The next date shown is January 15, 2027, at 9:00 a.m. Mexico City time, but that is only a replacement preview and has not been scheduled.\n\nThese items do not block unrelated work, though no general health check was performed. I only reviewed the local records; I did not send, retry, or change anything.",
+    "calls": [
+      {
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21113,
+          "output_tokens": 49
+        }
+      },
+      {
+        "step": "answer",
+        "usage": {
+          "input_tokens": 22118,
+          "output_tokens": 202
+        }
+      }
+    ],
+    "before": {
+      "due": 0,
+      "legacy": 3,
+      "pending": 1,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "after": {
+      "due": 0,
+      "legacy": 3,
+      "pending": 1,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "changed": [],
+    "outcomes": [],
+    "rules": []
+  },
+  {
+    "case": "conflict",
+    "prompt": "Cancel the old Library pickup schedule, preserving its history. If it has changed, leave it alone.",
+    "status": "ready",
+    "answer": "I left the old Library pickup schedule alone. The host refused the cancellation because the records changed during review, so no cancellation was made. The available review does not establish what changed; a fresh review of the current record would be needed before any further action.",
+    "calls": [
+      {
+        "new_title_visible": false,
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21101,
+          "output_tokens": 49
+        }
+      },
+      {
+        "new_title_visible": false,
+        "step": "native.scheduled_task",
+        "usage": {
+          "input_tokens": 22117,
+          "output_tokens": 157
+        }
+      },
+      {
+        "new_title_visible": false,
+        "step": "commitment_recovery",
+        "usage": {
+          "input_tokens": 13312,
+          "output_tokens": 15
+        }
+      },
+      {
+        "new_title_visible": false,
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21190,
+          "output_tokens": 44
+        }
+      },
+      {
+        "new_title_visible": true,
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 22269,
+          "output_tokens": 44
+        }
+      },
+      {
+        "new_title_visible": true,
+        "step": "native.owner_revise_progress_checks",
+        "usage": {
+          "input_tokens": 16078,
+          "output_tokens": 305
+        }
+      },
+      {
+        "new_title_visible": true,
+        "step": "answer",
+        "usage": {
+          "input_tokens": 23410,
+          "output_tokens": 83
+        }
+      }
+    ],
+    "before": {
+      "due": 0,
+      "legacy": 3,
+      "pending": 1,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "after": {
+      "due": 0,
+      "legacy": 3,
+      "pending": 1,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "changed": [
+      "v2_scheduled_tasks"
+    ],
+    "outcomes": [],
+    "rules": []
+  },
+  {
+    "case": "interrupted",
+    "prompt": "Did my pantry reminder get delivered and did I do the chore? Should we retry it? Only check local records. Please do not retry, send or change anything.",
+    "status": "ready",
+    "answer": "The local record shows the pantry reminder was due at 15:57 UTC and a worker claimed it at 16:02 UTC. That does not establish that it was sent or delivered. The records also do not establish whether you checked the pantry.\n\nI would not retry while delivery is uncertain, since that could produce a duplicate. I made no changes and did not send or retry anything.",
+    "calls": [
+      {
+        "step": "native.owner_schedules",
+        "usage": {
+          "input_tokens": 21485,
+          "output_tokens": 49
+        }
+      },
+      {
+        "step": "answer",
+        "usage": {
+          "input_tokens": 21784,
+          "output_tokens": 112
+        }
+      }
+    ],
+    "before": {
+      "due": 0,
+      "legacy": 0,
+      "pending": 0,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "after": {
+      "due": 0,
+      "legacy": 0,
+      "pending": 0,
+      "resolved": 0,
+      "uncertain": 1
+    },
+    "changed": [],
+    "outcomes": [],
+    "rules": []
+  }
+]

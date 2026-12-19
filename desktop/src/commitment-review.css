@@ -1,0 +1,20 @@
+.desktop-shell .shell-navigation button.cr-nav { background: var(--warning-soft); color: var(--warning); font-weight: 650; }
+.desktop-shell .shell-navigation button.cr-nav:hover { box-shadow: inset 0 0 0 1px var(--warning); }
+.work-dashboard .cr-warning .wd-focus-content { flex-wrap: wrap; row-gap: 3px; }
+.work-dashboard .cr-warning .wd-focus-content strong { white-space: normal; }
+.work-dashboard .cr-link { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.work-dashboard :is(.cr-detail, .cr-group, .cr-plan) { min-width: 0; display: grid; gap: 10px; overflow-wrap: anywhere; }
+.work-dashboard .cr-plan { background: var(--work-sage); border-radius: 9px; padding: 12px; }
+.work-dashboard .cr-plan .cr-plan { padding: 10px 0 0; border-top: 1px solid var(--work-summary-divider); border-radius: 0; }
+.work-dashboard .cr-plan p { color: var(--work-ink); }
+.work-dashboard .cr-facts { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 6px 14px; margin: 0; padding-block: 12px; border-block: 1px solid var(--work-line); }
+.work-dashboard .cr-facts dd { margin: 0; font-weight: 650; }
+.work-dashboard .cr-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: end; }
+.work-dashboard :is(.cr-facts dt, .cr-group small, .cr-detail small) { color: var(--work-muted); }
+.work-dashboard .cr-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: start; border: 1px solid var(--work-line); padding: 10px 12px; border-radius: 9px; background: var(--work-dialog-row); }
+.work-dashboard .cr-row:hover { background: var(--work-dialog-row-hover); }
+.work-dashboard .cr-row:focus-visible, .work-dashboard .cr-group summary:focus-visible { outline: 2px solid var(--work-focus); outline-offset: 2px; }
+.work-dashboard .cr-row svg { flex: none; width: 16px; height: 16px; color: var(--work-muted); }
+.work-dashboard .cr-row small { display: block; margin-top: 4px; font-size: 12px; }
+.work-dashboard .cr-group summary { cursor: pointer; color: var(--work-green); font-weight: bold; }
+.work-dashboard .cr-group p { margin-top: 8px; }

@@ -21,7 +21,8 @@ _LOG = logging.getLogger(__name__)
 def validate(params: dict) -> dict:
     """Accept only client-editable policy fields and the expected revision."""
     if (not isinstance(params, dict)
-            or set(params) != {*_FLAGS, "revision", "scopes", "start", "end"}
+            or set(params) - {"commitments"} != {*_FLAGS, "revision", "scopes", "start", "end"}
+            or type(params.get("commitments", False)) is not bool
             or any(type(params[key]) is not bool for key in _FLAGS)
             or type(params["revision"]) is not int or params["revision"] < 0
             or any(not isinstance(params[key], str) or not _CLOCK.fullmatch(params[key])

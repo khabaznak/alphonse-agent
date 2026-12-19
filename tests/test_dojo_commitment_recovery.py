@@ -1,0 +1,132 @@
+"""Private test socket, upgraded and fresh controls, simulated owner and receiver."""
+from datetime import datetime, timedelta, timezone
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from alphonse.agent_v2.core.inference import InferenceResult, ModelProfile
+from alphonse.agent_v2.core.inference.router import InferenceRouter
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedules import execute_owner_schedules
+from alphonse.agent_v2.core.scheduled_tasks import ScheduledTaskStore
+from alphonse.agent_v2.evaluation.dojo_commitment_recovery import (
+    Clock, GOALS, V2UserStore, ZONE, _wait, _worker, seed, snapshot,
+)
+from alphonse.agent_v2.owner_desktop_reminders import OwnerDesktopReminders
+
+
+class Provider:
+    supports_image_input = False
+
+    def __init__(self, reply=None):
+        self.reply = reply
+        self.calls = []
+
+    def generate_json(self, request):
+        self.calls.append(request.metadata.get('owner_reasoning_review') or 'planner')
+        value = self.reply(request, len(self.calls))
+        return InferenceResult(json_value=value, raw_response=json.dumps(value), usage={'input_tokens': 100, 'output_tokens': 20})
+
+
+def router(provider):
+    return InferenceRouter(provider=provider, default_profile=ModelProfile('test', 'fixture', 'offline'))
+
+
+def home(root):
+    path = root / 'owner.sqlite'
+    users = V2UserStore(path)
+    owner = users.onboard(display_name='Nora', users_root=root / 'users')
+    users.set_timezone(ZONE.key, owner.user_id)
+    return path, owner.user_id
+
+
+def test_upgrade_after_preventive_choice_restart_and_lost_ack(tmp_path):
+    path, owner = home(tmp_path)
+    clock = Clock()
+    clock.instant = datetime(2027, 2, 10, 12, tzinfo=timezone.utc)
+    model = Provider()
+    with _worker(tmp_path, router(model), clock, lambda *a, **k: None) as (client, queue):
+        assert client.request('owner_commitment_review')['items'] == []
+        assert not client.request('get_dream_settings')['enabled']
+        seed(path, owner, clock())
+        before = snapshot(queue)
+        review = client.request('owner_commitment_review')
+        status = client.request('status')
+        assert status['outbound_queue_size'] == 1 and status['due_schedules'] == 0
+        assert status['commitment_counts'] == review['counts']
+        assert snapshot(queue) == before
+        risks = [x for x in review['items'] if x['private_review_eligible']]
+        assert len(risks) == 1
+        item, = risks
+        assert item['impact'] == 'missed'
+        request = dict(id=item['id'], version=item['version'], action='replace', request_id='5' * 32)
+        first = client.request('owner_commitment_resolve', **request)
+        assert first['next_run_at'] == '2027-02-15T15:00:00+00:00'
+        assert snapshot(queue)['v2_outbox'] == before['v2_outbox']
+    with _worker(tmp_path, router(model), clock, lambda *a, **k: None) as (client, queue):
+        assert client.request('owner_commitment_resolve', **request) == first
+        assert not any(i['private_review_eligible'] for i in client.request('owner_commitment_review')['items'])
+        with queue._connect() as conn:
+            assert conn.execute('SELECT status FROM v2_scheduled_tasks').fetchone()[0] == 'cancelled'
+            assert conn.execute('SELECT count(*) FROM owner_commitment_resolutions').fetchone()[0] == 1
+    assert not model.calls
+    # Observe the actual offer independently. Lose the acknowledgement,
+    # reopen the store, cross a clock rollback, then reach the next month.
+    receiver = []
+    for instant in ('2027-02-15T15:00', '2027-02-15T15:01', '2027-02-15T14:59',
+                    '2027-02-15T15:00', '2027-03-15T15:00', '2027-03-15T15:01'):
+        due = datetime.fromisoformat(instant + '+00:00')
+        message = OwnerDesktopReminders(path).take_due(owner, now=due)['reminder']
+        if message:
+            receiver.append(message['due_at'])
+    assert receiver == ['2027-02-15T15:00:00+00:00', '2027-03-15T15:00:00+00:00']
+
+
+def test_normal_schedule_read_protects_linked_source():
+    store = ScheduledTaskStore()
+    store.create_task(owner_user_id='owner', project_id='revoked', name='Secret title', prompt='Sensitive',
+                      schedule_kind='once', run_at=(datetime.now(timezone.utc) + timedelta(days=2)).isoformat())
+    context = SimpleNamespace(task=SimpleNamespace(user='owner'), schedule_store=store, cancellation_checker=lambda: False)
+    result = execute_owner_schedules({}, context=context)
+    assert result['schedules'] == [{'status': 'protected', 'reason': 'project_access_required'}]
+
+
+@pytest.mark.parametrize('change', ['target', 'unrelated', 'denied'])
+def test_commitment_dispatch_rechecks_observation(tmp_path, change):
+    path, owner = home(tmp_path)
+    clock = Clock()
+    seed(path, owner, clock())
+    updated = []
+    def reply(request, call):
+        if call == 1 or (call == 4 and change == 'target'):
+            return dict(kind='tool', tool_id='native.owner_schedules', arguments={'review_commitments': True}, text=None)
+        if call == 2:
+            assert item['version'] in request.prompt
+            return dict(kind='tool', tool_id='native.scheduled_task', text=None, arguments=dict(
+                operation='recover', action='cancel', scheduled_task_id=item['id'], version=item['version'],
+                request_quote=GOALS['cancel']))
+        if request.metadata.get('owner_reasoning_review') == 'commitment_recovery':
+            with queue._connect() as conn:
+                if change == 'target':
+                    conn.execute("UPDATE v2_scheduled_tasks SET name='Other schedule'")
+                elif change == 'unrelated':
+                    conn.execute("UPDATE v2_outbox SET status='delivered' WHERE integration_id='desktop'")
+            return {'supported': change != 'denied'}
+        if change == 'target':
+            updated.append('Other schedule' in request.prompt and item['version'] not in request.prompt)
+        return dict(kind='answer', tool_id=None, arguments=None,
+                    text='Cancelado.' if change == 'unrelated' else 'No hice cambios.')
+    model = Provider(reply)
+    with _worker(tmp_path, router(model), clock, lambda *a, **k: None) as (client, queue):
+        item, = [i for i in client.request('owner_commitment_review')['items'] if i['kind'] == 'schedule']
+        mid = client.request('experimental_owner_ingress', prompt=GOALS['cancel'])['message_id']
+        status = _wait(client, mid, 8)
+        report = client.request('owner_commitment_review')
+        assert len(report['history']) == int(change == 'unrelated'), (status, model.calls)
+        assert 'commitment_recovery' in model.calls
+        if change == 'target':
+            assert updated and all(updated)
+        if change != 'denied':
+            assert status['status'] == 'ready', (status, model.calls)
+            result = client.request('experimental_owner_take_draft', message_id=mid)
+            assert ('Cancelado' in result['message']) == (change == 'unrelated')

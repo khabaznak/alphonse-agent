@@ -163,3 +163,121 @@ def test_control_cannot_take_a_one_time_save_id(household):
     with pytest.raises(ValueError, match='conflict'):
         store.control(owner, receipt['id'], 'snooze', {'minutes': 5}, key, now=FRIDAY)
     assert store.create(owner, 'Bread', MONDAY.isoformat(), key, now=FRIDAY) == receipt
+
+
+@pytest.mark.parametrize('day,local,after,expected', [
+    (15, '09:00', '2026-12-15T14:00', '2027-01-15T14:00'),
+    (31, '07:00', '2027-01-31T12:00', '2027-03-31T11:00'),
+    (29, '07:00', '2027-02-01T00:00', '2027-03-29T11:00'),
+    (-1, '07:00', '2027-02-01T00:00', '2027-02-28T12:00'),
+    (-1, '07:00', '2028-02-01T00:00', '2028-02-29T12:00'),
+    (29, '07:00', '2028-02-01T00:00', '2028-02-29T12:00'),
+    (8, '02:30', '2026-03-01T00:00', '2026-04-08T06:30'),
+    (1, '01:30', '2026-11-01T04:00', '2026-11-01T05:30'),
+    (1, '01:30', '2026-11-01T05:45', '2026-12-01T06:30'),
+])
+def test_monthly_preview_matches_saved_date(household, day, local, after, expected):
+    owner, store, _ = household
+    now = datetime.fromisoformat(after + 'Z')
+    preview = store.preview_monthly(owner, None, local, day, now=now)
+    assert preview == {'due_at': expected + ':00+00:00', 'timezone': 'America/New_York'}
+    receipt = create(store, owner, local_time=local, weekdays=[], month_day=day, now=now, preview=preview)
+    [saved] = store.list_open(owner)
+    assert saved['month_day'] == day and saved['weekdays'] == []
+    assert saved['due_at'] == receipt['due_at'] == preview['due_at']
+
+
+@pytest.mark.parametrize('day,weekdays', [(0, []), (-2, []), ('15', []), (True, []), (32, []), (2, [0])])
+def test_reject_invalid_or_ambiguous_monthly(household, day, weekdays):
+    owner, store, _ = household
+    with pytest.raises(ValueError):
+        create(store, owner, month_day=day, weekdays=weekdays)
+    assert not store.list_open(owner)
+
+
+def test_monthly_legacy_conversion_rollback_and_retry(household):
+    from alphonse.agent_v2.database import connect_database
+
+    owner, store, _ = household
+    args = dict(owner=owner, message='Statement', request_id='e' * 32, month_day=-1, weekdays=[],
+                zone='Asia/Tokyo', local_time='09:00', now=FRIDAY)
+    with pytest.raises(InterruptedError), connect_database(store.path) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        store.create_series_locked(conn, **args)
+        raise InterruptedError
+    assert not store.list_open(owner)
+    with connect_database(store.path) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        receipt = store.create_series_locked(conn, **args)
+        assert store.create_series_locked(conn, **args) == receipt
+    [saved] = store.list_open(owner)
+    assert saved['timezone'] == 'Asia/Tokyo' and saved['due_at'] == '2026-03-31T00:00:00+00:00'
+
+
+def test_monthly_lifecycle_revocation_missed_concurrent_rollback(household):
+    owner, store, users = household
+    now = datetime.fromisoformat('2026-01-01T00:00Z')
+    preview = store.preview_monthly(owner, None, '07:00', -1, now=now)
+    due = datetime.fromisoformat(preview['due_at'])
+    args = dict(weekdays=[], month_day=-1, preview=preview)
+    with pytest.raises(ValueError, match='preview_changed'):
+        create(store, owner, now=due, **args)
+    users.set_timezone('America/Chicago', owner)
+    with pytest.raises(ValueError, match='preview_changed'):
+        create(store, owner, now=now, **args)
+    users.set_timezone('America/New_York', owner)
+    first = create(store, owner, now=now, **args)
+    users.set_timezone('America/Chicago', owner)
+    store = OwnerDesktopReminders(store.path)
+    users.update_user(owner, is_active=False)
+    with pytest.raises(PermissionError):
+        store.take_due(owner, now=due)
+    with pytest.raises(PermissionError):
+        store.preview_monthly(owner, None, '07:00', -1, now=due)
+    users.update_user(owner, is_active=True)
+    late = datetime.fromisoformat('2026-04-30T11:02Z')
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: store.take_due(owner, now=late)['reminder'], range(2)))
+    [offer] = [r for r in results if r]
+    assert offer['due_at'] == '2026-04-30T11:00:00+00:00' and first['id'] != offer['id']
+    store = OwnerDesktopReminders(store.path)
+    previous, item = store.list_open(owner)
+    assert previous['state'] == 'offered' and item['due_at'] == '2026-05-31T11:00:00+00:00'
+    assert item['timezone'] == 'America/New_York'
+    assert not store.take_due(owner, now=late)['reminder']
+    # Editing after a clock rollback cannot re-arm the unconfirmed April slot.
+    preview = store.preview_monthly(owner, item['id'], '07:00', -1, now=now)
+    assert preview['due_at'] == item['due_at']
+    values = dict(message='New', weekdays=[], local_time='07:00')
+    with pytest.raises(ValueError):
+        store.control(owner, item['id'], 'edit_series', {**values, 'weekdays': [0]}, uuid4().hex, now=now)
+    with pytest.raises(ValueError, match='preview_changed'):
+        store.control(owner, item['id'], 'edit_series', {**values, 'month_day': 5, 'preview': preview}, uuid4().hex, now=now)
+    values.update(month_day=5, preview=store.preview_monthly(owner, item['id'], '07:00', 5, now=now))
+    store.control(owner, item['id'], 'edit_series', values, uuid4().hex, now=now)
+    _, new = store.list_open(owner)
+    assert new['month_day'] == 5 and new['due_at'] == '2026-05-05T11:00:00+00:00'
+    assert not store.take_due(owner, now=late)['reminder']
+    with pytest.raises(ValueError):
+        store.control(owner, item['id'], 'cancel_series', {}, uuid4().hex, now=late)
+    store.control(owner, new['id'], 'cancel_series', {}, uuid4().hex, now=late)
+    assert not store.take_due(owner, now=datetime.fromisoformat(new['due_at']))['reminder']
+    assert store.list_open(owner) == [previous]
+
+
+def test_existing_weekly_install_can_be_read_then_upgraded(household):
+    from alphonse.agent_v2.database import connect_database
+    from alphonse.agent_v2.desktop_reminder_series import open_rows
+
+    owner, store, _ = household
+    weekly = create(store, owner)
+    with connect_database(store.path) as conn:
+        conn.execute("ALTER TABLE owner_reminder_series DROP COLUMN month_day")
+        [item] = open_rows(conn, owner)
+        assert item['weekdays'] == [0, 2, 4] and 'month_day' not in item
+        assert 'month_day' not in [row[1] for row in conn.execute("PRAGMA table_info(owner_reminder_series)")]
+    upgraded = OwnerDesktopReminders(store.path)
+    assert upgraded.take_due(owner, now=FRIDAY)['reminder']['id'] == weekly['id']
+    create(upgraded, owner, weekdays=[], month_day=-1, request_id='b' * 32)
+    _, next_weekly, monthly = upgraded.list_open(owner)
+    assert next_weekly['weekdays'] == [0, 2, 4] and monthly['month_day'] == -1

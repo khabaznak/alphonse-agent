@@ -13,6 +13,7 @@ import { OptionalAccounts, ProjectCheckPanel, CheckAgenda } from "./OptionalInte
 import { appendWidgetDraft, CoordinationList, type CoordinationData } from "./CoordinationWidgets";
 import { authorizedWidgets, type WidgetContext } from "./widgetContext";
 import { WorkDashboard, type DashboardDestination, type DashboardQuestion } from "./WorkDashboard";
+import { useCommitments, type Commitment } from "./CommitmentReview";
 import { WorkDashboardIcon } from "./WorkDashboardIcon";
 import { ownerInitials, statusName } from "./workDashboardData";
 import { CalendarApprovalCard, CalendarEditReviews, useCalendarApprovalHistory, type CalendarApproval } from "./CalendarEditReviews";
@@ -315,6 +316,8 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const [pendingTarget, setPendingTarget] = useState<HTMLDivElement | null>(null);
   const [reminderRecoveryTarget, setReminderRecoveryTarget] = useState<HTMLDivElement | null>(null);
   const reminderDaemon = daemonId.current;
+  const commitments = useCommitments(connected && user && isAdmin && ownerOnly ? JSON.stringify([user, reminderDaemon]) : "");
+  const refreshCommitments = commitments.refresh;
   const [ownerRecoveryNotice, setOwnerRecoveryNotice] = useState<{ conversation: OwnerConversation | null; messageId: string; text: string }>();
   const [ownerDraftSnapshot, setOwnerDraftSnapshot] = useState<{ conversation: OwnerConversation | null; items: {id: string; active_message_id: string; prompt: string; resolution: "unresolved" | "not_submitted" | "submitted"}[] }>({ conversation: null, items: [] });
   const [ownerSteering, setOwnerSteering] = useState<{user: string; items: OwnerSteer[]}>({user: "", items: []});
@@ -475,9 +478,9 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     }
     void refreshOwnerRecovery();
     void refreshOwnerQuestions();
-    const interval = window.setInterval(() => { void refreshOwnerRecovery(); void refreshOwnerQuestions(); }, 10000);
+    const interval = window.setInterval(() => { void refreshOwnerRecovery(); void refreshOwnerQuestions(); void refreshCommitments(); }, 10000);
     return () => { ++ownerRecoveryGeneration.current; ++ownerQuestionGeneration.current; window.clearInterval(interval); };
-  }, [isAdmin, refreshOwnerRecovery, refreshOwnerQuestions, user]);
+  }, [isAdmin, refreshOwnerRecovery, refreshOwnerQuestions, refreshCommitments, user]);
   const stopOwnerRequest = useCallback(async (messageId: string) => {
     if (ownerRecoveryStopping) return;
     const setNotice = (text: string) => {
@@ -1532,6 +1535,9 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
                 {workspace === "work" ? <WorkDashboardIcon name={approvedIcon} /> : <Icon />}<span>{label}</span>
                 {id === "work" && workAttentionCount > 0 && <small className="work-navigation-count" aria-hidden="true">{workAttentionCount}</small>}
               </button>)}
+            {workspace !== "work" && commitments.risks > 0 && <button type="button" className="cr-nav"
+              title="Review missed or at-risk commitments" aria-label="Review missed or at-risk commitments"
+              onClick={() => openWork({ kind: "commitments" })}><WorkDashboardIcon name="flag" /><span>Check commitments</span></button>}
             {workspace !== "work" && <div className="in-progress-projects"><small>In progress</small>{contextProjects.filter((item) => item.status === "active" && !item.is_system_home && item.name.toLowerCase().includes(navigationQuery.trim().toLowerCase())).map((item) => <button key={item.project_id} title={item.name} onClick={() => openWork({ kind: "project", id: item.project_id })}><i className="project-status-dot" aria-hidden="true" /><span>{item.name}</span></button>)}</div>}
           </>}
           {isAdmin && user && !workspaceRequired && <OwnerTimers pendingRef={setPendingTarget} key={user} owner={user} timezone={timezone}
@@ -1619,13 +1625,13 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         </section>}
         {visited.has("work") && <section className="workspace-panel work-dashboard-workspace" tabIndex={-1} aria-label="Alphonse’s work workspace" hidden={workspace !== "work"}>
           <WorkDashboard key={user} active={workspace === "work"} connected={connected} actor={user} memberName={memberName} timezone={timezone}
-            ownerRemindersEnabled={isAdmin && ownerOnly} questions={dashboardQuestions}
+            commitments={commitments.scope ? commitments : undefined} ownerRemindersEnabled={isAdmin && ownerOnly} questions={dashboardQuestions}
             questionsReady={connected && questionsMember === user && (!ownerOnly || ownerQuestionScope === user)}
             destination={workDestination?.actor === user ? workDestination : undefined}
             onAsk={() => { liveWorkReply.current = undefined; setOwnerReplyTarget(""); setOwnerClarificationNotice(""); setFailedReference(null); setComposerProject(null); openWorkConversation(); }} onConversation={openWorkConversation}
             onQuestion={openWorkQuestion} onDismissQuestion={dismissWorkQuestion} onRefreshQuestions={() => { void poll(); if (isAdmin) void refreshOwnerQuestions(); }}
-            renderScheduleManager={(id, close, changed) => <>
-              <ScheduleManager key={id} actorUserId={user} initialTaskId={id} embedded onClose={close} onChanged={changed} />
+            renderScheduleManager={(id, close, changed, review) => <>
+              <ScheduleManager key={id} review={review} ownerOnly={ownerOnly} recoveryItems={commitments.data?.items} actorUserId={user} initialTaskId={id} embedded onClose={close} onChanged={changed} />
               {isAdmin && ownerOnly && <div ref={setReminderRecoveryTarget} />}
             </>}
             renderProjectManager={(id, close, changed) => <ProjectsWorkspace key={id} active user={user} initialProjectId={id} onClose={() => { close(); changed(); }}
@@ -2058,7 +2064,9 @@ function questionTaskId(surface: A2uiSurface): string {
   return typeof question === "object" && question !== null && "task_id" in question ? String((question as { task_id?: unknown }).task_id || "") : "";
 }
 
-function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", onClose, onChanged }: { onChanged: () => void; embedded?: boolean; actorUserId: string; initialTaskId?: string; onClose: () => void }) {
+function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", onClose, onChanged, review, ownerOnly, recoveryItems }: {
+  review: (item: Commitment) => void; ownerOnly: boolean; recoveryItems?: Commitment[];
+  onChanged: () => void; embedded?: boolean; actorUserId: string; initialTaskId?: string; onClose: () => void }) {
   const [users, setUsers] = useState<ManagedUser[]>([]); const [ownerId, setOwnerId] = useState(actorUserId); const [status, setStatus] = useState("");
   const [tasks, setTasks] = useState<ScheduledTask[]>([]); const [selected, setSelected] = useState<ScheduledTask | null>(null); const [executions, setExecutions] = useState<ScheduledExecution[]>([]);
   const [name, setName] = useState(""); const [prompt, setPrompt] = useState(""); const [notice, setNotice] = useState(""); const [removeOpen, setRemoveOpen] = useState(false);
@@ -2123,17 +2131,22 @@ function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", on
       setNotice(`${message} ${refreshed ? "The schedule list was refreshed; check its current status." : "The current status could not be refreshed."}`);
     } finally { mutationPending.current = false; setMutating(false); }
   };
-  const editable = selected?.status === "active" || selected?.status === "paused";
+  const recoveryFor = (task: ScheduledTask) => ownerId === actorUserId && task.owner_user_id === actorUserId
+    ? recoveryItems?.find(item => item.schedule_id === task.scheduled_task_id) : undefined;
+  const recovery = selected && recoveryFor(selected);
+  const readOnly = !!recovery || (ownerOnly && (!recoveryItems || ownerId !== actorUserId));
+  const editable = !readOnly && (selected?.status === "active" || selected?.status === "paused");
   return <ModalFrame embedded={embedded} title="Manage schedules" onClose={onClose}>
     <CheckAgenda identity={actorUserId} />
     {isAdmin && <div className="form-field"><label htmlFor="scheduled-owner">User</label><select id="scheduled-owner" disabled={mutating} value={ownerId} onChange={(event) => { setOwnerId(event.target.value); setSelected(null); setExecutions([]); }}>{users.map((item) => <option key={item.user_id} value={item.user_id}>{item.display_name}</option>)}</select></div>}
     <div className="form-field"><label htmlFor="scheduled-status">Status</label><select id="scheduled-status" disabled={mutating} value={status} onChange={(event) => { setStatus(event.target.value); setSelected(null); setExecutions([]); }}><option value="">All statuses</option>{["active", "paused", "completed", "cancelled", "failed"].map((value) => <option key={value} value={value}>{value}</option>)}</select></div>
     <div className="stack scheduled-task-list">{loading ? <p role="status">Loading schedules…</p> : tasks.length ? tasks.map((task) => {
-      const calendar = calendarDateLabel(task.next_run_at, task.timezone);
-      const noNextRun = task.status === "cancelled" || task.status === "completed" || task.status === "failed" || task.status === "paused";
+      const blocked = !!recoveryFor(task);
+      const calendar = calendarDateLabel(blocked ? null : task.next_run_at, task.timezone);
+      const noNextRun = blocked || task.status === "cancelled" || task.status === "completed" || task.status === "failed" || task.status === "paused";
       return <button className={`scheduled-task-row${task.scheduled_task_id === selected?.scheduled_task_id ? " selected" : ""}`} key={task.scheduled_task_id} disabled={mutating} onClick={() => void select(task)}>
         <span className="scheduled-task-row-calendar" aria-label={calendar.pending ? (noNextRun ? "No next run" : "Schedule pending") : `Next run on ${calendar.month} ${calendar.day}`}><span>{calendar.month}</span><strong>{calendar.day}</strong></span>
-        <span className="scheduled-task-row-summary"><span className="scheduled-task-row-title"><strong>{task.name}</strong><small className="scheduled-task-row-status">{task.status}</small></span><small>{calendar.pending ? (noNextRun ? "No next run" : "Schedule pending") : `Next: ${dateLabel(task.next_run_at, task.timezone)}`}</small><small>{scheduleLabel(task.schedule)} · {task.timezone}</small><small>Owner: {users.find((item) => item.user_id === task.owner_user_id)?.display_name || task.owner_user_id} · Latest: {task.reminder_delivery_status ? statusName(task.reminder_delivery_status) : task.latest_execution?.status || "not run"}</small></span>
+        <span className="scheduled-task-row-summary"><span className="scheduled-task-row-title"><strong>{task.name}</strong><small className="scheduled-task-row-status">{blocked ? "Review required" : task.status}</small></span><small>{calendar.pending ? (noNextRun ? "No next run" : "Schedule pending") : `Next: ${dateLabel(task.next_run_at, task.timezone)}`}</small><small>{scheduleLabel(task.schedule)} · {task.timezone}</small><small>Owner: {users.find((item) => item.user_id === task.owner_user_id)?.display_name || task.owner_user_id} · Latest: {task.reminder_delivery_status ? statusName(task.reminder_delivery_status) : task.latest_execution?.status || "not run"}</small></span>
       </button>;
     }) : <p>No scheduled tasks match this filter.</p>}</div>
     {tasks.length >= 1000 && <p role="status">Showing up to 1,000 schedules. Filter by status to narrow the list.</p>}
@@ -2141,11 +2154,15 @@ function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", on
       <div className="form-field"><label htmlFor="scheduled-name">Task name</label><input id="scheduled-name" value={name} disabled={!editable || mutating} onChange={(event) => setName(event.target.value)} /></div>
       <div className="form-field"><label htmlFor="scheduled-prompt">Stored prompt</label><textarea id="scheduled-prompt" value={prompt} disabled={!editable || mutating} onChange={(event) => setPrompt(event.target.value)} rows={6} /></div>
       <div className="form-field task-readonly"><label>Owner</label><output>{users.find((item) => item.user_id === selected.owner_user_id)?.display_name || selected.owner_user_id}</output><small>{selected.owner_user_id}</small></div>
-      <div className="form-field task-readonly"><label>Status</label><output>{selected.status}</output></div>
-      <div className="form-field task-readonly"><label>Schedule</label><output>{scheduleLabel(selected.schedule)} ({selected.timezone})</output><small>Next run: {dateLabel(selected.next_run_at)} · Last run: {dateLabel(selected.last_run_at)}</small></div>
+      <div className="form-field task-readonly"><label>Status</label><output>{recovery ? "Review required" : selected.status}</output></div>
+      <div className="form-field task-readonly"><label>Schedule</label><output>{scheduleLabel(selected.schedule)} ({selected.timezone})</output><small>Next run: {recovery ? recovery.state === "legacy" ? "None" : "Unconfirmed" : dateLabel(selected.next_run_at)} · Last run: {dateLabel(selected.last_run_at)}</small></div>
+      {recovery && <button className="wd-button" onClick={() => review(recovery)}>Review this schedule</button>}
+      {readOnly && !recovery && <p>Changes require a current review by the schedule owner.</p>}
+      {!readOnly && <>
       {editable && <button disabled={mutating} onClick={() => void mutate("update_scheduled_task", { name, prompt })}>Save name and prompt</button>}
-      <div className="dialog-actions">{selected.status === "active" && <button disabled={mutating} onClick={() => void mutate("pause_schedule")}>Suspend</button>}{selected.status === "paused" && <button disabled={mutating} onClick={() => void mutate("resume_schedule")}>Resume</button>}<button disabled={mutating} onClick={() => setRemoveOpen((value) => !value)}>Remove…</button></div>
+      <div className="dialog-actions">{selected.status === "active" && <button disabled={mutating} onClick={() => void mutate("pause_schedule")}>Suspend</button>}{!ownerOnly && selected.status === "paused" && <button disabled={mutating} onClick={() => void mutate("resume_schedule")}>Resume</button>}<button disabled={mutating} onClick={() => setRemoveOpen((value) => !value)}>Remove…</button></div>
       {removeOpen && <div className="form-field destructive-action"><p>Cancel keeps this task and its execution history. Permanent deletion removes both.</p><div className="dialog-actions">{["active", "paused"].includes(selected.status) && <button disabled={mutating} onClick={() => void mutate("cancel_schedule")}>Cancel task</button>}<button disabled={mutating} onClick={() => void mutate("delete_scheduled_task")}>Delete permanently</button></div></div>}
+      </>}
       <h3>{selected.reminder_delivery_status ? "Reminder delivery" : "Recent executions"}</h3>
       <div className="execution-list">{selected.reminder_delivery_status ? <p><strong>{statusName(selected.reminder_delivery_status)}</strong></p>
         : historyLoading ? <p role="status">Loading execution history…</p>
@@ -2153,7 +2170,7 @@ function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", on
         : <p>No executions yet.</p>}</div>
     </section>}
     {mutating && <p role="status">Updating schedule…</p>}
-    {notice && <p role="status">{notice}</p>}<p>Create schedules by asking Alphonse in Conversation. For a different time or recurrence, cancel the existing schedule and ask Alphonse for a replacement.</p>
+    {notice && <p role="status">{notice}</p>}{!readOnly && <p>Create schedules by asking Alphonse in Conversation.</p>}
   </ModalFrame>;
 }
 

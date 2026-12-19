@@ -9,6 +9,7 @@ Timers measure elapsed time from the moment the daemon accepts a start.
 
 | Goal | What to ask for |
 | --- | --- |
+| Monthly Desktop reminder | “Remind me to check the water filter on the last day of every month at 09:15.” |
 | Plan only | “I have 45 minutes to tidy the kitchen, shower and dress. Leave a five-minute buffer. Give me a plan only.” |
 | Countdown | “Start a 25-minute timer called Focus now.” |
 | Timebox | “Start a 45-minute timer now. Kitchen 15 minutes, shower 10, dress 15, buffer 5.” |

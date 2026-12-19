@@ -499,6 +499,9 @@ class V2DaemonServer:
                 elif isinstance(request, dict) and request.get('method') in {'experimental_owner_continuation_list', 'experimental_owner_continuation_choose'}:
                     result = self._owner_continuation(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
+                        'owner_commitment_review', 'owner_commitment_resolve'}:
+                    result = self._owner_commitments(connection, request)
+                elif isinstance(request, dict) and request.get('method') in {
                         'get_dream_settings', 'set_dream_settings', 'list_dream_suggestions', 'dream_suggestion'}:
                     if (not self.experimental_owner_ingress or not self.daemon.experimental_owner_only
                             or request.get('version') != PROTOCOL_VERSION or not getattr(self.daemon, 'dreaming', None)):
@@ -515,7 +518,7 @@ class V2DaemonServer:
                     result = self._owner_timers(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
                         'owner_reminder_create', 'owner_reminder_take', 'owner_reminder_ack',
-                        'owner_reminder_series_create', 'owner_reminder_control',
+                        'owner_reminder_series_create', 'owner_reminder_control', 'owner_reminder_monthly_preview',
                         'owner_reminder_list', 'owner_reminder_cancel', 'owner_reminder_resolve', 'owner_reminder_lookup'}:
                     result = self._owner_reminders(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
@@ -710,12 +713,21 @@ class V2DaemonServer:
             raise ValueError('daemon_protocol_version_unsupported')
         method, params = request.get('method'), request.get('params')
         expected = {'owner_reminder_create': {'message', 'due_at', 'request_id'},
+                    'owner_reminder_monthly_preview': {'id', 'local_time', 'month_day'},
                     'owner_reminder_series_create': {'message', 'local_time', 'weekdays', 'request_id'},
                     'owner_reminder_control': {'id', 'action', 'values', 'request_id'},
                     'owner_reminder_take': set(), 'owner_reminder_ack': {'id', 'token'},
                     'owner_reminder_list': set(),
                     'owner_reminder_cancel': {'id'}, 'owner_reminder_resolve': {'id'},
                     'owner_reminder_lookup': {'request_id'}}[method]
+        if isinstance(params, dict):
+            rule = params if method == 'owner_reminder_series_create' else (
+                params.get('values') if method == 'owner_reminder_control' and params.get('action') == 'edit_series' else None)
+            if isinstance(rule, dict) and 'month_day' in rule:
+                if type(rule['month_day']) is not int or not isinstance(rule.get('preview'), dict):
+                    raise ValueError('owner_reminder_payload_denied')
+                if method == 'owner_reminder_series_create':
+                    expected.update({'month_day', 'preview'})
         if not isinstance(params, dict) or set(params) != expected:
             raise ValueError('owner_reminder_payload_denied')
         self._local_peer_uid(connection)
@@ -731,6 +743,8 @@ class V2DaemonServer:
             raise PermissionError('owner_reminder_unavailable')
         from alphonse.agent_v2.owner_desktop_reminders import OwnerDesktopReminders
         reminders = OwnerDesktopReminders(str(users.db_path))
+        if method == 'owner_reminder_monthly_preview':
+            return reminders.preview_monthly(owner.user_id, params['id'], params['local_time'], params['month_day'])
         if method == 'owner_reminder_series_create':
             return reminders.create_series(owner.user_id, **params)
         if method == 'owner_reminder_control':
@@ -858,6 +872,28 @@ class V2DaemonServer:
         if not isinstance(params['message_id'], str) or not isinstance(params['review_token'], str):
             raise ValueError('legacy_notification_payload_denied')
         return outbox.archive_legacy_tui_owner_item(owner.user_id, params['message_id'], params['review_token'])
+
+    def _owner_commitments(self, connection, request):
+        from .commitment_recovery import inventory, resolve
+        write = request['method'] == 'owner_commitment_resolve'
+        params = request.get('params')
+        expected = {'id', 'version', 'action', 'request_id'} if write else set()
+        if not isinstance(params, dict) or set(params) != expected or not all(
+                isinstance(value, str) and value for value in params.values()):
+            raise ValueError('recovery_payload_denied')
+        owner = self.daemon.runtime.user_store.admin_user()
+        if owner is None:
+            raise PermissionError('recovery_forbidden')
+        runtime, queue, actor = self._legacy_state_database(connection, dict(
+            request, params={'actor_user_id': owner.user_id}))
+        if not os.path.samefile(queue.db_path, runtime.schedule_store.db_path):
+            raise PermissionError('recovery_unavailable')
+        with queue._connect() as conn:
+            conn.execute('BEGIN IMMEDIATE' if write else 'BEGIN')
+            now = queue._owner_schedule_clock()
+            if write:
+                return resolve(conn, actor, now=now, **params)
+            return inventory(conn, actor, now=now)
 
     def _legacy_state_inventory(self, connection, request):
         """Return bounded owner-only counts; never replay or change stored work."""
@@ -1494,6 +1530,22 @@ class V2DaemonServer:
                 status_error = status_error or f"outbox_status: {type(exc).__name__}: {exc}"
             queue_counts = getattr(runtime.queue, "status_counts", lambda: {})()
             outbox_counts = getattr(runtime.outbox, "status_counts", lambda: {})()
+            recovery_counts = None
+            if self.experimental_owner_ingress and getattr(self.daemon, 'experimental_owner_only', False) is True:
+                from .commitment_recovery import inventory
+                try:
+                    owner = runtime.user_store.admin_user()
+                    if owner and all(os.path.samefile(runtime.queue.db_path, store.db_path)
+                                     for store in (runtime.user_store, runtime.schedule_store, runtime.outbox)):
+                        with runtime.queue._connect() as conn:
+                            conn.execute('BEGIN')
+                            review = inventory(conn, owner.user_id, now=runtime.queue._owner_schedule_clock())
+                            recovery_counts = review['counts']
+                        outbound_queue_size = recovery_counts['pending']
+                        due_count = recovery_counts['due']
+                        outbox_counts = {**outbox_counts, **review['outbound_counts']}
+                except Exception as exc:
+                    status_error = status_error or f"commitment_status: {type(exc).__name__}"
             db_path = str(getattr(runtime.user_store, "db_path", ":memory:"))
             persistence = storage_metrics(db_path) if db_path != ":memory:" else {"database_path": ":memory:"}
             processor_thread = getattr(self.daemon, "_processor_thread", None)
@@ -1507,6 +1559,7 @@ class V2DaemonServer:
                 "active_work": self.daemon.active_work(),
                 "activity": self.daemon.activity_status(),
                 "due_schedules": due_count,
+                "commitment_counts": recovery_counts,
                 "processor_alive": bool(processor_thread is not None and processor_thread.is_alive()),
                 "last_processor_error": str(getattr(self.daemon, "_last_processor_error", "") or ""),
                 "status_error": status_error,
