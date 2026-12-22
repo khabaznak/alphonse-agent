@@ -724,6 +724,8 @@ class V2DaemonServer:
                     'owner_reminder_cancel': {'id'}, 'owner_reminder_resolve': {'id'},
                     'owner_reminder_lookup': {'request_id'}}[method]
         if isinstance(params, dict):
+            if method == 'owner_reminder_list' and 'cursor' in params:
+                expected.add('cursor')
             rule = params if method == 'owner_reminder_series_create' else (
                 params.get('values') if method == 'owner_reminder_control' and params.get('action') == 'edit_series' else None)
             if isinstance(rule, dict) and 'month_day' in rule:
@@ -757,7 +759,7 @@ class V2DaemonServer:
         if method == 'owner_reminder_take':
             return reminders.take_due(owner.user_id)
         if method == 'owner_reminder_list':
-            return {'reminders': reminders.list_open(owner.user_id)}
+            return reminders.list_page(owner.user_id, params.get('cursor'))
         if method == 'owner_reminder_cancel':
             return reminders.cancel(owner.user_id, params['id'])
         if method == 'owner_reminder_resolve':
@@ -1862,7 +1864,10 @@ class V2DaemonServer:
             if (work_dashboard_peer_verified is not True or set(params) != {"actor_user_id"}
                     or not isinstance(actor, str) or owner is None or actor != owner.user_id):
                 raise PermissionError("work_dashboard_actor_required")
-            return work_dashboard(self.daemon.runtime, self.daemon.event_store, actor=actor)
+            dashboard = work_dashboard(self.daemon.runtime, self.daemon.event_store, actor=actor)
+            # Mirror _optional_management so Desktop never polls unsupported actions.
+            dashboard["project_checks_available"] = getattr(self.daemon, "experimental_owner_only", False) is not True
+            return dashboard
         if method == "work_items":
             return self.daemon.work_items(
                 actor_user_id=str(params.get("actor_user_id") or ""),

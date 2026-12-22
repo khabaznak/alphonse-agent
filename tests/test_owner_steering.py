@@ -187,3 +187,19 @@ def test_steer_and_queue_cannot_both_claim_same_attempt(reserved):
         first, second = pool.submit(steer), pool.submit(enqueue)
         outcomes = (first.result(), second.result())
     assert outcomes in {('accepted', 'closed'), ('closed', 'queued')}
+
+
+def test_poll_before_acceptance_leaves_steer_open_and_reopen_recovers_receipt(reserved):
+    from alphonse.agent_v2.owner_composer_drafts import OwnerComposerDrafts
+    queue, owner, message_id, atomic = reserved
+    atomic.reserve(expected_version=atomic.version, reservation_id='model-1', kind='model',
+        amounts={'actions': 0, 'model_calls': 1, 'input_tokens': 100, 'output_tokens': 50}, now_ms=101)
+    drafts = OwnerComposerDrafts(queue, owner.user_id, os.getuid())
+    drafts.save('a' * 32, message_id, 'Use the blue note')
+    assert drafts.list_drafts()['items'][0]['resolution'] == 'unresolved'
+    assert send(reserved)['status'] == 'accepted'
+    reopened = OwnerComposerDrafts(queue, owner.user_id, os.getuid())
+    assert reopened.list_drafts()['items'][0]['resolution'] == 'submitted'
+    assert list_steering(queue, owner=owner.user_id, peer_uid=os.getuid())['items'][0]['request_active']
+    with queue._connect() as conn:
+        assert conn.execute('SELECT count(*) FROM v2_owner_steering').fetchone()[0] == 1

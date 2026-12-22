@@ -54,7 +54,12 @@ vi.mock("./api", () => ({
       service.ownerQuestions = service.ownerQuestions.filter(question => question.message_id !== params.message_id);
       return { message_id: params.message_id, status: "dismissed" };
     }
-    if (method === "owner_reminder_list") return { reminders: service.reminders };
+    if (method === "owner_reminder_list") {
+      const rows = service.reminders;
+      if (rows.length <= 100) return { reminders: rows };
+      if (params.cursor) return { reminders: rows.slice(100) };
+      return { reminders: rows.slice(0, 100), next_cursor: { id: rows[99].id, due_at: rows[99].due_at } };
+    }
     if (method === "owner_reminder_take") return { reminder: null };
     if (method === "owner_reminder_lookup") return { reminder: service.reminderLookup };
     if (method === "owner_reminder_resolve") {
@@ -202,6 +207,29 @@ describe("work dashboard attention integration", () => {
       await click(el.querySelector<HTMLButtonElement>(".wd-notice")!);
       expect(dialog().textContent).toContain("¿Cuál de las opciones prefieres?");
       expect(button(dialog(), "Dismiss question…")).toBeDefined();
+      await click(dialog().querySelector<HTMLButtonElement>('button[aria-label="Close"]')!);
+      await click(button(el, "Review or dismiss"));
+      expect(dispatches()).toHaveLength(2);
+      await click(button(dialog(), "Dismiss question…"));
+      await click(button(dialog(), "Dismiss question"));
+      expect(badge()).toBeUndefined();
+      expect(button(el, "Review or dismiss")).toBeUndefined();
+    } finally {
+      await act(async () => root.unmount());
+      el.remove();
+    }
+  });
+  it("keeps private reminders beyond the first page on today’s Work agenda", async () => {
+    service.quiet = true;
+    const due_at = new Date().toISOString();
+    service.reminders = Array.from({ length: 101 }, (_, index) => ({
+      id: String(index).padStart(32, "0"), message: "Water seedling " + (index + 1), due_at, state: "pending",
+    }));
+    const { el, root } = await mountApp();
+    try {
+      await act(async () => { el.querySelector<HTMLButtonElement>('button[title="Alphonse’s work"]')!.click(); await flush(); });
+      expect(el.querySelector(".wd-summary-cell strong")?.textContent).toBe("101");
+      expect(service.request).toHaveBeenCalledWith("owner_reminder_list", { cursor: { id: service.reminders[99].id, due_at } });
     } finally {
       await act(async () => root.unmount());
       el.remove();

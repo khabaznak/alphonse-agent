@@ -702,7 +702,7 @@ it("adopts only a released answer that is ready and never adopts uncertain deliv
 });
 
 it("uses the supplied stable id for follow-up submissions and reports a late race", async () => {
-  const request = vi.fn(async () => ({ status: "late" }));
+  const request = vi.fn(async () => ({ id: token, status: "late" }));
   const client = new OwnerConversation(request as OwnerRequest);
   expect(await client.queueFollowup("Add apples", id, token)).toBe("late");
   expect(request).toHaveBeenCalledExactlyOnceWith("experimental_owner_followup_add", {

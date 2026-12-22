@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { agendaRange, CALENDAR_CONFIGURATION_CHANGED, dayInZone, type AgendaResult } from "./agendaDates";
 import { daemonRequest } from "./api";
+import { readOpenReminders } from "./ownerReminderSubmission";
 import { questionPreview } from "./ownerQuestions";
 import { CommitmentBanner, CommitmentPanel, scheduleReviewStatus, type Commitment, type CommitmentReview } from "./CommitmentReview";
 import { WorkDashboardAgenda, type DashboardOccurrence } from "./WorkDashboardAgenda";
@@ -250,8 +251,8 @@ export function WorkDashboard({ active, connected, actor, commitments, onOpenInt
   onQuestion: (question: DashboardQuestion) => void;
   onDismissQuestion: (question: DashboardQuestion) => Promise<void>;
   onConversation: (day?: string) => void;
-  renderScheduleManager: (id: string, close: () => void, changed: () => void, review: (item: Commitment) => void) => ReactNode;
-  renderProjectManager: (id: string, close: () => void, changed: () => void) => ReactNode;
+  renderScheduleManager: (id: string, close: () => void, changed: () => void, review: (item: Commitment) => void, checksAvailable: boolean) => ReactNode;
+  renderProjectManager: (id: string, close: () => void, changed: () => void, checksAvailable: boolean) => ReactNode;
   widgetDetail?: ReactNode;
   onRefreshQuestions: () => void;
 }) {
@@ -279,12 +280,13 @@ export function WorkDashboard({ active, connected, actor, commitments, onOpenInt
   const readWork = useCallback(() => daemonRequest<DashboardResponse>("work_dashboard", { actor_user_id: actor }), [actor]);
   const readToday = useCallback(() => daemonRequest<AgendaResult>("agenda", { actor_user_id: actor, start_day: todayRange.start, end_day: todayRange.end, include_calendar_events: true }), [actor, todayRange.start, todayRange.end]);
   const readAgenda = useCallback(() => daemonRequest<AgendaResult>("agenda", { actor_user_id: actor, start_day: range.start, end_day: range.end, include_calendar_events: true }), [actor, range.start, range.end]);
-  const readReminders = useCallback(() => daemonRequest<{ reminders: DashboardReminder[] }>("owner_reminder_list"), []);
+  const readReminders = useCallback(() => readOpenReminders<DashboardReminder>(daemonRequest), []);
   const work = useDashboardRead(actor, canRead, readWork, retry);
   const todayAgenda = useDashboardRead(`${actor}:${timezone}:${todayRange.start}`, canRead, readToday, retry, true);
   const otherAgenda = useDashboardRead(`${actor}:${timezone}:${range.start}`, canRead && !showingCurrentWeek, readAgenda, retry, true);
   const agenda = showingCurrentWeek ? todayAgenda : otherAgenda;
   const reminders = useDashboardRead(actor, canRead && ownerRemindersEnabled, readReminders, retry);
+  const checksAvailable = canRead && work?.result?.project_checks_available === true;
   const scopeMember = work?.result?.members.find(member => member.user_id === scope);
   const scopeId = scope && (!work?.result || scopeMember) ? scope : "";
   const review = !scopeId || scopeId === actor ? commitments : undefined;
@@ -489,17 +491,17 @@ export function WorkDashboard({ active, connected, actor, commitments, onOpenInt
       </WorkDialog>;
     }
     if (view.kind === "manage-schedules") return <WorkDialog eyebrow="Schedule details" title="Manage schedules" kind="recurring" wide onClose={close}>
-      {renderScheduleManager(view.id, close, refresh, reviewItem)}
+      {renderScheduleManager(view.id, close, refresh, reviewItem, checksAvailable)}
     </WorkDialog>;
     if (view.kind === "manage-project") return <WorkDialog eyebrow="Alphonse’s work" title="Projects and work history" kind="outcome" wide onClose={close}>
-      {renderProjectManager(view.id, close, refresh)}
+      {renderProjectManager(view.id, close, refresh, checksAvailable)}
     </WorkDialog>;
     if (view.kind === "task" || view.kind === "schedule") {
       const id = view.id;
       const item = model.tasks.find(task => task.id === id || task.scheduleId === id || task.questionTaskId === id);
       if (item) return taskDetail(item);
       if (view.kind === "schedule" && work?.result) return <WorkDialog eyebrow="Schedule details" title="Manage schedules" kind="recurring" wide onClose={close}>
-        {renderScheduleManager(id, close, refresh, reviewItem)}
+        {renderScheduleManager(id, close, refresh, reviewItem, checksAvailable)}
       </WorkDialog>;
     }
     if (view.kind === "occurrence") {
@@ -570,6 +572,8 @@ export function WorkDashboard({ active, connected, actor, commitments, onOpenInt
           <strong>{todayNote(attentionCount)}</strong>
           <span>{questionTitle(scopedPending[0])}{attentionCount > 1 && ` and ${attentionCount - 1} more`}</span>
         </div>
+        {attentionCount === 1 && scopedPending[0].canDismiss && <button type="button" className="wd-button"
+          onClick={event => choose({ kind: "question", id: scopedPending[0].id }, event.currentTarget)}>Review or dismiss</button>}
         <button type="button" className="wd-button" onClick={event => openAttention(event.currentTarget)}><WorkDashboardIcon name="arrow" />
           {attentionCount === 1 ? "Reply in Conversation" : "Review requests"}
         </button>

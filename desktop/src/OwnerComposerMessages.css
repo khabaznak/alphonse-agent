@@ -1,0 +1,19 @@
+.owner-composer-messages {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.owner-composer-messages .composer-hint { text-align: left; font-size: inherit; margin: 0; }
+.owner-composer-messages h3, .owner-composer-messages p { margin: 4px 0; font-size: inherit; }
+.owner-composer-messages h3, .owner-composer-messages strong { color: var(--text); }
+.owner-composer-messages button, .owner-composer-messages summary {
+  font-size: 12px;
+  color: var(--accent);
+  padding: 5px;
+  cursor: pointer;
+  background: transparent;
+}
+.owner-composer-messages summary { padding-inline-start: 0; }
+.owner-composer-messages button:hover:not(:disabled), .owner-composer-messages summary:hover { background: var(--accent-soft); }
+.owner-composer-messages [role="alert"] { color: var(--danger); }

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { OwnerRequest } from "./ownerConversation";
-import { readPendingReminder, reconcilePendingReminder, submitPendingReminder, type PendingReminder, type ReminderState } from "./ownerReminderSubmission";
+import { inspectPendingReminder, readOpenReminders, reconcilePendingReminder, stopTrackingReminder, submitPendingReminder, type PendingReminder, type ReminderState } from "./ownerReminderSubmission";
+import { useReminderPages } from "./ReminderPages";
 
 type Offered = { id: string; message: string; due_at: string; acknowledgement_token: string };
 type OpenReminder = { id: string; message: string; due_at: string; state: "pending" | "offered"; paused?: boolean; series_id?: string };
@@ -19,7 +20,8 @@ export async function takeVisibleReminder(request: OwnerRequest, active: boolean
 }
 
 export async function dismissOfferedReminder(request: OwnerRequest, offered: Offered): Promise<void> {
-  await request("owner_reminder_ack", { id: offered.id, token: offered.acknowledgement_token });
+  const result = await request<{ status: string }>("owner_reminder_ack", { id: offered.id, token: offered.acknowledgement_token });
+  if (result?.status !== "client_acknowledged") throw Error("owner_reminder_ack_unconfirmed");
 }
 
 export function OwnerReminderOffer({ message, onDismiss }: { message: string; onDismiss: () => void }) {
@@ -30,9 +32,11 @@ export function OwnerReminderOffer({ message, onDismiss }: { message: string; on
 export function OwnerReminderRecovery({ reminders, onResolve, onCancel }: {
   reminders: OpenReminder[]; onResolve: (id: string) => void; onCancel: (id: string) => void;
 }) {
+  const { rows, controls } = useReminderPages(reminders);
   if (!reminders.length) return null;
   return <details><summary>Upcoming and unconfirmed Desktop reminders</summary>
-    {reminders.map(item => <p key={item.id}>{item.message} — {item.paused ? "Paused" : new Date(item.due_at).toLocaleString()}
+    {controls}
+    {rows.map(item => <p key={item.id}>{item.message} — {item.paused ? "Paused" : new Date(item.due_at).toLocaleString()}
       {item.state === "offered" ? <> · Pickup unconfirmed; it will not be automatically repeated.
         <button type="button" onClick={() => onResolve(item.id)}>Mark reviewed</button></> :
         item.series_id ? " · Manage in Reminders & timers" : <button type="button" onClick={() => onCancel(item.id)}>Cancel</button>}
@@ -51,6 +55,8 @@ export function OwnerReminders({ request, active, ownerId, pendingTarget, manage
   const [correlation, setCorrelation] = useState<{ key: string; reminderId: string | null }>();
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<PendingReminder | null>(null);
+  const [unreadable, setUnreadable] = useState<string>();
+  const [ackFailed, setAckFailed] = useState(false);
   const pendingKey = `alphonse.desktop.ownerReminder.pending.${ownerId}`;
   const shownRef = useRef<Offered | null>(null);
 
@@ -58,11 +64,16 @@ export function OwnerReminders({ request, active, ownerId, pendingTarget, manage
     if (!active || !ownerId) return;
     const check = () => {
       try {
-        const item = readPendingReminder(window.localStorage, pendingKey);
-        setPending(item);
+        const entry = inspectPendingReminder(window.localStorage, pendingKey);
+        setPending(entry.pending);
+        setUnreadable(entry.unreadable);
         setNotice("");
       }
-      catch { setNotice("A pending reminder request cannot be checked. It may already be saved."); }
+      catch {
+        setPending(null);
+        setUnreadable(undefined);
+        setNotice("A pending reminder request cannot be checked. It may already be saved.");
+      }
     };
     check();
     window.addEventListener("owner-reminders-changed", check);
@@ -85,9 +96,10 @@ export function OwnerReminders({ request, active, ownerId, pendingTarget, manage
         if (!mounted) return;
         if (result && !shownRef.current) {
           shownRef.current = result;
+          setAckFailed(false);
           setOffered(result);
         }
-        const open = await request<{ reminders: OpenReminder[] }>("owner_reminder_list", {});
+        const open = await readOpenReminders<OpenReminder>(request);
         if (!mounted) return;
         if (result && shownRef.current?.id === result.id && !open.reminders.some(item => item.id === result.id && item.state === "offered")) {
           shownRef.current = null;
@@ -162,19 +174,35 @@ export function OwnerReminders({ request, active, ownerId, pendingTarget, manage
     finally { setBusy(false); }
   };
 
+  function stopTracking(entry: PendingReminder | string) {
+    try {
+      stopTrackingReminder(window.localStorage, pendingKey, entry);
+      window.dispatchEvent(new Event("owner-reminders-changed"));
+      setNotice("Tracking stopped. If it was saved, the reminder may still appear later.");
+    } catch {
+      window.dispatchEvent(new Event("owner-reminders-changed"));
+      setNotice("Couldn’t remove that local request. Check the current request before trying again.");
+    }
+  }
+
+  function putAway(item: Offered) {
+    if (shownRef.current !== item) return;
+    shownRef.current = null;
+    setOffered(null);
+    window.dispatchEvent(new Event("owner-reminders-changed"));
+  }
+
   if (!active) return null;
   const recovery = <>
+    {unreadable !== undefined && <div role="status">
+      <p>Desktop can’t read an earlier reminder request. Setting it aside removes only this local copy.
+        A saved reminder may still appear. Nothing will be sent or cancelled.</p>
+      <button type="button" disabled={busy} onClick={() => stopTracking(unreadable)}>Set aside unreadable request</button>
+    </div>}
     {pending && <div role="status"><p>A reminder request may already be saved: {pending.message} — {new Date(pending.due_at).toLocaleString()}.</p>
       <button type="button" disabled={busy} onClick={() => void checkPending()}>Check saved reminder</button>
       <button type="button" disabled={busy} onClick={() => void submit(pending)}>Retry same request</button>
-      <button type="button" disabled={busy} onClick={() => {
-        try {
-          window.localStorage.removeItem(pendingKey);
-          window.dispatchEvent(new Event("owner-reminders-changed"));
-          setNotice("Tracking stopped. If it was saved, the reminder may still appear later.");
-        }
-        catch { setNotice("The pending request could not be cleared."); }
-      }}>Stop tracking (a saved reminder may still appear)</button>
+      <button type="button" disabled={busy} onClick={() => stopTracking(pending)}>Stop tracking (a saved reminder may still appear)</button>
     </div>}
     {notice && <p role="status">{notice}</p>}
   </>;
@@ -191,11 +219,13 @@ export function OwnerReminders({ request, active, ownerId, pendingTarget, manage
   return <>
     {pendingTarget && createPortal(recovery, pendingTarget)}
     {managementTarget && createPortal(management, managementTarget)}
-    {offered && typeof document !== "undefined" && createPortal(<div className="owner-reminder-alert">
+    {offered && <div className="owner-reminder-alert">
       <OwnerReminderOffer message={offered.message} onDismiss={() => void dismissOfferedReminder(request, offered)
-        .then(() => { setOffered(null); shownRef.current = null; })
-        .catch(() => setNotice("Reminder acknowledgement could not be confirmed; the reminder remains visible."))} />
-      {notice && <p role="status">{notice}</p>}
-    </div>, document.body)}
+        .then(() => putAway(offered))
+        .catch(() => { if (shownRef.current === offered) setAckFailed(true); })} />
+      {ackFailed && <div role="status">Dismissal unconfirmed. Check Reminders &amp; timers later.
+        <button type="button" onClick={() => putAway(offered)}>Put away</button>
+      </div>}
+    </div>}
   </>;
 }

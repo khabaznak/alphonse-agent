@@ -14,7 +14,7 @@ describe("scheduled result presentation", () => {
   it("does not acknowledge during server rendering or while inactive", () => {
     const request = vi.fn();
     const onPresented = vi.fn();
-    const html = renderToStaticMarkup(<OwnerScheduledResults request={request} active={false} onPresented={onPresented} />);
+    const html = renderToStaticMarkup(<OwnerScheduledResults ownerId="jo" request={request} active={false} onPresented={onPresented} />);
     expect(html).toBe("");
     expect(request).not.toHaveBeenCalled();
     expect(onPresented).not.toHaveBeenCalled();

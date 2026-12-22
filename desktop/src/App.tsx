@@ -53,9 +53,10 @@ import { OwnerContinuation } from "./OwnerContinuation";
 import { OwnerGmailApprovals } from "./OwnerGmailApprovals";
 import { OwnerContinuationSettings } from "./OwnerContinuationSettings";
 import { OwnerConversationRecoveryNotice } from "./OwnerConversationRecoveryNotice";
-import { OwnerFollowups, type OwnerFollowup } from "./OwnerFollowups";
-import { OwnerSavedDrafts } from "./OwnerSavedDrafts";
-import { OwnerSteering, type OwnerSteer } from "./OwnerSteering";
+import type { OwnerFollowup } from "./OwnerFollowups";
+import { OwnerComposerMessages } from "./OwnerComposerMessages";
+import { useOwnerComposerDrafts } from "./useOwnerComposerDrafts";
+import type { OwnerSteer } from "./OwnerSteering";
 import { OwnerTimers } from "./OwnerTimers";
 import { OwnerReminders } from "./OwnerReminders";
 import { OwnerScheduledResults } from "./OwnerScheduledResults";
@@ -331,12 +332,9 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const commitments = useCommitments(connected && user && isAdmin && ownerOnly ? JSON.stringify([user, reminderDaemon]) : "");
   const refreshCommitments = commitments.refresh;
   const [ownerRecoveryNotice, setOwnerRecoveryNotice] = useState<{ conversation: OwnerConversation | null; messageId: string; text: string }>();
-  const [ownerDraftSnapshot, setOwnerDraftSnapshot] = useState<{ conversation: OwnerConversation | null; items: {id: string; active_message_id: string; prompt: string; resolution: "unresolved" | "not_submitted" | "submitted"}[] }>({ conversation: null, items: [] });
   const [ownerSteering, setOwnerSteering] = useState<{user: string; items: OwnerSteer[]}>({user: "", items: []});
   const [ownerFollowupSnapshot, setOwnerFollowupSnapshot] = useState<{ user: string; items: OwnerFollowup[] }>({ user: "", items: [] });
   const ownerFollowups = ownerFollowupSnapshot.user === user ? ownerFollowupSnapshot.items : [];
-  const followupSubmitting = useRef(false);
-  const uncertainFollowup = useRef<{ user: string; id: string; prompt: string; draftSnapshot: string; activeId: string; mode: "queue" | "steer" } | null>(null);
   const [conversationSendMode, setConversationSendMode] = useState<ConversationSendMode>("queue");
   useEffect(() => { setConversationSendMode(readConversationSendMode(window.localStorage, user)); }, [user]);
   const changeConversationSendMode = (mode: ConversationSendMode) => {
@@ -364,8 +362,8 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   }>({ conversation: null, items: {} });
   const ownerConversationRef = useRef(ownerConversation);
   ownerConversationRef.current = ownerConversation;
-  const ownerDraftsLoaded = ownerConversation !== null && ownerDraftSnapshot.conversation === ownerConversation;
-  const ownerDrafts = ownerDraftsLoaded ? ownerDraftSnapshot.items : [];
+  const composerDrafts = useOwnerComposerDrafts(ownerConversation, setPrompt);
+  const {refreshDrafts} = composerDrafts;
   const ownerConversationBusy = ownerBusyFor(ownerBusySnapshot, ownerConversation);
   const setOwnerConversationBusy = useCallback((busy: boolean) => {
     if (ownerConversationRef.current === ownerConversation) setOwnerBusySnapshot({ conversation: ownerConversation, busy });
@@ -610,6 +608,12 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     });
   }, []);
 
+  // A pending result can lose its source between delivery attempts.
+  const replaceScheduledMessage = useCallback((replacement: ChatMessage) => {
+    setMessages(current => current.map(item => item.id === replacement.id && item.source === "scheduled"
+      ? { ...item, content: replacement.content } : item));
+  }, []);
+
   const pollScope = useMemo(() => ({user, isAdmin, conversationDay, diagnosticMode}), [user, isAdmin, conversationDay, diagnosticMode]);
   const pollScopeRef = useRef(pollScope);
   pollScopeRef.current = pollScope;
@@ -823,9 +827,8 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         try {
           // Saved drafts are never automatically submitted after recovery.
           try {
-            const drafts = await daemonRequest<{items: {id: string; active_message_id: string; prompt: string; resolution: "unresolved" | "not_submitted" | "submitted"}[]}>("experimental_owner_composer_list", {});
+            await refreshDrafts();
             if (!isCurrent()) return;
-            if (ownerConversationRef.current === ownerConversation) setOwnerDraftSnapshot({ conversation: ownerConversation, items: drafts.items });
           } catch { /* Existing work can still be polled. */ }
           try {
             const steering = await daemonRequest<{items: OwnerSteer[]}>("experimental_owner_steer_list", {});
@@ -844,13 +847,6 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             const followupResult = await daemonRequest<{items: OwnerFollowup[]}>("experimental_owner_followup_list", {});
             if (!isCurrent() || ownerConversationRef.current !== ownerConversation) return;
             setOwnerFollowupSnapshot({ user, items: followupResult.items });
-            const attempt = uncertainFollowup.current;
-            if (attempt?.user === user && followupResult.items.some((item) => item.id === attempt.id)) {
-              uncertainFollowup.current = null;
-              setPrompt((current) => current === attempt.draftSnapshot ? "" : current);
-              ownerConversationNotice.current = "";
-              setError("");
-            }
             const released = followupResult.items.find((item) => item.status === "released");
             if (released && !ownerConversation.hasPending()) await ownerConversation.adoptReleased(released.id);
           } catch {
@@ -937,7 +933,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       setError(cause instanceof Error ? cause.message : "Daemon connection lost");
       setActivity("idle");
     }
-  }, [appendMessage, clientId, contextProjects, conversationDay, desktopNotifications, diagnosticBehavior.commitsPollResponses, invalidateConversationHistory, isAdmin, ownerConversation, pollScope, reconcileWidgets, refreshOwnerQuestions, refreshOwnerRecovery, refreshWidgets, user]);
+  }, [appendMessage, clientId, contextProjects, conversationDay, desktopNotifications, diagnosticBehavior.commitsPollResponses, invalidateConversationHistory, isAdmin, ownerConversation, pollScope, reconcileWidgets, refreshDrafts, refreshOwnerQuestions, refreshOwnerRecovery, refreshWidgets, user]);
   const poll = useCallback(() => pollRunner.current.run(pollOnce, true), [pollOnce]);
 
   const showOwnerAnswer = useCallback(async (messageId: string) => {
@@ -1237,42 +1233,14 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             && item.question === workReply.message && item.question_revision === workReply.revision))))) {
           throw workReply ? new PendingQuestionUnavailableError() : new OwnerQuestionUnavailableError();
         }
-        if (!ownerDraftsLoaded) throw new Error("Saved message drafts could not be checked. Your draft was not sent.");
-        if (ownerDrafts.some((draft) => draft.resolution === "unresolved") || (mode !== "queue" && uncertainFollowup.current?.user === user)) {
-          throw new Error("A message submission is uncertain. Review the follow-up list before sending another message; your draft is preserved.");
-        }
+        if (!composerDrafts.canSend(messagePrompt, draftSnapshot)) return;
         if (selectedFailure && (mode === "queue" || mode === "steer")) throw new Error("Remove the failed-request reference before steering or queueing. Your draft is preserved.");
         if (ownerReplyTarget && (mode === "queue" || mode === "steer")) throw new Error("Send the reply when the current request finishes, or cancel the reply to continue with this request.");
         if (mode === "queue" || mode === "steer") {
           const activeId = ownerConversation.activeMessageId();
           if (!ownerConversation.isWorking() || !activeId || activeId !== expectedActiveMessageId) throw new Error("The active request changed or finished. Your draft was not sent; review it before sending.");
-          if (followupSubmitting.current) throw new Error("This message is still being sent.");
-          const previous = uncertainFollowup.current;
-          if (previous && previous.user === user && (previous.prompt !== messagePrompt || previous.activeId !== activeId || previous.mode !== mode)) {
-            throw new Error("A previous message submission is uncertain. Review the follow-up list before sending another; your draft is preserved.");
-          }
-          const attempt = previous?.user === user ? { ...previous, draftSnapshot } : { user, id: crypto.randomUUID().replaceAll("-", ""), prompt: messagePrompt, draftSnapshot, activeId, mode };
-          uncertainFollowup.current = attempt;
-          let status: "queued" | "late" | "accepted" | "not_accepted" | "included_in_planning";
-          followupSubmitting.current = true;
-          try {
-            const saved = await daemonRequest<{id: string; status: string}>("experimental_owner_composer_save", { id: attempt.id, active_message_id: activeId, prompt: messagePrompt });
-            if (saved.id !== attempt.id || saved.status !== "saved") throw new Error("save unconfirmed");
-            if (ownerConversationRef.current !== ownerConversation) return;
-            status = mode === "queue"
-              ? await ownerConversation.queueFollowup(messagePrompt, activeId, attempt.id)
-              : (await daemonRequest<{status: "accepted" | "not_accepted" | "included_in_planning"}>("experimental_owner_steer_add", { active_message_id: activeId, request_id: attempt.id, prompt: messagePrompt })).status;
-            if (ownerConversationRef.current !== ownerConversation) return;
-            uncertainFollowup.current = null;
-          } catch {
-            throw new Error("Message submission could not be confirmed. Review the follow-up list; retrying this same draft uses the same request. Your draft is preserved.");
-          } finally {
-            followupSubmitting.current = false;
-          }
-          if (status === "late" || status === "not_accepted") throw new Error("The active request could not accept this message. Your draft was not sent; check its saved submission before trying again.");
-          if (!["queued", "accepted", "included_in_planning"].includes(status)) throw new Error("Submission could not be confirmed. Check the saved submission before trying again.");
-          setPrompt((current) => current === draftSnapshot ? "" : current);
-          // The saved draft is retained for review; it is not automatically replayed.
+          await composerDrafts.submit(mode, draftSnapshot, activeId);
+          if (ownerConversationRef.current !== ownerConversation) return;
           await poll();
           return;
         }
@@ -1575,9 +1543,12 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       </aside>
       <div className="workspace-host" ref={workspaceHostRef}>
         {workspace !== "work" && <div className="shell-toolbar"><div className="workspace-breadcrumb"><span>Personal view</span><ChevronRight aria-hidden="true" /><strong>{workspace === "settings" ? "Settings" : workspace === "household" ? "Household" : "Conversation"}</strong></div><button ref={drawerToggleRef} aria-label="Toggle At hand" aria-controls="at-hand" aria-expanded={atHandOpen} disabled={!user} onClick={() => changeDrawer({ type: "visibility", open: !atHandOpen })}>{atHandOpen ? <PanelRightClose /> : <PanelRightOpen />} At hand</button></div>}
-        <OwnerReminders key={`${user}:${reminderDaemon}`} request={daemonRequest} active={isAdmin && connected && ownerOnly}
-          ownerId={user} pendingTarget={pendingTarget} managementTarget={reminderRecoveryTarget} />
-        <OwnerScheduledResults key={`scheduled:${user}`} request={daemonRequest} active={isAdmin && connected} onPresented={appendMessage} />
+        <div className="workspace-alerts">
+          <OwnerReminders key={`${user}:${reminderDaemon}`} request={daemonRequest} active={isAdmin && connected && ownerOnly}
+            ownerId={user} pendingTarget={pendingTarget} managementTarget={reminderRecoveryTarget} />
+          <OwnerScheduledResults key={`scheduled:${user}`} ownerId={user} request={daemonRequest} active={isAdmin && connected}
+            onPresented={appendMessage} onReplacement={replaceScheduledMessage} />
+        </div>
         <section className="workspace-panel" tabIndex={-1} aria-label="Conversation workspace" hidden={workspace !== "conversation"}>
         <section className="conversation">
         <header className="topbar">
@@ -1616,9 +1587,14 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             <A2uiSurfaceView surface={activeSurface} clientId={clientId} user={user} onDone={poll} onDismiss={dismissScheduledSurface} onAction={(result) => { if (result.action === "view_scheduled_task" && typeof result.scheduled_task_id === "string") { dismissScheduledSurface(activeSurface.surfaceId); openWork({ kind: "schedule", id: result.scheduled_task_id }); } }} />
           )}
           {activeConversationMessageId && !connected && <p className="conversation-active-task" role="status">Connection lost. The status of this request is unknown until Alphonse reconnects.</p>}
-          <OwnerSavedDrafts items={ownerDrafts} prompt={prompt} mediaPending={media.pending} onCheck={(draft) => { void daemonRequest("experimental_owner_composer_reconcile", {id: draft.id}).then(() => { if (uncertainFollowup.current?.id === draft.id) uncertainFollowup.current = null; return poll(); }).catch(() => setError("Submission could not be checked.")); }} onRestore={(draft) => { setPrompt(draft.prompt); }} onDelete={(draft) => { void daemonRequest("experimental_owner_composer_delete", {id: draft.id}).then(() => poll()).catch(() => setError("The saved draft could not be deleted.")); }} />
-          <OwnerSteering items={ownerSteering.user === user ? ownerSteering.items : []} onRemove={(id) => { void daemonRequest("experimental_owner_steer_remove", {id}).then(() => poll()).catch(() => setError("Steering could not be cleared; the request or a dependent follow-up may still need it.")); }} />
-          <OwnerFollowups items={ownerFollowups} onRemove={(id) => { void daemonRequest("experimental_owner_followup_remove", { id }).then(() => poll()).catch(() => setError("The follow-up could not be removed; refresh its status.")); }} />
+          {isAdmin && composerDrafts.notice && <p className="composer-hint" role="alert">{composerDrafts.notice}</p>}
+          {isAdmin && <OwnerComposerMessages user={user} drafts={composerDrafts.drafts} prompt={prompt} mediaPending={media.pending}
+            steering={ownerSteering.user === user ? ownerSteering.items : []} followups={ownerFollowups}
+            onCheck={draft => { void composerDrafts.check(draft).then(() => poll()); }}
+            onRestore={draft => { setPrompt(draft.prompt); textareaRef.current?.focus(); }}
+            onDelete={draft => { void daemonRequest("experimental_owner_composer_delete", {id: draft.id}).then(() => poll()).catch(() => setError("The saved draft could not be deleted.")); }}
+            onRemoveUpdate={id => { void daemonRequest("experimental_owner_steer_remove", {id}).then(() => poll()).catch(() => setError("This request or a follow-up may still need the update.")); }}
+            onRemoveFollowup={id => { void daemonRequest("experimental_owner_followup_remove", {id}).then(() => poll()).catch(() => setError("The follow-up could not be removed. Check its status.")); }} />}
           {selectedFailure && <FailedReferenceNotice id={selectedFailure.id} createdAt={selectedFailure.createdAt} timezone={timezone} unavailable={failedReferenceError === selectedFailure.id} removeRef={failedReferenceRemoveRef} onRemove={() => { setFailedReference(null); setFailedReferenceError(""); textareaRef.current?.focus(); }} />}
           {isAdmin && ownerReplyTarget && <OwnerQuestionSelector questions={ownerQuestionScope === user ? ownerQuestions : []} selectedId={ownerReplyTarget}
             pendingQuestion={liveWorkReply.current?.id === ownerReplyTarget ? liveWorkReply.current : undefined} disabled={ownerConversationBusy}
@@ -1662,11 +1638,11 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             destination={workDestination?.actor === user ? workDestination : undefined}
             onAsk={() => { liveWorkReply.current = undefined; setOwnerReplyTarget(""); setOwnerClarificationNotice(""); setFailedReference(null); setComposerProject(null); openWorkConversation(); }} onConversation={openWorkConversation}
             onQuestion={openWorkQuestion} onDismissQuestion={dismissWorkQuestion} onRefreshQuestions={() => { void poll(); if (isAdmin) void refreshOwnerQuestions(); }}
-            renderScheduleManager={(id, close, changed, review) => <>
-              <ScheduleManager key={id} review={review} ownerOnly={ownerOnly} recoveryItems={commitments.data?.items} actorUserId={user} initialTaskId={id} embedded onClose={close} onChanged={changed} />
+            renderScheduleManager={(id, close, changed, review, checksAvailable) => <>
+              <ScheduleManager key={id} checksAvailable={checksAvailable} review={review} ownerOnly={ownerOnly} recoveryItems={commitments.data?.items} actorUserId={user} initialTaskId={id} embedded onClose={close} onChanged={changed} />
               {isAdmin && ownerOnly && <div ref={setReminderRecoveryTarget} />}
             </>}
-            renderProjectManager={(id, close, changed) => <ProjectsWorkspace key={id} active user={user} initialProjectId={id} onClose={() => { close(); changed(); }}
+            renderProjectManager={(id, close, changed, checksAvailable) => <ProjectsWorkspace key={id} checksAvailable={checksAvailable} active user={user} initialProjectId={id} onClose={() => { close(); changed(); }}
               onAgenda={(id) => { if (id) openWork({ kind: "schedule", id }); else close(); }} onConversation={openWorkConversation}
               onDelegate={(project) => { setComposerProject({ id: project.project_id, name: project.name }); openWorkConversation(); }}
               onQuestions={() => openWork({ kind: "attention" })} />}
@@ -2032,8 +2008,8 @@ function questionTaskId(surface: A2uiSurface): string {
   return typeof question === "object" && question !== null && "task_id" in question ? String((question as { task_id?: unknown }).task_id || "") : "";
 }
 
-function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", onClose, onChanged, review, ownerOnly, recoveryItems }: {
-  review: (item: Commitment) => void; ownerOnly: boolean; recoveryItems?: Commitment[];
+function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", onClose, onChanged, review, ownerOnly, checksAvailable, recoveryItems }: {
+  review: (item: Commitment) => void; ownerOnly: boolean; checksAvailable: boolean; recoveryItems?: Commitment[];
   onChanged: () => void; embedded?: boolean; actorUserId: string; initialTaskId?: string; onClose: () => void }) {
   const [users, setUsers] = useState<ManagedUser[]>([]); const [ownerId, setOwnerId] = useState(actorUserId); const [status, setStatus] = useState("");
   const [tasks, setTasks] = useState<ScheduledTask[]>([]); const [selected, setSelected] = useState<ScheduledTask | null>(null); const [executions, setExecutions] = useState<ScheduledExecution[]>([]);
@@ -2105,7 +2081,7 @@ function ScheduleManager({ embedded = false, actorUserId, initialTaskId = "", on
   const readOnly = !!recovery || (ownerOnly && (!recoveryItems || ownerId !== actorUserId));
   const editable = !readOnly && (selected?.status === "active" || selected?.status === "paused");
   return <ModalFrame embedded={embedded} title="Manage schedules" onClose={onClose}>
-    <CheckAgenda identity={actorUserId} />
+    {checksAvailable && <CheckAgenda identity={actorUserId} />}
     {isAdmin && <div className="form-field"><label htmlFor="scheduled-owner">User</label><select id="scheduled-owner" disabled={mutating} value={ownerId} onChange={(event) => { setOwnerId(event.target.value); setSelected(null); setExecutions([]); }}>{users.map((item) => <option key={item.user_id} value={item.user_id}>{item.display_name}</option>)}</select></div>}
     <div className="form-field"><label htmlFor="scheduled-status">Status</label><select id="scheduled-status" disabled={mutating} value={status} onChange={(event) => { setStatus(event.target.value); setSelected(null); setExecutions([]); }}><option value="">All statuses</option>{["active", "paused", "completed", "cancelled", "failed"].map((value) => <option key={value} value={value}>{value}</option>)}</select></div>
     <div className="stack scheduled-task-list">{loading ? <p role="status">Loading schedules…</p> : tasks.length ? tasks.map((task) => {
@@ -2219,7 +2195,7 @@ function UsersModal({ embedded = false, initialUserId = "", createOnly = false, 
   </ModalFrame>;
 }
 
-function ProjectsWorkspace({ active, user, initialTaskId = "", initialProjectId = "", selectionRequest = 0, onClose, onAgenda, onConversation, onDelegate, onQuestions }: { active: boolean; user: string; initialTaskId?: string; initialProjectId?: string; selectionRequest?: number; onClose: () => void; onAgenda: (id: string) => void; onConversation: (day: string) => void; onDelegate: (project: Project) => void; onQuestions: () => void }) {
+function ProjectsWorkspace({ active, checksAvailable, user, initialTaskId = "", initialProjectId = "", selectionRequest = 0, onClose, onAgenda, onConversation, onDelegate, onQuestions }: { active: boolean; checksAvailable: boolean; user: string; initialTaskId?: string; initialProjectId?: string; selectionRequest?: number; onClose: () => void; onAgenda: (id: string) => void; onConversation: (day: string) => void; onDelegate: (project: Project) => void; onQuestions: () => void }) {
   const [projects, setProjects] = useState<ManagedProject[]>([]); const [users, setUsers] = useState<ManagedUser[]>([]); const [ownerId, setOwnerId] = useState(user); const [filter, setFilter] = useState("active"); const [showCreate, setShowCreate] = useState(false);
   const [selectedProject, setSelectedProject] = useState<ManagedProject | null>(null);
   const [overviewRevision, setOverviewRevision] = useState(0);
@@ -2246,13 +2222,13 @@ function ProjectsWorkspace({ active, user, initialTaskId = "", initialProjectId 
   const visibleProjects = ownerProjects.filter((item) => !item.is_system_home && (!filter || item.status === filter));
   return <div className={`projects-workspace${!editingProject && !showCreate ? " work-overview-mode" : ""}`}>
     <aside className="projects-workspace-sidebar">
-      <header className="projects-workspace-heading"><button className="back-button" onClick={onClose}>← Conversation</button><h2>Projects &amp; Tasks</h2><button onClick={() => { setOwnerId(user); setShowCreate((value) => !value); setSelectedProject(null); setEditingProject(false); }}>{showCreate ? "Cancel" : "+ New project"}</button></header>
+      <header className="projects-workspace-heading"><button className="back-button" onClick={onClose}>← Back to Work</button><h2>Projects &amp; Tasks</h2><button onClick={() => { setOwnerId(user); setShowCreate((value) => !value); setSelectedProject(null); setEditingProject(false); }}>{showCreate ? "Cancel" : "+ New project"}</button></header>
       <div className="projects-workspace-filters"><button onClick={() => { setSelectedProject(null); setEditingProject(false); setShowCreate(false); }}>Work overview</button><label htmlFor="project-status-filter">Project list</label><select id="project-status-filter" value={filter} onChange={(event) => setFilter(event.target.value)}><option value="">All projects</option><option value="active">Active</option><option value="paused">Paused</option><option value="completed">Completed</option><option value="archived">Archived</option></select><label htmlFor="project-owner-filter">Owner</label><select id="project-owner-filter" value={ownerId} onChange={(event) => { setOwnerId(event.target.value); setSelectedProject(null); setEditingProject(false); setShowCreate(false); }}>{users.map((item) => <option key={item.user_id} value={item.user_id}>{item.display_name}</option>)}</select></div>
       {showCreate && <form className="project-create" onSubmit={createOrImport}><h3>{mode === "import" ? "Import existing folder" : "New project"}</h3><div className="dialog-actions"><button type="button" onClick={() => setMode("create")}>New</button><button type="button" onClick={() => setMode("import")}>Import</button></div><div className="form-field"><label htmlFor="new-project-name">Name</label><input id="new-project-name" value={name} onChange={(event) => setName(event.target.value)} required /></div><div className="form-field"><label htmlFor="new-project-description">Description</label><input id="new-project-description" value={description} onChange={(event) => setDescription(event.target.value)} /></div><div className="form-field"><label htmlFor="new-project-visibility">Visibility</label><select id="new-project-visibility" value={visibility} onChange={(event) => setVisibility(event.target.value as "private" | "shared")}><option value="private">Private</option><option value="shared">Shared</option></select></div>{visibility === "shared" && <fieldset className="form-field"><legend>Share with family members</legend>{users.filter((item) => item.is_active && item.user_id !== ownerId).map((member) => <label key={member.user_id}><input type="checkbox" checked={newMemberIds.includes(member.user_id)} onChange={(event) => setNewMemberIds((current) => event.target.checked ? [...current, member.user_id] : current.filter((id) => id !== member.user_id))} /> {member.display_name}</label>)}</fieldset>}<div className="form-field"><label htmlFor="new-project-path">{mode === "import" ? "Existing folder" : "Parent directory (optional)"}</label><input id="new-project-path" value={rootPath} onChange={(event) => setRootPath(event.target.value)} required={mode === "import"} /></div><button>{mode === "import" ? "Import project" : "Create project"}</button></form>}
       <nav className="projects-workspace-list" aria-label="Available projects">{visibleProjects.map((item) => <button type="button" key={item.project_id} className={selectedProject?.project_id === item.project_id ? "active" : ""} onClick={() => { setShowCreate(false); setSelectedProject(item); }}><FolderKanban size={17} /><span>{item.name}<small>{item.status} · {item.visibility === "shared" ? "Shared" : "Private"}</small></span><ChevronRight size={16} /></button>)}{!projectsLoading && !projectsError && !visibleProjects.length && <p>No projects found.</p>}</nav>
       {notice && <p className="projects-workspace-notice">{notice}</p>}
     </aside>
-    <section className="projects-workspace-main">{projectsLoading ? <p role="status">Loading projects…</p> : projectsError ? <div role="alert"><p>{projectsError}</p><button onClick={() => void load()}>Retry projects</button></div> : showCreate ? <div className="projects-workspace-empty"><h1>Create a project</h1><p>Fill out the project details in the sidebar.</p></div> : selectedProject && editingProject ? <><button className="work-back" onClick={() => setEditingProject(false)}>← Project activity</button><ProjectEditorPanel key={selectedProject.project_id} user={user} project={selectedProject} onBack={() => { setSelectedProject(null); setEditingProject(false); void load(); }} onUpdated={() => void refreshProjects(selectedProject.project_id)} onClose={onClose} /></> : <WorkOverview onCreate={() => { setOwnerId(user); setShowCreate(true); setSelectedProject(null); }} onOwnerChange={setOwnerId} active={active} initialTaskId={initialTaskId} selectionRequest={selectionRequest} refreshKey={overviewRevision} key={`${user}:${ownerId}`} user={user} ownerId={ownerId} projects={ownerProjects} users={users} onProject={(project) => { setEditingProject(false); setSelectedProject(project); }} onAgenda={onAgenda} onConversation={onConversation} onQuestions={onQuestions} />}</section>
+    <section className="projects-workspace-main">{projectsLoading ? <p role="status">Loading projects…</p> : projectsError ? <div role="alert"><p>{projectsError}</p><button onClick={() => void load()}>Retry projects</button></div> : showCreate ? <div className="projects-workspace-empty"><h1>Create a project</h1><p>Fill out the project details in the sidebar.</p></div> : selectedProject && editingProject ? <><button className="work-back" onClick={() => setEditingProject(false)}>← Project activity</button><ProjectEditorPanel checksAvailable={checksAvailable} key={selectedProject.project_id} user={user} project={selectedProject} onBack={() => { setSelectedProject(null); setEditingProject(false); void load(); }} onUpdated={() => void refreshProjects(selectedProject.project_id)} onClose={onClose} /></> : <WorkOverview onCreate={() => { setOwnerId(user); setShowCreate(true); setSelectedProject(null); }} onOwnerChange={setOwnerId} active={active} initialTaskId={initialTaskId} selectionRequest={selectionRequest} refreshKey={overviewRevision} key={`${user}:${ownerId}`} user={user} ownerId={ownerId} projects={ownerProjects} users={users} onProject={(project) => { setEditingProject(false); setSelectedProject(project); }} onAgenda={onAgenda} onConversation={onConversation} onQuestions={onQuestions} />}</section>
     {selectedProject && !editingProject && !showCreate && <ProjectActivityDialog key={`${selectedProject.project_id}:${ownerId}`} project={selectedProject} user={user} ownerId={ownerId} ownerName={users.find(item => item.user_id === ownerId)?.display_name || ownerId} onClose={() => { setSelectedProject(null); setOverviewRevision(value => value + 1); }} onSettings={() => setEditingProject(true)} onDelegate={() => { const project = selectedProject; setSelectedProject(null); onDelegate(project); }} onAgenda={(id) => { setSelectedProject(null); onAgenda(id); }} onUpdated={() => void refreshProjects(selectedProject.project_id)} onDeleted={() => { setSelectedProject(null); void load(); }} />}
   </div>;
 }
@@ -2348,7 +2324,7 @@ export function SkillsWorkspace({ user, onClose, initialSkillId, active = true, 
   async function selectFileForSkill(item: Pick<SkillWorkspaceRecord, "id">) { const requestSequence = ++fileReadSequence.current; setFileEditable(false); setFileContent(""); setFilePath("SKILL.md"); try { const result = await daemonRequest<{ content: string | null; text_editable: boolean }>("read_skill_file", { actor_user_id: user, skill_id: item.id, path: "SKILL.md" }); if (requestSequence !== fileReadSequence.current) return; setFilePath("SKILL.md"); setFileContent(result.content || ""); setFileBaseline(result.content || ""); setFileBaselinePath("SKILL.md"); setFileEditable(result.text_editable); } catch { if (requestSequence === fileReadSequence.current) setFileEditable(false); } }
 }
 
-function ProjectEditorPanel({ user, project, onBack, onUpdated, onClose }: { user: string; project: ManagedProject; onBack: () => void; onUpdated: () => void; onClose: () => void }) {
+function ProjectEditorPanel({ user, checksAvailable, project, onBack, onUpdated, onClose }: { user: string; checksAvailable: boolean; project: ManagedProject; onBack: () => void; onUpdated: () => void; onClose: () => void }) {
   const [name, setName] = useState(project.name); const [description, setDescription] = useState(project.description); const [visibility, setVisibility] = useState(project.visibility); const [status, setStatus] = useState(project.status); const [members, setMembers] = useState<ManagedUser[]>([]); const [memberIds, setMemberIds] = useState<string[]>([]); const [config, setConfig] = useState<ProjectConfig>({ scope: "", goals: [], duration: { ongoing: true, start_date: null, end_date: null }, directory_structure: [] }); const [files, setFiles] = useState<Array<{ name: string; kind: string }>>([]); const [confirmation, setConfirmation] = useState(""); const [notice, setNotice] = useState("");
   const loadFiles = async () => { const result = await daemonRequest<{ files: Array<{ name: string; kind: string }> }>("project_files", { user, project_id: project.project_id }); setFiles(result.files); };
   useEffect(() => { void Promise.all([daemonRequest<{ config: Record<string, unknown> }>("project_config", { user, project_id: project.project_id }), daemonRequest<{ users: ManagedUser[] }>("users"), daemonRequest<{ members: string[] }>("project_members", { project_id: project.project_id }), daemonRequest<{ files: Array<{ name: string; kind: string }> }>("project_files", { user, project_id: project.project_id })]).then(([cfg, allUsers, selected, projectFiles]) => { const duration = cfg.config.duration && typeof cfg.config.duration === "object" ? cfg.config.duration as Record<string, unknown> : {}; setConfig({ scope: String(cfg.config.scope || ""), goals: Array.isArray(cfg.config.goals) ? cfg.config.goals.map(String) : [], duration: { ongoing: duration.ongoing !== false, start_date: typeof duration.start_date === "string" ? duration.start_date : null, end_date: typeof duration.end_date === "string" ? duration.end_date : null }, directory_structure: Array.isArray(cfg.config.directory_structure) ? cfg.config.directory_structure.map(String) : [] }); setMembers(allUsers.users); setMemberIds(selected.members); setFiles(projectFiles.files); }).catch((cause: unknown) => setNotice(cause instanceof Error ? cause.message : "Project settings could not be loaded.")); }, [project.project_id, user]);
@@ -2359,10 +2335,10 @@ function ProjectEditorPanel({ user, project, onBack, onUpdated, onClose }: { use
   const remove = async () => { try { await daemonRequest("delete_project", { user, project_id: project.project_id, confirmation }); setNotice("Project removed from Alphonse."); onBack(); } catch (cause) { setNotice(cause instanceof Error ? cause.message : "Project could not be removed."); } };
   const archived = status === "archived";
   return <div className="project-editor">
-    <header className="project-editor-header"><div><p className="eyebrow">Project</p><h1>{project.name}</h1></div><button className="secondary" onClick={onClose}>Back to conversation</button></header>
+    <header className="project-editor-header"><div><p className="eyebrow">Project</p><h1>{project.name}</h1></div><button className="secondary" onClick={onClose}>Back to Work</button></header>
     <section className="project-detail"><div className="form-field"><label htmlFor="project-name">Name</label><input id="project-name" disabled={archived} value={name} onChange={(event) => setName(event.target.value)} /></div><div className="form-field"><label htmlFor="project-description">Description</label><input id="project-description" disabled={archived} value={description} onChange={(event) => setDescription(event.target.value)} /></div><div className="form-field"><label htmlFor="project-visibility">Visibility</label><select id="project-visibility" disabled={archived} value={visibility} onChange={(event) => setVisibility(event.target.value as "private" | "shared")}><option value="private">Private</option><option value="shared">Selected family members</option></select></div>{visibility === "shared" && <fieldset className="form-field"><legend>Shared with</legend>{members.map((member) => member.is_active && member.user_id !== project.owner_user_id && <label key={member.user_id}><input type="checkbox" checked={memberIds.includes(member.user_id)} onChange={(event) => setMemberIds((current) => event.target.checked ? [...current, member.user_id] : current.filter((id) => id !== member.user_id))} /> {member.display_name}</label>)}</fieldset>}<div className="form-field task-readonly"><label>Owner user</label><output>👤 {project.owner?.display_name || project.owner_user_id}</output><small>{project.owner_user_id}</small></div><div className="form-field task-readonly"><label>Project directory</label><output>{project.root_path}</output><button type="button" className="secondary" onClick={() => void showInFinder(project.root_path).catch((cause: unknown) => setNotice(cause instanceof Error ? cause.message : "Project folder could not be opened."))}>Open folder in Finder</button><small>Legacy project_context.md is preserved and excluded from prompts.</small></div><div className="form-field"><label htmlFor="project-scope">Scope</label><textarea id="project-scope" disabled={archived} rows={4} value={config.scope} onChange={(event) => setConfig((current) => ({ ...current, scope: event.target.value }))} /></div><div className="form-field"><label htmlFor="project-goals">Goals (one per line)</label><textarea id="project-goals" disabled={archived} rows={5} value={config.goals.join("\n")} onChange={(event) => setConfig((current) => ({ ...current, goals: event.target.value.split("\n").map((item) => item.trim()).filter(Boolean) }))} /></div><fieldset className="form-field"><legend>Duration</legend><label><input type="checkbox" checked={config.duration.ongoing} disabled={archived} onChange={(event) => setConfig((current) => ({ ...current, duration: { ...current.duration, ongoing: event.target.checked } }))} /> Ongoing</label><label htmlFor="project-start-date">Start date</label><input id="project-start-date" type="date" disabled={archived} value={config.duration.start_date || ""} onChange={(event) => setConfig((current) => ({ ...current, duration: { ...current.duration, start_date: event.target.value || null } }))} /><label htmlFor="project-end-date">End date</label><input id="project-end-date" type="date" disabled={archived} value={config.duration.end_date || ""} onChange={(event) => setConfig((current) => ({ ...current, duration: { ...current.duration, end_date: event.target.value || null } }))} /></fieldset><div className="form-field"><label htmlFor="project-structure">Directory structure (one relative path per line)</label><textarea id="project-structure" disabled={archived} rows={5} value={config.directory_structure.join("\n")} onChange={(event) => setConfig((current) => ({ ...current, directory_structure: event.target.value.split("\n").map((item) => item.trim()).filter(Boolean) }))} /></div><div className="form-field"><label htmlFor="project-status">Lifecycle</label><select id="project-status" value={status} onChange={(event) => void lifecycle(event.target.value as "active" | "paused" | "completed" | "archived")}><option value="active">Active</option><option value="paused">Paused</option><option value="completed">Completed</option><option value="archived">Archived</option></select></div><div className="dialog-actions"><button onClick={() => void save()}>Save changes</button></div><div className="form-field destructive-action"><label htmlFor="project-delete-confirmation">Type the project ID to remove it</label><input id="project-delete-confirmation" value={confirmation} placeholder={project.project_id} onChange={(event) => setConfirmation(event.target.value)} /><button disabled={confirmation !== project.project_id} onClick={() => void remove()}>Remove from Alphonse</button></div></section>
     <section className="project-detail"><h3>Project files</h3><button type="button" disabled={archived} onClick={() => void addFiles()}>Add files</button>{files.length ? <ul>{files.map((file) => <li key={file.name}>{file.name} <button type="button" className="secondary" disabled={archived} onClick={() => void removeFile(file.name)}>Remove</button></li>)}</ul> : <p>No project files yet.</p>}</section>
-    <ProjectCheckPanel projectId={project.project_id} identity={user} readOnly={archived} />
+    {checksAvailable && <ProjectCheckPanel projectId={project.project_id} identity={user} readOnly={archived} />}
     <p>{notice}</p>
   </div>;
 }

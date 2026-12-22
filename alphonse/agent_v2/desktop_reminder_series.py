@@ -163,15 +163,17 @@ def reconcile(conn, owner, now):
             advance(conn, dict(row), start - timedelta(seconds=1))
 
 
-def open_rows(conn, owner):
+def open_rows(conn, owner, *, after=None, limit=101):
     """Shared read-only projection for the owner tool and Desktop, including old stores."""
     installed = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owner_reminder_series'").fetchone()
     extras = ',s.id AS series_id,s.weekdays,s.local_time,s.timezone,s.paused,s.message AS series_message' if installed else ''
     if installed:
         extras += ',s.month_day' if _has_month_day(conn) else ',NULL'
     join = 'LEFT JOIN owner_reminder_series s ON s.current_id=r.id AND s.owner_id=r.owner_id' if installed else ''
+    position = 'AND (r.due_at, r.id) > (?, ?)' if after else ''
     rows = conn.execute(f"""SELECT r.id,r.message,r.due_at,r.state{extras} FROM owner_desktop_reminders r
-        {join} WHERE r.owner_id=? AND r.state IN ('pending','offered') ORDER BY r.due_at,r.id LIMIT 101""", (owner,))
+        {join} WHERE r.owner_id=? AND r.state IN ('pending','offered') {position}
+        ORDER BY r.due_at,r.id LIMIT ?""", (owner, *(after or ()), limit))
     result = []
     for row in rows:
         item = dict(zip(('id', 'message', 'due_at', 'state'), row[:4]))

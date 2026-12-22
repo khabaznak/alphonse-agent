@@ -1,0 +1,25 @@
+# Critic review of Desktop attention and closure
+
+**Final PASS · 10/10** for the tested Desktop flows on December 21, 2026. The [original audit](../../desktop-attention-audit/critic/README.md) scored these flows 4/10. Jo can now put away notices and continue working while preserving the underlying decisions.
+
+I reviewed the [Desktop fixture](../../../../../desktop/test-fixtures/attention.tsx) with simulated IPC, Playwright CLI and headless Chrome 159 on macOS. I used a disposable profile at 1280 × 900 and 390 × 844, plus 760 × 900 for overlapping notices. The working tree was based on `7a283b46`. The first passing candidate matched the [Tester’s procedure](../tester.md) at `ef5ad5f13a98371907b8a6101f99b3754bff7c3e67e3c75e555a9394e0b93643`.
+
+## Final recheck
+
+I verified the updated candidate checksum `4a960607469b943e96832c6d93eb82184acf4eb5686e70b2964b4b02380dd267` by the same procedure. The history count addressed the remaining usability concern. All five dimensions now score 2/2 within this review.
+
+At [1280 × 900](count1280.png) and [390 × 844](count390.png), the crowded fixture showed “Message history · 17 entries” on one line. Enter opened it, the list contained 17 rows, Tab reached the last saved draft action and Send remained reachable. In the uncertain fixture, Move to history showed [one entry](uncertain390.png). Show again restored the warning and removed the empty disclosure. The trace showed no submission, deletion or cancellation. The remaining checks below carry forward from the previous version.
+
+## What Jo could finish
+
+- **Conversation.** With a submitted copy, a completed follow-up and a dependent update, even 15 completed messages stayed inside Message history. Tab reached the last saved copy. An unrelated request reached ingress exactly once. An identical retry of an unresolved submission was blocked before dispatch. In the first revision the retry remained ready to resend after positive confirmation. Rechecking the fix at both widths cleared the unchanged retry and warning while preserving an unrelated edit. Moving an uncertain message into [history](uncertain390.png) survived reload. Show again restored the warning without dispatching or cancelling work.
+- **Scheduled results.** Eight answers, a book reminder and a live question shared the [desktop](overlap-error1280.png) and [compact](overlap-error390.png) workspace. Pointer checks at all three widths reached Send, Dismiss, Review results and Clear answers with normal and failed acknowledgements. I opened [Review results](modaloverlap-error390.png) with Enter, dismissed the last answer and cleared the other seven by keyboard. All eight messages remained in Conversation. Work still had the question. Send worked. After reminder acknowledgement failed, Put away left Mark reviewed available in Reminders. Settings → Notifications also retained the summary.
+- **Recovery.** During the outage, clearing notices left the workspace quiet while acknowledgement attempts increased from eight to 16. Reload kept them quiet. I then made storage writes fail for only the fixture’s scheduled notice preference. At both widths [the warning](local390.png) disappeared within 8.3 seconds, and notices returned on reload as explained. Ordinary clearing persisted after restoring storage. In a separate browser check I substituted a redacted message in the next simulated list response. Its original text disappeared from both Conversation and the review dialog.
+- **Reminders.** Four Enter presses on Next reached [reminder 101](overcap390.png). Cancel alert targeted only that ID and returned to the preceding page. With a [damaged saved request](invalid390.png), the first Save kept the form open. Set aside preserved the new text. Neither step dispatched a create. A second explicit Save created the intended reminder once.
+- **Work.** [Review or dismiss](questions390.png) exposed the decision alongside Reply. Only confirmation dismissed the question. In owner mode, Settings & files and Schedule details and history made zero project or findings requests. The enabled comparison requested both. The first compact editor clipped its fields. In the [revised editor](newownerproject390.png), controls fit and Back to Work closed the dialog by keyboard at both widths.
+
+## Earlier score and review limits
+
+**Earlier PASS · 9/10** on `ef5ad5f1`. Usability 1/2, consistency across Settings and Conversation 2/2, understanding the goal 2/2, accuracy and clarity 2/2, recovery 2/2. The expanded history had a narrow scrolling area and little visual indication of more rows. I recommended adding a count. Grouping completed work already reduces repeated choices, consistent with [Hick’s Law](https://lawsofux.com/hicks-law/).
+
+These findings cover rendered interaction and simulated request traces. No installed app, household records, live model, external delivery, native notifications, screen reader or WebKit session was used. The [independent Tester](../tester.md) covers daemon behavior separately.

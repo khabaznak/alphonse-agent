@@ -250,4 +250,7 @@ def test_dashboard_ipc_requires_verified_peer_and_current_owner(dashboard):
     with pytest.raises(PermissionError, match="work_dashboard_actor_required"):
         server._dispatch({**request, "params": {"actor_user_id": admin, "owner_user_id": member}}, work_dashboard_peer_verified=True)
     result = server._dispatch(request, work_dashboard_peer_verified=True)
+    assert result["project_checks_available"] is True
+    server.daemon.experimental_owner_only = True
+    assert server._dispatch(request, work_dashboard_peer_verified=True)["project_checks_available"] is False
     assert result["members"][0] == {"user_id": admin, "display_name": "Alex"}

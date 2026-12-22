@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const service = vi.hoisted(() => ({ dreamList: vi.fn(), dreamAction: vi.fn(), pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopParked: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), questions: vi.fn(), timezone: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn(), diagnosticAction: vi.fn() }));
+const service = vi.hoisted(() => ({ dreamList: vi.fn(), dreamAction: vi.fn(), pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopParked: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), questions: vi.fn(), timezone: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), reconcile: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn(), diagnosticAction: vi.fn() }));
 vi.mock("./api", () => ({
   ensureDaemon: async () => {}, playAlertSound: async () => {}, showInFinder: async () => {}, stopDaemon: async () => {},
   optionalManagement: service.optionalManagement,
@@ -23,6 +23,7 @@ vi.mock("./api", () => ({
     if (method === "experimental_owner_followup_list") return service.followupList();
     if (method === "experimental_owner_recovery_list") return service.recoveryList();
     if (method === "experimental_owner_composer_list") return service.drafts();
+    if (method === "experimental_owner_composer_reconcile") return service.reconcile(params);
     if (method === "experimental_owner_composer_save") return { id: params.id, status: "saved" };
     if (method === "experimental_owner_followup_add") return service.followup(params);
     if (method === "experimental_owner_steer_add") return service.steer(params);
@@ -62,7 +63,9 @@ describe("confirmed conversation sends", () => {
     service.questions.mockReset(); service.questions.mockResolvedValue({ questions: [] });
     service.timezone.mockReset(); service.timezone.mockResolvedValue({ timezone: "UTC" });
     service.followupList.mockResolvedValue({ items: [] }); service.history.mockReset(); service.history.mockResolvedValue({ messages: [] }); service.recoveryList.mockReset(); service.recoveryList.mockResolvedValue({ items: [] }); service.drafts.mockReset(); service.drafts.mockResolvedValue({ items: [] });
-    service.followup.mockResolvedValue({ status: "queued" }); service.steer.mockResolvedValue({ status: "accepted" });
+    service.reconcile.mockReset();
+    service.followup.mockImplementation(async ({request_id}) => ({id: request_id, status: "queued"}));
+    service.steer.mockImplementation(async ({request_id}) => ({id: request_id, status: "accepted"}));
     service.ownerStatus.mockReset(); service.ownerStatus.mockResolvedValue({ status: "pending" });
     service.takeDraft.mockReset(); service.optionalManagement.mockReset(); service.diagnosticAction.mockReset();
     service.questions.mockReset(); service.questions.mockResolvedValue({ questions: [] });
@@ -990,6 +993,89 @@ describe("confirmed conversation sends", () => {
     await act(async () => root.unmount()); element.remove();
   });
 
+  it.each(["", "A different request"])("clears a confirmed blocked retry after restart and preserves edits (%s)", async edit => {
+    const id = "c".repeat(32);
+    const draft = {id, active_message_id: "d".repeat(32), prompt: "Add pears", resolution: "unresolved"};
+    service.drafts.mockResolvedValue({items: [draft]});
+    service.ingress.mockResolvedValue({message_id: "e".repeat(32)});
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      await act(async () => { await flush(); });
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      const submit = async (text: string) => {
+        await act(async () => typeValue(textarea, text));
+        await act(async () => { textarea.form!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true})); await flush(); });
+      };
+      await submit("  Add pears ");
+      expect(service.ingress).not.toHaveBeenCalled();
+      expect(element.textContent).toContain("before sending it again");
+      await submit("Review the garden schedule");
+      expect(service.ingress).toHaveBeenCalledExactlyOnceWith({prompt: "Review the garden schedule"});
+      expect(service.reconcile).not.toHaveBeenCalled();
+      await submit("Add pears");
+      expect(service.followup).not.toHaveBeenCalled();
+      const check = async () => act(async () => {
+        [...element.querySelectorAll("button")].find(button => button.textContent === "Check submission")!.click();
+        await flush();
+      });
+      service.reconcile.mockResolvedValueOnce({id: "wrong", resolution: "submitted"});
+      await check();
+      expect(element.textContent).toContain("I couldn’t check the submission");
+      expect(textarea.value).toBe("Add pears");
+      if (edit) await act(async () => typeValue(textarea, edit));
+      service.reconcile.mockResolvedValueOnce({id, resolution: "submitted"});
+      service.drafts.mockResolvedValue({items: [{...draft, resolution: "submitted"}]});
+      await check();
+      expect(element.textContent).not.toContain("I couldn’t check the submission");
+      expect(element.textContent).not.toContain("Submission needs checking");
+      expect(textarea.value).toBe(edit);
+      expect(service.followup).not.toHaveBeenCalled();
+      expect(service.steer).not.toHaveBeenCalled();
+    } finally { await act(async () => root.unmount()); element.remove(); }
+  });
+
+  it.each(["queue", "steer"] as const)("keeps a mismatched %s receipt pending until an authoritative check, without replay", async mode => {
+    const active = "a".repeat(32);
+    service.ingress.mockResolvedValue({message_id: active});
+    const sender = mode === "queue" ? service.followup : service.steer;
+    sender.mockImplementation(async ({request_id, prompt, active_message_id}) => {
+      service.drafts.mockResolvedValue({items: [{id: request_id, prompt, active_message_id, resolution: "unresolved"}]});
+      return {id: "different", status: mode === "queue" ? "queued" : "accepted"};
+    });
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      await act(async () => { await flush(); });
+      const textarea = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      const submit = () => textarea.form!.dispatchEvent(new Event("submit", {bubbles: true, cancelable: true}));
+      await act(async () => typeValue(textarea, "First request"));
+      await act(async () => { submit(); await flush(); });
+      await act(async () => typeValue(textarea, "  Use green apples  "));
+      await act(async () => {
+        if (mode === "queue") submit();
+        else element.querySelector<HTMLButtonElement>(".conversation-send-alternative")!.click();
+        await flush();
+      });
+      expect(textarea.value).toBe("  Use green apples  ");
+      expect(element.textContent).toContain("Check it in Saved message drafts.");
+      expect(service.reconcile).not.toHaveBeenCalled();
+      const {request_id: id, prompt, active_message_id} = sender.mock.calls[0][0];
+      service.reconcile.mockResolvedValueOnce({id, resolution: "submitted"});
+      service.drafts.mockResolvedValue({items: [{id, prompt, active_message_id, resolution: "submitted"}]});
+      await act(async () => {
+        [...element.querySelectorAll("button")].find(button => button.textContent === "Check submission")!.click();
+        await flush();
+      });
+      expect(service.reconcile).toHaveBeenCalledExactlyOnceWith({id});
+      expect(sender).toHaveBeenCalledTimes(1);
+      expect(textarea.value).toBe("");
+      expect(element.textContent).not.toContain("Check it in Saved message drafts.");
+    } finally { await act(async () => root.unmount()); element.remove(); }
+  });
+
   it.each([false, true])("reconciles an uncertain queued send without erasing later edits: %s", async (edited) => {
     service.ingress.mockResolvedValue({ message_id: "a".repeat(32) });
     service.followup.mockRejectedValue(new Error("reply lost"));
@@ -1004,6 +1090,7 @@ describe("confirmed conversation sends", () => {
     expect(textarea.value).toBe("  queued message  ");
     const id = service.followup.mock.calls[0][0].request_id;
     if (edited) await act(async () => typeValue(textarea, "newer draft"));
+    service.drafts.mockResolvedValue({items: [{id, prompt: "queued message", active_message_id: "a".repeat(32), resolution: "submitted"}]});
     service.followupList.mockResolvedValue({ items: [{ id, prompt: "queued message", status: "queued", can_remove: true }] });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 950)); });
     expect(textarea.value).toBe(edited ? "newer draft" : "");
