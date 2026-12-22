@@ -3,6 +3,9 @@
 Saving a draft does not enqueue or execute work. Draft IDs are immutable and
 must be reused as follow-up request IDs. Explicit deletion erases the text.
 """
+import hashlib
+import hmac
+
 from alphonse.agent_v2.owner_followups import OwnerFollowups, _id
 
 
@@ -34,7 +37,9 @@ class OwnerComposerDrafts(OwnerFollowups):
             if conn.execute('''SELECT 1 FROM v2_trusted_owner_ingress WHERE message_id=? AND owner_id=? AND peer_uid=?''',
                             (active_message_id, self.owner, self.peer_uid)).fetchone() is None:
                 raise ValueError('owner_draft_invalid')
-            count = conn.execute('SELECT count(*) FROM v2_owner_composer_drafts WHERE owner_id=?', (self.owner,)).fetchone()[0]
+            # A submitted copy is history, not an outstanding draft.
+            count = conn.execute("""SELECT count(*) FROM v2_owner_composer_drafts
+                WHERE owner_id=? AND resolution!='submitted'""", (self.owner,)).fetchone()[0]
             if count >= 100:
                 raise ValueError('owner_draft_limit')
             conn.execute('INSERT INTO v2_owner_composer_drafts (id,owner_id,peer_uid,active_message_id,prompt) VALUES (?,?,?,?,?)',
@@ -47,7 +52,40 @@ class OwnerComposerDrafts(OwnerFollowups):
             self._authorize(conn)
             rows = conn.execute('''SELECT id,active_message_id,prompt,resolution FROM v2_owner_composer_drafts
                 WHERE owner_id=? AND peer_uid=? ORDER BY rowid''', (self.owner, self.peer_uid)).fetchall()
-            return {'items': [dict(row) for row in rows]}
+            items = [dict(row) for row in rows]
+            for item in items:
+                if item['resolution'] == 'unresolved':
+                    item['resolution'] = self._resolve(conn, item, explicit=False)
+            return {'items': items}
+
+    def _resolve(self, conn, draft, *, explicit):
+        """A poll between save and acceptance must never close the request ID.
+
+        The immutable content digest survives release and removal. Match it as
+        well as the owner, peer and parent before treating either receipt as
+        proof. Only an explicit check can fence a missing submission.
+        """
+        draft_id = draft['id']
+        receipt = conn.execute('''SELECT owner_id,peer_uid,active_message_id,prompt_digest
+            FROM v2_owner_held_followups WHERE id=?''', (draft_id,)).fetchone()
+        if receipt is None and conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_steering'").fetchone():
+            receipt = conn.execute('''SELECT owner_id,peer_uid,message_id,content_digest
+                FROM v2_owner_steering WHERE id=?''', (draft_id,)).fetchone()
+        if receipt is not None:
+            digest = hashlib.sha256((draft_id + '\0' + draft['prompt']).encode()).hexdigest()
+            if (tuple(receipt[:3]) != (self.owner, self.peer_uid, draft['active_message_id'])
+                    or not hmac.compare_digest(receipt[3].encode(), digest.encode())):
+                if explicit:
+                    raise ValueError('owner_draft_unresolved')
+                return 'unresolved'
+            resolution = 'submitted'
+        elif explicit:
+            resolution = 'not_submitted'
+        else:
+            return 'unresolved'
+        conn.execute('UPDATE v2_owner_composer_drafts SET resolution=? WHERE id=?', (resolution, draft_id))
+        return resolution
 
     def reconcile(self, draft_id):
         draft_id = _id(draft_id)
@@ -58,13 +96,9 @@ class OwnerComposerDrafts(OwnerFollowups):
                                (draft_id, self.owner, self.peer_uid)).fetchone()
             if row is None:
                 raise ValueError('owner_draft_invalid')
-            found = conn.execute('SELECT status FROM v2_owner_held_followups WHERE id=? AND owner_id=? AND peer_uid=?',
-                                 (draft_id, self.owner, self.peer_uid)).fetchone()
-            steering_table = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_owner_steering'").fetchone()
-            steering = conn.execute('SELECT status FROM v2_owner_steering WHERE id=? AND owner_id=? AND peer_uid=?',
-                                    (draft_id, self.owner, self.peer_uid)).fetchone() if steering_table else None
-            resolution = 'submitted' if found or steering else 'not_submitted'
-            conn.execute('UPDATE v2_owner_composer_drafts SET resolution=? WHERE id=?', (resolution, draft_id))
+            resolution = row['resolution']
+            if resolution == 'unresolved':
+                resolution = self._resolve(conn, row, explicit=True)
             return {'id': draft_id, 'resolution': resolution}
 
     def delete_draft(self, draft_id):

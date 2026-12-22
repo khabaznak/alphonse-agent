@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
 import { daemonRequest } from "./api";
-import { readPendingReminder, submitPendingReminder } from "./ownerReminderSubmission";
+import { inspectPendingReminder, readOpenReminders, readPendingReminder, submitPendingReminder } from "./ownerReminderSubmission";
+import { useReminderPages } from "./ReminderPages";
 
 type Reminder = {
   id: string; message: string; due_at: string; state: "pending" | "offered";
@@ -98,6 +99,7 @@ function ReminderForm({ edit, timezone, busy, cancel, save }: {
 
 export function ReminderSchedule({ timezone, owner }: { timezone: string; owner: string }) {
   const [items, setItems] = useState<Reminder[]>();
+  const { rows, controls } = useReminderPages(items);
   const [edit, setEdit] = useState<Edit>();
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -107,9 +109,8 @@ export function ReminderSchedule({ timezone, owner }: { timezone: string; owner:
   const refresh = useCallback(async () => {
     const ticket = ++generation.current;
     try {
-      const result = await daemonRequest<{reminders: Reminder[]}>("owner_reminder_list");
+      const result = await readOpenReminders<Reminder>(daemonRequest);
       if (ticket !== generation.current) return;
-      if (!Array.isArray(result?.reminders)) throw Error();
       setItems(result.reminders);
       setError(false);
     } catch { if (ticket === generation.current) setError(true); }
@@ -141,9 +142,9 @@ export function ReminderSchedule({ timezone, owner }: { timezone: string; owner:
     try {
       if (action === "create") {
         const storageKey = "alphonse.desktop.ownerReminder.pending." + owner;
-        const pending = readPendingReminder(localStorage, storageKey);
-        if (pending && pending.request_id !== request_id) {
-          setEdit(undefined);
+        const { pending, unreadable } = inspectPendingReminder(localStorage, storageKey);
+        if (unreadable !== undefined || (pending && pending.request_id !== request_id)) {
+          feedback = "Your new reminder hasn’t been sent. Review the earlier request above, then save again.";
           return;
         }
         await submitPendingReminder(daemonRequest, localStorage, storageKey, {
@@ -164,11 +165,14 @@ export function ReminderSchedule({ timezone, owner }: { timezone: string; owner:
       feedback = action.startsWith("cancel") ? "Cancelled." : "Desktop reminders updated.";
     } catch {
       if (action === "create") {
-        setEdit(undefined);
-        retry.current = undefined;
         try {
-          if (!readPendingReminder(localStorage, "alphonse.desktop.ownerReminder.pending." + owner))
+          const pending = readPendingReminder(localStorage, "alphonse.desktop.ownerReminder.pending." + owner);
+          if (pending?.request_id === request_id) {
+            setEdit(undefined);
+            retry.current = undefined;
+          } else {
             feedback = "Save unconfirmed. Check your reminder before trying again.";
+          }
         } catch { feedback = "Reminder storage unavailable. Check your reminders before trying again."; }
         return;
       }
@@ -190,7 +194,8 @@ export function ReminderSchedule({ timezone, owner }: { timezone: string; owner:
     !error && <>
       <button type="button" disabled={busy} onClick={() => setEdit({series:false})}><Plus /> New reminder</button>
       {items?.length === 0 && <p>No upcoming Desktop reminders.</p>}
-      {items?.map(item => <article key={item.id} aria-label={item.message} className="time-card">
+      {controls}
+      {rows.map(item => <article key={item.id} aria-label={item.message} className="time-card">
         <strong>{item.message}</strong>
         <p>{item.paused ? "Paused" : (item.state === "offered" ? "Review unconfirmed · " : "Next · ") +
           displayDate(item.due_at, timezone)}</p>

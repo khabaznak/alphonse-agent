@@ -1,9 +1,136 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import * as api from "./api";
 import { ReminderSchedule } from "./ReminderSchedule";
+import { OwnerReminders } from "./OwnerReminders";
+
+const key = "alphonse.desktop.ownerReminder.pending.fixture";
+
+async function mountReminders() {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  const host = document.createElement("section");
+  const target = document.createElement("section");
+  document.body.append(target, host);
+  const root = createRoot(host);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    target.remove();
+    host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  const render = (version: number) => act(async () => root.render(<div key={version}>
+    <OwnerReminders active ownerId="fixture" request={api.daemonRequest} pendingTarget={target} />
+    <ReminderSchedule owner="fixture" timezone="UTC" />
+  </div>));
+  const click = (label: string) => act(async () => {
+    Array.from(document.querySelectorAll("button")).find(button => button.textContent?.trim() === label)!.click();
+  });
+  return { host, target, render, click };
+}
+
+it("keeps reminder 101 manageable after restart, and never retires an offer on a failed second page", async () => {
+  const { host, render, click } = await mountReminders();
+  const due_at = "2031-01-01T00:00:00Z";
+  const reminders = Array.from({ length: 100 }, (_, i) => ({ id: String(i), message: `Item ${i+1}`, due_at, state: "pending" }));
+  const cursor = { due_at, id: "99" };
+  const offered = { id: "100", message: "Item 101", due_at, state: "offered" };
+  let resolved = false;
+  let broken = true;
+  let pickedUp = false;
+  const request = vi.spyOn(api, "daemonRequest").mockImplementation(async (method, params) => {
+    if (method === "owner_reminder_take") {
+      const reminder = pickedUp ? null : { ...offered, acknowledgement_token: "private" };
+      pickedUp = true;
+      return { reminder };
+    }
+    if (method === "owner_reminder_list") {
+      if (!params?.cursor) return { reminders, next_cursor: resolved ? null : cursor };
+      if (broken) throw Error("connection lost");
+      return { reminders: [offered], next_cursor: null };
+    }
+    if (method === "owner_reminder_resolve") {
+      resolved = true;
+      return { status: "owner_resolved" };
+    }
+    throw Error("acknowledgement unavailable");
+  });
+  await render(1);
+  expect(host.querySelector(".owner-reminder-alert")?.textContent).toContain("Item 101");
+  expect(host.textContent).not.toContain("private");
+  expect(host.textContent).toContain("Reminder status unavailable");
+  broken = false;
+  await act(async () => { window.dispatchEvent(new Event("owner-reminders-changed")); });
+  expect(request).toHaveBeenCalledWith("owner_reminder_list", { cursor });
+  expect(host.querySelector(".owner-reminder-alert")?.textContent).toContain("Item 101");
+  await click("Dismiss");
+  await click("Put away");
+  expect(host.querySelector(".owner-reminder-alert")).toBeNull();
+  expect(resolved).toBe(false);
+  await render(2);
+  expect(host.querySelectorAll("article")).toHaveLength(25);
+  for (let i = 0; i < 4; i++) await click("Next");
+  expect(host.querySelector("article")?.textContent).toContain("Item 101");
+  await click("Mark reviewed");
+  expect(request).toHaveBeenCalledWith("owner_reminder_resolve", { id: offered.id });
+  expect(host.textContent).toContain("76–100 of 100");
+  expect(host.textContent).not.toContain("Item 101");
+});
+
+it.each(["{broken", "", '{"request_id":"wrong"}'])("preserves a draft while setting aside an unreadable entry %j", async raw => {
+  const { host, target, render, click } = await mountReminders();
+  const request = vi.spyOn(api, "daemonRequest").mockImplementation(async (method, params) => {
+    if (method === "owner_reminder_take") return { reminder: null };
+    if (method === "owner_reminder_list") return { reminders: [] };
+    if (method === "owner_reminder_create") return { id: "d".repeat(32), due_at: params?.due_at, state: "pending" };
+    throw Error(method);
+  });
+  localStorage.setItem(key, raw);
+  await render(1);
+  await render(2);
+  expect(target.textContent).toContain("A saved reminder may still appear");
+  expect(target.textContent).not.toContain("Retry same request");
+  await click("New reminder");
+  const message = host.querySelector<HTMLInputElement>('[name="message"]')!;
+  const due = host.querySelector<HTMLInputElement>('[name="due"]')!;
+  message.value = "Water plants";
+  due.value = new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 16);
+  await click("Save reminder");
+  expect(localStorage.getItem(key)).toBe(raw);
+  expect(host.textContent).toContain("hasn’t been sent");
+  await click("Set aside unreadable request");
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(message.isConnected && message.value).toBe("Water plants");
+  expect(due.isConnected && due.value).toBeTruthy();
+  expect(request.mock.calls.every(([method]) => ["owner_reminder_take", "owner_reminder_list"].includes(method))).toBe(true);
+  await click("Save reminder");
+  expect(request.mock.calls.filter(([method]) => method === "owner_reminder_create")).toEqual([
+    ["owner_reminder_create", { message: "Water plants", due_at: new Date(due.value).toISOString(), request_id: expect.any(String) }],
+  ]);
+  expect(host.textContent).toContain("Desktop reminders updated");
+});
+
+it("never removes a newer pending request when an old set-aside button is clicked", async () => {
+  const { target, render, click } = await mountReminders();
+  vi.spyOn(api, "daemonRequest").mockImplementation(async () => ({ reminder: null, reminders: [] }));
+  localStorage.setItem(key, "{");
+  await render(1);
+  const current = JSON.stringify({ message: "Tea", request_id: "a".repeat(32), due_at: "2031-01-01T00:00:00Z" });
+  localStorage.setItem(key, current);
+  await click("Set aside unreadable request");
+  expect(localStorage.getItem(key)).toBe(current);
+  expect(target.textContent).toContain("Check saved reminder");
+  expect(target.textContent).toContain("Retry same request");
+  expect(target.textContent).toContain("Stop tracking");
+});
 
 it("requires a current monthly preview and ignores an older response", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

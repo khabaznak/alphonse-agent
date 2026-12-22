@@ -85,7 +85,7 @@
   grid-template-columns: var(--work-nav-width) minmax(0, 1fr);
   background: var(--work-canvas);
 }
-.desktop-shell.work-dashboard-active > .workspace-host { grid-template-rows: minmax(0, 1fr); }
+.desktop-shell.work-dashboard-active > .workspace-host { grid-template-rows: auto minmax(0, 1fr); }
 .desktop-shell.work-dashboard-active > .at-hand-drawer { display: none; }
 .desktop-shell.work-dashboard-active > .sidebar {
   min-width: 0;
@@ -588,4 +588,22 @@
 @media (prefers-reduced-motion: reduce) {
   .work-dashboard .wd-attention-dot { animation: none; }
   .work-dashboard :is(button, select) { transition: none; }
+}
+
+/* In the Work dialog the project list must leave room to edit a project. */
+@media (max-width: 760px) {
+  .desktop-shell .wd-dialog .projects-workspace:not(.work-overview-mode) {
+    display: block;
+    height: auto;
+    overflow: visible;
+  }
+  .wd-dialog .projects-workspace-sidebar {
+    grid-template-rows: auto;
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .wd-dialog .projects-workspace-list { max-height: 10rem; }
+  .wd-dialog .project-editor { padding-inline: 8px; overflow-wrap: anywhere; }
+  .wd-dialog .project-editor :is(.project-detail, .form-field, input, textarea, select) { min-width: 0; max-width: 100%; }
+  .wd-dialog .project-editor .dialog-actions { flex-wrap: wrap; }
 }

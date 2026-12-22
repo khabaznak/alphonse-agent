@@ -221,15 +221,27 @@ class OwnerDesktopReminders:
                              (current, reminder_id, owner))
             return {'status': 'client_acknowledged'}
 
-    def list_open(self, owner):
+    def list_open(self, owner, *, after=None, limit=-1):
         with connect_database(self.path) as conn:
             conn.execute('BEGIN')
             if not self._owner(conn, owner):
                 raise PermissionError('owner_reminder_unavailable')
-            rows = series.open_rows(conn, owner)
-            if len(rows) > 100:
-                raise ValueError('owner_reminders_too_many')
-            return rows
+            return series.open_rows(conn, owner, after=after, limit=limit)
+
+    def list_page(self, owner, cursor=None):
+        """Bound each Desktop response, even for many reminders due at the same time."""
+        after = None
+        if cursor is not None:
+            if (not isinstance(cursor, dict) or set(cursor) != {'due_at', 'id'}
+                    or any(not isinstance(value, str) or not 1 <= len(value) <= 128 for value in cursor.values())):
+                raise ValueError('owner_reminder_cursor_invalid')
+            after = (cursor['due_at'], cursor['id'])
+        rows = self.list_open(owner, after=after, limit=101)
+        next_cursor = None
+        if len(rows) > 100:
+            rows.pop()
+            next_cursor = {key: rows[-1][key] for key in ('due_at', 'id')}
+        return {'reminders': rows, 'next_cursor': next_cursor}
 
     def lookup(self, owner, request_id):
         if (not isinstance(request_id, str) or len(request_id) != 32

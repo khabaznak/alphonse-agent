@@ -159,14 +159,12 @@ def list_steering(queue, *, owner, peer_uid):
             dependent = _has_dependents(conn, owner, row['message_id'])
             can_remove = not active and not dependent
             digest = hashlib.sha256((row['id'] + '\0' + row['content']).encode()).hexdigest()
-            if not hmac.compare_digest(row['content_digest'], digest):
-                result.append({'id': row['id'], 'active_message_id': row['message_id'],
-                               'prompt': '', 'status': 'needs_attention', 'can_remove': can_remove,
-                               'remove_blocked_reason': 'dependent_followups' if dependent else ('request_unresolved' if active else None)})
-            else:
-                result.append({'id': row['id'], 'active_message_id': row['message_id'],
-                               'prompt': row['content'], 'status': row['status'], 'can_remove': can_remove,
-                               'remove_blocked_reason': 'dependent_followups' if dependent else ('request_unresolved' if active else None)})
+            valid = hmac.compare_digest(row['content_digest'], digest)
+            result.append({'id': row['id'], 'active_message_id': row['message_id'],
+                           'request_active': active, 'can_remove': can_remove,
+                           'prompt': row['content'] if valid else '',
+                           'status': row['status'] if valid else 'needs_attention',
+                           'remove_blocked_reason': 'dependent_followups' if dependent else ('request_unresolved' if active else None)})
         return {'items': result}
 
 

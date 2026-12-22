@@ -1,6 +1,7 @@
 """Private test socket, upgraded and fresh controls, simulated owner and receiver."""
 from datetime import datetime, timedelta, timezone
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -211,3 +212,61 @@ def test_commitment_dispatch_rechecks_observation(tmp_path, change):
             assert status['status'] == 'ready', (status, model.calls)
             result = client.request('experimental_owner_take_draft', message_id=mid)
             assert ('Cancelado' in result['message']) == (change == 'unrelated')
+
+
+def test_desktop_attention_after_restart(tmp_path):
+    """Only the display changes. No resubmission, lost dependency or truncated reminder queue."""
+    from alphonse.agent_v2.evaluation.dojo_held_followups import PausedProvider
+
+    home(tmp_path)
+    provider = PausedProvider()
+
+    def start():
+        return _worker(tmp_path, router(provider), Clock(), lambda *a, **k: None)
+
+    def request(name, **params):
+        return client.request('experimental_owner_' + name, **params)
+
+    with start() as (client, _):
+        mid = request('ingress', prompt='Prepare a list of fruit.')['message_id']
+        try:
+            assert provider.entered.wait(8)
+            for operation, tag, prompt in [('steer', 'a', 'Use green apples.'), ('followup', 'b', 'Add pears.')]:
+                fields = dict(active_message_id=mid, prompt=prompt)
+                request('composer_save', id=tag * 32, **fields)
+                assert request('composer_list')['items'][-1]['resolution'] == 'unresolved'
+                request(operation + '_add', request_id=tag * 32, **fields)
+                assert request('composer_list')['items'][-1]['resolution'] == 'submitted'
+            assert request('followup_list')['items'][0]['status'] == 'queued'
+            assert request('steer_list')['items'][0]['request_active'] is True
+        finally:
+            provider.release.set()
+
+        for message_id in (mid, 'b' * 32):
+            # A held follow-up has no status until the preceding answer is acknowledged.
+            deadline = time.monotonic() + 8
+            while request('status', message_id=message_id)['status'] != 'ready':
+                assert time.monotonic() < deadline, message_id
+                time.sleep(.05)
+            answer = request('take_draft', message_id=message_id)
+            request('ack_draft', message_id=message_id, acknowledgement_token=answer['acknowledgement_token'])
+
+        due = (datetime.now(timezone.utc) + timedelta(days=5)).isoformat()
+        # Identical due times force the cursor to use its second key.
+        created = {client.request('owner_reminder_create', request_id=f'{i:032x}', due_at=due,
+                                  message=f'Water seedling {i}')['id'] for i in range(1, 102)}
+        assert len(created) == 101
+
+    with start() as (client, _):
+        assert [item['resolution'] for item in request('composer_list')['items']] == ['submitted'] * 2
+        followup, = request('followup_list')['items']
+        update, = request('steer_list')['items']
+        assert followup['status'] == 'completed' and not followup['can_remove']
+        assert update['status'] == 'included_in_planning' and not update['request_active']
+        assert not update['can_remove'] and update['remove_blocked_reason'] == 'dependent_followups'
+        first = client.request('owner_reminder_list')
+        second = client.request('owner_reminder_list', cursor=first['next_cursor'])
+        assert len(first['reminders']) == 100
+        assert len(second['reminders']) == 1 and second['next_cursor'] is None
+        assert {item['id'] for item in first['reminders'] + second['reminders']} == created
+        assert provider.calls == 3

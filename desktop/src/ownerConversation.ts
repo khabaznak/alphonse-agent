@@ -329,10 +329,10 @@ export class OwnerConversation {
   }
 
   async queueFollowup(prompt: string, activeMessageId: string, requestId: string): Promise<"queued" | "late"> {
-    const result = await this.request<{ status?: string }>("experimental_owner_followup_add", {
+    const result = await this.request<{ id?: string; status?: string }>("experimental_owner_followup_add", {
       active_message_id: activeMessageId, prompt, request_id: requestId,
     });
-    if (result?.status !== "queued" && result?.status !== "late") throw new Error("Follow-up submission could not be confirmed. Review the follow-up list before sending again.");
+    if (result?.id !== requestId || (result.status !== "queued" && result.status !== "late")) throw new Error("Follow-up submission could not be confirmed.");
     return result.status;
   }
 

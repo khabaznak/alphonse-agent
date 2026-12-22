@@ -65,6 +65,27 @@ def test_reminder_owner_and_cancellation_are_enforced(tmp_path):
     assert reminders.list_open(owner) == []
 
 
+def test_page_after_restart_keeps_all_ids_with_equal_due_times(tmp_path):
+    path, owner, store = _fixture(tmp_path)
+    now = datetime.now(timezone.utc)
+    due = (now + timedelta(minutes=1)).isoformat()
+    ids = sorted(store.create(owner, f'Example {i}', due, f'{i:032x}', now=now)['id'] for i in range(101))
+    restored = OwnerDesktopReminders(path)
+    assert [r['id'] for r in restored.list_open(owner)] == ids
+    page = restored.list_page(owner)
+    assert [r['id'] for r in page['reminders']] == ids[:100]
+    assert page['next_cursor'] == {'due_at': due, 'id': ids[99]}
+    with pytest.raises(PermissionError):
+        restored.list_page('other', page['next_cursor'])
+    # Removing the previous page boundary cannot shift an unseen item off the next page.
+    restored.cancel(owner, ids[99])
+    tail = restored.list_page(owner, page['next_cursor'])
+    assert tail['next_cursor'] is None
+    assert [r['id'] for r in tail['reminders']] == ids[100:]
+    restored.cancel(owner, tail['reminders'][0]['id'])
+    assert [r['id'] for r in restored.list_open(owner)] == ids[:99]
+
+
 def test_legacy_reminder_migration_preserves_offers_and_allows_distinct_receipts(tmp_path):
     import hashlib
     import sqlite3
@@ -135,6 +156,11 @@ def test_socket_authenticates_owner_and_rejects_forged_actor(tmp_path, monkeypat
         assert lookup['ok'] is True and lookup['result']['reminder']['message'] == payload['message']
         listed = request('owner_reminder_list', {})
         assert listed['ok'] is True and len(listed['result']['reminders']) == 1
+        cursor = {'due_at': due, 'id': listed['result']['reminders'][0]['id']}
+        assert request('owner_reminder_list', {'cursor': cursor})['result'] == {'reminders': [], 'next_cursor': None}
+        for invalid in ({'cursor': {**cursor, 'owner': 'forged'}}, {'cursor': cursor, 'owner': 'forged'},
+                        {'cursor': {'due_at': due}}, {'cursor': {**cursor, 'id': 1}}, {'cursor': True}):
+            assert request('owner_reminder_list', invalid)['ok'] is False
         assert request('owner_reminder_cancel', {'id': listed['result']['reminders'][0]['id']})['ok'] is True
         historical_now = datetime.now(timezone.utc) - timedelta(minutes=2)
         due = historical_now + timedelta(minutes=1)

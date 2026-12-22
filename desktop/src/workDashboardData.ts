@@ -50,6 +50,7 @@ type DashboardEvent = {
 };
 
 export type DashboardResponse = {
+  project_checks_available?: boolean;
   members: DashboardMember[];
   projects: DashboardProject[];
   work_items: DashboardWorkItem[];
