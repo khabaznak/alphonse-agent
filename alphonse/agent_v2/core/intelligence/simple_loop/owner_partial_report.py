@@ -11,7 +11,8 @@ import unicodedata
 from alphonse.agent_v2.core.tools.registry.native.web import WEB_FETCH_TOOL_ID
 
 from . import study
-from .owner_atomic_checkpoint import observation_digest
+from .candidate_decision_policy import OWNER_REPLY_LANGUAGE_KEY
+from .owner_atomic_checkpoint import _decision_digest, observation_digest
 from .owner_calendar import OWNER_CALENDAR_TOOL_ID, _binding as calendar_binding
 from .owner_calendar import _failure_message as calendar_failure
 from .owner_check_targets import owner_endpoint_check, unattempted_endpoint_proof
@@ -59,6 +60,87 @@ def _saved_payload(binding, field):
     if isinstance(payload, dict) and binding.get('observation_sha256') == observation_digest(payload):
         return payload
     return None
+
+
+def _local_attempts(metadata, state):
+    """Count settled process returns, never expose commands, output or inferred effects.
+
+    Existing reports can use the same owner-bound history as the work log.
+    Require one matching receipt per observation, including repeated commands.
+    """
+    from .owner_host_bash import valid_host_output
+
+    history = metadata.get('owner_host_bash_history')
+    if not isinstance(history, list) or not history:
+        return None
+    reservations = metadata[STATE_KEY]['budget']['reservations']
+    seen = set()
+    receipts = Counter()
+    for entry in history:
+        if not isinstance(entry, dict) or entry.get('effect_status') != 'unverified':
+            return None
+        key = entry.get('reservation_id')
+        if not isinstance(key, str) or key in seen:
+            return None
+        reservation = reservations.get(key, {})
+        if (reservation.get('kind') != 'tool' or reservation.get('status') != 'settled'
+                or reservation.get('outcome') != 'success'):
+            return None
+        seen.add(key)
+        receipts[entry.get('arguments_sha256'), entry.get('observation_sha256')] += 1
+
+    counts = Counter()
+    for ref in state.evidence_sources:
+        binding = metadata['owner_read_observations'].get(ref)
+        if not isinstance(binding, dict) or binding.get('tool_id') != 'native.bash':
+            continue
+        result = _saved_payload(binding, 'host_bash_observation')
+        if (binding.get('actor') != state.actor or not valid_host_output(result)
+                or not isinstance(binding.get('arguments'), dict)):
+            return None
+        receipts[_decision_digest(binding['arguments']), binding['observation_sha256']] -= 1
+        if result['timed_out']:
+            counts['timed_out'] += 1
+        elif result['cancelled']:
+            counts['interrupted'] += 1
+        elif result['exit_code'] != 0:
+            counts['nonzero'] += 1
+    if any(receipts.values()):
+        return None
+    return {'source': 'local', 'status': 'unconfirmed', 'count': len(history),
+            'nonzero': counts['nonzero'], 'timed_out': counts['timed_out'], 'interrupted': counts['interrupted']}
+
+
+def _home_lookup(conn, actor, args):
+    """Name only the same enabled lookup on a current, matching owner connection."""
+    from . import owner_mcp
+    from alphonse.agent_v2.integrations.mcp_management import McpManagement
+
+    if not (owner_mcp._valid_argument_keys(args) and isinstance(args['tool_name'], str)
+            and owner_mcp.is_live_context(args['tool_name']) and type(args['revision']) is int
+            and isinstance(args['server_id'], str)):
+        return False
+    try:
+        server = conn.execute("""SELECT name, status, enabled_json, tools_json FROM v2_mcp_servers
+            WHERE owner=? AND server_id=? AND revision=?""", (actor, args['server_id'], args['revision'])).fetchone()
+        if server is None or server['name'] != 'Home Assistant':
+            return False
+        McpManagement._enabled_tool(server, args['tool_name'], read_only=False)
+        return True
+    except (KeyError, PermissionError, TypeError, ValueError, sqlite3.Error):
+        return False
+
+
+def _outcome_row(conn, actor, source, binding, outcome):
+    from . import owner_mcp
+
+    if (source == 'evidence' and binding['tool_id'] == owner_mcp.WRITE_TOOL
+            and outcome == owner_mcp.RECONCILIATION_DENIAL):
+        row = {'source': 'mcp', **outcome}
+        if _home_lookup(conn, actor, binding.get('arguments')):
+            row['lookup'] = 'home_assistant'
+        return row
+    return {'source': source, 'status': outcome['status']}
 
 
 def _provider_row(conn, actor, binding):
@@ -248,7 +330,9 @@ def prepare_owner_partial_report(atomic, *, authorized, cancelled, authorized_we
         evidence = _report_evidence(conn, raw, state, web_refs=web_refs if token_stop else ())
         endpoint = unattempted_endpoint_proof(raw, state)
         denied = any(entry['reason'] in READ_DISPATCH_REFUSALS for entry in state.action_rejections.values())
-        if not token_stop and not evidence and not denied and (endpoint is None or not _open_checks(
+        local_reply = (state.blocker in {'candidate_answer_unsupported', 'candidate_question_not_verified'}
+                       and _local_attempts(raw['metadata'], state))
+        if not token_stop and not evidence and not denied and not local_reply and (endpoint is None or not _open_checks(
                 state, set(), {}, owner_endpoint_check(raw['goal']))[1]):
             return None
 
@@ -371,7 +455,7 @@ def checkpoint_partial_report(conn, raw):
                     withheld = True
                     unverified_sources.add('evidence')
                     continue
-                rows.append({'source': source, 'status': status})
+                rows.append(_outcome_row(conn, state.actor, source, binding, outcome))
                 unverified_sources.add(source)
                 if status not in {'withheld', 'denied', 'unconfirmed'}:
                     visible_refs.add(ref)
@@ -402,6 +486,9 @@ def checkpoint_partial_report(conn, raw):
             else:
                 rows.append({'source': source, 'status': 'denied'})
                 unverified_sources.add(source)
+        local = _local_attempts(metadata, state)
+        if local is not None:
+            rows.append(local)
         if withheld:
             rows.append({'source': 'evidence', 'status': 'withheld'})
         endpoint = None
@@ -422,7 +509,7 @@ def checkpoint_partial_report(conn, raw):
         report_details = {}
         if token_stop is not None:
             report_details['scope_unverified'] = True
-        if token_stop is not None or state.blocker == 'candidate_input_reservation_too_small':
+        if OWNER_REPLY_LANGUAGE_KEY in metadata:
             from .owner_failure_recovery import _opening_reply_language
             from .task_budget import TaskBudget
 

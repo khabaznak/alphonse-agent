@@ -11,6 +11,18 @@ const words = {
     tokenUnverified: "The remaining requested checks and any conclusions that depend on them are still unverified.",
     tokenNext: "If you have the remaining source material, you can share it in a new message.",
     interrupted: "I couldn’t finish this request.",
+    answerUnverified: "I held back my answer because I couldn’t verify it.",
+    questionUnverified: "I couldn’t verify my follow-up question, so I held it back.",
+    homeBlocked: "I blocked the Home Assistant lookup because I couldn’t confirm the outcome of an earlier action.",
+    integrationBlocked: "I blocked this integration request because I couldn’t confirm the outcome of an earlier action.",
+    homeNext: "If the device appears in Home Assistant, send me its name or status. Otherwise, send me the name or IP address shown on the device.",
+    integrationNext: "Check the earlier action in the connected app before repeating it.",
+    local: (n: string) => n === "1" ? "I ran one local command." : `I ran ${n} local commands.`,
+    nonzero: (n: string) => `${n} reported a possible error.`,
+    timedOut: (n: string) => `${n} timed out.`,
+    cancelled: (n: string) => `${n} ${n === "1" ? "was" : "were"} interrupted.`,
+    localUnverified: "I couldn’t confirm what the commands achieved.",
+    singleUnverified: "I couldn’t confirm what the command achieved.",
     model: "I couldn’t get a model response to finish this request.",
     conversationSourceChanged: "A Conversation source changed or became unavailable before I could verify the requested detail.",
     conversationRecallStopped: "I couldn’t recover the detail you asked for",
@@ -73,6 +85,18 @@ const words = {
     tokenUnverified: "Las comprobaciones pendientes y las conclusiones que dependen de ellas siguen sin verificarse.",
     tokenNext: "Si tienes las fuentes que faltan, puedes compartirlas en un mensaje nuevo.",
     interrupted: "No pude terminar esta solicitud.",
+    answerUnverified: "No pude verificar mi respuesta, así que no la envié.",
+    questionUnverified: "No pude verificar mi pregunta de seguimiento, así que no la envié.",
+    homeBlocked: "Bloqueé la consulta a Home Assistant porque no pude confirmar el resultado de una acción anterior.",
+    integrationBlocked: "Bloqueé la solicitud a la integración porque no pude confirmar el resultado de una acción anterior.",
+    homeNext: "Si el dispositivo aparece en Home Assistant, envíame su nombre o estado. Si no aparece, envíame el nombre o la dirección IP que muestra el dispositivo.",
+    integrationNext: "Comprueba el resultado de la acción anterior en la aplicación conectada antes de repetirla.",
+    local: (n: string) => n === "1" ? "Ejecuté un comando local." : `Ejecuté ${n} comandos locales.`,
+    nonzero: (n: string) => `${n} ${n === "1" ? "indicó" : "indicaron"} un posible error.`,
+    timedOut: (n: string) => `Se agotó el tiempo de espera de ${n}.`,
+    cancelled: (n: string) => `Se ${n === "1" ? "interrumpió" : "interrumpieron"} ${n}.`,
+    localUnverified: "No pude confirmar el resultado de los comandos.",
+    singleUnverified: "No pude confirmar el resultado del comando.",
     model: "No pude obtener una respuesta del modelo para terminar la solicitud.",
     conversationSourceChanged: "Una fuente de Conversación cambió o dejó de estar disponible antes de que pudiera verificar el dato que pediste.",
     conversationRecallStopped: "No pude recuperar el dato que pediste",
@@ -129,6 +153,18 @@ const words = {
 };
 
 function describeRow(row: PartialReportRow, copy: typeof words.en, number: Intl.NumberFormat) {
+  if (row.source === "local") {
+    return [
+      copy.local(number.format(row.count)),
+      row.nonzero && copy.nonzero(number.format(row.nonzero)),
+      row.timed_out && copy.timedOut(number.format(row.timed_out)),
+      row.interrupted && copy.cancelled(number.format(row.interrupted)),
+      row.count === 1 ? copy.singleUnverified : copy.localUnverified,
+    ].filter(Boolean).join(" ");
+  }
+  if (row.source === "mcp" && row.status === "denied") {
+    return row.lookup === "home_assistant" ? copy.homeBlocked : copy.integrationBlocked;
+  }
   if (row.source === "web") {
     return <><span>{copy.webExcerpt} · <strong>{row.hostname}</strong></span>{" "}
       <q dir="auto">{row.excerpt}</q>{row.status === "incomplete" && <> {copy.webIncomplete}</>}</>;
@@ -207,10 +243,14 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
   const hasUnreadMessage = conversationRows.some(row => row.scope === "message_context" && row.checked === 0);
   const hasPartialMessage = conversationRows.some(row => row.scope === "message_context" && row.checked > 0);
   const hasClippedMessage = conversationRows.some(row => row.scope === "message" && row.checked > 0);
+  const homeBlocked = report.rows.some(row => row.source === "mcp" && row.status === "denied" && row.lookup === "home_assistant");
+  const integrationBlocked = report.rows.some(row => row.source === "mcp" && row.status === "denied");
   const shownRows = conversationInputStop
     ? report.rows.filter(row => row.source !== "conversation" || row.status !== "incomplete") : report.rows;
   const reason = gmailDisposition?.message ?? (conversationGap && report.interruption === "source_changed" ? copy.conversationSourceChanged
     : conversationInputStop ? copy.conversationInputLimit
+    : report.interruption === "answer_unverified" ? copy.answerUnverified
+    : report.interruption === "clarification_unverified" ? copy.questionUnverified
     : report.interruption === "model_unavailable" || report.interruption === "model_timeout" ? copy.model
     : report.interruption === "time_limit" ? copy.time
     : report.interruption === "source_changed" ? copy.sourceChanged
@@ -246,6 +286,7 @@ export function ConversationPartialReport({ report, locale, onOpenIntegrations, 
       {report.scope_unverified && report.rows.some(row => row.source === "web")
         && report.interruption !== "model_provider_quota" && <p>{copy.tokenNext}</p>}
       {report.unresolved_action && <p>{copy.uncertain}</p>}
+      {integrationBlocked && <p>{homeBlocked ? copy.homeNext : copy.integrationNext}</p>}
       {actionLimit && report.open_checks > 0 && <p>{actionLimit.continueChecks}</p>}
     </div>
     {openSettings && <>

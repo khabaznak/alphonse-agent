@@ -184,6 +184,7 @@ def test_mixed_review_reserves_only_the_input_needed_within_planner_limit(size, 
     from alphonse.agent_v2.core.intelligence.simple_loop import owner_reasoning_review as review
 
     atomic = Mock()
+    atomic.task.metadata = {}
     atomic.check_claim.return_value = True
     atomic.steering_decision_stale = False
     budget = atomic.settle_model.return_value.budget

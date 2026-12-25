@@ -1,5 +1,6 @@
 """Offline release policy checks and an opt-in macOS test using disposable keys."""
 
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -72,8 +73,73 @@ def app_fixture(path):
     (path / "Contents/Info.plist").write_bytes(plistlib.dumps({
         "CFBundleIdentifier": signing.APP_ID, "CFBundleExecutable": "alphonse-desktop",
         "CFBundlePackageType": "APPL",
+        "NSLocalNetworkUsageDescription": "Connect to devices you choose.",
     }))
     return macos
+
+
+def test_local_network_description_ships_with_the_desktop_bundle():
+    tauri = Path(__file__).resolve().parents[1] / "desktop/src-tauri"
+    config = json.loads((tauri / "tauri.conf.json").read_text())
+    info = plistlib.loads((tauri / config["bundle"]["macOS"]["infoPlist"]).read_bytes())
+    assert info["NSLocalNetworkUsageDescription"].strip()
+
+
+def test_usage_description_required_on_candidate_but_legacy_updates_still_comparable(tmp_path, monkeypatch):
+    old = tmp_path / "previous.app"
+    new = tmp_path / "candidate.app"
+    for bundle in (old, new):
+        macos = app_fixture(bundle)
+        (macos / "alphonse-desktop").touch()
+        (macos / "alphonse-daemon").touch()
+    plist = old / "Contents/Info.plist"
+    info = plistlib.loads(plist.read_bytes())
+    del info["NSLocalNetworkUsageDescription"]
+    plist.write_bytes(plistlib.dumps(info))
+    monkeypatch.setattr(signing, "run", lambda *args: "designated => fixture")
+    signing.check_update(old, new)
+    with pytest.raises(signing.SigningError, match="NSLocalNetworkUsageDescription"):
+        signing.check_update(new, old)
+
+
+@pytest.mark.parametrize("program_key", ["ProgramArguments", "Program"])
+def test_stage_per_user_agent_without_replacing_job_or_private_settings(tmp_path, program_key):
+    bundle = tmp_path / "Alphonse Desktop.app"
+    macos = app_fixture(bundle)
+    daemon = macos / "alphonse-daemon"
+    daemon.touch()
+    (macos / "alphonse-desktop").touch()
+    source, staged = tmp_path / "agent.plist", tmp_path / "staged.plist"
+    job = {"Label": "local.alphonse.daemon", "KeepAlive": True, "EnvironmentVariables": {"TEST": "fixture"},
+           program_key: str(daemon) if program_key == "Program" else [str(daemon), "--test"]}
+    original = plistlib.dumps(job)
+    source.write_bytes(original)
+    signing.stage_agent(bundle, source, staged)
+    assert source.read_bytes() == original
+    assert staged.stat().st_mode & 0o077 == 0
+    assert plistlib.loads(staged.read_bytes()) == {**job, "AssociatedBundleIdentifiers": [signing.APP_ID]}
+    with pytest.raises(FileExistsError):
+        signing.stage_agent(bundle, source, staged)
+    for invalid in ({"Label": "another"}, {"Program": "/bin/sh"}, {"AssociatedBundleIdentifiers": ["other"]}):
+        source.write_bytes(plistlib.dumps({**job, **invalid}))
+        with pytest.raises(signing.SigningError):
+            signing.stage_agent(bundle, source, tmp_path / "invalid.plist")
+        assert not (tmp_path / "invalid.plist").exists()
+
+
+def test_stage_agent_requires_verified_app_before_copying(tmp_path, monkeypatch):
+    destination = tmp_path / "copy.plist"
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "argv", ["signer", "stage-agent", "test.app", "agent.plist", str(destination)])
+    monkeypatch.setattr(signing, "preflight", lambda _: FP)
+
+    def reject(*args):
+        raise signing.SigningError("bad signature")
+
+    monkeypatch.setattr(signing, "verify", reject)
+    with pytest.raises(signing.SigningError, match="bad signature"):
+        signing.main()
+    assert not destination.exists()
 
 
 def test_reject_linked_daemon_before_signing(tmp_path):

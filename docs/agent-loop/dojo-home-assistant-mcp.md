@@ -46,9 +46,16 @@ model, provider mode, and test environment. See the [Dojo guide](dojo.md).
    uses the Desktop owner IPC and simulated provider.
 5. **Sensor lookup during write reconciliation.** Discover a disposable Home
    Assistant connection through Integrations and approve **Home Assistant
-   sensor snapshot**. For an existing connection, rediscover its capabilities
-   if that option is missing. The capability reads sensors exposed to Assist
-   through the fixed MCP resource. Seed a device command that applies once and
+   sensor snapshot**. For an existing connected server, open **Settings →
+   Integrations → Manage → Refresh tools**. Check that unchanged approvals
+   remain selected, new or changed tools start unchecked, and cancelling
+   leaves saved access intact. If offered, select the snapshot and choose
+   **Save tool access**. Refresh uses the saved connection for discovery.
+   Only a later approved read fetches the [Assist context](https://www.home-assistant.io/integrations/mcp_server/#resources).
+   Home Assistant returns all exposed entities to the daemon, which filters
+   the snapshot to sensor data before model review. A sensor name alone cannot
+   establish the identity or reachability of a physical device.
+   Seed a device command that applies once and
    loses its acknowledgement. Include that device in the snapshot and ask the
    same owner’s Spanish sensor question through Desktop and linked private
    Telegram. Verify the reported state and unit, a measured zero, an unavailable

@@ -19,6 +19,54 @@ const tools = [
 afterEach(() => { request.mockReset(); });
 
 describe("MCP setup review", () => {
+  it("refreshes a saved catalog, discards cancelled choices and applies only the reviewed selection", async () => {
+    const server = { id: "server-id", status: "connected", auth: "bearer", name: "Library", endpoint,
+      tools: [tools[1]], enabled_tools: ["publish"], revision: 2 };
+    request.mockImplementation(async (_method, { action, values }) => {
+      if (action === "list") return { servers: [server] };
+      if (action === "refresh_tools") return { ...server, id: "draft-id", stage: "review", tools };
+      if (action === "cancel") return {};
+      if (action === "commit") return { ...server, tools, enabled_tools: values.tool_names, revision: 3 };
+      throw new Error("Unexpected MCP action");
+    });
+    const fixture = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(fixture);
+    const button = (label: string) => [...fixture.querySelectorAll("button")].find(item => item.textContent === label)!;
+    const choices = () => [...fixture.querySelectorAll<HTMLInputElement>("input[type=checkbox]")];
+    try {
+      await act(async () => root.render(<McpIntegrations active renderOverview={start => start} />));
+      await act(async () => button("Manage").click());
+      request.mockRejectedValueOnce(new Error("McpError: mcp_endpoint_timeout"));
+      await act(async () => button("Refresh tools").click());
+      expect(fixture.querySelector("[role=alert]")?.textContent).toContain("This refresh didn’t change tool access.");
+      expect(fixture.textContent).toContain(tools[1].title);
+      expect(fixture.textContent).not.toContain(tools[0].title);
+      await act(async () => button("Refresh tools").click());
+      expect(request).toHaveBeenLastCalledWith("mcp_management", { action: "refresh_tools", values: {
+        server_id: "server-id", revision: 2,
+      } });
+      expect(fixture.querySelector("input[type=password]")).toBeNull();
+      expect(choices().map(choice => choice.checked)).toEqual([false, true, false]);
+      await act(async () => choices()[0].click());
+      await act(async () => button("Cancel").click());
+      expect(request).toHaveBeenLastCalledWith("mcp_management", { action: "cancel", values: { draft_id: "draft-id" } });
+      expect(fixture.textContent).not.toContain(tools[0].title);
+      await act(async () => button("Refresh tools").click());
+      expect(choices()[0].checked).toBe(false);
+      await act(async () => choices()[0].click());
+      await act(async () => choices()[1].click());
+      await act(async () => button("Save tool access").click());
+      expect(request).toHaveBeenLastCalledWith("mcp_management", { action: "commit", values: {
+        draft_id: "draft-id", tool_names: ["lookup"],
+      } });
+      expect(fixture.textContent).toContain("Tool access saved.");
+      expect(fixture.querySelector(".mcp-tool-row .mcp-status")?.textContent).toBe("Enabled");
+    } finally {
+      await act(async () => root.unmount());
+      fixture.remove();
+    }
+  });
+
   it("waits for explicit selection and commits only the read tool selected by the admin", async () => {
     request.mockImplementation(async (_method, { action }) => {
       if (action === "list") return { servers: [] };
