@@ -30,6 +30,7 @@ const errors: Record<string, string> = {
   mcp_endpoint_invalid: "Enter a valid HTTPS MCP endpoint or a local Home Assistant address.",
   mcp_endpoint_not_found: "The server could not find this MCP endpoint. Check the full MCP URL, including its path, such as /api/mcp for Home Assistant.",
   mcp_endpoint_unreachable: "Couldn’t reach the server. Check the address and whether the server is online, then retry.",
+  mcp_endpoint_timeout: "The server took too long to respond. Try again.",
   mcp_endpoint_already_added: "This endpoint is already listed in Integrations.",
   mcp_signin_cancelled: "Sign-in was canceled. You can try again.",
   mcp_signin_failed: "Sign-in did not finish. You can try again.",
@@ -44,6 +45,8 @@ const errors: Record<string, string> = {
   mcp_protocol_unsupported: "This endpoint uses an MCP protocol version Alphonse does not support.",
   mcp_tools_unavailable: "Alphonse could not read the server’s tool catalog.",
   mcp_credential_unavailable: "Alphonse could not access this connection’s credentials.",
+  mcp_credential_storage_unavailable: "Alphonse could not read the saved credential on this Mac.",
+  mcp_signin_required: "The server rejected the saved sign-in. Check your connection credentials.",
   mcp_tool_selection_invalid: "The tool selection changed. Check the server’s tools and try again.",
   mcp_server_unavailable: "This connection is unavailable. Refresh the Integrations list.",
   mcp_draft_pending: "Sign-in is already in progress. Return here after you finish.",
@@ -104,7 +107,9 @@ function Tools({ tools, enabled, onChange, busy }: {
       const effectId = `${effectsId}-${index}`;
       const effect = selectable ? tool.read_only ? "Read-only" : "Can make changes"
         : tool.selectable === false ? "Unsupported inputs" : "Unavailable";
-      const description = <span><strong>{tool.title || tool.name}</strong><small>{tool.description}</small></span>;
+      const description = <span><strong>{tool.title || tool.name}</strong><small>{tool.name === "homeassistant://assist/context-snapshot"
+        ? "Home Assistant sends all entities exposed to Assist to this Mac. Alphonse filters the snapshot locally and shares only sensor data with the configured model."
+        : tool.description}</small></span>;
       return <li className="mcp-tool-row" key={tool.name}>
         {onChange ? <label><input type="checkbox" checked={checked} disabled={busy || !selectable} aria-describedby={effectId}
           onChange={event => onChange(event.target.checked ? [...enabled, tool.name] : enabled.filter(name => name !== tool.name))} />{description}</label> : <div>{description}</div>}
@@ -143,6 +148,7 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
   const [source, setSource] = useState<"conversation" | "settings">("settings");
   const [waiting, setWaiting] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [refreshingTools, setRefreshingTools] = useState(false);
   const [error, setError] = useState("");
   const [listError, setListError] = useState("");
   const [notice, setNotice] = useState("");
@@ -314,21 +320,39 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
   }
   function save(event: FormEvent) {
     event.preventDefault();
-    if (!draft || !selected.length) return;
+    if (!draft || (view !== "tools" && !selected.length)) return;
     run(async () => {
       const result = await request<McpServer>("commit", { draft_id: draft.id, tool_names: selected });
       if (!mounted.current) return;
       draftId.current = null;
       setDraft(null);
       applyServer(result); setView("detail");
-      setNotice(reconnect && result.auth === "bearer" ? `Bearer token saved for ${result.name}.`
+      setNotice(view === "tools" ? "Tool access saved."
+        : reconnect && result.auth === "bearer" ? `Bearer token saved for ${result.name}.`
         : `${result.name} ${reconnect ? "reconnected" : "added"}.`);
     });
   }
   function editToolAccess(existing: McpServer) {
+    dropDraft();
     setToolRevision(existing.revision);
     setSelected(selectableSelection(existing));
     setError(""); setNotice(""); setView("tools");
+  }
+  function refreshTools(existing: McpServer) {
+    run(async () => {
+      setRefreshingTools(true); setNotice(""); dropDraft();
+      try {
+        const result = await request<McpDraft>("refresh_tools", { server_id: existing.id, revision: existing.revision });
+        acceptDraft(result, true);
+        if (!mounted.current) return;
+        setToolRevision(existing.revision);
+        setView("tools");
+      } catch (cause) {
+        if (mounted.current) setError(`Couldn’t refresh tools. This refresh didn’t change tool access. ${failure(cause)}`);
+      } finally {
+        if (mounted.current) setRefreshingTools(false);
+      }
+    });
   }
   function update(action: "pause" | "resume" | "remove" | "update_tools") {
     if (!server) return;
@@ -460,7 +484,12 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
           : <button type="button" className={server.status === "paused" ? "mcp-primary" : ""} disabled={busy} onClick={() => update(server.status === "paused" ? "resume" : "pause")}>{server.status === "paused" ? "Resume" : "Pause"}</button>}</div>
       </section>
       <section className="mcp-card mcp-panel"><div className="mcp-section-heading"><div><h2>Tool access</h2><p>Admin only</p></div>
-        <button type="button" disabled={busy || server.status === "reconnect_required"} onClick={() => editToolAccess(server)}>Edit tool access</button></div>
+        <div className="mcp-row-actions">
+          {server.status === "connected" && <button type="button" disabled={busy} onClick={() => refreshTools(server)}>
+            {refreshingTools ? "Refreshing tools…" : "Refresh tools"}
+          </button>}
+          <button type="button" disabled={busy || server.status === "reconnect_required"} onClick={() => editToolAccess(server)}>Edit tool access</button>
+        </div></div>
         <Tools tools={server.tools} enabled={server.enabled_tools} />
       </section>
       <section className="mcp-card mcp-panel"><h2>Remove server</h2><p className="mcp-subtle">Disconnect and remove this server from Alphonse.</p>
@@ -471,11 +500,15 @@ export function McpIntegrations({ active, setupRequest, renderOverview, onCancel
           <button type="button" className="mcp-danger" disabled={busy} onClick={() => update("remove")}>Remove server</button></div>
       </dialog>
     </>}
-    {screen === "tools" && server && <form className="mcp-card mcp-panel" onSubmit={event => { event.preventDefault(); update("update_tools"); }}>
+    {screen === "tools" && server && <form className="mcp-card mcp-panel" onSubmit={event => {
+      if (draft) save(event);
+      else { event.preventDefault(); update("update_tools"); }
+    }}>
       <h2>Choose enabled tools</h2><p className="mcp-subtle">Changes apply to Desktop and the admin’s linked private Telegram chat.</p>
-      <Tools tools={server.tools} enabled={selected} onChange={setSelected} busy={busy} />
+      {draft && <p className="mcp-notice" role="status">Tools refreshed. New or changed tools start unchecked. Review your choices before saving.</p>}
+      <Tools tools={draft?.tools ?? server.tools} enabled={selected} onChange={setSelected} busy={busy} />
       <p className="mcp-tool-meta" role="status">{selected.length ? `${selected.length} selected · Admin only` : "No tools enabled after saving."}</p>
-      {errorMessage}<div className="mcp-actions"><button type="button" disabled={busy} onClick={() => { setError(""); setView("detail"); }}>Cancel</button>
+      {errorMessage}<div className="mcp-actions"><button type="button" disabled={busy} onClick={() => { dropDraft(); setError(""); setView("detail"); }}>Cancel</button>
         <button type="submit" className="mcp-primary" disabled={busy}>Save tool access</button></div>
     </form>}
   </div>;

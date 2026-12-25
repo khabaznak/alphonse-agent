@@ -242,6 +242,83 @@ def test_home_assistant_resource_uses_a_distinct_current_read_grant(mcp):
     assert home.calls == [("resources/read", ASSIST_SNAPSHOT_URI)]
 
 
+@pytest.mark.parametrize("auth", ("public", "bearer", "oauth"))
+def test_refresh_tools_stages_legacy_upgrade_without_changing_grants_or_credentials(mcp, auth):
+    service, home = mcp.service, mcp.home
+    home.legacy = True
+    home.auth_required = auth != "public"
+    if auth == "bearer":
+        draft = service.prepare("owner", endpoint=ENDPOINT, bearer_token=home.access_token)
+        server = service.commit("owner", draft_id=draft["id"], tool_names=[READ])
+    else:
+        server = _connect(mcp)
+    assert server["auth"] == auth
+    target = dict(server_id=server["id"], revision=server["revision"])
+    with service._connection() as conn:
+        credentials = tuple(conn.execute("SELECT credential_ref, credential_generation FROM v2_mcp_servers").fetchone())
+    home.snapshot = "Live Context:\n- names: Demo sensor\n  domain: sensor\n  state: 0"
+    home.rpc_methods.clear()
+    draft = service.refresh_tools("owner", **target)
+    assert home.rpc_methods == ["server/discover", "initialize", "notifications/initialized", "tools/list", "resources/list"]
+    assert draft["enabled_tools"] == [READ]
+    assert ASSIST_SNAPSHOT_URI in {tool["name"] for tool in draft["tools"]}
+    assert home.access_token not in str(draft) and not service._drafts[draft["id"]].credentials
+    assert service.list("owner")["servers"] == [server] and not home.calls
+    assert not service.valid_read_grant("owner", **target, tool_name=ASSIST_SNAPSHOT_URI)
+    service.cancel("owner", draft_id=draft["id"])
+    assert service.list("owner")["servers"] == [server]
+    home.changed = True  # The legacy lookup lost its read-only annotation.
+    draft = service.refresh_tools("owner", **target)
+    assert draft["enabled_tools"] == []
+    upgraded = service.commit("owner", draft_id=draft["id"], tool_names=[ASSIST_SNAPSHOT_URI])
+    assert upgraded["revision"] == server["revision"] + 1
+    assert upgraded["enabled_tools"] == [ASSIST_SNAPSHOT_URI] and not home.calls
+    with service._connection() as conn:
+        assert tuple(conn.execute("SELECT credential_ref, credential_generation FROM v2_mcp_servers").fetchone()) == credentials
+    assert not service.valid_read_grant("owner", **target, tool_name=READ)
+    target["revision"] = upgraded["revision"]
+    assert service.valid_read_grant("owner", **target, tool_name=ASSIST_SNAPSHOT_URI)
+    assert not service.valid_write_grant("owner", **target, tool_name=READ)
+
+
+def test_reviewed_refresh_cannot_overwrite_a_later_pause(mcp):
+    service, home = mcp.service, mcp.home
+    server = _connect(mcp)
+    target = dict(server_id=server["id"], revision=server["revision"])
+    draft = service.refresh_tools("owner", **target)
+    paused = service.change("owner", "pause", **target)
+    with pytest.raises(McpError, match="mcp_revision_mismatch"):
+        service.commit("owner", draft_id=draft["id"], tool_names=[WRITE])
+    assert service.list("owner")["servers"] == [paused] and not home.calls
+
+
+def test_sensor_option_requires_same_active_read_grant_and_descriptor(mcp):
+    from alphonse.agent_v2.core.intelligence.simple_loop import owner_mcp
+
+    service, home = mcp.service, mcp.home
+    home.conflicting_context_hints = True
+    home.snapshot = "Live Context:\n- names: Demo sensor\n  domain: sensor\n  state: 0"
+    draft = service.prepare("owner", endpoint=ENDPOINT, bearer_token=home.access_token)
+    server = service.commit("owner", draft_id=draft["id"], tool_names=[READ])
+    target = dict(server_id=server["id"], revision=server["revision"])
+    read = next(item.descriptor for item in owner_mcp.build_tool_definitions()
+                if item.descriptor.tool_id == owner_mcp.READ_TOOL)
+    assert owner_mcp.read_descriptor(read, service, "owner") is None
+    assert owner_mcp.sensor_read_option(None, service, "owner", dict(target, tool_name=READ)) is None
+    server = service.change("owner", "update_tools", **target, tool_names=[READ, ASSIST_SNAPSHOT_URI])
+    target["revision"] = server["revision"]
+    descriptor = owner_mcp.read_descriptor(read, service, "owner")
+    lookup = dict(target, tool_name=READ)
+    home.rpc_methods.clear()
+    assert owner_mcp.sensor_read_option(descriptor, service, "owner", lookup) == {
+        **target, "tool_name": ASSIST_SNAPSHOT_URI, "arguments": {}}
+    for changes in ({"server_id": "z" * 32}, {"revision": 1}, {"tool_name": WRITE}):
+        assert owner_mcp.sensor_read_option(descriptor, service, "owner", {**lookup, **changes}) is None
+    service.change("owner", "update_tools", **target, tool_names=[READ])
+    assert owner_mcp.sensor_read_option(descriptor, service, "owner", lookup) is None
+    assert not home.rpc_methods
+
+
 @pytest.mark.parametrize("legacy", (False, True))
 @pytest.mark.parametrize("empty_catalog", (False, True))
 @pytest.mark.parametrize("offered_read", (False, True))
@@ -315,6 +392,8 @@ def test_connection_probe_denials_do_not_read_credentials_or_contact_provider(mc
         assert not service.valid_connection_probe(actor, **target)
     with pytest.raises((McpError, PermissionError)):
         service.check_connection(actor, **target, guard=guard)
+    with pytest.raises((McpError, PermissionError)):
+        service.refresh_tools(actor, **target, guard=guard)
 
     assert home.rpc_methods == []
 

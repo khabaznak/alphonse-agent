@@ -806,7 +806,9 @@ class OwnerAtomicCheckpoint:
                 if binding.get('tool_id') in owner_mcp.MCP_TOOLS:
                     tool_id = binding['tool_id']
                     observation = binding.get('mcp_observation')
-                    if (self.scheduled_origin or state.status != 'completed'
+                    # A reviewed clarification can follow discovery. Revalidate the catalog
+                    # at pickup just as for an answer. Provider results still require completion.
+                    if (self.scheduled_origin or (state.status != 'completed' and tool_id != owner_mcp.CATALOG_TOOL)
                             or tool_id not in {owner_mcp.READ_TOOL, owner_mcp.CONNECTION_TOOL}
                             and not owner_mcp.valid_binding_locked(
                                 conn, tool_id, binding.get('arguments'), observation, self.task, context)

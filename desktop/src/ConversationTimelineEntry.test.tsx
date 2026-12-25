@@ -502,3 +502,35 @@ it("renders one completed Work log after its owner reply using the request ID", 
   expect(html.indexOf("The MCP server responded")).toBeLessThan(html.indexOf(`id="conversation-work-log-${request.id}"`));
   expect(html).not.toContain(`id="conversation-work-log-${reply.id}"`);
 });
+
+it.each([
+  ["es", "No pude verificar mi respuesta", "Bloqueé la consulta a Home Assistant", "Ejecuté 5 comandos locales.",
+    "1 indicó un posible error.", "Si el dispositivo aparece en Home Assistant"],
+  ["en", "I held back my answer", "I blocked the Home Assistant lookup", "I ran 5 local commands.",
+    "1 reported a possible error.", "If the device appears in Home Assistant"],
+])("explains a blocked lookup and the independent local attempts in the recorded %s language",
+(language, terminal, denied, local, nonzero, next) => {
+  const report = decodePartialReport({ kind: "partial", interruption: "answer_unverified", language, rows: [
+    { source: "mcp", status: "denied", reason: "effect_reconciliation_required", lookup: "home_assistant", query: "private-target" },
+    { source: "local", status: "unconfirmed", count: 5, nonzero: 1, timed_out: 0, interrupted: 0, stderr: "private-output" },
+  ], open_checks: 1, unresolved_action: false, next_action: "open_integrations" });
+  expect(JSON.stringify(report)).not.toContain("private-");
+  const html = renderToStaticMarkup(<ConversationPartialReport report={report!} onOpenIntegrations={() => {}} />);
+  for (const text of [`lang="${language}"`, terminal, denied, local, nonzero, next]) expect(html).toContain(text);
+  expect(html).not.toMatch(/<button|private-|effect_reconciliation_required|answer_unverified/);
+});
+
+it("ignores unsupported local counts and server labels while preserving uncertainty", () => {
+  const report = decodePartialReport({ kind: "partial", interruption: "answer_unverified", language: "en", rows: [
+    { source: "mcp", status: "denied", reason: "effect_reconciliation_required", lookup: "private-target" },
+    { source: "local", status: "unconfirmed", count: 1, nonzero: 1, timed_out: 1, interrupted: 0 },
+    { source: "local", status: "confirmed", count: 1, nonzero: 0, timed_out: 0, interrupted: 0 },
+    { source: "local", status: "unconfirmed", count: 3, nonzero: 0, timed_out: 1, interrupted: 2 },
+  ], open_checks: 1, unresolved_action: false, next_action: null });
+  expect(report?.rows).toHaveLength(2);
+  const html = renderToStaticMarkup(<ConversationPartialReport report={report!} />);
+  expect(html).toContain("1 timed out. 2 were interrupted.");
+  expect(html).toContain("I couldn’t confirm what the commands achieved.");
+  expect(html).toContain("Check the earlier action in the connected app");
+  expect(html).not.toMatch(/Home Assistant|private-target/);
+});

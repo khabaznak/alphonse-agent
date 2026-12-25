@@ -111,7 +111,7 @@
 .mcp-tool-row small { display: block; }
 .mcp-tool-row strong { font-size: 13px; }
 .mcp-tool-row :is(.mcp-status, .mcp-tag) { margin-top: 1px; }
-.mcp-tool-badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 50%; }
+.mcp-tool-badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 50%; flex-shrink: 0; }
 .mcp-tool-badges :is(.mcp-status, .mcp-tag) { white-space: normal; }
 .mcp-tag.mcp-tool-mutation { color: var(--warning); background: var(--warning-soft); border-color: transparent; }
 .mcp-tool-row div { min-width: 0; }

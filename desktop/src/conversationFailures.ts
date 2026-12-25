@@ -45,6 +45,8 @@ export type PartialReportRow =
   | { source: "inventory"; status: "configured"; provider: string; count: number }
   | { source: "inventory"; status: "empty" | "withheld" }
   | { source: "web"; status: "confirmed" | "incomplete"; hostname: string; excerpt: string }
+  | { source: "local"; status: "unconfirmed"; count: number; nonzero: number; timed_out: number; interrupted: number }
+  | { source: "mcp"; status: "denied"; reason: "effect_reconciliation_required"; lookup?: "home_assistant" }
   | { source: "outlook" | "mcp" | "conversation"; status: "withheld" }
   | { source: "outlook"; status: "confirmed"; count: number; unit: "messages" }
   | { source: "conversation"; status: "incomplete"; scope: "search_matches" | "message"; checked: number; total: number }
@@ -87,6 +89,18 @@ function decodePartialReportRow(value: unknown): PartialReportRow | undefined {
     return;
   }
   if (status === "withheld" && (source === "outlook" || source === "mcp" || source === "conversation")) return { source, status };
+  if (source === "local" && status === "unconfirmed") {
+    const { nonzero, timed_out, interrupted } = value as Record<string, unknown>;
+    if (naturalNumber(count) && count > 0 && naturalNumber(nonzero) && naturalNumber(timed_out)
+        && naturalNumber(interrupted) && nonzero + timed_out + interrupted <= count) {
+      return { source, status, count, nonzero, timed_out, interrupted };
+    }
+    return;
+  }
+  if (source === "mcp" && status === "denied" && reason === "effect_reconciliation_required") {
+    return (value as Record<string, unknown>).lookup === "home_assistant"
+      ? { source, status, reason, lookup: "home_assistant" } : { source, status, reason };
+  }
   if (source === "outlook" && status === "confirmed" && naturalNumber(count) && unit === "messages") return { source, status, count, unit };
   if (source === "conversation") {
     const { scope, checked, total, omitted_ranges } = value as Record<string, unknown>;

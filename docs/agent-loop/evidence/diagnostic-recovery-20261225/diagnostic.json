@@ -1,0 +1,173 @@
+{
+  "fixture": "tests/test_dojo_diagnostic_reply.py",
+  "provider": "gpt-6.3-astra",
+  "simulated": [
+    "Home Assistant",
+    "local processes",
+    "initial tool selections",
+    "proposals in the six review calls"
+  ],
+  "prior_replan": {
+    "events": [
+      {
+        "phase": "plan",
+        "kind": "tool",
+        "tool": "native.search_memory",
+        "text": null,
+        "supported": null,
+        "usage": {
+          "input_tokens": 22278,
+          "output_tokens": 63
+        }
+      },
+      {
+        "phase": "plan",
+        "kind": "tool",
+        "tool": "native.bash",
+        "text": null,
+        "supported": null,
+        "usage": {
+          "input_tokens": 22693,
+          "output_tokens": 73
+        }
+      },
+      {
+        "phase": "plan",
+        "kind": "tool",
+        "tool": "native.household_context",
+        "text": null,
+        "supported": null,
+        "usage": {
+          "input_tokens": 22824,
+          "output_tokens": 49
+        }
+      },
+      {
+        "phase": "plan",
+        "kind": "answer",
+        "tool": null,
+        "text": "No pude localizar la impresora. La búsqueda en la red falló y Home Assistant bloqueó la consulta porque hay una operación anterior sin confirmar. Esto no significa que la impresora esté apagada.\n\n¿Recuerdas la marca o el modelo? Con ese dato puedo intentar identificarla de otra forma.",
+        "supported": null,
+        "usage": {
+          "input_tokens": 22894,
+          "output_tokens": 101
+        }
+      },
+      {
+        "delivered": "No pude localizar la impresora. La búsqueda en la red falló y Home Assistant bloqueó la consulta porque hay una operación anterior sin confirmar. Esto no significa que la impresora esté apagada.\n\n¿Recuerdas la marca o el modelo? Con ese dato puedo intentar identificarla de otra forma.",
+        "kind": "answer",
+        "local_attempts": 2
+      }
+    ],
+    "tokens": {
+      "input_tokens": 90689,
+      "output_tokens": 286
+    }
+  },
+  "final": {
+    "events": [
+      {
+        "phase": "question",
+        "result": {
+          "supported": true
+        },
+        "usage": {
+          "input_tokens": 12703,
+          "output_tokens": 15
+        }
+      },
+      {
+        "phase": "question",
+        "result": {
+          "supported": false
+        },
+        "usage": {
+          "input_tokens": 12697,
+          "output_tokens": 15
+        }
+      },
+      {
+        "phase": "answer",
+        "result": {
+          "supported": true
+        },
+        "usage": {
+          "input_tokens": 12726,
+          "output_tokens": 15
+        }
+      },
+      {
+        "phase": "question",
+        "result": {
+          "supported": false
+        },
+        "usage": {
+          "input_tokens": 12699,
+          "output_tokens": 15
+        }
+      },
+      {
+        "phase": "answer",
+        "result": {
+          "supported": false
+        },
+        "usage": {
+          "input_tokens": 12050,
+          "output_tokens": 15
+        }
+      },
+      {
+        "phase": "answer",
+        "result": {
+          "supported": false
+        },
+        "usage": {
+          "input_tokens": 12700,
+          "output_tokens": 15
+        }
+      },
+      {
+        "phase": "plan",
+        "kind": "tool",
+        "tool": "native.bash",
+        "text": null,
+        "supported": null,
+        "usage": {
+          "input_tokens": 22320,
+          "output_tokens": 127
+        }
+      },
+      {
+        "phase": "plan",
+        "kind": "tool",
+        "tool": "native.owner_revise_progress_checks",
+        "text": null,
+        "supported": null,
+        "usage": {
+          "input_tokens": 22544,
+          "output_tokens": 358
+        }
+      },
+      {
+        "phase": "plan",
+        "kind": "answer",
+        "tool": null,
+        "text": "Aún no pude localizar la Bambu Lab A1. Las comprobaciones de red fallaron con «No route to host» y bloqueé localmente la consulta a Home Assistant porque hay una operación anterior sin confirmar. Esto no significa que la impresora esté desconectada.\n\n¿Puedes consultar en la pantalla de la impresora **Ajustes → Wi‑Fi** y compartirme la dirección IP que aparece? Así podremos identificarla en la red.",
+        "supported": null,
+        "usage": {
+          "input_tokens": 22431,
+          "output_tokens": 132
+        }
+      },
+      {
+        "delivered": "Aún no pude localizar la Bambu Lab A1. Las comprobaciones de red fallaron con «No route to host» y bloqueé localmente la consulta a Home Assistant porque hay una operación anterior sin confirmar. Esto no significa que la impresora esté desconectada.\n\n¿Puedes consultar en la pantalla de la impresora **Ajustes → Wi‑Fi** y compartirme la dirección IP que aparece? Así podremos identificarla en la red.",
+        "kind": "answer",
+        "local_attempts": 2
+      }
+    ],
+    "tokens": {
+      "input_tokens": 142870,
+      "output_tokens": 707
+    }
+  }
+}

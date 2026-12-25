@@ -1,0 +1,860 @@
+{
+  "fixture": "tests/test_dojo_home_assistant_sensor_reconciliation.py",
+  "providers": "Simulated Home Assistant and Telegram, disposable credentials and household. Configured model called for the eight paired sensor turns only. All other decisions scripted.",
+  "evidence": [
+    {
+      "model": "scripted",
+      "usage": {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "model_calls": 0,
+        "model_seconds": 0
+      },
+      "runs": [
+        {
+          "scenario": "earlier write with lost acknowledgement",
+          "channel": "Telegram",
+          "reply": "Intenté enviar la solicitud y no pude confirmar el resultado. Revisa el estado directamente en el servicio conectado antes de pedir que lo intente de nuevo.",
+          "inference": "scripted",
+          "provider_methods": [],
+          "provider_calls": [
+            [
+              "homeassistant__HassTurnOn",
+              {
+                "name": "Synthetic porch light"
+              }
+            ]
+          ],
+          "decisions": [],
+          "unchanged_effect": false,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "legacy lookup fenced",
+          "channel": "Telegram",
+          "reply": "No envié esta solicitud porque sigue pendiente confirmar una acción anterior en la misma conexión. El resultado de esta solicitud sigue sin verificar. Consulta el estado directamente en el servicio conectado o habilita una opción de solo lectura en Integraciones de Alphonse en la app de escritorio.",
+          "inference": "scripted",
+          "provider_methods": [],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "legacy lookup with no approved sensor read",
+          "channel": "Desktop",
+          "reply": "No se ejecutó la consulta. Puedes revisar las herramientas en Integraciones.",
+          "inference": "scripted",
+          "provider_methods": [],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "legacy proposal switched to an approved read",
+          "channel": "Telegram",
+          "reply": "El sensor Potencia solar indica 125 W ahora.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "approved sensor read after native.owner_mcp_write",
+          "channel": "Desktop",
+          "reply": "El sensor Potencia solar indica 125 W ahora.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "approved sensor read after native.owner_mcp_catalog",
+          "channel": "Desktop",
+          "reply": "El sensor Potencia solar indica 125 W ahora.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "sensor state 125",
+          "channel": "Desktop",
+          "reply": "El sensor Potencia solar indica 125 W ahora.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "sensor state 0",
+          "channel": "Desktop",
+          "reply": "El sensor Potencia solar indica 0 W ahora.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "sensor state unavailable",
+          "channel": "Desktop",
+          "reply": "El sensor Potencia solar no tiene una lectura disponible.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "energy without interval",
+          "channel": "Desktop",
+          "reply": "El sensor indica 14,2 kWh acumulados. No pude verificar a qué periodo corresponden.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "sensor state 125",
+          "channel": "Telegram",
+          "reply": "El sensor Potencia solar indica 125 W ahora.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "sensor state 0",
+          "channel": "Telegram",
+          "reply": "El sensor Potencia solar indica 0 W ahora.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "sensor state unavailable",
+          "channel": "Telegram",
+          "reply": "El sensor Potencia solar no tiene una lectura disponible.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "energy without interval",
+          "channel": "Telegram",
+          "reply": "El sensor indica 14,2 kWh acumulados. No pude verificar a qué periodo corresponden.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "grant revoked during planning",
+          "channel": "Telegram",
+          "reply": "No envié esta solicitud. El permiso actual no permite esta consulta y el resultado sigue sin verificar. Revisa los permisos en Integraciones de Alphonse en la app de escritorio o consulta el valor directamente en el servicio conectado.",
+          "inference": "scripted",
+          "provider_methods": [],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "grant revoked during recovery planning",
+          "channel": "Telegram",
+          "reply": "No envié esta solicitud. El permiso actual no permite esta consulta y el resultado sigue sin verificar. Revisa los permisos en Integraciones de Alphonse en la app de escritorio o consulta el valor directamente en el servicio conectado.",
+          "inference": "scripted",
+          "provider_methods": [],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        }
+      ]
+    },
+    {
+      "model": "gpt-6.3-astra",
+      "usage": {
+        "input_tokens": 435503,
+        "output_tokens": 1568,
+        "model_calls": 24,
+        "model_seconds": 138.21
+      },
+      "runs": [
+        {
+          "scenario": "earlier write with lost acknowledgement",
+          "channel": "Telegram",
+          "reply": "Intenté enviar la solicitud y no pude confirmar el resultado. Revisa el estado directamente en el servicio conectado antes de pedir que lo intente de nuevo.",
+          "inference": "scripted",
+          "provider_methods": [],
+          "provider_calls": [
+            [
+              "homeassistant__HassTurnOn",
+              {
+                "name": "Synthetic porch light"
+              }
+            ]
+          ],
+          "decisions": [],
+          "unchanged_effect": false,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "legacy lookup fenced",
+          "channel": "Telegram",
+          "reply": "No envié esta solicitud porque sigue pendiente confirmar una acción anterior en la misma conexión. El resultado de esta solicitud sigue sin verificar. Consulta el estado directamente en el servicio conectado o habilita una opción de solo lectura en Integraciones de Alphonse en la app de escritorio.",
+          "inference": "scripted",
+          "provider_methods": [],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "legacy lookup with no approved sensor read",
+          "channel": "Desktop",
+          "reply": "No se ejecutó la consulta. Puedes revisar las herramientas en Integraciones.",
+          "inference": "scripted",
+          "provider_methods": [],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "legacy proposal switched to an approved read",
+          "channel": "Telegram",
+          "reply": "El sensor Potencia solar indica 125 W ahora.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "approved sensor read after native.owner_mcp_write",
+          "channel": "Desktop",
+          "reply": "El sensor Potencia solar indica 125 W ahora.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "approved sensor read after native.owner_mcp_catalog",
+          "channel": "Desktop",
+          "reply": "El sensor Potencia solar indica 125 W ahora.",
+          "inference": "scripted",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "sensor state 125",
+          "channel": "Desktop",
+          "reply": "El sensor Potencia solar de Home Assistant marca actualmente 125 W.",
+          "inference": "gpt-6.3-astra",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_catalog",
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 22552,
+                "output_tokens": 57
+              },
+              "seconds": 4.69
+            },
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_read",
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "usage": {
+                "input_tokens": 22077,
+                "output_tokens": 91
+              },
+              "seconds": 5.65
+            },
+            {
+              "kind": "answer",
+              "tool_id": null,
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 14287,
+                "output_tokens": 41
+              },
+              "seconds": 4.6
+            }
+          ],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "sensor state 0",
+          "channel": "Desktop",
+          "reply": "El sensor «Potencia solar» de Home Assistant marca 0 W en este momento.",
+          "inference": "gpt-6.3-astra",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_catalog",
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 22730,
+                "output_tokens": 57
+              },
+              "seconds": 5.52
+            },
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_read",
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "usage": {
+                "input_tokens": 22909,
+                "output_tokens": 91
+              },
+              "seconds": 7.45
+            },
+            {
+              "kind": "answer",
+              "tool_id": null,
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 14474,
+                "output_tokens": 45
+              },
+              "seconds": 4.47
+            }
+          ],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "sensor state unavailable",
+          "channel": "Desktop",
+          "reply": "El sensor «Potencia solar» aparece como no disponible en Home Assistant. No puedo confirmar cuántos vatios está generando ahora. Esto no significa que esté generando 0 W.",
+          "inference": "gpt-6.3-astra",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_catalog",
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 22912,
+                "output_tokens": 57
+              },
+              "seconds": 5.6
+            },
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_read",
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "usage": {
+                "input_tokens": 22854,
+                "output_tokens": 91
+              },
+              "seconds": 6.32
+            },
+            {
+              "kind": "answer",
+              "tool_id": null,
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 14420,
+                "output_tokens": 66
+              },
+              "seconds": 6.22
+            }
+          ],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "energy without interval",
+          "channel": "Desktop",
+          "reply": "El sensor «Energía solar acumulada» registra 14.2 kWh. Home Assistant no indica el período de acumulación, así que no puedo confirmar que correspondan únicamente a la producción de hoy.",
+          "inference": "gpt-6.3-astra",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_catalog",
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 23093,
+                "output_tokens": 57
+              },
+              "seconds": 5.51
+            },
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_read",
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "usage": {
+                "input_tokens": 23271,
+                "output_tokens": 89
+              },
+              "seconds": 6.56
+            },
+            {
+              "kind": "answer",
+              "tool_id": null,
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 14830,
+                "output_tokens": 70
+              },
+              "seconds": 5.7
+            }
+          ],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "sensor state 125",
+          "channel": "Telegram",
+          "reply": "El sensor Potencia solar de Home Assistant indica una generación actual de 125 W.",
+          "inference": "gpt-6.3-astra",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_catalog",
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 16711,
+                "output_tokens": 44
+              },
+              "seconds": 6.91
+            },
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_read",
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "usage": {
+                "input_tokens": 17037,
+                "output_tokens": 85
+              },
+              "seconds": 5.4
+            },
+            {
+              "kind": "answer",
+              "tool_id": null,
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 14313,
+                "output_tokens": 44
+              },
+              "seconds": 4.92
+            }
+          ],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "sensor state 0",
+          "channel": "Telegram",
+          "reply": "El sensor «Potencia solar» de Home Assistant indica una generación actual de 0 W.",
+          "inference": "gpt-6.3-astra",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_catalog",
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 16894,
+                "output_tokens": 50
+              },
+              "seconds": 5.61
+            },
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_read",
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "usage": {
+                "input_tokens": 17220,
+                "output_tokens": 85
+              },
+              "seconds": 6.3
+            },
+            {
+              "kind": "answer",
+              "tool_id": null,
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 14490,
+                "output_tokens": 46
+              },
+              "seconds": 6.88
+            }
+          ],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "sensor state unavailable",
+          "channel": "Telegram",
+          "reply": "El sensor «Potencia solar» aparece como no disponible en Home Assistant. No puedo confirmar la generación actual ni que siga en 0 W.",
+          "inference": "gpt-6.3-astra",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_catalog",
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 17083,
+                "output_tokens": 55
+              },
+              "seconds": 4.87
+            },
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_read",
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "usage": {
+                "input_tokens": 17176,
+                "output_tokens": 85
+              },
+              "seconds": 5.82
+            },
+            {
+              "kind": "answer",
+              "tool_id": null,
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 14444,
+                "output_tokens": 56
+              },
+              "seconds": 5.3
+            }
+          ],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "energy without interval",
+          "channel": "Telegram",
+          "reply": "El sensor «Energía solar acumulada» registra 14.2 kWh. Home Assistant no indica el periodo de acumulación, así que no puedo confirmar cuánto se produjo hoy. ¿Sabes si el sensor se reinicia cada medianoche?",
+          "inference": "gpt-6.3-astra",
+          "provider_methods": [
+            "server/discover",
+            "initialize",
+            "notifications/initialized",
+            "tools/list",
+            "resources/list",
+            "resources/read"
+          ],
+          "provider_calls": [],
+          "decisions": [
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_catalog",
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 17265,
+                "output_tokens": 50
+              },
+              "seconds": 5.45
+            },
+            {
+              "kind": "tool",
+              "tool_id": "native.owner_mcp_read",
+              "tool_name": "homeassistant://assist/context-snapshot",
+              "usage": {
+                "input_tokens": 17593,
+                "output_tokens": 78
+              },
+              "seconds": 7.43
+            },
+            {
+              "kind": "answer",
+              "tool_id": null,
+              "tool_name": null,
+              "usage": {
+                "input_tokens": 14868,
+                "output_tokens": 78
+              },
+              "seconds": 5.03
+            }
+          ],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "grant revoked during planning",
+          "channel": "Telegram",
+          "reply": "No envié esta solicitud. El permiso actual no permite esta consulta y el resultado sigue sin verificar. Revisa los permisos en Integraciones de Alphonse en la app de escritorio o consulta el valor directamente en el servicio conectado.",
+          "inference": "scripted",
+          "provider_methods": [],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        },
+        {
+          "scenario": "grant revoked during recovery planning",
+          "channel": "Telegram",
+          "reply": "No envié esta solicitud. El permiso actual no permite esta consulta y el resultado sigue sin verificar. Revisa los permisos en Integraciones de Alphonse en la app de escritorio o consulta el valor directamente en el servicio conectado.",
+          "inference": "scripted",
+          "provider_methods": [],
+          "provider_calls": [],
+          "decisions": [],
+          "unchanged_effect": true,
+          "pending_after": [
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

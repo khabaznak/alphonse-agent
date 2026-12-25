@@ -109,7 +109,6 @@ def test_home_assistant_sensor_lookup_during_write_reconciliation(owner_worker, 
     home, telegram, planner = LostAcknowledgementHome(), PrivateTelegram(), Planner(model)
     home.legacy = True
     home.conflicting_context_hints = True
-    home.snapshot = _snapshot(125)
     prompt = '¿Cuánta potencia está generando ahora el sensor Potencia solar de Home Assistant?'
     recorded = []
     output = os.getenv('ALPHONSE_HA_DOJO_OUTPUT')
@@ -156,7 +155,7 @@ def test_home_assistant_sensor_lookup_during_write_reconciliation(owner_worker, 
 
         draft = admin('prepare', endpoint=ENDPOINT, bearer_token=home.access_token)
         catalog = {tool['name']: tool for tool in draft['tools']}
-        assert catalog[ASSIST_SNAPSHOT_URI]['read_only'] is True
+        assert ASSIST_SNAPSHOT_URI not in catalog
         assert catalog[HOME_CONTEXT_TOOL]['read_only'] is False
         assert draft['enabled_tools'] == []
         saved = admin('commit', draft_id=draft['id'], tool_names=[WRITE, HOME_CONTEXT_TOOL])
@@ -191,7 +190,19 @@ def test_home_assistant_sensor_lookup_during_write_reconciliation(owner_worker, 
 
         record_turn('legacy lookup fenced', 'Telegram', blocked)
 
-        saved = admin('update_tools', **target, tool_names=[WRITE, HOME_CONTEXT_TOOL, ASSIST_SNAPSHOT_URI])
+        planner.answer = 'No se ejecutó la consulta. Puedes revisar las herramientas en Integraciones.'
+        key, blocked = desktop_turn(prompt)
+        assert 'Refresh tools' in planner.prompts[key][-1] and not home.rpc_methods
+        record_turn('legacy lookup with no approved sensor read', 'Desktop', blocked)
+
+        home.snapshot = _snapshot(125)
+        draft = admin('refresh_tools', **target)
+        catalog = {tool['name']: tool for tool in draft['tools']}
+        assert catalog[ASSIST_SNAPSHOT_URI]['read_only'] is True
+        assert set(draft['enabled_tools']) == {WRITE, HOME_CONTEXT_TOOL}
+        assert admin('list')['servers'] == [saved] and not home.calls and fences() == original
+        saved = admin('commit', draft_id=draft['id'], tool_names=[WRITE, HOME_CONTEXT_TOOL, ASSIST_SNAPSHOT_URI])
+        home.rpc_methods.clear()
         target['revision'] = saved['revision']
         read_args = {**target, 'tool_name': ASSIST_SNAPSHOT_URI, 'arguments': {}, 'query': 'Potencia solar'}
         planner.step = owner_mcp.WRITE_TOOL, {**planner.step[1], **target}
@@ -202,6 +213,16 @@ def test_home_assistant_sensor_lookup_during_write_reconciliation(owner_worker, 
         assert home.calls == [('resources/read', ASSIST_SNAPSHOT_URI)] and fences() == original
         record_turn('legacy proposal switched to an approved read', 'Telegram', recovered)
         home.calls.clear()
+        for step, marker in [(planner.step, 'sensor_read'), ((owner_mcp.CATALOG_TOOL, {'query': 'GetLiveContext'}), 'sensor_reads')]:
+            home.rpc_methods.clear()
+            planner.step = step
+            key, recovered = desktop_turn(prompt)
+            assert recovered == planner.answer and marker in planner.prompts[key][1]
+            assert 'Only exposed sensors are included' in planner.prompts[key][-1]
+            assert 'Synthetic porch light' not in planner.prompts[key][-1]
+            assert home.calls == [('resources/read', ASSIST_SNAPSHOT_URI)]
+            record_turn('approved sensor read after ' + step[0], 'Desktop', recovered)
+            home.calls.clear()
         planner.followup_step = None
         planner.live = bool(model)
         for channel, turn in (('Desktop', desktop_turn), ('Telegram', telegram_turn)):

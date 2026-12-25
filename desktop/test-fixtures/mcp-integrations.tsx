@@ -10,7 +10,7 @@ const fullApp = options.get("app") === "1";
 const memberOnly = options.get("role") === "member";
 const fixtureUser = (member: boolean) => ({ user_id: member ? "member" : "owner", display_name: member ? "Morgan" : "Alex", role: member ? "member" : "admin", is_active: true });
 const homeTools: McpTool[] = [
-  { name: "homeassistant__GetLiveContext", title: "Get live context", description: "Read current values of entities exposed by Home Assistant.", read_only: true },
+  { name: "homeassistant__GetLiveContext", title: "Get live context", description: "Read current values of entities exposed by Home Assistant.", read_only: options.get("legacy") !== "1", selectable: true },
   { name: "homeassistant__ListAreas", title: "List areas", description: "Read area names from Home Assistant.", read_only: true },
   { name: "homeassistant__HassTurnOn", title: "Turn on a device", description: "Turn on a device by name.", read_only: false, selectable: true },
   { name: "homeassistant__LegacyStatus", title: "Get legacy device status", description: "An older tool without a read-only declaration.", read_only: false, selectable: true },
@@ -22,6 +22,8 @@ const abcTools: McpTool[] = [
   { name: "publish", title: "Publish document", description: "Make changes visible in Company ABC.", read_only: false, selectable: true },
 ];
 const libraryTools: McpTool[] = [{ name: "lookup", title: "Look up a reference", description: "Read entries from the public library.", read_only: true }];
+const sensorSnapshot: McpTool = { name: "homeassistant://assist/context-snapshot", title: "Home Assistant sensor snapshot",
+  description: "Read current values and units from sensors exposed to Home Assistant Assist.", read_only: true };
 const seed = (): McpServer[] => [
   { id: "reference", name: "Reference Library", endpoint: "https://library.example/mcp", auth: "public", status: "connected", revision: 1, tools: libraryTools, enabled_tools: ["lookup"] },
   { id: "workspace", name: "Project Workspace", endpoint: "https://workspace.abc.example/mcp", auth: "oauth", status: "reconnect_required", revision: 1, tools: abcTools, enabled_tools: ["search", "publish"] },
@@ -89,6 +91,13 @@ function mcp(action: string, values: Record<string, unknown>) {
   }
   const server = servers.find(item => item.id === values.server_id);
   if (!server || server.revision !== values.revision) throw new Error("mcp_revision_mismatch");
+  if (action === "refresh_tools" && server.status === "connected") {
+    if (options.get("refresh") === "fail") throw new Error("mcp_endpoint_unreachable");
+    const tools = server.id === "home" ? [...homeTools, sensorSnapshot] : server.tools;
+    const draft = { ...server, id: "draft-" + ++sequence, serverId: server.id, stage: "review" as const, tools };
+    drafts.set(draft.id, draft);
+    return draft;
+  }
   if (action === "remove") { servers = servers.filter(item => item.id !== server.id); return { removed: true, credential_cleanup_pending: false }; }
   if (action !== "update_tools" && action !== "pause" && action !== "resume") throw new Error("Unsupported fixture action.");
   const enabled = action === "update_tools" ? values.tool_names as string[] : server.enabled_tools;

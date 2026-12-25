@@ -106,7 +106,7 @@ def preflight(mode):
     return fingerprint
 
 
-def components(bundle):
+def components(bundle, *, require_network_usage=True):
     contents = bundle / "Contents"
     daemon = contents / "MacOS/alphonse-daemon"
     desktop = contents / "MacOS/alphonse-desktop"
@@ -116,6 +116,9 @@ def components(bundle):
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     if info.get("CFBundleIdentifier") != APP_ID or info.get("CFBundleExecutable") != desktop.name:
         raise SigningError("Unexpected application identity.")
+    usage = info.get("NSLocalNetworkUsageDescription")
+    if require_network_usage and (not isinstance(usage, str) or not usage.strip()):
+        raise SigningError("Missing NSLocalNetworkUsageDescription in the Desktop bundle.")
     return [(daemon, DAEMON_ID), (bundle, APP_ID)]
 
 
@@ -154,13 +157,34 @@ def check_update(previous, candidate):
     """Test each version against the other's actual macOS designated requirement."""
     for bundle in (previous, candidate):
         run(CODESIGN, "--verify", "--deep", "--strict", bundle)
-    for (before, identifier), (after, _) in zip(components(previous), components(candidate), strict=True):
+    installed = components(previous, require_network_usage=False)
+    for (before, identifier), (after, _) in zip(installed, components(candidate), strict=True):
         for source, target in ((before, after), (after, before)):
             dr = requirement(source)
             if "cdhash" in dr:
                 raise SigningError(f"{identifier} is tied to one build. Expect fresh consent on migration.")
             run(CODESIGN, "--verify", "--strict", "-R=" + dr, target)
         print(f"{identifier}: compatible across updates")
+
+
+def stage_agent(bundle, source, destination):
+    """Prepare a private copy for legacy per-user launchd jobs. Never reload the running job."""
+    daemon, _ = components(bundle)[0]
+    job = plistlib.loads(source.read_bytes())
+    if not isinstance(job, dict) or job.get("Label") != "local.alphonse.daemon":
+        raise SigningError("Expected the Alphonse daemon LaunchAgent.")
+    arguments = job.get("ProgramArguments")
+    first = arguments[0] if isinstance(arguments, list) and arguments else None
+    if job.get("Program", first) != str(daemon.absolute()) or "BundleProgram" in job:
+        raise SigningError("LaunchAgent must run the bundled Alphonse daemon directly.")
+    key = "AssociatedBundleIdentifiers"
+    if key in job and job[key] not in (APP_ID, [APP_ID]):
+        raise SigningError("Refusing to replace an existing LaunchAgent association.")
+    job[key] = [APP_ID]
+    # A user-maintained plist may contain private environment values.
+    data = plistlib.dumps(job, sort_keys=False)
+    with open(destination, "xb", opener=lambda path, flags: os.open(path, flags, 0o600)) as file:
+        file.write(data)
 
 
 def sign(bundle, mode, fingerprint):
@@ -210,6 +234,10 @@ def main():
     update = commands.add_parser("check-update")
     update.add_argument("previous", type=Path)
     update.add_argument("candidate", type=Path)
+    stage = commands.add_parser("stage-agent", help="Prepare an associated LaunchAgent copy without installing it")
+    stage.add_argument("bundle", type=Path)
+    stage.add_argument("source", type=Path)
+    stage.add_argument("destination", type=Path)
     submit = commands.add_parser("notarize", help="Upload a Developer ID release to Apple")
     submit.add_argument("bundle", type=Path)
     submit.add_argument("destination", type=Path)
@@ -231,7 +259,11 @@ def main():
         print(preflight(mode))
     else:
         fingerprint = preflight(mode)
-        if args.command == "sign":
+        if args.command == "stage-agent":
+            verify(args.bundle, mode, fingerprint)
+            stage_agent(args.bundle, args.source, args.destination)
+            print("Staged LaunchAgent copy. The running job and privacy settings are unchanged.")
+        elif args.command == "sign":
             sign(args.bundle, mode, fingerprint)
         else:
             verify(args.bundle, mode, fingerprint)

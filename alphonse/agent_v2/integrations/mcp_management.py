@@ -52,6 +52,7 @@ class _Draft:
     attempt: OAuthAttempt | None = field(default=None, repr=False)
     credentials: dict[str, str] = field(default_factory=dict, repr=False)
     exchanging: bool = False
+    catalog_only: bool = False
 
 
 class McpManagement:
@@ -254,11 +255,26 @@ class McpManagement:
                 if current["revision"] != draft.revision:
                     raise McpError("mcp_revision_mismatch")
                 draft.enabled_tools = self._retained_selection(current, draft.tools)
-            self._prune()
-            if len(self._drafts) >= _MAX_DRAFTS:
-                raise McpError("mcp_draft_limit")
-            self._drafts[draft.id] = draft
-            return self._public_draft(draft)
+            return self._store_draft(draft)
+
+    def _store_draft(self, draft):
+        self._prune()
+        if len(self._drafts) >= _MAX_DRAFTS:
+            raise McpError("mcp_draft_limit")
+        self._drafts[draft.id] = draft
+        return self._public_draft(draft)
+
+    def refresh_tools(self, actor, *, server_id, revision, guard=None):
+        """Stage newly discovered tools for review. Keep the existing grant until commit."""
+        check = self._guard(actor, guard)
+        tools = self._discover_saved(actor, server_id, revision, check, include_assist_snapshot=True)
+        with self._lock, self._connection() as connection:
+            check()
+            row = self._probe_server(connection, actor, server_id, revision)
+            draft = _Draft(uuid4().hex, actor, row["endpoint"], row["name"], server_id, revision,
+                           row["auth"], "review", monotonic() + _DRAFT_LIFETIME,
+                           tools=tools, enabled_tools=self._retained_selection(row, tools), catalog_only=True)
+            return self._store_draft(draft)
 
     def status(self, actor, *, draft_id):
         self._admin(actor)
@@ -376,10 +392,23 @@ class McpManagement:
             draft = self._draft(actor, draft_id)
             if draft.stage != "review":
                 raise McpError("mcp_draft_pending")
-            selected = self._selection(draft.tools, tool_names)
+            selected = self._selection(draft.tools, tool_names, allow_empty=draft.catalog_only)
             row = self._target(connection, actor, draft.endpoint, draft.server_id if draft.revision is not None else None)
             if row is not None and draft.revision != row["revision"]:
                 raise McpError("mcp_revision_mismatch")
+            if draft.catalog_only:
+                # OAuth refresh may have rotated the token since discovery. Never
+                # copy credentials into the draft or overwrite them on approval.
+                with self._write(connection, actor):
+                    check()
+                    cursor = connection.execute("""
+                        UPDATE v2_mcp_servers SET tools_json=?, enabled_json=?, revision=revision+1
+                        WHERE owner=? AND server_id=? AND revision=? AND status='connected'
+                    """, (json.dumps(draft.tools), json.dumps(selected), actor, draft.server_id, draft.revision))
+                    if cursor.rowcount != 1:
+                        raise McpError("mcp_revision_mismatch")
+                del self._drafts[draft.id]
+                return self._public_server(self._server(connection, actor, draft.server_id))
             credential_generation = (row["credential_generation"] if row is not None else 0) + 1
             reference = ""
             try:
@@ -654,6 +683,9 @@ class McpManagement:
 
     def check_connection(self, actor, *, server_id, revision, guard):
         """Run authenticated discovery on the saved connection and discard its catalog."""
+        self._discover_saved(actor, server_id, revision, guard, include_assist_snapshot=False)
+
+    def _discover_saved(self, actor, server_id, revision, guard, *, include_assist_snapshot):
         if not callable(guard):
             raise PermissionError("mcp_connection_probe_requires_owner_dispatch")
         guard()
@@ -672,13 +704,14 @@ class McpManagement:
         try:
             token = self._access_token(actor, snapshot, deadline=deadline, guard=check)
             phase = "discovery"
-            self._discover(snapshot["endpoint"], token=token, deadline=deadline, guard=check,
-                           include_assist_snapshot=False)
+            _, tools = self._discover(snapshot["endpoint"], token=token, deadline=deadline, guard=check,
+                                      include_assist_snapshot=include_assist_snapshot)
         except McpError as exc:
             check()
             exc.phase = phase
             raise
         check()
+        return tools
 
     def call_write(self, actor, *, server_id, revision, tool_name, arguments, guard, before_dispatch=None):
         if not callable(guard):

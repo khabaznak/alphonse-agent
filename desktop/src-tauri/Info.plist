@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Alphonse uses your local network to find devices and connect to services you choose, such as Home Assistant.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Record a voice note for Alphonse. It stays on your device until you send it to OpenAI for processing.</string>
 </dict>

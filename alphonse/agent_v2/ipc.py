@@ -1290,6 +1290,8 @@ class V2DaemonServer:
                     return service.cancel(actor, **values)
             if action == 'commit' and allowed == {'draft_id', 'tool_names'}:
                 return service.commit(actor, **values, guard=guard)
+            if action == 'refresh_tools' and allowed == {'server_id', 'revision'}:
+                return service.refresh_tools(actor, **values, guard=guard)
             if ((action in {'pause', 'resume', 'remove'} and allowed == {'server_id', 'revision'})
                     or (action == 'update_tools'
                         and allowed == {'server_id', 'revision', 'tool_names'})):

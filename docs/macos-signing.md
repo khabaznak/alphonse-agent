@@ -77,6 +77,49 @@ leaf hash to the Alphonse Local Release identity in the login Keychain using
 in uppercase. Use `preflight` to check it. Recreating a lost or expired key
 changes identity and may require fresh grants. Setup refuses silent rotation.
 
+## Local network access for a per-user LaunchAgent
+
+On macOS 15 and later, a per-user LaunchAgent needs Local Network consent
+for operations such as sending or receiving multicast. The bundled executable's
+name, `alphonse-daemon`, does not make it a system LaunchDaemon. Apple
+[TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy#macOS-considerations)
+explains how macOS attributes helper processes to the responsible app. Apple
+recommends an Apple-issued signing identity for reliable tracking. A local
+certificate can pass the update checks above without proving consent continuity.
+
+Desktop provides `NSLocalNetworkUsageDescription` in its Info.plist. The
+release checks require that string in the candidate. The previous version
+may lack it. Raw UDP multicast on macOS needs no iOS multicast entitlement.
+
+For a legacy per-user job that starts the bundled sidecar directly, associate
+the job with `local.alphonse.desktop` using `AssociatedBundleIdentifiers`.
+Skip this step when Desktop starts its own child directly. After updating the
+signed app at the path already named in the LaunchAgent, stage a private copy
+using the same signing mode as the release.
+
+```bash
+app="$HOME/Applications/Alphonse Desktop.app"
+agent="$HOME/Library/LaunchAgents/local.alphonse.daemon.plist"
+stage=$(mktemp -d)
+.venv/bin/python desktop/scripts/macos_signing.py stage-agent \
+  "$app" "$agent" "$stage/local.alphonse.daemon.plist"
+plutil -lint "$stage/local.alphonse.daemon.plist"
+```
+
+The command verifies the signed bundle and preserves the existing job's
+arguments and environment. Keep the copy private. Installation is separate.
+When active work has finished, retain the old plist for rollback and use
+the existing deployment procedure to replace and reload the per-user job.
+Remove the staged copy after deployment. The association alone grants no
+permission.
+
+Verify with a known, authorized test device and the same LaunchAgent
+entry point. Check the app shown in System Settings → Privacy & Security →
+Local Network. Record whether the operation reached the test device after
+the user's choice. A Terminal test uses a different permission path.
+A route entry or an errno 65 failure alone cannot establish a privacy denial.
+Keep failed send attempts distinct from a successful lookup with zero matches.
+
 ## Future Developer ID distribution
 
 Use Apple's [Developer ID](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/)
