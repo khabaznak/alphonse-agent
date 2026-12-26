@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { FileText, Mic, Paperclip, Square, X } from "lucide-react";
-import { stopReading } from "./ReadAloud";
+import { FileText, Mic, Paperclip, Square, Volume2, X } from "lucide-react";
+import { languageNames, languages, stopReading, type VoiceLanguage } from "./ReadAloud";
+import "./voiceSettings.css";
 import { daemonRequest } from "./api";
 
 export type Attachment = {
@@ -216,7 +217,67 @@ export function MediaPreview({ media }: { media: MediaDraft }) {
   </div>;
 }
 
-type Settings = {telegram_media: boolean; telegram_voice: boolean; voice_available: boolean};
+type Settings = {
+  telegram_media: boolean;
+  telegram_voice: boolean;
+  voice_available: boolean;
+  telegram_voices?: Record<VoiceLanguage, string>;
+  available_voices?: {name: string; lang: string}[];
+};
+
+function TelegramVoiceChoices({ settings, disabled, onChange }: {
+  settings: Settings; disabled: boolean; onChange: (voices: Record<VoiceLanguage, string>) => void;
+}) {
+  const [pending, setPending] = useState<VoiceLanguage>();
+  const [error, setError] = useState(false);
+  const [preview, setPreview] = useState<{ lang: VoiceLanguage; url: string }>();
+  const generation = useRef(0);
+  useEffect(() => () => { generation.current++; }, []);
+  const choices = settings.telegram_voices;
+  if (!choices || !settings.available_voices) return null;
+  async function prepare(lang: VoiceLanguage, voice: string) {
+    const id = ++generation.current;
+    setPending(lang);
+    setError(false);
+    setPreview(undefined);
+    try {
+      const result = await daemonRequest<{mime_type: string; data_base64: string}>("preview_owner_voice", { lang, voice });
+      if (result?.mime_type !== "audio/mp4" || !result.data_base64) throw new Error();
+      if (id === generation.current) setPreview({ lang, url: "data:audio/mp4;base64," + result.data_base64 });
+    } catch {
+      if (id === generation.current) setError(true);
+    } finally {
+      if (id === generation.current) setPending(undefined);
+    }
+  }
+  return <>
+    <p className="voice-note">Telegram uses local voices on this Mac. If a matching voice is unavailable, Alphonse sends the full text.</p>
+    {languages.map(lang => {
+      const voices = settings.available_voices!.filter(v => v.lang.split("-")[0] === lang);
+      const choice = choices[lang];
+      return <div className="voice-choice" key={lang}>
+        <label>{languageNames[lang]}
+          <select disabled={disabled || !!pending || (!voices.length && !choice)} value={choice} onChange={e => {
+            setPreview(undefined);
+            setError(false);
+            onChange({ ...choices, [lang]: e.target.value });
+          }}>
+            <option value="">{voices.length ? "Automatic" : "No local voice installed"}</option>
+            {choice && !voices.some(v => v.name === choice) && <option disabled value={choice}>Unavailable · automatic fallback</option>}
+            {voices.map(v => <option key={v.name} value={v.name}>{v.name} · {v.lang}</option>)}
+          </select>
+        </label>
+        <button className="voice-preview" type="button" disabled={disabled || !!pending || !voices.length}
+          aria-label={"Preview " + languageNames[lang] + " Telegram voice"} onClick={() => void prepare(lang, choice)}>
+          <Volume2 size={15} />{pending === lang ? "Preparing…" : "Preview"}
+        </button>
+        {preview?.lang === lang && <audio controls preload="metadata" aria-label={languageNames[lang] + " Telegram sample"} src={preview.url} />}
+      </div>;
+    })}
+    {error && <p role="alert">Couldn’t prepare the sample. Check installed voices or select Automatic.</p>}
+  </>;
+}
+
 export function MediaToolsSettingsSection() {
   const [settings, setSettings] = useState<Settings>();
   const [notice, setNotice] = useState("Loading media settings…");
@@ -235,8 +296,10 @@ export function MediaToolsSettingsSection() {
     try {
       const saved = await daemonRequest<Settings>("save_owner_media_settings", {
         telegram_media: settings.telegram_media, telegram_voice: settings.telegram_voice,
+        ...(settings.telegram_voices && { telegram_voices: settings.telegram_voices }),
       });
-      if (saved?.telegram_media !== settings.telegram_media || saved.telegram_voice !== settings.telegram_voice) throw new Error();
+      if (saved?.telegram_media !== settings.telegram_media || saved.telegram_voice !== settings.telegram_voice
+          || (settings.telegram_voices && languages.some(lang => saved.telegram_voices?.[lang] !== settings.telegram_voices?.[lang]))) throw new Error();
       setSettings(saved);
       setNotice("Media settings saved.");
     } catch {
@@ -251,6 +314,8 @@ export function MediaToolsSettingsSection() {
         onChange={e => { setSettings({ ...settings, telegram_media: e.target.checked }); setNotice("Unsaved changes"); }} /> Allow cloud processing of Telegram attachments</label>
       <label className="setting-row"><input type="checkbox" checked={settings.telegram_voice} disabled={saving || (!settings.voice_available && !settings.telegram_voice)}
         onChange={e => { setSettings({ ...settings, telegram_voice: e.target.checked }); setNotice("Unsaved changes"); }} /> Send voice replies on Telegram</label>
+      {settings.voice_available && settings.telegram_voice && <TelegramVoiceChoices settings={settings} disabled={saving}
+        onChange={telegram_voices => { setSettings({ ...settings, telegram_voices }); setNotice("Unsaved changes"); }} />}
       {!settings.voice_available && <p>Voice replies are unavailable on this device. Alphonse can still reply in text.</p>}
     </>}
     <div className="settings-save-actions">{settings && <button type="button" disabled={saving} onClick={() => void save()}>Save media settings</button>}

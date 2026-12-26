@@ -1,5 +1,10 @@
 # Alphonse Architecture
 
+For the proposed separation of personal installations, household hosting
+and mobile clients, see [Household federation](design/household-federation.md)
+and [Decisions 010 and 011](decisions.md#decision-010--personal-alphonse-and-optional-household-membership).
+The current conversation loop serves the authenticated owner.
+
 ## Overview
 
 Alphonse is the agent runtime. It interprets messages, transitions state, and produces

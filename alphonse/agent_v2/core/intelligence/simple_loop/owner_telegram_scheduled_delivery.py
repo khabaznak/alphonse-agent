@@ -102,7 +102,7 @@ def _reply_locked(conn, checkpoint, context):
                     conn, task.user, binding.get('gmail_observation'), context=context))):
             raise TelegramReplyUnavailable('telegram_scheduled_reply_source_unavailable')
     return {key: destination[key] for key in ('owner_id', 'integration_id', 'provider_user_id', 'chat_id', 'provider_message_id')} | {
-        'message_id': receipt.message_id, 'text': display_response(state.response, observations)}
+        'message_id': receipt.message_id, 'text': display_response(state.response, observations, telegram=True, include_clock=False)}
 
 
 def stage_scheduled_telegram_reply(checkpoint, context):

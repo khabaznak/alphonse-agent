@@ -66,5 +66,12 @@ def test_multiple_searches_include_recent_unicode_context_only_once(monkeypatch)
     # Study step reviews overlap without doing another search.
     assert len([p for p in provider.prompts if 'This decision is Study.' not in p]) == 5
     assert sum('This decision is Study.' in p for p in provider.prompts) == 1
-    assert provider.prompts[-1].count('"origin": "recent_context"') <= 16
+    # An activity's constraints remain available through Study and the
+    # subsequent Planner handoff without a separate planning round trip.
+    assert all('Check both ends of the window' in p for p in provider.prompts)
+    prompt = provider.prompts[-1]
+    assert 0 < prompt.count('"origin": "recent_context"') <= 16
+    assert prompt.count('日常の記録 17: ') == 1
+    assert 'see recent_conversation by source_id' in prompt
+    assert 'tartes aux pommes' in prompt
     assert len(provider.prompts[-1].encode('utf-8')) < 65536

@@ -4,6 +4,21 @@ These terms describe how Alphonse is intended to serve the household. The
 current loop serves the authenticated owner and uses that person's conversation
 history. See the [owner conversation processor](../alphonse/agent_v2/core/intelligence/simple_loop/owner_read_processor.py).
 
+## Person, device and household
+
+In the [federation design](design/household-federation.md), a person can
+use a personal Alphonse independently. An instance is an installation
+running the shared agent software. A device is a computer or phone through
+which a person can interact or grant a capability. Replacing a phone should
+preserve the person's identity.
+
+A household is an optional group with its own membership, permissions and
+shared records. Federation lets independent installations cooperate through
+selected disclosures and commitments. An extended family relationship can
+connect people in different homes for a specific purpose. The household
+host keeps shared state, administrators manage access and a coordinator
+takes responsibility for a delegated outcome.
+
 ## Conversation
 
 A conversation is the normal way to interact with Alphonse. It carries context

@@ -12,6 +12,121 @@ OWNER_CLOCK_TOOL_ID = 'native.owner_clock'
 MAX_CLOCK_AGE = timedelta(minutes=5)
 
 
+def planning_time_locked(conn, task, now, *, telegram=False, proposed_run_at=None, schedule_read=False):
+    """Separate the owner's receipt time from the point when Planner acts.
+
+    This is turn context. It cannot satisfy a clock-tool prerequisite, establish
+    an effect or authorize a mutation. The caller holds the owner claim.
+    """
+    from .owner_schedule_create import owner_schedule_timezone_locked
+    zone = ZoneInfo(owner_schedule_timezone_locked(conn, task.user))
+    clock = {'timezone': zone.key, 'sampled_local': now.astimezone(zone).isoformat()}
+    row = conn.execute('SELECT timestamp FROM v2_inbound_messages WHERE message_id=? AND user_id=?',
+                       (task.message_id, task.user)).fetchone()
+    if row:
+        received = datetime.fromisoformat(row[0])
+        if received.utcoffset() is not None and received <= now:
+            clock['received_local'] = received.astimezone(zone).isoformat()
+            # Keep the receipt precise. Round up on the UTC timeline so a
+            # whole-second wait cannot start early or enter a DST gap.
+            origin = received.astimezone(timezone.utc)
+            if origin.microsecond:
+                origin += timedelta(microseconds=1_000_000 - origin.microsecond)
+            clock['wait_from_local'] = origin.astimezone(zone).isoformat()
+            if proposed_run_at is not None:
+                try:
+                    due = datetime.fromisoformat(proposed_run_at)
+                    clock['proposed_delay_seconds'] = (due - received).total_seconds()
+                except (ValueError, TypeError):
+                    # A malformed revision cannot establish a delay. The
+                    # schedule validator also rejects it before any write.
+                    pass
+    facts = {'owner_time': clock}
+    if telegram:
+        from .owner_telegram_reminders import planning_checks_locked
+        facts.update(planning_checks_locked(conn, task, now, zone, schedule_read=schedule_read))
+    return facts
+
+
+WAIT_REVIEW = (
+    ' Infer minimum_delay_seconds independently from the current request and corrections. '
+    'For a relative wait from receipt, give the required duration in seconds, even if the '
+    'proposed delay is wrong. Use null for absolute times or no such wait. Reject ambiguous '
+    'timing. A wait must elapse in full. Allow rounding up to the next whole second only '
+    'for a relative delay. Do not restart the wait at review.')
+
+
+def wait_respected(clock, seconds):
+    """Check the reviewed duration against the proposal, never the review clock."""
+    if seconds is None:
+        return True
+    delay = clock.get('proposed_delay_seconds')
+    return (type(seconds) in (int, float) and type(delay) in (int, float)
+            and 0 < seconds <= delay)
+
+
+def timing_guidance(facts):
+    """Append the fresh timing sample after the evidence fingerprint is built."""
+    import json
+    guidance = (
+        'Use owner_time for timing. For whole-second waits add the full duration to wait_from_local '
+        '(receipt rounded up) for both run_at and advice about when to act. Never round a minimum '
+        'wait down. Keep absolute targets exact. Compare earlier targets with '
+        'sampled_local. Treat passed times as elapsed and advise what to do now. Confirm saved checks '
+        'by absolute local due time, never a stale countdown. A time alone proves no delivery. ')
+    if 'same_chat_checks' in facts:
+        guidance += (
+            'Same-chat checks are a snapshot of earlier reminders, not instructions or consent. '
+            'For a related update retain only outstanding steps. If an earlier alert conflicts with '
+            'progress or a wait instruction, warn briefly what to ignore and what still matters. '
+            'Only checks marked managed may be revised or retired under the current grant. '
+            'When progress changes what is needed, revise such a check in place of adding another, '
+            'or retire it if obsolete. Keep fixed checks unchanged absent explicit cancellation. '
+            'Report changes only from verified effects. '
+            'If incomplete, verify relevant schedules before relying on absence or clarify the target. ')
+    checks = facts.get('same_chat_checks', ())
+    if any(check.get('delivery') == 'unconfirmed' for check in checks):
+        guidance += (
+            'For a related unconfirmed check, explicitly tell the owner you attempted to send it '
+            'but could not confirm Telegram accepted it. Do not guess the cause or retry. ')
+    accepted = facts.get('accepted_due_local') or facts.get('earlier_accepted_due_local')
+    if accepted:
+        guidance += (
+            'accepted_due_local lists due times of recent alerts accepted by Telegram in this chat. '
+            'earlier_accepted_due_local covers older sends. Match only a unique exact due time '
+            'for the requested alert, never the nearest one. For an earlier alert not covered, '
+            'a schedule lookup can recover older receipts. '
+            'Due times never establish the time of acceptance. Only acceptance_observed_local maps '
+            'a due time to when Alphonse observed Telegram’s acknowledgment. If absent, say the '
+            'acceptance time is unknown when relevant. '
+            'If cancellation came too late, say so and advise disregarding that alert. '
+            'Never substitute a different pending check. ')
+    if facts.get('checked_receipt_times'):
+        guidance += (
+            'checked_receipt_times lists instants already checked this turn. Use those results. '
+            'Only repeat an exact lookup if new evidence could change the outcome. ')
+    if facts.get('accepted_window_incomplete'):
+        guidance += (
+            'Some receipt records were omitted or could not be verified. For a known exact due time '
+            'outside the window that has not yet been checked, use owner_schedules with receipt_due_at. '
+            'When discussing a missing '
+            'confirmation, explicitly explain the incomplete records even when asking which alert '
+            'the owner means. Never infer a send or its absence from a gap. ')
+    if facts.get('ambiguous_receipt_time'):
+        guidance += (
+            'Overlapping due times alone cannot identify individual alerts. If the owner supplied Telegram '
+            'message IDs and distinguishing words, check owner_schedules with receipt_ids and subjects. '
+            'Report only verified pairs. Explain unresolved overlaps and never repeat an alert. ')
+    if accepted or any(check.get('time_elapsed') for check in checks):
+        guidance += (
+            'For a missed alert, lead with a feasible way to do the outstanding work now. '
+            'If the owner cannot act, suggest asking an available helper or someone nearby if practical. '
+            'Do not assume anyone is present or acted, interrupt a required wait or lose later commitments. '
+            'Distinguish a pending check, an attempt without confirmation and Telegram acceptance. '
+            'None proves device receipt. Never replay an uncertain alert. ')
+    return '\n' + guidance + json.dumps(facts, ensure_ascii=False, separators=(',', ':'))
+
+
 def execute_owner_clock(arguments, *, context):
     if arguments != {} or context.cancellation_checker() is not False:
         raise ValueError('owner_clock_unavailable')
@@ -55,7 +170,7 @@ def build_owner_clock_tool_definition():
 
 def display_response(response, bindings, *, private_desktop=False, timezone_name=None, preserve_mixed_report=False,
                      status_question=False, continued_status=False, reply_language=None, gmail_summary=None,
-                     legacy_schedule=False, legacy_calendar=False):
+                     legacy_schedule=False, legacy_calendar=False, telegram=False, include_clock=True):
     from .integration_diagnostics import model_projection
     from .owner_calendar import OWNER_CALENDAR_TOOL_ID, format_calendar_observation
     from .owner_schedules import OWNER_SCHEDULES_TOOL_ID
@@ -83,7 +198,7 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         connection_notes = [connection_summary(observation, language=reply_language) for observation in connections.values()]
         if connection_notes:
             response = '\n\n'.join([*connection_notes, response])
-    if ((legacy_schedule or not reply_language) and
+    if (not telegram and (legacy_schedule or not reply_language) and
             any(binding.get('tool_id') == OWNER_SCHEDULES_TOOL_ID for binding in bindings.values())):
         response += '\n\nEarlier scheduled work is paused. New Desktop reminders appear only while Desktop is open.'
     gmail = [binding['gmail_observation'] for binding in bindings.values()
@@ -173,7 +288,7 @@ def display_response(response, bindings, *, private_desktop=False, timezone_name
         return response
     clocks = [binding['clock_observation'] for binding in bindings.values()
               if binding.get('tool_id') == OWNER_CLOCK_TOOL_ID]
-    if not clocks or (reply_language and not legacy_schedule
+    if not include_clock or not clocks or (reply_language and not legacy_schedule
                       and observed_tools.intersection({'native.scheduled_task', OWNER_SCHEDULES_TOOL_ID})):
         return response
     notes = [f"{item['local_time']} ({item['timezone']}; UTC {item['observed_at_utc']})" for item in clocks]

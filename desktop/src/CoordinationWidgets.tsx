@@ -30,7 +30,7 @@ export function CoordinationList({ data, onRequest, onAgenda, onWork, onItem, ti
     {data.family === "appointments" || data.family === "reminders" ? <button onClick={() => onAgenda()}>Open Agenda</button> : <button onClick={() => onWork?.("")}>Projects &amp; Tasks</button>}
   </div>;
 }
-export type Reminder = { scheduled_task_id: string; owner_user_id: string; project_id: string; name: string; status: string; delivery_mode: string; next_run_at: string | null };
+export type Reminder = { job_kind?: string; scheduled_task_id: string; owner_user_id: string; project_id: string; name: string; status: string; delivery_mode: string; next_run_at: string | null };
 export type NativeCoordination = { member: string; loading: boolean; error: string; work: WorkItem[]; reminders: Reminder[] };
 export function useNativeCoordination(member: string, enabled: boolean) {
   const [state, setState] = useState<NativeCoordination>({ member: "", loading: true, error: "", work: [], reminders: [] });
@@ -47,7 +47,7 @@ export function useNativeCoordination(member: string, enabled: boolean) {
       daemonRequest<{ tasks: Reminder[] }>("scheduled_tasks", { actor_user_id: member, owner_user_id: member, limit: 100 }),
     ]);
     if (id !== generation.current || current.current.member !== member || !current.current.enabled) return;
-    setState({ member, loading: false, error: [work.status === "rejected" ? "Tasks unavailable." : "", timed.status === "rejected" ? "Reminders unavailable." : ""].join(" "), work: work.status === "fulfilled" ? work.value.items : [], reminders: timed.status === "fulfilled" ? timed.value.tasks.filter((task) => task.delivery_mode === "direct" && ["active", "paused"].includes(task.status)) : [] });
+    setState({ member, loading: false, error: [work.status === "rejected" ? "Tasks unavailable." : "", timed.status === "rejected" ? "Reminders unavailable." : ""].join(" "), work: work.status === "fulfilled" ? work.value.items : [], reminders: timed.status === "fulfilled" ? timed.value.tasks.filter((task) => task.job_kind !== "owner_telegram_reminder" && task.delivery_mode === "direct" && ["active", "paused"].includes(task.status)) : [] });
   }
   useEffect(() => {
     setState({ member, loading: true, error: "", work: [], reminders: [] }); setNotice("");

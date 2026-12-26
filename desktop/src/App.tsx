@@ -2,6 +2,7 @@ import { useIntegrationRecovery } from "./useIntegrationRecovery";
 import { INTEGRATION_AUTHORITY_CHANGED, type DiagnosticSettingsTarget } from "./integrationDiagnostic";
 import { draftQuestionAboutRequest, quotedRequestText } from "./conversationFollowup";
 import { FailedReferenceNotice } from "./FailedReferenceNotice";
+import { TelegramImageSettings } from "./TelegramImageSettings";
 import { MediaToolsSettingsSection, useConversationMedia } from "./ConversationMedia";
 import { ReadingOwner, VoicePreference, stopReading } from "./ReadAloud";
 import { ConversationComposer } from "./ConversationComposer";
@@ -45,7 +46,7 @@ import { TrustedLocalBashSettings } from "./TrustedLocalBashSettings";
 import { ModelSettingsSection } from "./ModelSettingsSection";
 import { FailedReferenceUnavailableError, PendingQuestionUnavailableError, OwnerConversation, OwnerQuestionUnavailableError, OwnerRequestFailed, ownerAcceptedAt, ownerActionLimitCopy, ownerBusyFor, ownerUnavailableMessage, parseOwnerActionLimit, type OwnerCapability } from "./ownerConversation";
 import { abandonOwnerRequest, decodeOwnerDeferral, listOwnerRecovery, sameOwnerDeferral, stopOwnerReadback, type OwnerDeferral, type OwnerRecoveryItem } from "./ownerRecovery";
-import { focusOwnerRecovery, OwnerRequestRecovery } from "./OwnerRecoveryPanel";
+import { focusOwnerRecovery, OwnerRequestRecovery, ReminderDeliveryNotice } from "./OwnerRecoveryPanel";
 import { ownerReadbackCopy } from "./ownerReadbackCopy";
 import { MoonStar } from "lucide-react";
 import { DreamSettings, DreamSuggestions, dreamAction } from "./Dreaming";
@@ -306,7 +307,8 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   }, [checkingDiagnostic, waitingForMaintenance, refreshDiagnosticHistory]);
   const hasPrivateDiagnostic = connected && isAdmin && messages.some(message =>
     message.private_reply_owner === user && message.integration_diagnostic);
-  const hasVisibleDiagnostic = hasPrivateDiagnostic && workspace === "conversation";
+  const hasImages = connected && isAdmin && messages.some(message => message.imageHistory?.owner === user);
+  const hasVisibleDiagnostic = (hasPrivateDiagnostic || hasImages) && workspace === "conversation";
   useEffect(() => {
     if (!hasVisibleDiagnostic || checkingDiagnostic) return;
     const timer = window.setInterval(refreshDiagnosticHistory, 15000);
@@ -326,6 +328,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const [ownerRecoveryCheck, setOwnerRecoveryCheck] = useState<{user: string; state: "loading" | "ready" | "failed"}>({user: "", state: "loading"});
   const [ownerReadback, setOwnerReadback] = useState<{ user: string; messageId: string }>();
   const activeOwnerReadbackMessageId = isAdmin && connected && ownerReadback?.user === user ? ownerReadback.messageId : undefined;
+  const [reminderWidgetTarget, setReminderWidgetTarget] = useState<HTMLDivElement | null>(null);
   const [pendingTarget, setPendingTarget] = useState<HTMLDivElement | null>(null);
   const [reminderRecoveryTarget, setReminderRecoveryTarget] = useState<HTMLDivElement | null>(null);
   const reminderDaemon = daemonId.current;
@@ -648,21 +651,21 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     setWorkLogHistoryRevision((revision) => revision + 1);
     setMessages((current) => current.map((message) => {
       const partial = decodePartialReport(message.failure_recovery);
-      if (!partial && !message.action_recovery && !message.integration_diagnostic) return message;
-      return { ...message, action_recovery: undefined, integration_diagnostic: undefined,
+      if (!partial && !message.action_recovery && !message.integration_diagnostic && !message.imageHistory) return message;
+      return { ...message, action_recovery: undefined, integration_diagnostic: undefined, imageHistory: undefined,
         failure_recovery: partial ? undefined : message.failure_recovery };
     }));
   }, []);
 
   useEffect(() => {
-    if (!hasPrivateDiagnostic && !waitingForMaintenance) return;
+    if (!hasPrivateDiagnostic && !hasImages && !waitingForMaintenance) return;
     const authorityChanged = () => {
       invalidateConversationHistory();
       refreshDiagnosticHistory();
     };
     window.addEventListener(INTEGRATION_AUTHORITY_CHANGED, authorityChanged);
     return () => window.removeEventListener(INTEGRATION_AUTHORITY_CHANGED, authorityChanged);
-  }, [hasPrivateDiagnostic, waitingForMaintenance, invalidateConversationHistory, refreshDiagnosticHistory]);
+  }, [hasPrivateDiagnostic, hasImages, waitingForMaintenance, invalidateConversationHistory, refreshDiagnosticHistory]);
 
   const pollOnce = useCallback(async () => {
     const isCurrent = () => pollScopeRef.current === pollScope;
@@ -853,7 +856,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             // Preserve the last list and continue pickup/acknowledgement of existing work.
           }
           if (!isCurrent()) return;
-          const acknowledgementRecovered = await ownerConversation.poll((messageId, answer, kind, committedEffect, privateReply, privateSurface, outlookInbox, mcpDraft, actionRecovery, privateCardCompanion) => {
+          const acknowledgementRecovered = await ownerConversation.poll((messageId, answer, kind, committedEffect, privateReply, privateSurface, outlookInbox, mcpDraft, actionRecovery, privateCardCompanion, replyLanguage) => {
             // Pickup belongs to the conversation owner. appendMessage checks
             // the currently displayed day if the view changed during pickup.
             if (ownerConversationRef.current !== ownerConversation) return;
@@ -869,7 +872,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
               private_reply_owner: privateReply ? user : undefined,
               private_reply_plain_text: privateReply === "gmail" || privateReply === "outlook" || privateReply === "mcp" || undefined,
               private_reply_surface: privateSurface,
-              private_card_companion: privateCardCompanion,
+              private_card_companion: privateCardCompanion, reply_language: replyLanguage,
               private_outlook_inbox: outlookInbox,
               private_mcp_setup_draft: mcpDraft,
             });
@@ -1284,6 +1287,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         const submitted = [messagePrompt, media.attachments.map(file => "[" + file.name + "]").join("\n")].join("\n\n").trim();
         appendMessage({ id: queued.message_id, role: "user", content: submitted,
           created_at: acceptedAt, project_id: "", source: "desktop" });
+        if (media.attachments.some(file => file.mime_type.startsWith("image/"))) setConversationHasUnseenMessages(true);
         setActivity("doing");
         await Promise.all([poll(), ownerReplyTarget ? refreshOwnerQuestions() : undefined]);
         return;
@@ -1533,6 +1537,10 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             {workspace !== "work" && <div className="in-progress-projects"><small>In progress</small>{contextProjects.filter((item) => item.status === "active" && !item.is_system_home && item.name.toLowerCase().includes(navigationQuery.trim().toLowerCase())).map((item) => <button key={item.project_id} title={item.name} onClick={() => openWork({ kind: "project", id: item.project_id })}><i className="project-status-dot" aria-hidden="true" /><span>{item.name}</span></button>)}</div>}
           </>}
           {isAdmin && user && !workspaceRequired && <OwnerTimers pendingRef={setPendingTarget} key={user} owner={user} timezone={timezone}
+            widgetTarget={reminderWidgetTarget} onConversation={at => {
+              if (atHandOpen) changeDrawer({ type: "visibility", open: false });
+              openWorkConversation(messageLocalDay(at, timezone));
+            }}
             connected={connected && ownerOnly} preferences={desktopNotifications} />}
         </nav>
         <div className="sidebar-bottom">
@@ -1563,6 +1571,11 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         {error && <div className="error" role="alert">{error}</div>}
         <div id="conversation-timeline" className="timeline" ref={timelineRef} tabIndex={-1} aria-live="polite" onScroll={rememberPosition}>
           <ReadingOwner.Provider value={user}>{timelineNodes}</ReadingOwner.Provider>
+          {isAdmin && ownerRecoveryReady && ownerRecoveryItems.filter(item => item.message_id.startsWith("scheduled_task_")
+            && (messageLocalDay(item.reminder_due_at, timezone) === conversationDay
+              || (!item.dismissed && conversationDay === localDay(timezone)))).map(item =>
+            <ReminderDeliveryNotice key={item.message_id} item={item} timezone={timezone}
+              request={daemonRequest} refresh={refreshOwnerRecovery} />)}
           {calendarHistory.truncated && <p>Showing the latest 100 Calendar approvals for this day.</p>}
           {ownerConversationWorking && !activeTimelineMessageId && conversationDay === localDay(timezone) && <ConversationActivity startedAt={activityStartedAt} />}
           {isAdmin && connected && workspace === "conversation" && conversationDay === localDay(timezone) &&
@@ -1651,7 +1664,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       {visited.has("settings") && <section className="workspace-panel" tabIndex={-1} aria-label="Settings workspace" hidden={workspace !== "settings"}><SettingsWorkspace key={user} active={workspace === "settings"} isAdmin={isAdmin} canEditHousehold={canEditHousehold} onRefreshHouseholdEditor={refreshHouseholdEditor} user={user} initialTab={settingsTab} workspaceRequired={workspaceRequired} enterToSend={enterToSend} conversationSendMode={conversationSendMode} onConversationSendModeChange={changeConversationSendMode} desktopStyle={desktopStyle} desktopNotifications={desktopNotifications} onDesktopStyleChange={changeDesktopStyle} onDesktopNotificationsChange={setDesktopNotifications} onEnterToSendChange={setEnterToSend} onTimezoneChange={setTimezone} onWorkspaceConfigured={() => setWorkspaceRequired(false)} onTestDesktopNotification={() => void desktopNotifierRef.current.notify({ id: `test:${Date.now()}`, title: "Alphonse test alert", body: "Desktop notifications are ready." }, { ...desktopNotifications, onlyWhenUnfocused: false })} mascotMotion={mascotMotion} onMascotMotionChange={setMascotMotion} onNavigate={setSettingsTab} onWidgets={() => setWidgetCatalogOpen(true)} outlookRequested={outlookSettingsRequested} onOutlookOpened={onOutlookOpened} gmailRequested={gmailSettingsOwner === user && Boolean(user)} onGmailOpened={onGmailOpened} diagnosticTarget={connected && isAdmin && gmailDiagnosticTarget?.owner === user ? gmailDiagnosticTarget : undefined} onCompleteDiagnostic={checkDiagnosticMaintenance} onReturnDiagnostic={returnFromDiagnosticSettings} integrationsOverviewRevision={integrationsOverviewRevision} mcpSetupRequest={isAdmin && mcpSetupRequest?.owner === user ? mcpSetupRequest : undefined} onCancelMcpSetup={() => { setMcpSetupRequest(undefined); navigate("conversation", "mcp-setup-review"); }} onConversation={() => navigate("conversation", "composer")} onClose={closeSettings} /></section>}
       </div>
       {widgetCatalogOpen && <WidgetCatalogDialog state={drawer} act={changeDrawer} member={user} onClose={() => setWidgetCatalogOpen(false)} />}
-      <AtHandDrawer activityMember={activityMember} queueSamples={queueHistory} state={{ ...drawer, open: atHandOpen && workspace !== "work" }} act={changeDrawer}
+      <AtHandDrawer reminderTarget={isAdmin && ownerOnly ? setReminderWidgetTarget : undefined} activityMember={activityMember} queueSamples={queueHistory} state={{ ...drawer, open: atHandOpen && workspace !== "work" }} act={changeDrawer}
         member={user} connected={connected} questionCount={dashboardQuestions.length} questionsMember={questionsMember}
         onAttention={() => openWork({ kind: "attention" })} onAgenda={(id) => openWork(id ? { kind: "schedule", id } : undefined)}
         toggleRef={drawerToggleRef} saveFailed={drawerSaveFailed} widgetContext={widgetContext} timezone={timezone}
@@ -1805,6 +1818,7 @@ function SettingsWorkspace({ active, isAdmin, canEditHousehold, onRefreshHouseho
     {visitedSections.has("tools") && isAdmin && <div hidden={tab !== "tools"} className="tools-settings">
       <VoicePreference owner={user} />
       <MediaToolsSettingsSection />
+      {tab === "tools" && <TelegramImageSettings key={user} user={user} />}
       <TrustedLocalBashSettings />
       <OwnerContinuationSettings />
       <CodeModeSettingsSection user={user} />

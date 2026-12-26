@@ -65,7 +65,7 @@ def _mcp_failure_text(conn, raw, actor, message_id):
     return None
 
 
-def _telegram_text(response, observations):
+def _telegram_text(response, observations, *, legacy=False, history=False):
     from . import owner_mcp
     searches = [item for item in observations.values() if item.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID]
     if searches:
@@ -76,10 +76,12 @@ def _telegram_text(response, observations):
             # Send the selected summary or narrow control receipt. The full
             # provider payload is never pasted into the chat.
             return response
-    return display_response(response, observations)
+    # Keep verified clock evidence available in private Desktop history.
+    # Never strip model-authored text or a safety warning by string matching.
+    return display_response(response, observations, telegram=not legacy, include_clock=legacy or history)
 
 
-def _telegram_history_text(response, observations):
+def _telegram_history_text(response, observations, *, legacy=False):
     from . import owner_mcp
     if any(binding.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID for binding in observations.values()):
         return 'A Gmail search result was sent privately in Telegram.'
@@ -88,10 +90,10 @@ def _telegram_history_text(response, observations):
                and owner_mcp.is_lookup_result(binding.get('mcp_observation'))
            for binding in observations.values()):
         return 'An MCP result was sent privately in Telegram.'
-    return _telegram_text(response, observations)
+    return _telegram_text(response, observations, legacy=legacy, history=True)
 
 
-def _reply_locked(conn, checkpoint, context):
+def _reply_locked(conn, checkpoint, context, *, include_language=False):
     """Recheck origin, current claim, exact selected draft and sensitive sources."""
     if (type(checkpoint) is not OwnerAtomicCheckpoint or context.messages is not checkpoint.queue
             or context.claim_receipt is not checkpoint.receipt or not context_authority_active(context)
@@ -130,12 +132,23 @@ def _reply_locked(conn, checkpoint, context):
     from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, valid_reminder_locked
     from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID, valid_schedule_locked
     from .owner_schedule_cancel import valid_cancel_locked
+    from .owner_schedules import OWNER_SCHEDULES_TOOL_ID, telegram_receipts_locked
     from .owner_knowledge_snapshot import OWNER_KNOWLEDGE_TOOL_ID, matches_owner_knowledge_locked
     from . import owner_mcp
     for binding in observations.values():
         if not isinstance(binding, dict):
             raise TelegramReplyUnavailable('telegram_handoff_unavailable')
         tool, args = binding.get('tool_id'), binding.get('arguments')
+        if tool == OWNER_SCHEDULES_TOOL_ID and args:
+            from .owner_atomic_checkpoint import observation_digest
+            current = telegram_receipts_locked(conn, task, args, checkpoint.queue._owner_schedule_clock())
+            if binding.get('actor') != task.user or binding.get('observation_sha256') != observation_digest(current):
+                raise TelegramReplyUnavailable('telegram_handoff_source_unavailable')
+        if tool == SCHEDULED_TASK_TOOL_ID and isinstance(args, dict) and 'reminder_grant' in args:
+            from .owner_reminder_grants import valid_at_dispatch
+            if not valid_at_dispatch(conn, json.dumps({'reminder_grant': args['reminder_grant']}),
+                                     origin, checkpoint.queue._owner_schedule_clock()):
+                raise TelegramReplyUnavailable('telegram_handoff_source_unavailable')
         if 'tool_outcome' in binding:
             if (tool != owner_mcp.WRITE_TOOL or binding['tool_outcome'] != owner_mcp.RECONCILIATION_DENIAL
                     or not isinstance(args, dict) or not isinstance(args.get('tool_name'), str)
@@ -163,7 +176,11 @@ def _reply_locked(conn, checkpoint, context):
                     and args.get('operation') == 'cancel' else valid_schedule_locked)(
                     conn, task.user, args, binding.get('schedule_observation'), task=task)):
             raise TelegramReplyUnavailable('telegram_handoff_source_unavailable')
-    return {key: origin[key] for key in _RECIPIENT} | {'text': _telegram_text(state.response, observations)}
+    reply = {key: origin[key] for key in _RECIPIENT} | {'text': _telegram_text(state.response, observations)}
+    if include_language:
+        from .owner_failure_recovery import _opening_reply_language
+        return reply, _opening_reply_language(raw, budget)
+    return reply
 
 
 def stage_telegram_reply(checkpoint, context):
@@ -189,8 +206,8 @@ def dispatch_telegram_reply(checkpoint, context, *, send, prepare_send=None):
                 raise TelegramReplyUnavailable('telegram_reply_unavailable')
             if row['status'] != 'pending':
                 return row['status']
-            selected = _reply_locked(conn, checkpoint, context)
-        send = prepare_send(selected['text'])
+            selected, language = _reply_locked(conn, checkpoint, context, include_language=True)
+        send = prepare_send(selected['text'], language=language)
     return dispatch_once(checkpoint.queue.db_path, checkpoint.receipt.message_id,
         verify=lambda conn, candidate: (selected is None or selected == candidate)
         and _reply_locked(conn, checkpoint, context) == candidate, send=send)
@@ -237,7 +254,7 @@ def finalize_telegram_reply(checkpoint, context):
         if 'owner_telegram_finalized' in raw['metadata']:
             raise TelegramReplyUnavailable('telegram_finalize_unavailable')
         raw['metadata']['owner_telegram_finalized'] = {
-            'schema_version': 1, 'reply_sha256': hashlib.sha256(reply['text'].encode()).hexdigest(),
+            'schema_version': 2, 'reply_sha256': hashlib.sha256(reply['text'].encode()).hexdigest(),
             'outgoing_event_id': event.event_id,
             'provider_message_id': row['reply_provider_message_id'],
             'claim_digest': _claim_digest(checkpoint.receipt),
@@ -277,8 +294,9 @@ def verify_finalized_telegram_reply_locked(conn, message_id):
         budget = TaskBudget.from_dict(md[STATE_KEY]['budget'])
         selected, observations, marker = md['owner_read_selected_draft'], md['owner_read_observations'], md['owner_telegram_finalized']
         metadata = {key: md[key] for key in ('intelligence_engine', 'intelligence_schema_version', 'routing_disposition')}
-        if 'owner_media' in md:
-            metadata['owner_media'] = md['owner_media']
+        for key in ('owner_media', 'telegram_direct'):
+            if key in md:
+                metadata[key] = md[key]
         payload = [message_id, incoming['created_at'], raw['goal'], raw['user'], raw['project_id'], raw['tag'],
                    raw['correlation_id'], raw['memory_session_id'], json.dumps(metadata, sort_keys=True)]
         expected = _digest([payload, origin['integration_id'], origin['provider_user_id'], origin['chat_id'],
@@ -306,12 +324,12 @@ def verify_finalized_telegram_reply_locked(conn, message_id):
             and selected['answer_sha256'] == hashlib.sha256(state.response.encode()).hexdigest()
             and selected['evidence_refs'] == state.evidence_sources and set(observations) == set(state.evidence_sources)
             and selected['evidence_bindings_sha256'] == _decision_digest(observations)
-            and marker['schema_version'] == 1 and marker['reply_sha256'] == hashlib.sha256(reply['text'].encode()).hexdigest()
+            and marker['schema_version'] in (1, 2) and marker['reply_sha256'] == hashlib.sha256(reply['text'].encode()).hexdigest()
             and marker['provider_message_id'] == reply['reply_provider_message_id']
-            and reply['text'] == _telegram_text(state.response, observations)
+            and reply['text'] == _telegram_text(state.response, observations, legacy=marker['schema_version'] == 1)
             and outgoing is not None and outgoing['source'] == 'telegram' and outgoing['role'] == 'assistant'
             and outgoing['owner_user_id'] == origin['owner_id']
-            and outgoing['content'] == _telegram_history_text(state.response, observations)
+            and outgoing['content'] == _telegram_history_text(state.response, observations, legacy=marker['schema_version'] == 1)
             and outgoing['visibility'] == 'private' and outgoing['project_id'] == raw['project_id']
             and outgoing['source_message_id'] == f'outbound:owner:{message_id}')
     except Exception:
@@ -373,10 +391,157 @@ def _saved_telegram_schedule(conn, message_id):
     return verified_schedule_origin_locked(conn, link[0]) if link else None
 
 
-def _interrupted_text(conn, raw, message_id):
+def _withdrawn_reminder_text(conn, task, raw, now):
+    """Report only a verified disposition. A review locator never proves a send or save."""
+    from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
+    from .owner_failure_recovery import _opening_reply_language
+    from .owner_reminder_grants import withdrawn_grant_locked
+    from .owner_schedule_origin import verified_schedule_origin_locked, verified_telegram_schedule_destination_locked
+    from .owner_telegram_ingress import direct_telegram_request_locked
+    from .single_loop_checkpoint import STATE_KEY
+    from .task_budget import TaskBudget
+
+    md = raw['metadata']
+    review = md.get('owner_reminder_grant_review')
+    if (not isinstance(review, dict) or set(review) != {'reservation_id', 'target', 'version', 'binding'}
+            or raw.get('message_id') != task.message_id or raw.get('user') != task.user
+            or raw.get('goal') != task.goal or not direct_telegram_request_locked(conn, task.message_id)):
+        return None
+    locator = {k: v for k, v in review.items() if k != 'binding'}
+    if review['binding'] != _decision_digest([task.message_id, task.user, locator]):
+        return None
+    budget = TaskBudget.from_dict(md[STATE_KEY]['budget'])
+    reservation = budget.to_dict()['reservations'].get(review['reservation_id'], {})
+    if reservation.get('kind') != 'model' or reservation.get('status') != 'settled':
+        return None
+    origin = verified_telegram_origin_locked(conn, task.message_id)
+    version = review['version']
+    if (not origin or origin['owner_id'] != task.user
+            or not withdrawn_grant_locked(conn, origin, version, now)):
+        return None
+    language = _opening_reply_language(raw, budget)
+    spanish = language and language.split('-')[0] == 'es'
+    # A committed revision has a separate replacement bound to this request.
+    # Inspect it first, since the retired original says nothing about its send.
+    saved = _saved_telegram_schedule(conn, task.message_id)
+    target = review['target']
+    if target is not None and conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='v2_owner_reminder_changes'").fetchone():
+        change = conn.execute("""SELECT request_message_id, replacement_id FROM v2_owner_reminder_changes
+            WHERE prior_id=?""", (target,)).fetchone()
+        if change and (change['request_message_id'] != task.message_id
+                       or change['replacement_id'] != (saved['scheduled_task_id'] if saved else None)):
+            return None
+    row = saved or (verified_schedule_origin_locked(conn, target) if isinstance(target, str) else None)
+    if row is None:
+        if target is not None:
+            return None
+        result = ('No pude confirmar que haya quedado un aviso activo.' if spanish else
+                  'I couldn’t verify an active reminder.')
+    else:
+        key = row['scheduled_task_id']
+        destination = verified_telegram_schedule_destination_locked(conn, key)
+        if (not destination or row['job_kind'] != OWNER_TELEGRAM_REMINDER
+                or json.loads(row['origin_channel_json']) != {'reminder_grant': version}
+                or any(destination[k] != origin[k] for k in ('owner_id', 'integration_id', 'provider_user_id', 'chat_id'))):
+            return None
+        delivery = None
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_owner_telegram_replies'").fetchone():
+            delivery = conn.execute('SELECT * FROM v2_owner_telegram_replies WHERE message_id=?', (key,)).fetchone()
+        if delivery and (delivery['text'] != json.loads(row['payload_json'])['message']
+                or any(delivery[k] != destination[k] for k in _RECIPIENT if k != 'message_id')):
+            return None
+        if (row['status'] in ('active', 'completed') and delivery and delivery['status'] == 'provider_accepted'
+                and delivery['reply_provider_message_id'].strip()
+                and datetime.fromisoformat(json.loads(row['schedule_json'])['run_at']) <= now):
+            return ('Cambió el permiso para recordatorios. Telegram ya aceptó el aviso. '
+                    'No puedo confirmar que llegó a tu dispositivo. Revisa este chat antes de pedir otro.' if spanish else
+                    'Reminder permission changed. Telegram already accepted the alert. '
+                    'I can’t confirm delivery to your device. Check this chat before requesting another.')
+        if row['status'] == 'completed' or delivery and (
+                delivery['status'] != 'pending' or delivery['reply_provider_message_id']):
+            return ('Cambió el permiso para recordatorios. El aviso puede haber salido. '
+                    'Revisa este chat antes de pedir otro.' if spanish else
+                    'Reminder permission changed. The alert may already have gone out. '
+                    'Check this chat before requesting another.')
+        if row['status'] == 'cancelled' and row['next_run_at'] is None:
+            if saved and target is not None:
+                result = ('El aviso actualizado se canceló antes del envío.' if spanish else
+                          'The updated reminder was cancelled before it was sent.')
+            elif target is not None:
+                result = ('Se canceló el aviso original antes del envío. No programé otro en esta solicitud.' if spanish else
+                          'The original reminder was cancelled before it was sent. I didn’t schedule a replacement.')
+            else:
+                result = ('El aviso se canceló antes del envío.' if spanish else
+                          'The reminder was cancelled before it was sent.')
+        else:
+            result = ('No cuentes con ese aviso.' if spanish else 'Don’t rely on that alert.')
+    return (f'Cambió el permiso para recordatorios. {result} Si aún lo necesitas, pídeme un aviso puntual.' if spanish else
+            f'Reminder permission changed. {result} If you still need it, ask me for a one-time reminder.')
+
+
+def _cancelled_reminder_text(conn, checkpoint, task, now):
+    """A failed final answer can still acknowledge one committed, unsent reminder cancellation."""
+    from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
+    from .owner_atomic_checkpoint import observation_digest
+    from .owner_failure_recovery import _opening_reply_language
+    from .owner_reminder_grants import valid_at_dispatch
+    from .owner_schedule_cancel import valid_cancel_locked
+    from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID
+    from .owner_schedule_origin import verified_schedule_origin_locked, verified_telegram_schedule_destination_locked
+    from .owner_telegram_ingress import direct_telegram_request_locked
+    from .single_loop_candidate import CandidateState
+    from .single_loop_checkpoint import ExperimentalCheckpointStore, STATE_KEY, SCHEMA_VERSION
+    from .task_budget import TaskBudget
+
+    raw = ExperimentalCheckpointStore._validate_identity(checkpoint, task.message_id, task.user, checkpoint['version'])
+    md = raw['metadata']
+    envelope = md[STATE_KEY]
+    state = CandidateState.restore(envelope['state'])
+    budget = TaskBudget.from_dict(envelope['budget'])
+    observations = md['owner_read_observations']
+    if (checkpoint['task_id'] != task.message_id or raw.get('message_id') != task.message_id
+            or raw.get('goal') != task.goal or md.get('telegram_direct') is not True
+            or type(envelope.get('schema_version')) is not int or envelope['schema_version'] != SCHEMA_VERSION
+            or state.task_id != task.message_id
+            or state.actor != task.user or state.status != 'blocked' or state.inflight or budget.usage()['in_flight']
+            or len(observations) != 1 or list(observations) != state.evidence_sources
+            or not direct_telegram_request_locked(conn, task.message_id)):
+        return None
+    ref, = state.evidence_sources
+    binding = observations[ref]
+    effect = binding['schedule_observation']
+    key = effect['id']
+    if (ref != 'owner-schedule-cancel:' + key or binding['actor'] != task.user
+            or binding['tool_id'] != SCHEDULED_TASK_TOOL_ID or effect['execution_may_have_started'] is not False
+            or binding['observation_sha256'] != observation_digest(effect)
+            or not valid_cancel_locked(conn, task.user, binding['arguments'], effect, task=task)):
+        return None
+    origin = verified_telegram_origin_locked(conn, task.message_id)
+    destination = verified_telegram_schedule_destination_locked(conn, key)
+    row = verified_schedule_origin_locked(conn, key)
+    if (not origin or not destination or not row or row['job_kind'] != OWNER_TELEGRAM_REMINDER
+            or row['next_run_at'] is not None or origin['owner_id'] != task.user
+            or any(destination[k] != origin[k] for k in ('owner_id', 'integration_id', 'provider_user_id', 'chat_id'))
+            or not valid_at_dispatch(conn, row['origin_channel_json'], destination, now)):
+        return None
+    delivery = conn.execute('SELECT * FROM v2_owner_telegram_replies WHERE message_id=?', (key,)).fetchone()
+    if delivery and (delivery['status'] != 'pending' or delivery['reply_provider_message_id']
+            or delivery['acceptance_observed_at'] is not None
+            or delivery['text'] != json.loads(row['payload_json'])['message']
+            or any(delivery[k] != destination[k] for k in _RECIPIENT if k != 'message_id')):
+        return None
+    language = _opening_reply_language(raw, budget)
+    return ('Cancelé el recordatorio antes de enviarlo.'
+            if language and language.split('-')[0] == 'es' else
+            'I cancelled the reminder before it was sent.')
+
+
+def _interrupted_text(conn, raw, message_id, now):
     """Describe durable outcomes only. Never interpolate shell input or output."""
     from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
     from .owner_failure_recovery import _opening_reply_language
+    from .owner_reminder_grants import valid_at_dispatch
     from .single_loop_checkpoint import STATE_KEY
     from .task_budget import TaskBudget
 
@@ -385,7 +550,8 @@ def _interrupted_text(conn, raw, message_id):
     spanish = language and language.split('-')[0] == 'es'
     schedule = _saved_telegram_schedule(conn, message_id)
     saved = ''
-    if schedule and schedule['job_kind'] == OWNER_TELEGRAM_REMINDER and schedule['status'] in ('active', 'completed'):
+    if (schedule and schedule['job_kind'] == OWNER_TELEGRAM_REMINDER and schedule['status'] in ('active', 'completed')
+            and valid_at_dispatch(conn, schedule['origin_channel_json'], verified_telegram_origin_locked(conn, message_id), now)):
         saved = ('El recordatorio quedó guardado. ' if spanish else 'The reminder was saved. ')
     if md.get('owner_bash_dispatch_started'):
         return saved + ('Se interrumpió una operación en el Mac. No pude confirmar el resultado. '
@@ -398,19 +564,37 @@ def _interrupted_text(conn, raw, message_id):
 def send_failure_reply(queue, receipt, task, *, cancelled, send):
     """Send a minimal outcome on the existing one-shot reply ledger."""
     def failure_text(conn):
-        row = conn.execute('SELECT task_state_json FROM v2_task_checkpoints WHERE task_id=? AND owner_id=?',
+        row = conn.execute('SELECT * FROM v2_task_checkpoints WHERE task_id=? AND owner_id=?',
                            (receipt.message_id, receipt.user_id)).fetchone()
         if row is not None:
             try:
-                raw = json.loads(row[0])
+                raw = json.loads(row['task_state_json'])
                 if reply := _mcp_failure_text(conn, raw, receipt.user_id, receipt.message_id):
                     return reply
+                if reply := _withdrawn_reminder_text(conn, task, raw, queue._owner_schedule_clock()):
+                    return reply
                 observations = raw['metadata'].get('owner_read_observations', {})
+                failed_check = raw['metadata'].get('owner_failed_reminder_review')
+                if failed_check:
+                    from .owner_schedule_cancel import chat_cancel_snapshot_locked
+                    from .owner_failure_recovery import _opening_reply_language
+                    from .single_loop_checkpoint import STATE_KEY
+                    from .task_budget import TaskBudget
+                    pending = chat_cancel_snapshot_locked(conn, task, failed_check, queue._owner_schedule_clock())
+                    if pending:
+                        language = _opening_reply_language(raw, TaskBudget.from_dict(raw['metadata'][STATE_KEY]['budget']))
+                        if language and language.split('-')[0] == 'es':
+                            return 'No pude verificar el cambio. El recordatorio original sigue activo y aún puede llegar.'
+                        return 'I couldn’t verify the change. The original reminder is still active and may still arrive.'
                 if any(item.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID
                        and item['arguments'].get('reply_language', '').split('-')[0].lower() == 'es'
                        for item in observations.values()):
                     return 'No pude verificar la entrega del resultado de Gmail en este chat.'
-                interrupted = _interrupted_text(conn, raw, receipt.message_id)
+                if (not raw['metadata'].get('owner_bash_dispatch_started')
+                        and any(ref.startswith('owner-schedule-cancel:') for ref in observations)):
+                    if reply := _cancelled_reminder_text(conn, row, task, queue._owner_schedule_clock()):
+                        return reply
+                interrupted = _interrupted_text(conn, raw, receipt.message_id, queue._owner_schedule_clock())
                 if not task.metadata.get('owner_media') or interrupted != _FAILURE_REPLY:
                     return interrupted
             except (AttributeError, KeyError, TypeError, ValueError):

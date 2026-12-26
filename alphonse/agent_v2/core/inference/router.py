@@ -13,6 +13,7 @@ from alphonse.agent_v2.core.inference.models import InferenceResult
 from alphonse.agent_v2.core.inference.models import ModelProfile
 from alphonse.agent_v2.core.inference.models import ModelContextRejected, ModelResponseParseError
 from alphonse.agent_v2.core.inference.models import RESPONSE_PARSE_STAGES
+from alphonse.agent_v2.core.inference.timing import phase
 from alphonse.agent_v2.core.telemetry import InferenceTelemetryEvent, approximate_tokens, json_chars, safe_telemetry_value
 
 
@@ -93,8 +94,8 @@ class InferenceRouter:
     def plan_tool_call(self, request: InferenceRequest) -> InferenceResult:
         return self._invoke("plan_tool_call", request)
 
-    def _invoke(self, method: str, request: InferenceRequest) -> InferenceResult:
-        from alphonse.agent_v2.core.context_manifests import begin_decision, finish_decision
+    def _prepare(self, request: InferenceRequest):
+        from alphonse.agent_v2.core.context_manifests import begin_decision
         resolved = self._with_profile(request)
         sections = {"prompt": resolved.prompt}
         if resolved.tools:
@@ -109,11 +110,18 @@ class InferenceRouter:
         )
         if manifest is not None:
             resolved = replace(resolved, metadata={**resolved.metadata, "decision_id": manifest["decision_id"]})
+        return resolved, manifest
+
+    def _invoke(self, method: str, request: InferenceRequest) -> InferenceResult:
+        with phase('router_setup_s'):
+            resolved, manifest = self._prepare(request)
+        from alphonse.agent_v2.core.context_manifests import finish_decision
         started = monotonic()
         try:
             if resolved.images and not getattr(self.provider, "supports_image_input", False):
                 raise ValueError("inference_provider_image_input_unsupported")
-            result = getattr(self.provider, method)(resolved)
+            with phase('provider_s'):
+                result = getattr(self.provider, method)(resolved)
         except Exception as exc:
             finish_decision(manifest, failed=True)
             # Provider exception strings can contain the raw model response.

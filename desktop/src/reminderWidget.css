@@ -1,0 +1,20 @@
+.reminder-widget, .reminder-widget ul, .reminder-widget li {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0;
+}
+.reminder-widget ul { list-style: none; margin: 0; padding: 0; }
+.reminder-widget ul:empty, .reminder-widget .reminder-widget-actions:empty { display: none; }
+.reminder-widget li { padding: 11px 12px; border: 1px solid var(--border); border-radius: 10px; gap: 5px; background: var(--surface-subtle); }
+.reminder-widget li.reminder-state-unconfirmed { background: var(--warning-soft); }
+.reminder-widget li strong { font-size: 14px; line-height: 1.36; font-weight: 650; overflow-wrap: anywhere; }
+.reminder-widget .reminder-widget-top, .reminder-widget-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 5px;
+}
+.reminder-widget .reminder-widget-top span, .reminder-widget small { color: var(--muted); font-size: 12px; line-height: 1.45; }
+.reminder-widget .reminder-widget-top span { display: inline-flex; align-items: center; gap: 5px; }
+.reminder-widget .reminder-widget-top b { color: var(--accent); font: 700 16px/1.3 var(--font-display); font-variant-numeric: tabular-nums; }
+.reminder-state-unconfirmed .reminder-widget-top b { color: var(--warning); font-size: 14px; }
+.reminder-widget .reminder-widget-actions { justify-content: start; font-size: 13px; }
+.reminder-widget .reminder-widget-actions span { width: 100%; }
+.reminder-widget button { display: inline-flex; align-items: center; gap: 3px; min-height: 30px; font-weight: 600; padding: 5px 8px; border-radius: 6px; background: var(--surface-raised); color: var(--accent); border: 1px solid var(--border); }
+.reminder-widget button:hover:not(:disabled) { background: var(--accent-soft); }
+.reminder-widget svg { width: 14px; height: 14px; }

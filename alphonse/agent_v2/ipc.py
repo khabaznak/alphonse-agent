@@ -509,7 +509,11 @@ class V2DaemonServer:
                         raise PermissionError('dream_unavailable')
                     self._local_peer_uid(connection)
                     result = self.daemon.dreaming.request(request['method'], request.get('params'))
-                elif isinstance(request, dict) and request.get('method') in {'owner_media_settings', 'save_owner_media_settings'}:
+                elif isinstance(request, dict) and request.get('method') == 'experimental_owner_reminder_grants':
+                    result = self._owner_reminder_grants(connection, request)
+                elif isinstance(request, dict) and request.get('method') in {
+                        'owner_media_settings', 'save_owner_media_settings', 'preview_owner_voice',
+                        'owner_conversation_image', 'owner_image_permissions'}:
                     result = self._owner_media_settings(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {'get_owner_continuation_settings', 'set_owner_continuation_settings'}:
                     result = self._owner_continuation_settings(connection, request)
@@ -522,7 +526,7 @@ class V2DaemonServer:
                 elif isinstance(request, dict) and request.get('method') in {
                         'owner_reminder_create', 'owner_reminder_take', 'owner_reminder_ack',
                         'owner_reminder_series_create', 'owner_reminder_control', 'owner_reminder_monthly_preview',
-                        'owner_reminder_list', 'owner_reminder_cancel', 'owner_reminder_resolve', 'owner_reminder_lookup'}:
+                        'owner_reminder_list', 'owner_reminder_snapshot', 'owner_reminder_cancel', 'owner_reminder_resolve', 'owner_reminder_lookup'}:
                     result = self._owner_reminders(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
                         'owner_scheduled_results_list', 'owner_scheduled_result_ack'}:
@@ -720,7 +724,7 @@ class V2DaemonServer:
                     'owner_reminder_series_create': {'message', 'local_time', 'weekdays', 'request_id'},
                     'owner_reminder_control': {'id', 'action', 'values', 'request_id'},
                     'owner_reminder_take': set(), 'owner_reminder_ack': {'id', 'token'},
-                    'owner_reminder_list': set(),
+                    'owner_reminder_list': set(), 'owner_reminder_snapshot': {'user'},
                     'owner_reminder_cancel': {'id'}, 'owner_reminder_resolve': {'id'},
                     'owner_reminder_lookup': {'request_id'}}[method]
         if isinstance(params, dict):
@@ -746,6 +750,11 @@ class V2DaemonServer:
                 or not users.db_path or users.db_path == ':memory:'
                 or os.path.realpath(str(users.db_path)) != os.path.realpath(str(queue.db_path))):
             raise PermissionError('owner_reminder_unavailable')
+        if method == 'owner_reminder_snapshot':
+            if params['user'] != owner.user_id:
+                raise PermissionError('owner_reminder_unavailable')
+            from alphonse.agent_v2.owner_reminder_snapshot import reminder_snapshot
+            return reminder_snapshot(queue, owner.user_id)
         from alphonse.agent_v2.owner_desktop_reminders import OwnerDesktopReminders
         reminders = OwnerDesktopReminders(str(users.db_path))
         if method == 'owner_reminder_monthly_preview':
@@ -795,17 +804,58 @@ class V2DaemonServer:
             return {'results': deliveries.list_pending(owner.user_id)}
         return deliveries.acknowledge(owner.user_id, params['id'])
 
+    def _owner_reminder_grants(self, connection, request):
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_reminder_grants import manage_grants
+        if (not self.experimental_owner_ingress or not self.daemon.experimental_owner_only
+                or request.get('version') != PROTOCOL_VERSION):
+            raise PermissionError('owner_reminder_grants_unavailable')
+        self._local_peer_uid(connection)
+        return manage_grants(self.daemon.runtime.queue, request.get('params'))
+
     def _owner_media_settings(self, connection, request):
-        from alphonse.agent_v2.owner_media import media_settings
+        from alphonse.agent_v2.owner_media import MAX_FILES, media_settings
         if (not self.experimental_owner_ingress or not self.daemon.experimental_owner_only
                 or request.get('version') != PROTOCOL_VERSION):
             raise PermissionError('owner_media_unavailable')
         self._local_peer_uid(connection)
         params = request.get('params')
-        save = request['method'] == 'save_owner_media_settings'
-        if not isinstance(params, dict) or set(params) != ({'telegram_media', 'telegram_voice'} if save else set()):
+        if not isinstance(params, dict):
             raise ValueError('owner_media_invalid')
-        return media_settings(self.daemon.runtime.queue.db_path, values=params if save else None)
+        db_path = self.daemon.runtime.queue.db_path
+        if request['method'] in {'preview_owner_voice', 'owner_conversation_image', 'owner_image_permissions'}:
+            users = self.daemon.runtime.user_store
+            owner = users.admin_user()
+            if (not owner or not owner.is_active or not users.is_admin(owner.user_id)
+                    or owner.role not in {'admin', 'owner'}):
+                raise PermissionError('owner_media_unavailable')
+            if request['method'] == 'owner_image_permissions':
+                from alphonse.agent_v2.owner_image_history import image_permissions
+                if params.get('user') != owner.user_id:
+                    raise PermissionError('owner_media_unavailable')
+                if set(params) == {'user'}:
+                    return image_permissions(db_path, owner.user_id)
+                if (set(params) != {'user', 'address_id', 'enabled'} or type(params['enabled']) is not bool
+                        or not isinstance(params['address_id'], str) or not 0 < len(params['address_id']) <= 240):
+                    raise ValueError('owner_media_invalid')
+                return image_permissions(db_path, owner.user_id,
+                                         address_id=params['address_id'], enabled=params['enabled'])
+            if request['method'] == 'preview_owner_voice':
+                from alphonse.agent_v2.owner_media import preview_voice
+                if (set(params) != {'lang', 'voice'} or params['lang'] not in ('es', 'en')
+                        or not isinstance(params['voice'], str)):
+                    raise ValueError('owner_media_invalid')
+                return preview_voice(params['lang'], params['voice'])
+            from alphonse.agent_v2.owner_image_history import read_image
+            if (set(params) != {'user', 'event_id', 'position'} or params['user'] != owner.user_id
+                    or not isinstance(params['event_id'], str) or not 0 < len(params['event_id']) <= 240
+                    or type(params['position']) is not int or not 0 <= params['position'] < MAX_FILES):
+                raise PermissionError('owner_media_unavailable')
+            return read_image(db_path, owner.user_id, params['event_id'], params['position'])
+        save = request['method'] == 'save_owner_media_settings'
+        required = {'telegram_media', 'telegram_voice'}
+        if (save and set(params) not in (required, required | {'telegram_voices'})) or (not save and params):
+            raise ValueError('owner_media_invalid')
+        return media_settings(db_path, values=params if save else None, include_voices=True)
 
     def _owner_ingress(self, connection, request):
         if not self.experimental_owner_ingress:

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { createPortal } from "react-dom";
 import { Bell, Pause, Play, Plus, SkipForward, Square, Timer, Volume2, VolumeX, X } from "lucide-react";
 import { daemonRequest, playAlertSound } from "./api";
+import { duration } from "./ownerReminderTime";
+import { ReminderWidget } from "./ReminderWidget";
 import { ReminderSchedule } from "./ReminderSchedule";
 import type { DesktopNotificationPreferences } from "./desktopNotifications";
 import "./owner-timers.css";
@@ -20,11 +22,7 @@ type TimerList = { sessions: TimerSession[]; cues: TimerCue[]; listening?: boole
 type Phase = { label: string; duration_ms: number };
 type Plan = { title: string; phases: Phase[]; repeats: number; omit_last: boolean };
 
-export function duration(ms: number) {
-  const seconds = Math.ceil(ms / 1000);
-  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-    .slice(seconds < 3600 ? 1 : 0).map(n => String(n).padStart(2, "0")).join(":");
-}
+export { duration } from "./ownerReminderTime";
 
 export function planDuration({ phases, repeats, omit_last }: Plan) {
   return phases.reduce((sum, p) => sum + p.duration_ms, 0) * repeats - (omit_last ? phases.at(-1)!.duration_ms : 0);
@@ -145,7 +143,9 @@ function useTimerWatch(owner: string) {
   return {watch, track, unverified};
 }
 
-export function OwnerTimers({ connected, timezone, preferences, owner, pendingRef }: {
+export function OwnerTimers({ connected, timezone, preferences, owner, pendingRef, widgetTarget, onConversation }: {
+  widgetTarget?: HTMLDivElement | null;
+  onConversation?: (originAt: string) => void;
   pendingRef?: React.Ref<HTMLDivElement>;
   connected: boolean; timezone: string; preferences: DesktopNotificationPreferences; owner: string;
 }) {
@@ -338,6 +338,10 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
       <Timer /><span>Reminders &amp; timers</span>
       {next && <small aria-hidden="true">{next.status === "paused" ? "Paused" : duration(next.phase_remaining_ms)}</small>}
     </button>
+    {widgetTarget && connected && !open && createPortal(
+      <ReminderWidget owner={owner} timezone={timezone} sessions={sessions} onConversation={onConversation}
+        manage={section => { setTab(section); setOpen(true); refresh.current(); }} />,
+      widgetTarget)}
     {createPortal(open ? <dialog className="time-panel" ref={dialog} aria-labelledby="timer-heading" onCancel={() => setOpen(false)}>
       <header className="time-row"><h2 id="timer-heading">Reminders &amp; timers</h2>
         <button aria-label="Close reminders and timers" onClick={() => setOpen(false)}><X /></button></header>
@@ -377,7 +381,9 @@ export function OwnerTimers({ connected, timezone, preferences, owner, pendingRe
           <small>Visual cues appear here on this Desktop. Keep it open and awake. Sleep, closing Desktop or muting the device can prevent alerts.</small>
         </div>
         {soundError && <p role="alert">Sound failed. Watch for visual cues.</p>}
-      </> : connected && <><div className="time-recovery" ref={pendingRef} /><ReminderSchedule timezone={timezone} owner={owner} /></>}
+      </> : connected && <><div className="time-recovery" ref={pendingRef} /><ReminderWidget owner={owner} timezone={timezone}
+        onConversation={onConversation && (at => { setOpen(false); onConversation(at); })} />
+        <ReminderSchedule timezone={timezone} owner={owner} /></>}
     </dialog> : alertsView && <div className="time-floating">{alertsView}</div>, document.body)}
   </>;
 }

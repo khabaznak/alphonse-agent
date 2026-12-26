@@ -70,6 +70,28 @@ def _allowed(conn, integration_id, provider_user_id, chat_id):
     return row
 
 
+def is_direct_submission(message):
+    """A linked sender can still be relaying material from a different author."""
+    return not any(key.startswith('forward_') or key in {
+        'is_automatic_forward', 'via_bot', 'sender_chat', 'sender_business_bot',
+        'business_connection_id', 'author_signature', 'via_business_bot',
+    } for key in message)
+
+
+def _direct_request(message):
+    # The queued plain text has no entity offsets. Never interpret a quote
+    # or a quoted caption as first-person authority for a schedule change.
+    if not is_direct_submission(message):
+        return False
+    for key in ('entities', 'caption_entities'):
+        entities = message.get(key, [])
+        if not isinstance(entities, list) or any(
+                not isinstance(entity, dict) or entity.get('type') in ('blockquote', 'expandable_blockquote')
+                for entity in entities):
+            return False
+    return True
+
+
 def enqueue_telegram_owner(queue: SQLiteMessageQueue, *, integration_id: str, update: dict,
                            attachment=None, expected_owner=None) -> str:
     """Persist one authenticated-by-caller update, without dispatching it.
@@ -123,7 +145,7 @@ def enqueue_telegram_owner(queue: SQLiteMessageQueue, *, integration_id: str, up
             return previous['message_id']
         message_id, event_id = uuid4().hex, str(uuid4())
         timestamp = datetime.now(timezone.utc).isoformat()
-        metadata = json.dumps({'intelligence_engine': 'single_loop_experimental',
+        metadata = json.dumps({'intelligence_engine': 'single_loop_experimental', 'telegram_direct': _direct_request(msg),
             'intelligence_schema_version': 1, 'routing_disposition': 'pdca_task', **media_metadata}, sort_keys=True)
         payload = [message_id, timestamp, prompt, owner['user_id'], '', '', '', '', metadata]
         conn.execute('''INSERT INTO v2_inbound_messages
@@ -139,6 +161,10 @@ def enqueue_telegram_owner(queue: SQLiteMessageQueue, *, integration_id: str, up
             source_id=f'inbound:{message_id}', timestamp=timestamp)
         if event is None:
             raise ValueError('telegram_owner_history_unavailable')
+        if attachment is not None and is_direct_submission(msg):
+            from alphonse.agent_v2.owner_image_history import retain_images
+            retain_images(conn, event, media_metadata['owner_media'],
+                          telegram=(owner, integration_id, chat_id, msg.get('date')))
         digest = _digest([payload, integration_id, provider_user_id, chat_id, provider_message_id,
                           update_id, owner['address_id'], owner['address_updated_at'],
                           owner['integration_updated_at'], owner['credential_generation'], event_id])
@@ -188,6 +214,15 @@ def verified_telegram_origin_locked(conn, message_id):
                                                'chat_id', 'provider_message_id', 'update_id')}
     except (ValueError, TypeError, KeyError, IndexError, sqlite3.Error):
         return None
+
+
+def direct_telegram_request_locked(conn, message_id):
+    """Only a verified, non-relayed inbound update can manage delegated checks."""
+    if not verified_telegram_origin_locked(conn, message_id):
+        return False
+    metadata = conn.execute('SELECT metadata_json FROM v2_inbound_messages WHERE message_id=?',
+                            (message_id,)).fetchone()
+    return bool(metadata and json.loads(metadata[0]).get('telegram_direct') is True)
 
 
 def telegram_cancelled_locked(conn, message_id):

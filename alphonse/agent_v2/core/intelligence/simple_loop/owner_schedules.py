@@ -1,6 +1,10 @@
 """Owner-scoped view of scheduled work and explicitly reported completions."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import re
+from zoneinfo import ZoneInfo
+
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 from alphonse.agent_v2.core.scheduled_tasks import ScheduledTaskStore, schedule_summary
 from alphonse.agent_v2.core.tools.registry import ToolDefinition
@@ -10,11 +14,85 @@ OWNER_SCHEDULES_TOOL_ID = 'native.owner_schedules'
 MAX_SCHEDULES = 100
 
 
+def schedule_arguments(*, desktop=False, telegram=False):
+    properties = {}
+    if desktop:
+        properties['review_commitments'] = {'const': True}
+    if telegram:
+        properties['receipt_due_at'] = {'type': 'string'}
+        properties['receipt_ids'] = {'type': 'array', 'items': {'type': 'string'}}
+        properties['subjects'] = {'type': 'array', 'items': {'type': 'string'}}
+    return {'type': 'object', 'properties': properties, 'additionalProperties': False}
+
+
+def receipt_target(arguments):
+    """An exact due instant with an explicit offset. Never guess from local time."""
+    if not isinstance(arguments, dict) or set(arguments) != {'receipt_due_at'}:
+        return None
+    value = arguments['receipt_due_at']
+    if not isinstance(value, str) or not re.fullmatch(
+            r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?'
+            r'(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])', value):
+        return None
+    try:
+        return datetime.fromisoformat(value).astimezone(timezone.utc)
+    except (ValueError, OverflowError):
+        return None
+
+
+def receipt_references(arguments, goal):
+    """Only compare references and distinguishing labels the owner supplied this turn."""
+    if not isinstance(arguments, dict) or set(arguments) != {'receipt_ids', 'subjects'}:
+        return False
+    ids, subjects = arguments['receipt_ids'], arguments['subjects']
+    if (not isinstance(goal, str) or not isinstance(ids, list) or not isinstance(subjects, list)
+            or not 0 < len(ids) == len(subjects) <= MAX_SCHEDULES):
+        return False
+    # Only bare references, never a component of a clock, date or amount.
+    # A compact comma-separated pair is indistinguishable from a decimal
+    # in some locales. The owner can disambiguate with spaces or # prefixes.
+    quoted_ids = set(re.findall(
+        r'(?<![\w+−\-./])(?<!\d[:,٫٬])[1-9][0-9]*(?!\w|[.:/,٫٬\-]\d)', goal))
+    return (all(isinstance(key, str) and key in quoted_ids for key in ids)
+            and len(set(ids)) == len(ids)
+            and all(isinstance(label, str) and label.strip() == label and re.search(r'\w', label)
+                    and mentions_subject(goal, label) for label in subjects)
+            and len({label.casefold() for label in subjects}) == len(subjects))
+
+
+def mentions_subject(text, subject):
+    return re.search(r'(?<!\w)' + re.escape(subject.casefold()) + r'(?!\w)', text.casefold()) is not None
+
+
+def telegram_receipts_locked(conn, task, arguments, now):
+    """Recompute the observation under the caller's private Telegram claim."""
+    from .owner_schedule_create import owner_schedule_timezone_locked
+    from .owner_telegram_reminders import planning_checks_locked, receipt_subjects_locked
+    if receipt_references(arguments, task.goal):
+        return {'status': 'complete', 'receipts': receipt_subjects_locked(
+            conn, task, now, arguments['receipt_ids'], arguments['subjects'])}
+    target = receipt_target(arguments)
+    if target is None:
+        raise ValueError('owner_schedules_unavailable')
+    zone = ZoneInfo(owner_schedule_timezone_locked(conn, task.user))
+    evidence = planning_checks_locked(conn, task, now, zone, schedule_read=True, target=target)
+    verified = evidence.get('accepted_due_local') or evidence.get('earlier_accepted_due_local')
+    return {'status': 'complete', 'receipt_verification': 'accepted' if verified else 'inconclusive',
+            **evidence}
+
+
 def execute_owner_schedules(arguments, *, context):
     """Read existing records; never create, run, or deliver scheduled work."""
     if arguments:
         from .owner_commitments import review_requested, review
-        if not review_requested(arguments) or context.cancellation_checker() is not False:
+        if not review_requested(arguments):
+            from .owner_telegram_ingress import telegram_owner_claim_transaction
+            if (context.cancellation_checker() is not False
+                    or context.task.metadata.get('telegram_direct') is not True):
+                raise ValueError('owner_schedules_unavailable')
+            with telegram_owner_claim_transaction(context.messages, context.claim_receipt, context.task) as conn:
+                return telegram_receipts_locked(conn, context.task, arguments, context.messages._owner_schedule_clock())
+        if context.cancellation_checker() is not False:
             raise ValueError('owner_schedules_unavailable')
         with context.messages.trusted_local_owner_claim_transaction(context.claim_receipt, context.task) as conn:
             return review(conn, context.task.user, context.messages._owner_schedule_clock())
@@ -90,7 +168,7 @@ def valid_schedules_observation(actor, arguments, observation, *, context):
 
 
 def build_owner_schedules_tool_definition():
-    schema = {'type': 'object', 'properties': {'review_commitments': {'const': True}}, 'additionalProperties': False}
+    schema = schedule_arguments(desktop=True, telegram=True)
     return ToolDefinition(descriptor=ToolDescriptor(tool_id=OWNER_SCHEDULES_TOOL_ID, name='owner_schedules',
         kind=ToolKind.NATIVE, description='List the owner’s new scheduled tasks, active or paused older schedules, retained completion logs and Desktop reminders. '
         'An uncertain execution proves neither an effect nor a need to alert the owner. '

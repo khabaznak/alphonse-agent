@@ -178,8 +178,16 @@ def test_owner_reminder_provider_boundary(tmp_path, monkeypatch, loopback, mode)
     class Provider:
         supports_image_input = False
         calls = 0
+        scope_checks = 0
 
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review') == 'schedule_scope':
+                self.scope_checks += 1
+                assert PROMPT in request.prompt
+                review = {'supported': True, 'requested_cadence': 'once',
+                          'wording_ok': True, 'minimum_delay_seconds': None}
+                return InferenceResult(json_value=review, raw_response=json.dumps(review),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
             self.calls += 1
             if self.calls == 1:
                 action = {'kind': 'tool', 'tool_id': 'native.scheduled_task', 'text': None,
@@ -262,10 +270,11 @@ def test_owner_reminder_provider_boundary(tmp_path, monkeypatch, loopback, mode)
                        for item in daemon.owner_recovery_list())
         assert loopback.sent[1:] == ([] if mode == 'revoked' else [('123', REMINDER)])
         assert provider.calls == (3 if mode == 'accepted' else 2)
+        assert provider.scope_checks == 1
         print(json.dumps(dict(case=mode, sends=loopback.sent, due=due.isoformat(), receipt=receipt(),
                               due_response=loopback.due_response, agenda=status, held_group=list(held),
                               scheduled_history=history.content if history else None,
-                              model_calls=provider.calls, blocked=blocked.is_set()), ensure_ascii=False))
+                              model_calls=provider.calls + provider.scope_checks, blocked=blocked.is_set()), ensure_ascii=False))
     finally:
         release.set()
         daemon.stop()

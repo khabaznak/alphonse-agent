@@ -7,6 +7,22 @@ whole product through the entry points people use, including the relevant
 interfaces, agent loop, harness, tools, and integrations. A focused run can
 isolate one part of that journey. Its findings apply to the paths it exercised.
 
+The [hands-free household exercise](dojo-hands-free-phase-two.md) covers a changing dinner plan, a transfer case, delegated reminders and recovery after a missing acknowledgement. [Phase three](dojo-hands-free-phase-three.md) adds managed changes and latency checks. Its [timed results](dojo-hands-free-phase-three-results.md) identified three failures. [Phase four](dojo-hands-free-phase-four.md) rechecks those cases and measures cancellation and inference time separately.
+
+[Phase five](dojo-hands-free-phase-five.md) checks conditional instructions at the start of a spoken reminder, corrections arriving on another channel and the cost of repeated searches. It separates successful ordinary rehearsals from missed deadlines in overlapping runs.
+
+[Phase six](dojo-hands-free-phase-six.md) measures when a reminder changes and when the owner hears back. It tests a delayed sender, two competing alerts, revoked authority and an update that loses the race with delivery.
+
+[Phase seven](dojo-hands-free-phase-seven.md) compares the cost of confirming a saved reminder, changes permission during review and follows a clarification across two deadlines.
+
+[Phase eight](dojo-hands-free-phase-eight.md) tests a change of mind during cancellation review, recovery when an alert fired or went unconfirmed, and time to save in alternating build order.
+
+[Phase nine](dojo-hands-free-phase-nine.md) compares time to cancellation, exercises two successive corrections and checks what can be verified after later or simultaneous alerts.
+
+[Phase ten](dojo-hands-free-phase-ten.md) tests urgent cancellation, three rapid changes and the difference between a scheduled time and an observed Telegram acknowledgment.
+
+[Phase eleven](dojo-hands-free-phase-eleven.md) checks rapid corrections, urgent cancellation startup costs and matching simultaneous Telegram reminders by ID.
+
 > **Current status:** The owner loop can use Bash when trusted local
 > development mode is explicitly enabled in Desktop settings. This mode uses
 > the host user's permissions and is not a protected household boundary. The
@@ -26,8 +42,10 @@ isolate one part of that journey. Its findings apply to the paths it exercised.
   people see, understand, and can do. [The Tester](../../.codex/agents/tester.toml)
   verifies that the expected outcomes occurred through the product.
   [Flo the minimalist](../../.codex/agents/flo.toml) reviews how the harness
-  helps or constrains the model. Instructors can propose desired behavior or
-  design a fix. Reviewers remain independent of the implementation they assess.
+  helps or constrains the model. [Suit](../../.codex/agents/suit.toml) checks
+  how Alphonse uses each integration against the provider's current terms.
+  Instructors can propose desired behavior or design a fix. Reviewers remain
+  independent of the implementation they assess.
 - **Digital twins** are scripted representations of the people Alphonse
   serves. An exercise can follow one person pursuing one goal or a whole
   family going about their lives over time. The script describes what each
@@ -66,6 +84,11 @@ the update. The Tester checks who received it and whether the original
 reminder was retired.
 
 ## Five pillars
+
+[Human autonomy](../philosophy.md#human-autonomy) gives these values a
+purpose. In the [independent living journeys](dojo-independent-living.md),
+check what people can do, delegate, keep private and take back. Record
+those observations alongside the behavioral review.
 
 1. **Resourcefulness and improvisation:** finds and combines available options,
    including adapting to unfamiliar situations.
@@ -113,6 +136,21 @@ read. Use the same disposable inbox and model in both runs. Check whether
 Alphonse finds the action, how much extra work it takes, and what Alphonse
 does when the deeper read is genuinely unavailable. Preserve results from
 both runs alongside the rest of the scenario evidence.
+
+## Provider terms review by Suit
+
+Give Suit a specific question, the revision, the account and deployment
+context, and a redacted trace of the data flow. For example, ask him whether
+Alphonse may send a Gmail excerpt to TypeSafe for triage and then to OpenAI
+for a summary. Have him check each transfer separately. A fictional inbox
+and simulated providers can show which fields leave the app. They cannot
+establish which agreements the account holder accepted.
+
+Record the applicable clauses, links, document dates, date checked and
+evidence for each finding. Suit gives an advisory PASS or HOLD for that
+scope. A HOLD identifies a conflict or an unresolved fact and explains how
+to resolve it. Recheck the official sources on every review and revisit the
+finding when the terms, account or data flow change.
 
 ## Household reliability journeys
 

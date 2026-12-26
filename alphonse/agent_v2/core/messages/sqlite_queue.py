@@ -204,6 +204,9 @@ class SQLiteMessageQueue:
                 source_id=f'inbound:{message_id}', timestamp=timestamp)
             if event is None:
                 raise ValueError('owner_ingress_history_unavailable')
+            if attachments is not None:
+                from alphonse.agent_v2.owner_image_history import retain_images
+                retain_images(conn, event, media['owner_media'])
             digest = _owner_ingress_digest(payload, 1, event.event_id)
             conn.execute('''INSERT INTO v2_trusted_owner_ingress
                 (message_id,owner_id,peer_uid,payload_sha256,created_at,history_version,history_event_id)

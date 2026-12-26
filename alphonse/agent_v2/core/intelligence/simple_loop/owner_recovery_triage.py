@@ -81,9 +81,10 @@ def recovery_rows(
     reminder_prompt = ("""CASE WHEN t.scheduled_task_id IS NOT NULL THEN 'Telegram reminder · ' || substr(r.text,1,220)
         ELSE 'Telegram response' END""" if has_schedules else "'Telegram response'")
     reminder_time = 't.created_at' if has_schedules else 'NULL'
+    reminder_due = 't.next_run_at' if has_schedules else 'NULL'
     pending_reminder = "OR t.status='active'" if has_schedules else ''
     replies = read(f"""SELECT r.message_id,r.owner_id,r.rowid AS sequence,r.status,
-            {reminder_prompt} AS prompt,{excerpt} AS original_prompt,
+            {reminder_prompt} AS prompt,{excerpt} AS original_prompt,{reminder_due} AS reminder_due_at,
             COALESCE({observed_at},q.timestamp,{reminder_time}) AS requested_at
         FROM v2_owner_telegram_replies r
         LEFT JOIN v2_inbound_messages q ON q.message_id=r.message_id AND q.user_id=r.owner_id

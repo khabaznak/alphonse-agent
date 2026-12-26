@@ -636,8 +636,23 @@ def test_compaction_preserves_the_next_search_offset_within_utf8_budget():
     projected = json.loads(compacted)
     assert projected['next_offset'] == projected['checked_matches'] == 30
     assert projected['total_matches'] == 92 and projected['scope'] == scope
-    assert projected['locators'][0]['rank'] == 30
+    # An open page preserves its best matches and the cursor for the next page.
+    assert projected['locators'][0]['rank'] == 1
     assert len(projected['locators']) + projected['locators_omitted'] == 30
+
+
+def test_compaction_keeps_later_hits_accessible_after_assembling_search_pages():
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_conversation_coverage import compact_conversation_search
+
+    content = json.dumps({'status': 'found', 'total_matches': 31,
+                          'results': [{'rank': rank, 'source_id': f'conversation:{rank}',
+                                       'speaker': 'user', 'excerpt': '灯' * 256}
+                                      for rank in range(1, 32)]}, ensure_ascii=False)
+    compacted = compact_conversation_search(content, 512)
+    assert len(compacted.encode('utf-8')) <= 512
+    projected = json.loads(compacted)
+    assert projected['locators'][0]['rank'] == 31
+    assert len(projected['locators']) + projected['locators_omitted'] == 31
 
 
 def test_interleaved_searches_continue_with_their_own_offsets(tmp_path):

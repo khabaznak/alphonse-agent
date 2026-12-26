@@ -18,6 +18,14 @@ describe("conversation content", () => {
       expect(html).toContain("Plan for January 2027.");
       expect(html).toContain('<details class="message-clock"><summary>Clock details</summary>' + note + "</details>");
     }
+    for (const label of ["Host clock observed as of", "Hora del sistema al consultar el reloj"]) {
+      const localized = render({ id: "owner:a", role: "assistant", reply_language: "es-MX",
+        content: "Revisa el horno a las 20:10.\n\n" + label + ": " + second });
+      expect(localized).toContain("Detalles del reloj");
+      expect(localized).toContain(second);
+      expect(localized).not.toContain("Host clock");
+      expect(localized).toContain("Revisa el horno a las 20:10.");
+    }
     expect(render({ id: "u", role: "user", content })).not.toContain("<details");
     expect(render({ id: "a", role: "assistant", content: content + " Keep this visible." })).not.toContain("<details");
     expect(render({ id: "a", role: "assistant", content, private_reply_plain_text: true })).not.toContain("<details");

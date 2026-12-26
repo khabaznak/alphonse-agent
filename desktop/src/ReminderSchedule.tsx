@@ -3,6 +3,7 @@ import { Plus } from "lucide-react";
 import { daemonRequest } from "./api";
 import { inspectPendingReminder, readOpenReminders, readPendingReminder, submitPendingReminder } from "./ownerReminderSubmission";
 import { useReminderPages } from "./ReminderPages";
+import { OwnerReminderGrants } from "./OwnerReminderGrants";
 
 type Reminder = {
   id: string; message: string; due_at: string; state: "pending" | "offered";
@@ -186,6 +187,7 @@ export function ReminderSchedule({ timezone, owner }: { timezone: string; owner:
   }
 
   return <>
+    <OwnerReminderGrants key={owner} />
     <p>Private alerts on this Desktop while it’s open. Times below use {timezone}.</p>
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">Reminder status unavailable. <button onClick={refresh}>Retry</button></p>}

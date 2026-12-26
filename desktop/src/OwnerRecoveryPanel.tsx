@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { decodeOwnerDeferral, formatOwnerDeferralTime, ownerDeferralCopy, ownerRecoveryBatchSize, type OwnerRecoveryItem } from "./ownerRecovery";
+import { triageOwnerRecovery, decodeOwnerDeferral, formatOwnerDeferralTime, ownerDeferralCopy, ownerRecoveryBatchSize, type OwnerRecoveryItem } from "./ownerRecovery";
 import type { OwnerRequest } from "./ownerConversation";
 import { ConversationWorkLog } from "./ConversationWorkLog";
 import { ownerReadbackCopy } from "./ownerReadbackCopy";
@@ -23,7 +23,8 @@ const labels: Record<string, string> = {
 
 const noStopStatuses = new Set(["action_unconfirmed", "telegram_delivery_unconfirmed", "telegram_reply_unavailable", "telegram_reconciliation_required", "effect_committed"]);
 
-function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, workLogRequest, timezone, workLogHistoryRevision, selection }: {
+function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, workLogRequest, timezone, workLogHistoryRevision, selection, action }: {
+  action?: React.ReactNode;
   item: OwnerRecoveryItem; ordinal: number; stopping: string; actionsEnabled: boolean; onStop: (id: string) => void; onShow: (id: string) => void; workLogRequest?: OwnerRequest;
   timezone: string;
   workLogHistoryRevision?: number;
@@ -68,10 +69,17 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
     ? "Answer unavailable; request expired" : (labels[item.status] || "Outcome unavailable"));
   const statusId = `owner-recovery-status-${item.message_id}`;
   const detailsId = `owner-recovery-details-${item.message_id}`;
+  const delivery = item.status === "telegram_delivery_unconfirmed";
+  const spanish = delivery && typeof navigator !== "undefined" && navigator.language?.split("-")[0] === "es";
+  const deliveryGuidance = item.reminder_due_at
+    ? spanish ? "Revisa el chat y, si aún hace falta, pon una alarma de respaldo. El aviso no se repetirá automáticamente."
+      : "Check the chat and set a backup alarm if still needed. The reminder will not be sent again automatically."
+    : spanish ? "Revisa el chat antes de volver a preguntar. La respuesta no se enviará de nuevo automáticamente."
+      : "Check the chat before asking again. The response may have been sent. It will not be sent again automatically.";
   const description = readback?.guidance ?? (item.status === "action_unconfirmed"
       ? "Check the relevant device or service before trying again."
-    : item.status === "telegram_delivery_unconfirmed"
-      ? "The response may have been sent. It will not be sent again automatically."
+    : delivery
+      ? deliveryGuidance
       : item.status === "telegram_reconciliation_required"
         ? "The response will not be sent again automatically."
         : item.status === "pending" && !canStop
@@ -94,8 +102,11 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
       <h3 id={`owner-recovery-prompt-${item.message_id}`}>{title}</h3>
       <p className="owner-request-meta">{channel}{item.requested_at && <> · <time dateTime={item.requested_at}>{requestedAt}</time></>}</p>
       {Array.from(item.prompt).length >= 240 && <p className="owner-request-excerpt-note">Request text may be shortened.</p>}
-      <p className="owner-request-status" id={statusId}><strong lang={actionCopy?.language}>{status}</strong></p>
-      {description && <p id={detailsId} lang={readback?.language}>{description}</p>}
+      <p className="owner-request-status" id={statusId}><strong lang={spanish ? "es" : actionCopy?.language}>
+        {spanish ? "Envío por Telegram sin confirmar" : status}</strong>
+        {item.reminder_due_at && <> · {spanish ? "Programado para" : "Due"} <time dateTime={item.reminder_due_at}>
+          {formatOwnerDeferralTime(item.reminder_due_at, timezone, spanish ? "es" : "en")}</time></>}</p>
+      {description && <p id={detailsId} lang={spanish ? "es" : readback?.language}>{description}</p>}
       {deferral && parked && <div id={detailsId} lang={parked.language}>
         <p><time dateTime={deferral.resume_at}>{formatOwnerDeferralTime(deferral.resume_at, timezone, parked.language)}</time></p>
         <p><strong>{parked.condition}</strong><br /><span dir="auto">{deferral.condition}</span></p>
@@ -103,6 +114,7 @@ function RequestCard({ item, ordinal, stopping, actionsEnabled, onStop, onShow, 
       {item.committed_effect && <p>Scheduled task: {item.committed_effect.name}.{item.committed_effect.execution_may_have_started && " The task may already have started."}</p>}
     </div>
     <div className="owner-request-card-actions">
+      {action}
       {selection && <button type="button" className="wd-button owner-recovery-row-action" disabled={!actionsEnabled}
         aria-disabled={selection.disabled} aria-label={`${item.dismissed ? "Restore" : "Dismiss"} ${requestLabel}`}
         onClick={selection.onTriage}>{item.dismissed ? "Restore" : "Dismiss"}</button>}
@@ -339,4 +351,38 @@ export function OwnerRecovery({ items, stopping, actionsEnabled = true, timezone
     {!showingDismissed && deferred.length > 0 && <><h3>Deferred requests</h3><ul className="owner-request-list">{deferred.map(renderCard)}</ul></>}
     {!showingDismissed && earlier.length > 0 && <details><summary>Other earlier requests ({earlier.length})</summary><ul className="owner-request-list">{earlier.map(renderCard)}</ul></details>}
   </section>;
+}
+
+
+/** A scheduled send has no matching inbound message in the timeline. */
+export function ReminderDeliveryNotice({ item, timezone, request, refresh }: {
+  item: OwnerRecoveryItem; timezone: string; request: OwnerRequest; refresh: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  async function change() {
+    if (busy) return;
+    setBusy(true);
+    setFailed(false);
+    try {
+      await triageOwnerRecovery(request, [item.message_id], item.dismissed ? { dismissed: false }
+        : { dismissed: true, expectedStatuses: { [item.message_id]: item.status } });
+      await refresh();
+    } catch {
+      setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const spanish = typeof navigator !== "undefined" && navigator.language?.split("-")[0] === "es";
+  const action = <button type="button" className="secondary" disabled={busy} onClick={change}>
+    {spanish ? (item.dismissed ? "Restaurar aviso" : "Descartar aviso") : (item.dismissed ? "Restore notice" : "Dismiss notice")}
+  </button>;
+  return <div className="reminder-delivery-notice">
+    {item.dismissed ? <div role="status">{spanish ? "Aviso descartado." : "Reminder notice dismissed."} {action}</div>
+      : <ul className="owner-request-list"><RequestCard item={item} ordinal={1} actionsEnabled stopping=""
+          timezone={timezone} onStop={() => {}} onShow={() => {}} action={item.can_dismiss && action} /></ul>}
+    {failed && <p role="alert">{spanish ? "No se pudo actualizar el aviso. Revisa su estado antes de volver a intentarlo."
+      : "Could not update this notice. Check its current status before trying again."}</p>}
+  </div>;
 }

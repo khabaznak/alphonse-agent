@@ -74,6 +74,16 @@ to test a simpler design with household protections enforced. Keep Flo
 independent of the implementation under review. See the
 [Dojo review guide](docs/agent-loop/dojo.md#harness-review-by-flo).
 
+### Suit
+
+Use [Suit](.codex/agents/suit.toml) for independent reviews of provider terms
+in integration designs and Dojo rehearsals. Bring him in when a change affects
+who can use a service, how Alphonse accesses it, or where household data goes.
+He checks current official terms for OpenAI, TypeSafe and any other providers
+involved, cites the relevant clauses and recommends a fix or a focused
+question for counsel. Keep his [advisory review](docs/agent-loop/dojo.md#provider-terms-review-by-suit)
+independent of implementation.
+
 ### The Dojo
 
 Use the [Dojo guide](docs/agent-loop/dojo.md) to rehearse realistic situations

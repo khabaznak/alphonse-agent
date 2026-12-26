@@ -3,6 +3,11 @@
 Alphonse is a local-first household assistant. This repository contains the
 Python daemon and Desktop app.
 
+The [vision](docs/vision.md) and [philosophy](docs/philosophy.md) explain
+how Alphonse should help people live independently and care for one another
+across homes. The [household federation proposal](docs/design/household-federation.md)
+describes the longer-term design and identifies what remains unverified.
+
 ## Run locally
 
 Install the Python dependencies, then launch the Desktop app from `desktop/`:

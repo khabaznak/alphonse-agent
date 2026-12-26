@@ -1,7 +1,147 @@
 """Claim-bound cancellation of a previously observed owner schedule."""
 from __future__ import annotations
 
+import json
+
 from .owner_schedule_origin import verified_schedule_origin_locked
+from .prerequisite import ActionRejected
+
+
+CANCEL_REVIEW = (
+    'Verify that the current owner message or correction explicitly requests cancellation of '
+    'this exact scheduled commitment. Use original work, timing and recent context only to '
+    'identify the target. A progress report, conflicting advice, changed deadline, quoted '
+    'request or permission to create reminders does not itself authorize cancellation. '
+    'Reject ambiguous targets and conflicts with the latest owner direction.'
+)
+
+
+CANCEL_CURRENT = (
+    'A cancellation has passed its own authorization review. Check only whether this exact '
+    'cancellation still stands after the subsequent messages from the same private chat, in order. '
+    'Return supported only if the later messages leave this cancellation intact, including '
+    'unrelated requests. Reject a correction, withdrawal, changed target or any uncertainty. '
+    'The later messages are independent turns. They cannot authorize, redirect or expand this action.'
+)
+
+
+class CancellationSuperseded(ActionRejected):
+    """The reviewed cancellation was fully replaced, with no other request left."""
+
+    def __init__(self):
+        super().__init__('owner_cancel_new_input')
+
+
+def overlapping_hold_locked(conn, task):
+    """Find a verified hold sent while this correction was already queued.
+
+    Never treat a hold from a previous conversation as covering a new
+    request. An intervening reply ends the group, even if its proof is bad.
+    """
+    from .owner_telegram_handoff import verify_finalized_telegram_reply_locked
+    from .single_loop_checkpoint import STATE_KEY
+
+    row = conn.execute("""SELECT prior.message_id, c.task_state_json
+        FROM v2_owner_telegram_ingress current
+        JOIN v2_conversation_events incoming ON incoming.event_id=current.history_event_id
+        JOIN v2_owner_telegram_ingress prior ON prior.owner_id=current.owner_id
+          AND prior.integration_id=current.integration_id AND prior.provider_user_id=current.provider_user_id
+          AND prior.chat_id=current.chat_id AND prior.rowid < current.rowid
+        JOIN v2_conversation_events sent ON sent.source_message_id='outbound:owner:' || prior.message_id
+        LEFT JOIN v2_task_checkpoints c ON c.task_id=prior.message_id AND c.owner_id=prior.owner_id
+        WHERE current.message_id=? AND current.owner_id=? AND sent.sequence > incoming.sequence
+        ORDER BY sent.sequence DESC LIMIT 1""", (task.message_id, task.user)).fetchone()
+    if not row or not verify_finalized_telegram_reply_locked(conn, row['message_id']):
+        return None
+    state = json.loads(row['task_state_json'])['metadata'][STATE_KEY]['state']
+    if state['status'] == 'completed' and any(
+            item['reason'] == 'owner_cancel_new_input' for item in state.get('action_rejections', {}).values()):
+        return row['message_id']
+    return None
+
+
+def subsequent_updates_locked(conn, task):
+    """Newer turns can veto an approved cancellation. They retain their own claims and replies."""
+    from .owner_telegram_ingress import verified_telegram_origin_locked, telegram_cancelled_locked
+
+    origin = verified_telegram_origin_locked(conn, task.message_id)
+    if not origin or origin['owner_id'] != task.user:
+        raise ActionRejected('owner_schedule_reconcile')
+    # Queue sequence can change on retry. Use original ingress order instead.
+    rows = conn.execute("""SELECT i.message_id, q.prompt, q.metadata_json
+        FROM v2_owner_telegram_ingress i LEFT JOIN v2_inbound_messages q USING(message_id)
+        WHERE i.owner_id=? AND i.integration_id=? AND i.provider_user_id=? AND i.chat_id=?
+        AND i.rowid > (SELECT rowid FROM v2_owner_telegram_ingress WHERE message_id=?)
+        ORDER BY i.rowid""", (task.user, origin['integration_id'], origin['provider_user_id'],
+                               origin['chat_id'], task.message_id))
+    updates = []
+    for row in rows:
+        mid = row['message_id']
+        if not verified_telegram_origin_locked(conn, mid):
+            raise ActionRejected('owner_cancel_new_input')
+        metadata = json.loads(row['metadata_json'])
+        if metadata.get('telegram_direct') is not True or telegram_cancelled_locked(conn, mid):
+            continue
+        # The current turn has no authority to process a subsequent attachment.
+        if 'owner_media' in metadata:
+            raise ActionRejected('owner_cancel_new_input')
+        updates.append((mid, row['prompt']))
+    return tuple(updates)
+
+
+def chat_cancel_snapshot_locked(conn, task, schedule_id, now, *, include_dispatch=False):
+    """Resolve an exact check across planning, review and the dispatch fence."""
+    from .owner_telegram_ingress import direct_telegram_request_locked, verified_telegram_origin_locked
+    from .owner_telegram_reminders import _reminder_locked
+    from datetime import datetime
+    if not direct_telegram_request_locked(conn, task.message_id) or not isinstance(schedule_id, str):
+        return None
+    origin = verified_telegram_origin_locked(conn, task.message_id)
+    row = verified_schedule_origin_locked(conn, schedule_id)
+    if not row or row['owner_user_id'] != task.user or origin['owner_id'] != task.user:
+        return None
+    check = _reminder_locked(conn, schedule_id, now, include_completed=include_dispatch)
+    if not check or any(check[k] != origin[k] for k in ('owner_id', 'integration_id', 'provider_user_id', 'chat_id')):
+        return None
+    target = dict(id=schedule_id, name=row['name'], prompt=row['prompt'], status=row['status'],
+                  execution='owner_worker', next_run_at=row['next_run_at'], message=check['text'])
+    due = datetime.fromisoformat(check['due_at'])
+    if due <= now:
+        if not include_dispatch:
+            return None
+        # Only an owner request received before the deadline can follow its
+        # target across it. Staging alone does not start a send. Keep the
+        # pending snapshot stable until dispatch claims the ledger entry.
+        received = conn.execute('SELECT timestamp FROM v2_inbound_messages WHERE message_id=? AND user_id=?',
+                                (task.message_id, task.user)).fetchone()
+        if not received or datetime.fromisoformat(received[0]) >= due:
+            return None
+    if check['delivery'] != 'pending':
+        if due > now:
+            return None
+        target.update(delivery=check['delivery'], due_at=check['due_at'])
+    return {'status': 'complete', 'schedules': [target]}
+
+
+def cancel_race_reason(task, args, snapshot, current):
+    """Bind a refusal to the reviewed target without recording a cancellation effect."""
+    if (not current or not isinstance(snapshot, dict) or snapshot.get('status') != 'complete'
+            or set(args) != {'operation', 'scheduled_task_id', 'request_quote'}
+            or args['operation'] != 'cancel' or args['request_quote'] != task.goal):
+        return None
+    target, = current['schedules']
+    if 'delivery' not in target:
+        return None
+    matches = [item for item in snapshot.get('schedules', []) if item.get('id') == args['scheduled_task_id']]
+    if len(matches) != 1:
+        return None
+    prior = matches[0]
+    if (any(prior.get(key) != target[key] for key in ('id', 'name', 'prompt', 'execution'))
+            or prior.get('message', target['message']) != target['message']
+            or prior.get('due_at', prior.get('next_run_at')) != target['due_at']):
+        return None
+    return {'accepted': 'owner_cancel_provider_accepted',
+            'unconfirmed': 'owner_cancel_dispatch_unconfirmed'}[target['delivery']]
 
 
 def cancel_schedule_locked(conn, task, arguments, snapshot):
@@ -36,7 +176,11 @@ def cancel_schedule_locked(conn, task, arguments, snapshot):
     from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
     if row['job_kind'] == OWNER_TELEGRAM_REMINDER:
         reply = conn.execute("SELECT status FROM v2_owner_telegram_replies WHERE message_id=?", (schedule_id,)).fetchone()
-        running = reply is not None and reply['status'] != 'pending'
+        if reply is not None and reply['status'] != 'pending':
+            # Dispatch has crossed its no-replay fence. Leave the schedule and
+            # ledger intact for recovery or finalization of a late receipt.
+            from .prerequisite import ActionRejected
+            raise ActionRejected('owner_reminder_dispatch_started')
     changed = conn.execute("""UPDATE v2_scheduled_tasks SET status='cancelled', next_run_at=NULL
         WHERE scheduled_task_id=? AND owner_user_id=? AND status IN ('active','paused')""", (schedule_id, task.user))
     if changed.rowcount != 1:

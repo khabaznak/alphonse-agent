@@ -1,0 +1,23 @@
+.tools-settings .voice-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  min-width: 0;
+}
+.voice-choice label { min-width: 0; }
+.voice-choice select { width: 100%; }
+.voice-choice .voice-preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 34px;
+  color: var(--text);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.voice-choice .voice-preview:hover:not(:disabled) { background: var(--accent-soft); }
+.voice-choice audio, .voice-choice small { grid-column: 1 / -1; width: 100%; }
+.voice-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.45; }

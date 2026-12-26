@@ -21,6 +21,24 @@ from .owner_gmail_search import (
 )
 
 
+def history_reply_languages(conn, owner, events):
+    """Return only the language tag for each matching private owner answer."""
+    from .candidate_decision_policy import reply_language_tag
+
+    event_ids = {event.source_message_id.removeprefix('outbound:owner:'): event.event_id
+                 for event in events if event.owner_user_id == owner and event.role == 'assistant'
+                 and event.visibility == 'private'
+                 and re.fullmatch(r'outbound:owner:[0-9a-f]{32}', event.source_message_id)}
+    if not event_ids:
+        return {}
+    rows = conn.execute("""SELECT task_id,
+        CASE WHEN json_valid(task_state_json)
+             THEN json_extract(task_state_json, '$.metadata.owner_reply_language.tag') END
+        FROM v2_task_checkpoints WHERE owner_id=? AND task_id IN (SELECT value FROM json_each(?))""",
+        (owner, json.dumps(list(event_ids))))
+    return {event_ids[mid]: tag for mid, value in rows if (tag := reply_language_tag(value))}
+
+
 def render_private_card(message_id, response, observations, timezone_name, *, language=None):
     observations = {ref: item for ref, item in observations.items() if 'tool_outcome' not in item}
     searches = [item['gmail_search_observation'] for item in observations.values()
@@ -242,7 +260,37 @@ def finalized_owner_history_replacement(conn, owner, bindings, content, *, prese
     return _gmail_history_replacement(conn, owner, bindings, content, presented_at=presented_at)
 
 
-def redactions_for_desktop_history(queue, *, owner, events, connection=None):
+def _read_locators(conn, owner, reply, bindings, before):
+    """Offer direct reads from a verified reply, never its saved search hits or message bodies."""
+    reads = {}
+    for binding in bindings.values():
+        if binding.get('tool_id') != READ_MEMORY_SOURCE_TOOL_ID or not binding.get('conversation_window'):
+            continue
+        ids = owner_history_source_ids(owner, binding)
+        if ids and not binding['conversation_window']['start']:
+            reads[ids[0]] = binding['arguments']
+    if not reads:
+        return []
+    # Check that the source is still the owner's private message in this
+    # project. Later activity is a reason to verify, never evidence of its topic.
+    rows = conn.execute("""SELECT s.event_id, EXISTS (
+            SELECT 1 FROM v2_conversation_events n WHERE n.owner_user_id=s.owner_user_id
+                AND n.project_id=s.project_id AND n.source=s.source AND n.role='user'
+                AND n.visibility='private' AND n.shared_with='[]'
+                AND n.sequence>previous.sequence AND n.sequence<current.sequence) AS changed
+        FROM v2_conversation_events s
+        JOIN v2_conversation_events previous ON previous.source_message_id=? AND previous.owner_user_id=s.owner_user_id
+        JOIN v2_conversation_events current ON current.source_message_id=? AND current.owner_user_id=s.owner_user_id
+        WHERE s.owner_user_id=? AND s.project_id=? AND s.role='user'
+          AND s.visibility='private' AND s.shared_with='[]' AND s.sequence<previous.sequence
+          AND s.event_id IN (SELECT value FROM json_each(?)) ORDER BY s.sequence DESC""",
+        ('inbound:' + reply.source_message_id.removeprefix('outbound:owner:'), 'inbound:' + before,
+         owner, reply.project_id, json.dumps(list(reads))))
+    return [dict(source_id=reads[event_id]['source_id'], neighbors=reads[event_id].get('neighbors', 0),
+                 **({'later_activity': True} if changed else {})) for event_id, changed in rows]
+
+
+def redactions_for_desktop_history(queue, *, owner, events, connection=None, read_locators=None, before=None):
     from .owner_atomic_checkpoint import _finalized_owner_reply
 
     if type(queue) is not SQLiteMessageQueue or not queue.experimental_claim_fencing:
@@ -284,6 +332,8 @@ def redactions_for_desktop_history(queue, *, owner, events, connection=None):
                     conn, owner, bindings, event.content, presented_at=datetime.fromisoformat(event.created_at))
                 if replacement is not None:
                     replacements[event.event_id] = replacement
+                elif read_locators is not None and before:
+                    read_locators[event.event_id] = _read_locators(conn, owner, event, bindings, before)
             except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
                 replacements[event.event_id] = placeholder
     return replacements

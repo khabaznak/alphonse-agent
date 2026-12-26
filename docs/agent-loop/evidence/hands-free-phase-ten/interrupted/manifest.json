@@ -1,0 +1,190 @@
+[
+  {
+    "name": "qualification-gap_followup",
+    "tree": "fc9b181cd476999e89c485d7deebeab9bfe0d36cc2e72829603a4595dddf0a0e",
+    "last_event": "projection",
+    "errors": [
+      "provider_timeout"
+    ],
+    "decisions": 8,
+    "failures": 1,
+    "router_seconds": 108.22279733419418,
+    "input_tokens": 125924,
+    "output_tokens": 572
+  },
+  {
+    "name": "qualification-gap_reverse",
+    "tree": "fc9b181cd476999e89c485d7deebeab9bfe0d36cc2e72829603a4595dddf0a0e",
+    "last_event": "model_failure",
+    "errors": [
+      "provider_timeout"
+    ],
+    "decisions": 3,
+    "failures": 1,
+    "router_seconds": 61.08863820810802,
+    "input_tokens": 47382,
+    "output_tokens": 322
+  },
+  {
+    "name": "qualification-intervening",
+    "tree": "fc9b181cd476999e89c485d7deebeab9bfe0d36cc2e72829603a4595dddf0a0e",
+    "last_event": "model_decision",
+    "errors": [],
+    "decisions": 3,
+    "failures": 0,
+    "router_seconds": 77.88179729017429,
+    "input_tokens": 46806,
+    "output_tokens": 318
+  },
+  {
+    "name": "qualification-reversal",
+    "tree": "fc9b181cd476999e89c485d7deebeab9bfe0d36cc2e72829603a4595dddf0a0e",
+    "last_event": "progress",
+    "errors": [
+      "provider_timeout"
+    ],
+    "decisions": 12,
+    "failures": 1,
+    "router_seconds": 118.06839029141702,
+    "input_tokens": 189327,
+    "output_tokens": 797
+  },
+  {
+    "name": "qualification-simultaneous",
+    "tree": "fc9b181cd476999e89c485d7deebeab9bfe0d36cc2e72829603a4595dddf0a0e",
+    "last_event": "model_failure",
+    "errors": [
+      "provider_timeout"
+    ],
+    "decisions": 2,
+    "failures": 1,
+    "router_seconds": 60.51553566684015,
+    "input_tokens": 30067,
+    "output_tokens": 181
+  },
+  {
+    "name": "qualification-switch",
+    "tree": "fc9b181cd476999e89c485d7deebeab9bfe0d36cc2e72829603a4595dddf0a0e",
+    "last_event": "model_decision",
+    "errors": [],
+    "decisions": 1,
+    "failures": 0,
+    "router_seconds": 25.052577333059162,
+    "input_tokens": 16918,
+    "output_tokens": 141
+  },
+  {
+    "name": "qualification-switch_planner",
+    "tree": "fc9b181cd476999e89c485d7deebeab9bfe0d36cc2e72829603a4595dddf0a0e",
+    "last_event": "finished",
+    "errors": [
+      "provider_timeout",
+      "provider_timeout"
+    ],
+    "decisions": 7,
+    "failures": 2,
+    "router_seconds": 131.25416524894536,
+    "input_tokens": 109680,
+    "output_tokens": 562
+  },
+  {
+    "name": "qualification-unrelated_planner",
+    "tree": "fc9b181cd476999e89c485d7deebeab9bfe0d36cc2e72829603a4595dddf0a0e",
+    "last_event": "missed_window",
+    "errors": [
+      "provider_error"
+    ],
+    "decisions": 3,
+    "failures": 1,
+    "router_seconds": 78.39095366699621,
+    "input_tokens": 47387,
+    "output_tokens": 325
+  },
+  {
+    "name": "qualification-withdraw",
+    "tree": "fc9b181cd476999e89c485d7deebeab9bfe0d36cc2e72829603a4595dddf0a0e",
+    "last_event": "finished",
+    "errors": [
+      "provider_timeout"
+    ],
+    "decisions": 0,
+    "failures": 1,
+    "router_seconds": 40.38609274988994,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  {
+    "name": "concise-ambiguous",
+    "tree": "cd8e8fb4703fc43727d14c0b682d8088eea9ae2848ec6fb5e589f38a43a99a4a",
+    "last_event": "real_review",
+    "errors": [],
+    "decisions": 0,
+    "failures": 0,
+    "router_seconds": 0,
+    "input_tokens": 0,
+    "output_tokens": 0
+  },
+  {
+    "name": "concise-reversal",
+    "tree": "cd8e8fb4703fc43727d14c0b682d8088eea9ae2848ec6fb5e589f38a43a99a4a",
+    "last_event": "model_decision",
+    "errors": [
+      "provider_timeout"
+    ],
+    "decisions": 7,
+    "failures": 1,
+    "router_seconds": 125.57615762366913,
+    "input_tokens": 108894,
+    "output_tokens": 562
+  },
+  {
+    "name": "concise-switch",
+    "tree": "cd8e8fb4703fc43727d14c0b682d8088eea9ae2848ec6fb5e589f38a43a99a4a",
+    "last_event": "finished",
+    "errors": [
+      "provider_timeout"
+    ],
+    "decisions": 3,
+    "failures": 1,
+    "router_seconds": 83.9568748336751,
+    "input_tokens": 47396,
+    "output_tokens": 325
+  },
+  {
+    "name": "concise-switch_planner",
+    "tree": "cd8e8fb4703fc43727d14c0b682d8088eea9ae2848ec6fb5e589f38a43a99a4a",
+    "last_event": "model_decision",
+    "errors": [],
+    "decisions": 1,
+    "failures": 0,
+    "router_seconds": 31.320551249897107,
+    "input_tokens": 16924,
+    "output_tokens": 141
+  },
+  {
+    "name": "concise-triple",
+    "tree": "cd8e8fb4703fc43727d14c0b682d8088eea9ae2848ec6fb5e589f38a43a99a4a",
+    "last_event": "model_decision",
+    "errors": [
+      "provider_timeout"
+    ],
+    "decisions": 13,
+    "failures": 1,
+    "router_seconds": 155.2929159172345,
+    "input_tokens": 207239,
+    "output_tokens": 901
+  },
+  {
+    "name": "concise-withdraw",
+    "tree": "cd8e8fb4703fc43727d14c0b682d8088eea9ae2848ec6fb5e589f38a43a99a4a",
+    "last_event": "finished",
+    "errors": [
+      "provider_timeout"
+    ],
+    "decisions": 1,
+    "failures": 1,
+    "router_seconds": 49.13658991619013,
+    "input_tokens": 16920,
+    "output_tokens": 141
+  }
+]
