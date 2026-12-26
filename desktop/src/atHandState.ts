@@ -10,7 +10,7 @@ export const WIDGET_CATALOG = [
   { kind: "emergency_contacts", title: "Emergency contacts", description: "Configured contacts and manual copy actions." },
   { kind: "todos", title: "To-dos", description: "Active work and authorized skill lists." },
   { kind: "shopping", title: "Shopping list", description: "A list supplied by its owning skill." },
-  { kind: "reminders", title: "Reminders", description: "Native reminder schedules and their controls." },
+  { kind: "reminders", title: "Reminders", description: "Upcoming alerts, countdowns and timers across Desktop and private Telegram chats." },
   { kind: "appointments", title: "Appointments", description: "Appointments supplied by a connected skill." },
   { kind: "questions", title: "Pending questions", description: "Questions waiting for your input." },
   { kind: "agenda", title: "Agenda", description: "Month, Week and Today views of your authorized scheduled work and history." },

@@ -877,6 +877,9 @@ class OwnerAtomicCheckpoint:
                                                         continued_status=selected.get('continued_status') is True),
                             'kind': selected['kind'],
                             'delivery_status': 'started_unconfirmed', 'acknowledgement_token': acknowledgement_token}
+                language = _recorded_reply_language(raw['metadata'])
+                if language:
+                    response['reply_language'] = language
                 if status_question:
                     response['status_question'] = True
                 if selected['kind'] == 'answer':
@@ -1642,6 +1645,20 @@ class OwnerAtomicCheckpoint:
                 raise CheckpointConflict('owner_atomic_pending_decision_unresolved')
             budget.settle(reservation_id, outcome=outcome, input_tokens=input_tokens, output_tokens=output_tokens,
                           parse_stage=parse_stage)
+            # Preserve a locator only. A failed review proves no effect and
+            # recovery must re-read the exact authorized check before reporting.
+            if (self.telegram_origin and reviewed_decision
+                    and reviewed_decision.get('tool_id') == 'native.scheduled_task'):
+                args = reviewed_decision.get('arguments') or {}
+                if outcome == 'failure' and args.get('operation') in ('revise', 'retire', 'cancel'):
+                    raw['metadata']['owner_failed_reminder_review'] = args.get('scheduled_task_id')
+                # Even a successful review may race a withdrawn grant before
+                # commit or handoff. Keep identities only, never proposed text.
+                if 'reminder_grant' in args:
+                    locator = dict(version=args['reminder_grant'], target=args.get('scheduled_task_id'),
+                                   reservation_id=reservation_id)
+                    raw['metadata']['owner_reminder_grant_review'] = {
+                        **locator, 'binding': _decision_digest([self.task.message_id, self.task.user, locator])}
             state.inflight = ''
             del raw['metadata']['owner_read_pending_action']
             raw['metadata'].pop('owner_activity_intent', None)
@@ -2529,8 +2546,61 @@ class OwnerAtomicCheckpoint:
         self.version = result.version
         return state
 
+    def close_superseded_cancellation(self, *, context, decision, projection_fingerprint,
+                                      hold, reviewed_updates, target):
+        """Finish only this vetoed proposal. Its replacement keeps its own pending claim."""
+        from .owner_schedule_cancel import chat_cancel_snapshot_locked, overlapping_hold_locked, subsequent_updates_locked
+        from .prerequisite import ActionRejected, proposal_key
+
+        def unavailable():
+            raise ActionRejected('owner_cancel_new_input')
+
+        def consume(conn):
+            changed = conn.execute("""DELETE FROM v2_inbound_messages WHERE message_id=? AND user_id=?
+                AND status='processing' AND lease_owner=? AND claim_generation=?""",
+                (self.receipt.message_id, self.receipt.user_id, self.receipt.lease_owner, self.receipt.claim_generation))
+            if changed.rowcount != 1:
+                unavailable()
+
+        args = decision['arguments']
+        if (not self.telegram_origin or not hold or not reviewed_updates
+                or context.messages is not self.queue or context.claim_receipt is not self.receipt
+                or decision.get('kind') != 'tool' or decision.get('tool_id') != 'native.scheduled_task'
+                or set(args) != {'operation', 'scheduled_task_id', 'request_quote'}
+                or args['operation'] != 'cancel' or args['request_quote'] != self.task.goal):
+            unavailable()
+        with self._transaction(_finalize=consume) as conn:
+            row, raw, state, budget = self._load(conn, self.version)
+            md = raw['metadata']
+            marker = md.get('owner_read_pending_decision')
+            successor = reviewed_updates[0][0]
+            # A further correction may already have arrived. Never consume
+            # its turn, redirect this one, or rely on a removed/changed veto.
+            if (context.is_cancelled() is not False or state.status != 'running' or state.inflight
+                    or state.evidence_sources or state.action_rejections or md.get('owner_read_observations') != {}
+                    or self._has_steering_locked(conn) or not _matches_decision(
+                        marker, self.receipt, decision, projection_fingerprint)
+                    or overlapping_hold_locked(conn, self.task) != hold
+                    or subsequent_updates_locked(conn, self.task)[:len(reviewed_updates)] != reviewed_updates
+                    or not conn.execute("""SELECT 1 FROM v2_inbound_messages
+                        WHERE message_id=? AND user_id=? AND status='pending'""", (successor, self.task.user)).fetchone()
+                    or conn.execute('SELECT 1 FROM v2_owner_telegram_replies WHERE message_id=?',
+                                    (self.task.message_id,)).fetchone()
+                    or not target or chat_cancel_snapshot_locked(conn, self.task, args['scheduled_task_id'],
+                        context.messages._owner_schedule_clock()) != target):
+                unavailable()
+            state.action_rejections[proposal_key(decision)] = {
+                'tool': decision['tool_id'], 'reason': 'owner_cancel_new_input'}
+            state.status, state.blocker = 'cancelled', 'owner_cancel_new_input'
+            md['owner_superseded_cancellation'] = {
+                'schema_version': 1, 'hold_message_id': hold, 'replacement_message_id': successor,
+                'schedule_id': args['scheduled_task_id'], 'decision': md.pop('owner_read_pending_decision')}
+            result = self.store._write(conn, row, raw, state, budget)
+        self.version = result.version
+        return result.state
+
     def amend_owner_schedule(self, *, context, decision, projection_fingerprint, now_ms, observed,
-                             reviewed_commitments=None):
+                             reviewed_commitments=None, reviewed_updates=()):
         """Change a single observed owner schedule and checkpoint the result atomically."""
         from .owner_schedule_create import (SCHEDULED_TASK_TOOL_ID, active_commitments_locked,
                                             record_completion_locked, valid_schedule_locked)
@@ -2553,24 +2623,49 @@ class OwnerAtomicCheckpoint:
             marker = raw['metadata'].get('owner_read_pending_decision')
             observations = raw['metadata'].get('owner_read_observations')
             binding = observations.get(evidence_ref) if isinstance(observations, dict) else None
-            if (state.status != 'running' or state.inflight or context.is_cancelled() is not False
-                    or not _matches_decision(marker, self.receipt, decision, projection_fingerprint)
-                    or not isinstance(observations, dict) or set(observations) != set(state.evidence_sources)
-                    or not isinstance(binding, dict) or binding.get('actor') != state.actor
+            chat_cancel = self.telegram_origin and args.get('operation') == 'cancel'
+            if not (chat_cancel and evidence_ref is None) and (
+                    not isinstance(binding, dict) or binding.get('actor') != state.actor
                     or binding.get('tool_id') != OWNER_SCHEDULES_TOOL_ID
                     or binding.get('arguments') != (REVIEW if recovery else {})
                     or binding.get('observation_sha256') != observation_digest(snapshot)):
                 raise CheckpointConflict('owner_schedule_cancel_unavailable')
+            if (state.status != 'running' or state.inflight or context.is_cancelled() is not False
+                    or not _matches_decision(marker, self.receipt, decision, projection_fingerprint)
+                    or not isinstance(observations, dict) or set(observations) != set(state.evidence_sources)):
+                raise CheckpointConflict('owner_schedule_cancel_unavailable')
             completion = args.get('operation') == 'record_completion'
+            refusal = None
+            if chat_cancel:
+                from .owner_schedule_cancel import cancel_race_reason, chat_cancel_snapshot_locked, subsequent_updates_locked
+                from .owner_telegram_reminders import change_review_current_locked
+                from .prerequisite import ActionRejected
+                now = self.queue._owner_schedule_clock()
+                target_id = args.get('scheduled_task_id')
+                current = chat_cancel_snapshot_locked(conn, self.task, target_id, now, include_dispatch=True)
+                if reviewed_commitments is not None:
+                    refusal = cancel_race_reason(self.task, args, snapshot, current)
+                if not refusal and subsequent_updates_locked(conn, self.task) != reviewed_updates:
+                    raise ActionRejected('owner_cancel_new_input')
+                if not refusal and ((evidence_ref is None and (not current or current != snapshot))
+                                    or not change_review_current_locked(conn, state.actor, target_id,
+                                                                        reviewed_commitments, now)):
+                    raise ActionRejected('owner_schedule_reconcile')
             if completion and (self.telegram_origin or active_commitments_locked(conn, state.actor) != reviewed_commitments):
                 raise CheckpointConflict('owner_completion_unavailable')
             reservation = ('completion-' if completion else 'schedule-cancel-') + secrets.token_hex(16)
             budget.reserve(reservation, kind='tool', amounts={'actions': 1, 'model_calls': 0,
                 'input_tokens': 0, 'output_tokens': 0}, now_ms=now_ms)
-            if recovery:
+            if refusal:
+                # The reviewed check crossed dispatch. Retire the now-stale list
+                # and keep this as a failed proposal, never a committed effect.
+                ref = effect = None
+            elif recovery:
                 effect = recover_locked(conn, self.task, args, snapshot, self.queue._owner_schedule_clock())
                 verify = valid_schedule_locked
                 ref = 'owner-recovery:' + effect['id'] if effect else None
+                if effect is None:
+                    refusal = 'owner_recovery_changed'
             elif completion:
                 effect = record_completion_locked(conn, self.task, args, snapshot, self.queue._owner_schedule_clock())
                 verify = valid_schedule_locked
@@ -2579,29 +2674,71 @@ class OwnerAtomicCheckpoint:
                 effect = cancel_schedule_locked(conn, self.task, args, snapshot)
                 verify = valid_cancel_locked
                 ref = 'owner-schedule-cancel:' + effect['id']
-            stale = recovery and effect is None
             if context.is_cancelled() is not False or (
-                    not stale and not verify(conn, state.actor, args, effect, task=self.task)):
+                    not refusal and not verify(conn, state.actor, args, effect, task=self.task)):
                 raise CheckpointConflict('owner_schedule_change_unavailable')
             _archive_schedule_reads(raw['metadata'], state, observations)
             raw['metadata'].pop(MODEL_VIEW_KEY, None)
-            if stale:
+            if refusal:
                 from .prerequisite import proposal_key
                 state.action_rejections[proposal_key(decision)] = {
-                    'tool': SCHEDULED_TASK_TOOL_ID, 'reason': 'owner_recovery_changed'}
+                    'tool': SCHEDULED_TASK_TOOL_ID, 'reason': refusal}
             else:
                 observations[ref] = {'actor': state.actor, 'tool_id': SCHEDULED_TASK_TOOL_ID,
                     'arguments': deepcopy(args), 'observation_sha256': observation_digest(effect),
                     'schedule_observation': deepcopy(effect)}
                 state.evidence_sources.append(ref)
-            budget.settle(reservation, outcome='failure' if stale else 'success')
+            budget.settle(reservation, outcome='failure' if refusal else 'success')
+            del raw['metadata']['owner_read_pending_decision']
+            result = self.store._write(conn, row, raw, state, budget)
+        self.version = result.version
+        return state, ref, effect
+
+    def manage_owner_reminder(self, *, context, decision, projection_fingerprint, now_ms,
+                              reviewed_commitments, reviewed_grant, reviewed_target):
+        """Commit the reviewed change, origin, receipt and budget under the same owner claim."""
+        from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID, valid_schedule_locked
+        from .owner_reminder_management import manage_locked
+
+        if (not self.telegram_origin or self.scheduled_origin or context.messages is not self.queue
+                or context.claim_receipt is not self.receipt or context.is_cancelled() is not False
+                or not isinstance(decision, dict) or decision.get('kind') != 'tool'
+                or decision.get('tool_id') != SCHEDULED_TASK_TOOL_ID or not isinstance(decision.get('arguments'), dict)):
+            raise CheckpointConflict('owner_schedule_change_unavailable')
+        args = decision['arguments']
+        with self._transaction() as conn:
+            row, raw, state, budget = self._load(conn, self.version)
+            marker = raw['metadata'].get('owner_read_pending_decision')
+            observations = raw['metadata'].get('owner_read_observations')
+            if (state.status != 'running' or state.inflight or context.is_cancelled() is not False
+                    or not _matches_decision(marker, self.receipt, decision, projection_fingerprint)
+                    or not isinstance(observations, dict) or set(observations) != set(state.evidence_sources)):
+                raise CheckpointConflict('owner_schedule_change_unavailable')
+            reservation = 'schedule-change-' + secrets.token_hex(16)
+            budget.reserve(reservation, kind='tool', amounts={'actions': 1, 'model_calls': 0,
+                'input_tokens': 0, 'output_tokens': 0}, now_ms=now_ms)
+            effect = manage_locked(conn, self.task, args, self.queue._owner_schedule_clock(),
+                store=context.owner_schedule_store, reviewed_commitments=reviewed_commitments,
+                reviewed_grant=reviewed_grant, reviewed_target=reviewed_target)
+            if (context.is_cancelled() is not False
+                    or not valid_schedule_locked(conn, state.actor, args, effect, task=self.task)):
+                raise CheckpointConflict('owner_schedule_change_unavailable')
+            _archive_schedule_reads(raw['metadata'], state, observations)
+            raw['metadata'].pop(MODEL_VIEW_KEY, None)
+            ref = 'owner-schedule-change:' + effect['id']
+            observations[ref] = {'actor': state.actor, 'tool_id': SCHEDULED_TASK_TOOL_ID,
+                'arguments': deepcopy(args), 'observation_sha256': observation_digest(effect),
+                'schedule_observation': deepcopy(effect)}
+            state.evidence_sources.append(ref)
+            budget.settle(reservation, outcome='success')
             del raw['metadata']['owner_read_pending_decision']
             result = self.store._write(conn, row, raw, state, budget)
         self.version = result.version
         return state, ref, effect
 
     def commit_owner_schedule(self, *, context, decision, projection_fingerprint, now_ms,
-                              reviewed_clarification=None, confirmation_language=None, reviewed_commitments=None):
+                              reviewed_clarification=None, confirmation_language=None, reviewed_commitments=None,
+                              reviewed_grant=None, reviewed_confirmation=None):
         """Commit one owner-origin schedule, provenance and verifiable receipt together."""
         from .owner_schedule_create import active_commitments_locked
         from datetime import datetime, timezone
@@ -2670,13 +2807,22 @@ class OwnerAtomicCheckpoint:
                 if str(exc) == 'owner_schedule_request_invalid':
                     raise ActionRejected('owner_schedule_request_invalid') from None
                 raise
-            reminder = telegram_reminder_arguments(args)
+            reminder = telegram_reminder_arguments(args, optional_draft=True)
             if reminder is not None and not self.telegram_origin:
                 raise CheckpointConflict('telegram_reminder_unavailable')
+            channel = {}
+            if 'reminder_grant' in args:
+                from .owner_reminder_grants import conflicting_check, current_grant
+                grant = current_grant(conn, self.task, now)
+                if (not grant or grant != reviewed_grant or grant['version'] != args['reminder_grant']
+                        or (grant['expires_at'] and datetime.fromisoformat(due) >= datetime.fromisoformat(grant['expires_at']))
+                        or conflicting_check(conn, self.task, due)):
+                    raise ActionRejected('owner_schedule_request_invalid')
+                channel['reminder_grant'] = grant['version']
             daily = args.get('recurrence') == 'daily'
             if daily and (exchange is not None or self.telegram_origin):
                 raise ActionRejected('owner_schedule_request_invalid')
-            if not self.telegram_origin and exchange is None:
+            if exchange is None:
                 existing = active_commitments_locked(conn, state.actor)
                 if existing != reviewed_commitments or any(
                         item['prompt'] == work and (item['next_run_at'] == due or
@@ -2691,7 +2837,7 @@ class OwnerAtomicCheckpoint:
                 run_at=None if daily else due, rrule='FREQ=DAILY' if daily else None,
                 dtstart=due if daily else None,
                 timezone_name=zone, idempotency_key='owner-schedule:' + self.task.message_id,
-                job_kind=OWNER_TELEGRAM_REMINDER if reminder else 'prompt',
+                job_kind=OWNER_TELEGRAM_REMINDER if reminder else 'prompt', origin_channel=channel,
                 payload={'message': reminder['message']} if reminder else None,
                 delivery_mode='direct' if reminder else 'pdca', now=now, connection=conn)
             create_schedule_origin_locked(conn, self.task, effect, exchange=exchange)
@@ -2713,10 +2859,17 @@ class OwnerAtomicCheckpoint:
             raw['metadata'].pop(MODEL_VIEW_KEY, None)
             budget.settle(reservation, outcome='success')
             del raw['metadata']['owner_read_pending_decision']
-            # A saved notification is an observation. Planner still owns any work due now.
-            if (self.telegram_origin and reminder is None) or exchange is not None:
+            # Release the reviewed draft only for the exact verified receipt. A changed
+            # local time or any other work still requires Planner after the save.
+            confirmed = False
+            if self.telegram_origin and reminder and reviewed_confirmation and 'owner_media' not in self.task.metadata:
+                from .owner_schedule_create import reminder_confirmation
+                confirmed = reviewed_confirmation == reminder_confirmation(args, observation['run_at'], zone)
+            if (self.telegram_origin and reminder is None) or exchange is not None or confirmed:
                 state.status = 'completed'
-                if exchange is not None:
+                if confirmed:
+                    state.response = reviewed_confirmation
+                elif exchange is not None:
                     state.response = format_linked_schedule_confirmation(work, due, zone, confirmation_language)
                 else:
                     state.response = f"Task scheduled for {datetime.fromisoformat(due).astimezone(ZoneInfo(zone)).isoformat()} ({zone})."

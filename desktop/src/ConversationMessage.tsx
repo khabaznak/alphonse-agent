@@ -1,3 +1,4 @@
+import { ConversationImages } from "./ConversationImages";
 import { ReadAloud } from "./ReadAloud";
 import { memo, useRef } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
@@ -24,17 +25,21 @@ function sourceLabel(source: string): string {
 // Preserve the original clock notes in history and on demand. Only collapse
 // the exact terminal timestamp format, never additional prose or a quotation.
 const CLOCK_NOTE = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?[+-]\d\d:\d\d \([A-Za-z0-9_+./-]+; UTC \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?\+00:00\)$/;
-function AssistantText({ content, markdown, canRead }: { content: string; markdown: boolean; canRead: boolean }) {
+function AssistantText({ content, markdown, canRead, language }: { language?: string; content: string; markdown: boolean; canRead: boolean }) {
   const rendered = useRef<HTMLDivElement>(null);
-  const prefix = "\n\nHost clock observed as of: ";
+  const systemTime = "\n\nHora del sistema al consultar el reloj: ";
+  const prefix = content.lastIndexOf(systemTime) > content.lastIndexOf("\n\nHost clock observed as of: ")
+    ? systemTime : "\n\nHost clock observed as of: ";
+  const spanish = language?.split("-")[0] === "es" || prefix === systemTime;
   const index = content.lastIndexOf(prefix);
   const notes = index > 0 ? content.slice(index + prefix.length).split(/; (?=\d)/) : [];
   const collapse = notes.length > 0 && notes.every(note => CLOCK_NOTE.test(note));
   const body = collapse ? content.slice(0, index) : content;
   return <>
     {markdown ? <div className="message-markdown" ref={rendered}><ReactMarkdown remarkPlugins={REMARK_PLUGINS} components={MARKDOWN_COMPONENTS}>{body}</ReactMarkdown></div> : body}
-    {canRead && body.trim() && <ReadAloud text={body} rendered={rendered} />}
-    {collapse && <details className="message-clock"><summary>Clock details</summary>{content.slice(index + 2)}</details>}
+    {canRead && body.trim() && <ReadAloud language={language} text={body} rendered={rendered} />}
+    {collapse && <details className="message-clock"><summary>{spanish ? "Detalles del reloj" : "Clock details"}</summary>
+      {spanish ? systemTime.trimStart() + notes.join("; ") : content.slice(index + 2)}</details>}
   </>;
 }
 
@@ -62,6 +67,7 @@ function OutlookInboxCount({ result }: { result: OutlookInboxResult }) {
 }
 
 export function ConversationMessage({ message, timezone, projectName = "", renderMarkdown = true }: { message: ChatMessage; timezone: string; projectName?: string; renderMarkdown?: boolean }) {
+  const spanish = message.reply_language?.split("-")[0] === "es";
   const timestamp = message.created_at ? formatMessageTime(message.created_at, timezone) : null;
   return <article className={`message ${message.role} conversation-message`} data-conversation-message-id={message.id} aria-label={message.role === "assistant" ? "Alphonse" : message.role === "user" ? "You" : "System notice"}>
     {message.source && !["desktop", "ledger"].includes(message.source) && <small className="message-source" title={`Sent from ${message.source}`}>↗ {sourceLabel(message.source)}</small>}
@@ -73,12 +79,15 @@ export function ConversationMessage({ message, timezone, projectName = "", rende
         ? <>{message.private_card_companion && <p dir="auto">{message.private_card_companion}</p>}
           <PrivateProviderResult key={message.private_reply_surface.surfaceId} surface={message.private_reply_surface} /></>
       : message.role === "assistant" && !message.private_reply_plain_text
-        ? <AssistantText content={message.content} markdown={renderMarkdown}
+        ? <AssistantText language={message.reply_language} content={message.content} markdown={renderMarkdown}
           canRead={message.id.startsWith("owner:") && !message.private_reply_owner && !message.committed_effect} />
-        : message.content}
-    {message.committed_effect?.kind === "scheduled_task_cancelled" && <aside aria-label="Verified cancellation">
-      Scheduled task cancelled: {message.committed_effect.name}.
-      {message.committed_effect.execution_may_have_started && " The task may already have started."}
+        : message.role === "user" && message.imageHistory
+          ? <ConversationImages history={message.imageHistory} content={message.content} />
+          : message.content}
+    {message.committed_effect?.kind === "scheduled_task_cancelled" && <aside aria-label={spanish ? "Cancelación verificada" : "Verified cancellation"}>
+      {spanish ? "Tarea programada cancelada" : "Scheduled task cancelled"}: {message.committed_effect.name}.
+      {message.committed_effect.execution_may_have_started && (spanish
+        ? " Es posible que la tarea ya haya comenzado." : " The task may already have started.")}
     </aside>}
     {timestamp && <time className="message-timestamp" dateTime={message.created_at} title={timestamp.tooltip}>{timestamp.visible}</time>}
   </article>;

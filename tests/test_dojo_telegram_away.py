@@ -53,7 +53,10 @@ class Fixture:
             yield answer('Codex indicó 75/100 en la revisión estática.')
 
     def generate_json(self, request):
-        if request.metadata.get('owner_reasoning_review'):
+        if request.metadata.get('owner_reasoning_review') == 'schedule_scope':
+            decision = {'supported': True, 'requested_cadence': 'once',
+                        'wording_ok': True, 'minimum_delay_seconds': None}
+        elif request.metadata.get('owner_reasoning_review'):
             decision = {'supported': True}
         elif 'This decision is Study.' in request.prompt:
             decision = answer('Comprueba la evidencia disponible.')

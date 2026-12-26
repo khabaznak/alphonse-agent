@@ -7,6 +7,29 @@ import type { OwnerRequest } from "./ownerConversation";
 const id = "a".repeat(32);
 
 describe("owner request recovery", () => {
+  it("keeps an uncertain scheduled send visible and dismissible without enabling replay or stop", async () => {
+    const schedule = "scheduled_task_abcde01234567890";
+    const due = "2026-12-24T16:25:20+00:00";
+    const item = { message_id: schedule, channel: "telegram", prompt: "Check again", reminder_due_at: due,
+      status: "telegram_delivery_unconfirmed", can_abandon: false, can_dismiss: true };
+    const request = vi.fn().mockResolvedValueOnce({ items: [item] })
+      .mockResolvedValueOnce({ message_ids: [schedule], dismissed: true });
+    const items = await listOwnerRecovery(request as OwnerRequest);
+    const html = renderToStaticMarkup(<OwnerRecovery items={items} timezone="America/Mexico_City"
+      stopping="" onStop={() => {}} onShow={() => {}} />);
+    expect(html).toContain("10:25");
+    expect(html).toContain("backup alarm");
+    expect(html).not.toContain("Stop request");
+    await triageOwnerRecovery(request as OwnerRequest, [schedule], { dismissed: true, expectedStatuses: { [schedule]: item.status } });
+    await expect(abandonOwnerRequest(request as OwnerRequest, schedule)).rejects.toThrow();
+    await expect(stopOwnerReadback(request as OwnerRequest, schedule)).rejects.toThrow();
+    expect(request).toHaveBeenCalledTimes(2);
+    for (const change of [{ channel: "desktop" }, { status: "ready" }, { reminder_due_at: "12:34" }, { can_abandon: true }]) {
+      request.mockResolvedValueOnce({ items: [{ ...item, ...change }] });
+      await expect(listOwnerRecovery(request as OwnerRequest)).rejects.toThrow();
+    }
+  });
+
   it("lists server-owned requests without taking or stopping anything", async () => {
     const items = [{ message_id: id, prompt: "Find my note", status: "started_unconfirmed", can_abandon: true }];
     const request = vi.fn(async () => ({ items }));

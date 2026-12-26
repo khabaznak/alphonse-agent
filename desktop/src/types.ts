@@ -113,7 +113,16 @@ export type OutlookInboxOutcome = { status: "complete"; result: OutlookInboxResu
 
 export type McpSetupDraft = { endpoint: string; display_name: string };
 
+export type ConversationImage = {
+  position: number;
+  name: string;
+  mime_type: string;
+  available: boolean;
+};
+
 export type ChatMessage = {
+  reply_language?: string;
+  imageHistory?: { owner: string; event: string; files: ConversationImage[] };
   id: string;
   role: "user" | "assistant" | "system";
   content: string;

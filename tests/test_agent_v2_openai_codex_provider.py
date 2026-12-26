@@ -215,6 +215,35 @@ def test_simple_loop_requires_unambiguous_chatgpt_login_without_dispatch(monkeyp
     assert len(calls) == 1 and calls[0][-2:] == ['login', 'status']
 
 
+def test_consecutive_decisions_recheck_account_and_never_share_a_session(monkeypatch):
+    directories = []
+    prompts = []
+
+    def fake_run(command, *, cwd, **kwargs):
+        if command[-2:] == ['login', 'status']:
+            assert not any(path.exists() for path in directories)
+            directories.append(Path(cwd))
+            account = 'ChatGPT' if len(directories) <= 2 else 'an API key'
+            return SimpleNamespace(returncode=0, stdout=f'Logged in using {account}', stderr='')
+        assert Path(cwd) == directories[-1]
+        assert 'exec' in command and '--ephemeral' in command and '--ignore-user-config' in command
+        assert 'resume' not in command and '--remote' not in command
+        assert ('--sandbox', 'read-only') in zip(command, command[1:])
+        prompts.append(kwargs['input'])
+        Path(command[command.index('--output-last-message') + 1]).write_text('{"kind":"answer"}')
+        return SimpleNamespace(returncode=0, stdout='', stderr='')
+
+    monkeypatch.setattr('alphonse.agent_v2.core.inference.openai_codex.shutil.which', lambda _: '/bin/codex')
+    monkeypatch.setattr('alphonse.agent_v2.core.inference.openai_codex.subprocess.run', fake_run)
+    provider = OpenAICodexProvider()
+    for prompt in ('first-private-decision', 'second-private-decision'):
+        provider.generate_json(InferenceRequest(prompt=prompt, purpose=InferencePurpose.SIMPLE_LOOP_ACTION))
+    with pytest.raises(ValueError, match='subscription_auth_unverified'):
+        provider.generate_json(InferenceRequest(prompt='third', purpose=InferencePurpose.SIMPLE_LOOP_ACTION))
+    assert len(set(directories)) == 3 and not any(path.exists() for path in directories)
+    assert len(prompts) == 2 and 'first-private-decision' not in prompts[1]
+
+
 @pytest.mark.parametrize(('terminal_event', 'diagnostic'), [
     ({'type': 'turn.failed', 'error': {'code': 'insufficient_quota', 'message': 'disposable detail'}},
      'openai_codex_usage_quota'),

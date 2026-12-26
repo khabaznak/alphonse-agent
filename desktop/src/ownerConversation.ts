@@ -24,7 +24,7 @@ type Pending = {
 type Status = "pending" | "deferred" | "abandoned" | "continuation_paused" | "continuation_accepted" | "continuation_declined" | "ready" | "started_unconfirmed" | "client_acknowledged" | "failed" | "unavailable";
 export type OwnerCapability = { owner_only?: boolean; processing_ready?: boolean; continuation_available?: boolean; blocking_reason?: string | null; paused_legacy_requests?: number };
 type StatusReply = OwnerCapability & { status?: Status; failure_code?: string; failure_recovery?: unknown; schedule_failure?: unknown; schedule_reply_to?: unknown; background_readback?: unknown; foreground_yielded?: unknown; foreground_waiting?: unknown; resume_at?: unknown; condition?: unknown };
-type Pickup = { message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_gmail_count?: true; private_history_read?: true; status_question?: true; private_a2ui?: unknown; private_card_companion?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true; action_recovery?: unknown };
+type Pickup = { reply_language?: unknown; message_id: string; message: string; acknowledgement_token: string; delivery_status: string; kind?: "answer" | "question"; committed_effect?: CommittedEffect; private_calendar?: true; private_gmail?: true; private_gmail_count?: true; private_history_read?: true; status_question?: true; private_a2ui?: unknown; private_card_companion?: unknown; outlook_inbox_status?: OutlookInboxStatus; outlook_inbox_result?: unknown; mcp_setup_draft?: unknown; private_mcp_read?: true; action_recovery?: unknown };
 export function separateConversationCopy() {
   const language = typeof navigator !== "undefined" && navigator.language?.split("-")[0].toLowerCase() === "es"
     ? "es" : "en";
@@ -109,7 +109,7 @@ type OwnerIngressReply = { message_id: string; accepted_at?: string };
 type OwnerAnswer = (
   messageId: string, answer: string, kind: "answer" | "question", effect?: CommittedEffect,
   privateReply?: "calendar" | "gmail" | "outlook" | "mcp", privateSurface?: A2uiSurface,
-  outlookInbox?: OutlookInboxOutcome, mcpDraft?: McpSetupDraft, actionRecovery?: "check_device_state", privateCardCompanion?: string,
+  outlookInbox?: OutlookInboxOutcome, mcpDraft?: McpSetupDraft, actionRecovery?: "check_device_state", privateCardCompanion?: string, replyLanguage?: string,
 ) => void;
 const OUTLOOK_INBOX_STATUSES: ReadonlySet<OutlookInboxStatus> = new Set([
   "complete", "inbox_access_required", "account_ambiguous", "paused", "refresh_required",
@@ -604,7 +604,10 @@ export class OwnerConversation {
     else if (pickup.kind === "answer" && pickup.action_recovery === "check_device_state") {
       onAnswer(pending.messageId, pickup.message, "answer", undefined, undefined, undefined, undefined, undefined, pickup.action_recovery);
     }
-    else onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer");
+    else if (typeof pickup.reply_language === "string") {
+      onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer", undefined, undefined, undefined,
+        undefined, undefined, undefined, undefined, pickup.reply_language);
+    } else onAnswer(pending.messageId, pickup.message, pickup.kind ?? "answer");
     if (!pending.privateDraftPending) await this.acknowledge(pending, events?.onAcknowledged);
     return false;
   }

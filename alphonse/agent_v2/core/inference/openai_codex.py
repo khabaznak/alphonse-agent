@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from alphonse.agent_v2.core.inference.images import IMAGE_SUFFIXES
+from alphonse.agent_v2.core.inference.timing import measurements, phase
 
 from alphonse.agent_v2.core.core import ToolDescriptor
 from alphonse.agent_v2.core.inference.models import InferencePurpose
@@ -80,17 +81,19 @@ class OpenAICodexProvider:
 
     def generate_json(self, request: InferenceRequest) -> InferenceResult:
         tactical = request.purpose.value == "tactical_action"
-        request, encoded_arguments = _codex_json_request(request)
-        if tactical:
-            from .tactical_wire import SCHEMA, INSTRUCTIONS
-            request = replace(request, output_schema=SCHEMA, prompt=request.prompt + "\n" + INSTRUCTIONS)
+        with phase('wire_s'):
+            request, encoded_arguments = _codex_json_request(request)
+            if tactical:
+                from .tactical_wire import SCHEMA, INSTRUCTIONS
+                request = replace(request, output_schema=SCHEMA, prompt=request.prompt + "\n" + INSTRUCTIONS)
+            prompt = _wire_json_envelope(request)
         # The normal Codex CLI can report token counters as JSONL events. Only
         # the simple-loop path opts in; subclasses may implement a different
         # transport and must not be silently switched to this one.
         if request.purpose.value == "simple_loop_action" and type(self) is OpenAICodexProvider:
-            output, usage = self._run_codex_with_usage(_wire_json_envelope(request), request)
+            output, usage = self._run_codex_with_usage(prompt, request)
         else:
-            output = self._run_codex(_wire_json_envelope(request), request)
+            output = self._run_codex(prompt, request)
             usage = {}
         if tactical:
             try:
@@ -186,8 +189,9 @@ class OpenAICodexProvider:
                     if request.cancel_checker is not None and request.cancel_checker():
                         raise ValueError("inference_cancelled")
                     try:
-                        auth = subprocess.run([cli_bin, *options, "login", "status"], cwd=workdir,
-                            env=env, capture_output=True, text=True, timeout=10, check=False)
+                        with phase('auth_s'):
+                            auth = subprocess.run([cli_bin, *options, "login", "status"], cwd=workdir,
+                                env=env, capture_output=True, text=True, timeout=10, check=False)
                     except (OSError, subprocess.TimeoutExpired):
                         raise ValueError("openai_codex_subscription_auth_unverified") from None
                     # Discard other diagnostics: they may include credentials.
@@ -224,8 +228,9 @@ class OpenAICodexProvider:
                     command.append("-")  # Explicit stdin prompt after variadic --image.
                 if request.cancel_checker is None:
                     args = {"env": env} if env is not None else {}
-                    completed = subprocess.run(command, input=prompt, capture_output=True, text=True,
-                        timeout=self.config.timeout_seconds, cwd=workdir, check=False, **args)
+                    with phase('process_s'):
+                        completed = subprocess.run(command, input=prompt, capture_output=True, text=True,
+                            timeout=self.config.timeout_seconds, cwd=workdir, check=False, **args)
                 else:
                     completed = _run_interruptible(
                         command,
@@ -331,6 +336,11 @@ def _reported_codex_usage(jsonl: str) -> dict[str, int]:
     # A completed exec turn can contain default zeros if no usage arrived.
     if errors and (len(counters) != 2 or not any(counters.values())):
         return {}
+    # A cache hit still counts toward the existing input usage ledger.
+    timing = measurements()
+    cached = usage.get('cached_input_tokens')
+    if timing is not None and type(cached) is int and 0 <= cached <= counters.get('input_tokens', -1):
+        timing['cached_input_tokens'] = cached
     return counters
 
 
@@ -363,15 +373,16 @@ def _codex_json_request(request: InferenceRequest) -> tuple[InferenceRequest, bo
     """Prepare the simple-loop wire schema and prompt together before measuring or sending."""
     encoded_arguments = False
     if request.purpose.value == "simple_loop_action":
-        from alphonse.agent_v2.core.intelligence.simple_loop.candidate_decision_policy import action_schema
+        from alphonse.agent_v2.core.intelligence.simple_loop.candidate_decision_policy import action_schema, POST_WRITE_CHECK
         # Structured output requires closed objects, but host tool arguments
         # vary by tool. Encode only this wire field; host validation still
         # checks the decoded object against the selected native tool schema.
-        action_schemas = tuple(action_schema(include_activity_intent=intent, include_reply_language=language,
-                                              include_mcp_inventory_check=inventory)
-                               for intent in (False, True) for language in (False, True)
-                               for inventory in (False, True))
-        if request.output_schema in action_schemas:
+        # Both preflight and dispatch inspect this schema. Compare only the
+        # possible variant, still requiring equality of the entire schema.
+        props = request.output_schema.get('properties') if isinstance(request.output_schema, dict) else None
+        if isinstance(props, dict) and 'arguments' in props and request.output_schema == action_schema(
+                include_activity_intent='activity_intent' in props, include_reply_language='reply_language' in props,
+                include_mcp_inventory_check=POST_WRITE_CHECK in props):
             schema = {**request.output_schema, 'properties': {**request.output_schema['properties'],
                       'arguments': {'type': ['string', 'null']}}}
             request = replace(request, output_schema=schema, prompt=request.prompt +
@@ -480,34 +491,57 @@ def _run_interruptible(
         prompt_stream.write(prompt)
         prompt_stream.seek(0)
         extra = {"env": env} if env is not None else {}
-        process = subprocess.Popen(
-            command,
-            stdin=prompt_stream,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            cwd=cwd,
-            start_new_session=True,
-            **extra,
-        )
+        with phase('spawn_s'):
+            process = subprocess.Popen(
+                command,
+                stdin=prompt_stream,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                cwd=cwd,
+                start_new_session=True,
+                **extra,
+            )
+        timing = measurements() if '--json' in command else None
         started = time.monotonic()
-        while True:
-            if callable(cancel_checker) and cancel_checker():
-                _terminate_process_group(process)
-                process.communicate()
-                raise ValueError("inference_cancelled")
-            remaining = None if timeout_seconds is None else float(timeout_seconds) - (time.monotonic() - started)
-            if remaining is not None and remaining <= 0:
-                _terminate_process_group(process)
-                stdout, stderr = process.communicate()
-                raise subprocess.TimeoutExpired(command, timeout_seconds, output=stdout, stderr=stderr)
+        with phase('process_s'):
+            while True:
+                if callable(cancel_checker) and cancel_checker():
+                    _terminate_process_group(process)
+                    process.communicate()
+                    raise ValueError("inference_cancelled")
+                remaining = None if timeout_seconds is None else float(timeout_seconds) - (time.monotonic() - started)
+                if remaining is not None and remaining <= 0:
+                    _terminate_process_group(process)
+                    stdout, stderr = process.communicate()
+                    raise subprocess.TimeoutExpired(command, timeout_seconds, output=stdout, stderr=stderr)
+                try:
+                    stdout, stderr = process.communicate(
+                        timeout=0.1 if remaining is None else min(0.1, remaining),
+                    )
+                except subprocess.TimeoutExpired as exc:
+                    # communicate() includes cumulative stdout on POSIX timeouts.
+                    # Observe an existing poll without changing pipe ownership or
+                    # timeouts. Missing or partial markers stay unknown.
+                    if timing is not None and 'turn_started_by_s' not in timing and _turn_started(exc.output):
+                        timing['turn_started_by_s'] = time.monotonic() - started
+                    continue
+                return subprocess.CompletedProcess(command, int(process.returncode or 0), stdout, stderr)
+
+
+def _turn_started(output) -> bool:
+    """Only count complete CLI JSONL records, never text inside a response."""
+    if not isinstance(output, bytes) or b'turn.started' not in output:
+        return False
+    for line in output.split(b'\n')[:-1]:
+        if b'turn.started' in line:
             try:
-                stdout, stderr = process.communicate(
-                    timeout=0.1 if remaining is None else min(0.1, remaining),
-                )
-            except subprocess.TimeoutExpired:
+                event = json.loads(line)
+            except (ValueError, RecursionError):
                 continue
-            return subprocess.CompletedProcess(command, int(process.returncode or 0), stdout, stderr)
+            if isinstance(event, dict) and event.get('type') == 'turn.started':
+                return True
+    return False
 
 
 def _terminate_process_group(process: subprocess.Popen[str]) -> None:

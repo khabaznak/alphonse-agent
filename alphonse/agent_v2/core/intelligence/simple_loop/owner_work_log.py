@@ -278,6 +278,12 @@ def _schedule_change(conn, task, item):
         return None
     if not valid_schedule_locked(conn, task.user, args, receipt, task=task, historical=True):
         return None
+    if operation == 'retire':
+        return {'action': 'cancelled', 'execution_may_have_started': False}
+    if operation == 'revise':
+        row = verified_schedule_origin_locked(conn, receipt['replacement_id'])
+        return {'action': 'once', 'run_at': receipt['run_at'], 'timezone': row['timezone'],
+                'status': row['status']} if row else None
     if operation == 'record_completion':
         try:
             day = date.fromisoformat(receipt['completed_on']).isoformat()

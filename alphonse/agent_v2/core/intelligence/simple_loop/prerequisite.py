@@ -156,13 +156,39 @@ REJECTION_FEEDBACK = {
                                                  'No second task was created.',
     'owner_schedule_scope_too_large': 'No change made. The scheduling review could not fit a single '
                                       'comparison. Report that limitation and check existing work before retrying.',
+    'owner_reminder_wording': 'No change made. Correct the notification text and retry within the same '
+                              'authority if still timely. Preserve expressly requested literal text exactly. '
+                              'Otherwise for a list, put the full condition before any instruction or item '
+                              'names. Limit each item to work still due now under the current plan, '
+                              'explicitly excluding completed and paused work in the opening.',
     'owner_schedule_cadence_mismatch': 'Nothing was saved. The proposed frequency does not match the request. '
                                        'For daily work set recurrence to daily and run_at to the first requested time. '
                                        'Omitting recurrence creates one run. Clarify unsupported or unclear timing.',
+    'owner_reminder_minimum_delay': 'No change made. The full wait from receipt was not verified. '
+                                    'Recalculate from wait_from_local, preserving the requested delay, '
+                                    'and retry the authorized action if still useful. Do not restart the wait.',
     'owner_recovery_changed': 'The records changed during review. The host refused the operation before '
                               'changing anything. Prior observations were withdrawn. Recheck owner_schedules '
                               'with review_commitments=true. Report the refusal and the current evidence. '
                               'Do not assume which field changed or transfer consent to a new target.',
+    'owner_reminder_change_scope': 'The proposed change was outside the verified scope. No change made. '
+                                   'Use the current check state to tell the owner what remains scheduled. '
+                                   'Do not create a substitute. Clarify an unresolved target or time if needed.',
+    'owner_cancel_new_input': 'No cancellation made. A newer message is pending. Give a brief spoken '
+                              'update saying which cancellation you held and why. In a run of corrections '
+                              'say only what is new, using the short name of the check. Avoid repeating '
+                              'the explanation. Still answer any independent question in this request. '
+                              'No predictions, recap, retry, redirect or questions back to the owner.',
+    'owner_cancel_provider_accepted': 'Cancellation came too late. Telegram accepted this exact reminder. '
+                                      'Device receipt is unknown. Tell the owner directly to disregard this alert '
+                                      'if it arrives. No list lookup, retry or replacement is needed.',
+    'owner_cancel_dispatch_unconfirmed': 'Cancellation came too late. Dispatch of this exact reminder began, '
+                                          'but Telegram acceptance and device receipt are unconfirmed. '
+                                          'Tell the owner directly to disregard this alert if it arrives. '
+                                          'No list lookup, retry or replacement is needed.',
+    'owner_reminder_dispatch_started': 'The change was refused because this reminder already entered dispatch. '
+                                       'It may arrive. Do not retry cancellation, claim receipt or create a replacement. '
+                                       'Explain the uncertainty and suggest checking the chat.',
     'owner_schedule_reconcile': 'No change made. Check owner_schedules for an existing commitment. '
                                 'Reconcile retries without creating another task. Check the requested cadence, '
                                 'time and scope, or ask about a genuine ambiguity.',

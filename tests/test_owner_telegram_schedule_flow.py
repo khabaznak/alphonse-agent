@@ -47,6 +47,15 @@ def test_telegram_schedule_lifecycle_in_owner_worker(tmp_path, monkeypatch, init
         calls = 0
         schedule_id = None
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review') == 'schedule_scope':
+                assert initial in request.prompt
+                review = {'supported': True}
+                if 'requested_cadence' in request.output_schema['properties']:
+                    review['requested_cadence'] = 'once'
+                else:
+                    assert cancel in request.prompt and self.schedule_id in request.prompt
+                return InferenceResult(json_value=review, raw_response=json.dumps(review),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
             self.calls += 1
             if self.calls == 1:
                 action = {'kind': 'tool', 'tool_id': 'native.scheduled_task', 'text': None,

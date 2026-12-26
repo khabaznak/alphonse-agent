@@ -103,17 +103,25 @@ class TelegramOwnerListener:
             raise PermissionError('telegram_owner_listener_configuration_changed')
         return self._poller.poll_once()
 
-    def prepare_reply(self, text: str) -> Callable:
+    def prepare_reply(self, text: str, *, language: str | None = None) -> Callable:
         """Prefer one voice with a complete caption, otherwise use the normal text path."""
-        from alphonse.agent_v2.owner_media import media_settings, render_voice
+        from alphonse.agent_v2.owner_media import installed_voices, media_settings, render_voice, select_voice, spoken_reply
         from alphonse.agent_v2.integrations.telegram.runtime import _CAPTION_LIMIT
 
         if (self._poller is None or len(text) > _CAPTION_LIMIT
                 or not callable(getattr(self._poller.client, 'send_voice', None))):
             return self.send_reply
         try:
-            if media_settings(self.queue.db_path)['telegram_voice']:
-                return partial(self.send_reply, audio=render_voice(text))
+            settings = media_settings(self.queue.db_path)
+            if settings['telegram_voice']:
+                speech = spoken_reply(text)
+                if language:
+                    preference = settings.get('telegram_voices', {}).get(language.split('-')[0], '')
+                    voice = select_voice(installed_voices(), language, preference)
+                    audio = render_voice(speech, voice=voice)
+                else:
+                    audio = render_voice(speech)
+                return partial(self.send_reply, audio=audio)
         except Exception:
             # No network delivery has started, so the complete text is safe.
             return self.send_reply

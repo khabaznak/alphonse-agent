@@ -1,0 +1,13 @@
+--- a/alphonse/agent_v2/core/inference/openai_codex.py
++++ b/alphonse/agent_v2/core/inference/openai_codex.py
+@@ -178,6 +178,10 @@
+             command.extend(["--ignore-user-config", "--ephemeral", "--sandbox", "read-only",
+                             "--disable", "shell_tool", "--disable", "unified_exec",
+                             "--disable", "apps", "--disable", "browser_use", "--disable", "tool_suggest"])
++            # A fresh decision needs neither an interactive shell environment
++            # nor CLI host skills. Alphonse supplies its own tool descriptors.
++            if request.purpose == InferencePurpose.SIMPLE_LOOP_ACTION and not request.images:
++                command.extend(["--disable", "shell_snapshot", "--enable", "skip_host_skill_discovery"])
+         if self.config.ephemeral and not collect_usage:
+             command.append("--ephemeral")
+         if model:

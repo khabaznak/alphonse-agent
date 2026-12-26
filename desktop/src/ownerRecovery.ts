@@ -3,6 +3,7 @@ import type { CommittedEffect } from "./types";
 
 export type OwnerDeferral = { resume_at: string; condition: string; can_abandon: boolean };
 const messageIdPattern = /^[0-9a-f]{32}$/;
+const scheduleIdPattern = /^scheduled_task_[0-9a-f]{16}$/;
 export const ownerRecoveryBatchSize = 150;
 
 function isTimestamp(value: unknown): value is string {
@@ -19,6 +20,7 @@ export type OwnerRecoveryItem = {
   can_cancel_active?: boolean;
   channel?: "desktop" | "telegram";
   requested_at?: string;
+  reminder_due_at?: string;
   can_dismiss?: boolean;
   dismissed?: boolean;
   committed_effect?: CommittedEffect;
@@ -84,7 +86,11 @@ export async function listOwnerRecovery(request: OwnerRequest): Promise<OwnerRec
     result = await request<RecoveryList>("experimental_owner_recovery_list", {});
   }
   if (!result || !Array.isArray(result.items) || result.items.some((item) =>
-    !item || !messageIdPattern.test(item.message_id) || typeof item.prompt !== "string"
+    !item || typeof item.message_id !== "string" || typeof item.prompt !== "string"
+      || (!messageIdPattern.test(item.message_id) && !(scheduleIdPattern.test(item.message_id)
+        && (item.channel === undefined || item.channel === "telegram") && item.can_abandon === false
+        && ["telegram_delivery_unconfirmed", "telegram_reconciliation_required"].includes(item.status)))
+      || (item.reminder_due_at !== undefined && (!scheduleIdPattern.test(item.message_id) || !isTimestamp(item.reminder_due_at)))
       || typeof item.status !== "string" || typeof item.can_abandon !== "boolean"
       || (item.can_cancel_active !== undefined && typeof item.can_cancel_active !== "boolean")
       || (item.can_cancel_active === true && (item.status !== "pending" || item.can_abandon))
@@ -109,7 +115,7 @@ export async function triageOwnerRecovery(request: OwnerRequest, messageIds: str
   const { dismissed } = change;
   const expected = new Set(messageIds);
   if (!expected.size || expected.size > ownerRecoveryBatchSize || expected.size !== messageIds.length
-      || messageIds.some(id => !messageIdPattern.test(id))
+      || messageIds.some(id => !messageIdPattern.test(id) && !scheduleIdPattern.test(id))
       || (change.dismissed && (Object.keys(change.expectedStatuses).length !== expected.size
         || messageIds.some(id => !Object.hasOwn(change.expectedStatuses, id) || !change.expectedStatuses[id])))) {
     throw new Error("The selected requests could not be updated.");

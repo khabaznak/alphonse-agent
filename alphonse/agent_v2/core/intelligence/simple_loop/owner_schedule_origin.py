@@ -28,6 +28,11 @@ def _digest(row, exchange=None):
     return hashlib.sha256(json.dumps(content, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
 
 
+def telegram_schedule_matches_digest(row):
+    """Check only the original immutable fields, never grant access to a schedule."""
+    return row['schedule_sha256'] == _digest(row)
+
+
 def ensure_schedule_origin_schema(conn):
     if not conn.in_transaction:
         raise ValueError('owner_schedule_origin_transaction_required')
@@ -128,7 +133,7 @@ def verified_schedule_origin_locked(conn, schedule_id):
             WHERE o.scheduled_task_id=?''', (schedule_id,)).fetchone()
         if (row is None or telegram['request_message_id'] != row['request_message_id']
                 or row['origin_owner'] != row['owner_user_id'] or row['request_owner'] != row['origin_owner']
-                or row['request_payload_sha256'] != row['current_request_sha256'] or row['schedule_sha256'] != _digest(row)):
+                or row['request_payload_sha256'] != row['current_request_sha256'] or not telegram_schedule_matches_digest(row)):
             return None
         from .owner_telegram_ingress import verified_telegram_origin_locked
         if verified_telegram_origin_locked(conn, row['request_message_id']) is None:

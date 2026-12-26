@@ -55,11 +55,22 @@ def agenda_item(daemon, owner_id, schedule_id, due):
     return item
 
 
-@pytest.mark.parametrize('outcome', ['research_fails', 'unconfirmed', 'revoked', 'cancelled', 'stop_research'])
+@pytest.mark.parametrize('outcome', ['research_fails', 'unconfirmed', 'revoked', 'cancelled', 'stop_research',
+                                    'delegated', 'delegated_revoke', 'decline', 'manual', 'forged_grant',
+                                    'manual_with_grant', 'decline_cancel', 'direct_cancel',
+                                    'staged_direct_cancel', 'staged_delegated_revise', 'staged_delegated_retire',
+                                    'delegated_revise', 'delegated_retire', 'delegated_reject', 'delegated_failure'])
 def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypatch, outcome):
+    stage_during_review = outcome.startswith('staged_')
+    outcome = outcome.removeprefix('staged_')
     initial = ('Alphonse please recuérdame en cinco minutos que tengo que conseguir una cita para renovar el permiso '
                'del estacionamiento. La fecha ya pasó. (Hay que investigar horarios.)')
     reminder = 'Recuerda conseguir cuanto antes una cita para renovar el permiso del estacionamiento.'
+    refused = outcome in {'decline', 'forged_grant'}
+    if outcome in {'manual', 'manual_with_grant'} or refused:
+        initial = ('No pongas recordatorios. Ya estoy en casa.' if refused
+                   else 'Recuérdame apagar el horno dentro de cinco minutos.')
+        reminder = 'Apaga el horno.'
     research = 'Si puedes, averigua también los horarios.'
     cancellation = 'Cancela el recordatorio del permiso del estacionamiento.'
     hours_url = 'https://parking.example.test/hours'
@@ -82,6 +93,27 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
     monkeypatch.setattr(store, 'resolve_credentials', lambda _: {'bot_token': 'synthetic'})
     queue = SQLiteMessageQueue(path, experimental_claim_fencing=True)
     queue._owner_schedule_clock = lambda: clock[0]
+    grant = None
+    managed = outcome in {'delegated_revise', 'delegated_retire', 'delegated_reject', 'delegated_failure'}
+    if managed:
+        from test_owner_reminder_grants import current, update
+        grant, = update(queue, current(queue), 'allow', confirm_create=True, confirm_manage=True,
+                        activity='Riego', expires_at=(due + timedelta(hours=1)).isoformat())['destinations']
+        initial = 'Ya empezó el riego y en cinco minutos se llena la cubeta.'
+        reminder = 'Revisa la cubeta.'
+        cancellation = {'delegated_revise': 'Le faltan ahora diez minutos.',
+                        'delegated_retire': 'Ya apagué el riego.', 'delegated_reject': 'La otra está lista.',
+                        'delegated_failure': 'Ya terminó el riego.'}[outcome]
+    elif outcome.startswith('delegated'):
+        from test_owner_reminder_grants import allow
+        initial = 'Ya empezó el riego de las plantas. En cinco minutos se llena la cubeta.'
+        reminder = 'Revisa la cubeta del riego.'
+        grant = allow(queue, 'Riego de las plantas', (due + timedelta(hours=1)).isoformat())
+    elif outcome in {'manual_with_grant', 'decline_cancel'}:
+        if outcome == 'decline_cancel':
+            cancellation = 'Ya terminé una parte, todavía me falta la otra.'
+        from test_owner_reminder_grants import allow
+        standing = allow(queue)
     conversation = SQLiteConversationStore(path)
     tools = InMemoryToolRegistry()
     for definition in (build_search_memory_tool_definition(), build_read_memory_source_tool_definition(),
@@ -108,9 +140,39 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
 
         def __init__(self):
             self.calls = 0
+            self.scope_checks = 0
             self.schedule_id = None
 
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review') == 'schedule_scope':
+                self.scope_checks += 1
+                if self.schedule_id and (managed or outcome == 'direct_cancel'):
+                    assert cancellation in request.prompt and self.schedule_id in request.prompt
+                    assert reminder in request.prompt and '"target"' in request.prompt
+                    if stage_during_review:
+                        clock[0] = due
+                        assert staged_agenda.result(timeout=5)['execution_status'] == 'pending'
+                    if outcome == 'delegated_failure':
+                        raise RuntimeError('synthetic scope review unavailable')
+                    review = {'supported': outcome != 'delegated_reject'}
+                    if outcome == 'delegated_revise':
+                        review.update(wording_ok=True, minimum_delay_seconds=None)
+                    return InferenceResult(json_value=review, raw_response=json.dumps(review),
+                                           usage={'input_tokens': 100, 'output_tokens': 20})
+                if self.schedule_id and outcome in {'cancelled', 'decline_cancel'}:
+                    assert cancellation in request.prompt and self.schedule_id in request.prompt
+                    review = {'supported': outcome == 'cancelled'}
+                    return InferenceResult(json_value=review, raw_response=json.dumps(review),
+                                           usage={'input_tokens': 100, 'output_tokens': 20})
+                assert initial in request.prompt and reminder in request.prompt
+                if grant:
+                    assert grant['version'] in request.prompt
+                    review = {'supported': True}
+                else:
+                    review = {'supported': not refused, 'requested_cadence': 'once'}
+                review.update(wording_ok=True, minimum_delay_seconds=None)
+                return InferenceResult(json_value=review, raw_response=json.dumps(review),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
             self.calls += 1
             if self.calls == 2 and outcome in {'stop_research', 'unconfirmed'}:
                 # The save is durable even when the original clock reading ages
@@ -121,6 +183,14 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
                 action = {'kind': 'tool', 'tool_id': 'native.scheduled_task', 'text': None,
                           'arguments': {'request_quote': initial, 'run_at': due.isoformat(),
                                         'reminder': {'message': reminder}}}
+                if grant:
+                    assert grant['version'] in request.prompt
+                    action['arguments']['reminder_grant'] = grant['version']
+                elif outcome == 'forged_grant':
+                    action['arguments']['reminder_grant'] = 'a' * 32
+            elif refused and self.calls == 2:
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None,
+                          'text': 'Entendido, no programé ningún aviso.'}
             elif outcome == 'stop_research' and self.calls == 2:
                 action = {'kind': 'tool', 'tool_id': 'native.web_fetch', 'text': None,
                           'arguments': {'url': hours_url}}
@@ -136,14 +206,30 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
                 release.wait(timeout=8)
                 research_failed.set()
                 raise RuntimeError('Synthetic research unavailable')
-            elif outcome == 'cancelled' and self.calls == 3:
+            elif (managed or outcome == 'direct_cancel') and self.calls == 3:
+                assert self.schedule_id in request.prompt and 'same_chat_checks' in request.prompt
+                args = dict(operation='cancel', request_quote=cancellation, scheduled_task_id=self.schedule_id)
+                if managed:
+                    args.update(operation='retire', reminder_grant=grant['version'])
+                    if outcome == 'delegated_revise':
+                        args.update(operation='revise', run_at=(due + timedelta(minutes=5)).isoformat(),
+                                    reminder={'message': 'Comprueba la cubeta.'})
+                action = dict(kind='tool', tool_id='native.scheduled_task', text=None, arguments=args)
+            elif (managed or outcome == 'direct_cancel') and self.calls == 4:
+                if outcome == 'delegated_reject':
+                    assert 'Do not create a substitute' in request.prompt
+                if managed and outcome != 'delegated_reject':
+                    assert ('revised' if outcome == 'delegated_revise' else 'retired') in request.prompt
+                action = dict(kind='answer', tool_id=None, arguments=None,
+                              text='Sin cambios.' if outcome == 'delegated_reject' else 'Hecho.')
+            elif outcome in {'cancelled', 'decline_cancel'} and self.calls == 3:
                 action = {'kind': 'tool', 'tool_id': 'native.owner_schedules', 'arguments': {}, 'text': None}
-            elif outcome == 'cancelled' and self.calls == 4:
+            elif outcome in {'cancelled', 'decline_cancel'} and self.calls == 4:
                 action = {'kind': 'tool', 'tool_id': 'native.scheduled_task', 'text': None,
                           'arguments': {'operation': 'cancel', 'request_quote': cancellation,
                                         'scheduled_task_id': self.schedule_id}}
-            elif outcome == 'cancelled' and self.calls == 5:
-                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Cancelé el recordatorio.'}
+            elif outcome in {'cancelled', 'decline_cancel'} and self.calls == 5:
+                action = {'kind': 'answer', 'tool_id': None, 'arguments': None, 'text': 'Cancelé el recordatorio.' if outcome == 'cancelled' else 'Queda pendiente el aviso.'}
             else:
                 raise AssertionError('A due reminder must never run inference')
             return InferenceResult(json_value=action, raw_response=json.dumps(action),
@@ -177,6 +263,7 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
         coding_skill_service=object(), experimental_owner_read=True, owner_selected_draft_sink=lambda *_: None)
     schedules = runtime.owner_schedule_store
     staged_agenda = Future()
+    dispatch_checked = threading.Event()
     dispatch_once = owner_telegram_reminders.dispatch_once
 
     def inspect_before_dispatch(database, schedule_id, **kwargs):
@@ -186,7 +273,14 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
                 staged_agenda.set_result(agenda_item(daemon, owner.user_id, schedule_id, due))
             except Exception as error:
                 staged_agenda.set_exception(error)
-        return dispatch_once(database, schedule_id, **kwargs)
+            if stage_during_review:
+                # Model a worker descheduled between staging and claiming
+                # the send. Resume through the real dispatch checks.
+                assert release.wait(8)
+        try:
+            return dispatch_once(database, schedule_id, **kwargs)
+        finally:
+            dispatch_checked.set()
 
     monkeypatch.setattr(owner_telegram_reminders, 'dispatch_once', inspect_before_dispatch)
 
@@ -214,6 +308,14 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
             assert research_started.wait(5)
         else:
             wait_for(reply_status)
+        assert provider.scope_checks == (0 if outcome == 'forged_grant' else 1)
+        if refused:
+            assert schedules.list_tasks(owner_user_id=owner.user_id) == []
+            clock[0] = due
+            owner_telegram_reminders.deliver_due_reminders(queue, conversation, integration_id='telegram-test',
+                send=lambda **_: pytest.fail('Unauthorized alert'), stopping=lambda: False)
+            assert client.sent == [('123', 'Entendido, no programé ningún aviso.', due - timedelta(microseconds=1))]
+            return
         saved, = schedules.list_tasks(owner_user_id=owner.user_id)
         schedule_id = provider.schedule_id = saved.scheduled_task_id
         assert saved.next_run_at == due.isoformat()
@@ -248,20 +350,55 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
         local_due = due.astimezone(ZoneInfo(zone))
         assert client.sent == [('123', f'Te lo recordaré el {local_due:%Y-%m-%d} a las {local_due:%H:%M} ({zone}).'
                                 f'\n\n{reminder}', clock[0])]
+        if managed or outcome == 'direct_cancel':
+            client.add(2, cancellation)
+            wait_for(lambda: len(client.sent) == 2)
+            blocked = outcome in {'delegated_reject', 'delegated_failure'}
+            assert provider.scope_checks == 2 and provider.calls == (3 if outcome == 'delegated_failure' else 4)
+            if outcome == 'delegated_failure':
+                assert 'original reminder is still active' in client.sent[1][1]
+            assert schedules.get_task(schedule_id).status == ('active' if blocked else 'cancelled')
+            rows = schedules.list_tasks(owner_user_id=owner.user_id)
+            assert len(rows) == (2 if outcome == 'delegated_revise' else 1)
+            clock[0] = due
+            if blocked:
+                wait_for(lambda: reply_status(schedule_id) == 'provider_accepted')
+            else:
+                if stage_during_review:
+                    assert reply_status(schedule_id) == 'pending'
+                    release.set()
+                    assert dispatch_checked.wait(5)
+                    assert reply_status(schedule_id) == 'pending'
+                    assert len(client.sent) == 2
+                else:
+                    assert not reply_status(schedule_id)
+                if outcome == 'delegated_revise':
+                    replacement, = [row for row in rows if row.status == 'active']
+                    clock[0] = due + timedelta(minutes=5)
+                    wait_for(lambda: reply_status(replacement.scheduled_task_id) == 'provider_accepted')
+                    assert client.sent[2:] == [('123', 'Comprueba la cubeta.', clock[0])]
+            return
         if outcome == 'research_fails':
             client.add(2, research)
             assert research_started.wait(5)
         elif outcome == 'revoked':
             store.upsert(integration_id='telegram-test', provider_key='telegram', display_name='Telegram',
                          enabled=False, config={'allowed_chat_ids': ['123']})
-        elif outcome == 'cancelled':
+        elif outcome in {'cancelled', 'decline_cancel'}:
             client.add(2, cancellation)
-            wait_for(lambda: schedules.get_task(schedule_id).status == 'cancelled')
             wait_for(lambda: len(client.sent) == 2)
+            assert provider.scope_checks == 2
+            assert schedules.get_task(schedule_id).status == ('cancelled' if outcome == 'cancelled' else 'active')
+        elif outcome == 'delegated_revoke':
+            from test_owner_reminder_grants import update
+            assert update(queue, grant, 'revoke')['cancelled'] == 1
+        elif outcome == 'manual_with_grant':
+            from test_owner_reminder_grants import update
+            assert update(queue, standing, 'revoke')['cancelled'] == 0
         assert reply_status(schedule_id) is None
 
         clock[0] = due
-        if outcome in {'cancelled', 'revoked'}:
+        if outcome in {'cancelled', 'revoked', 'delegated_revoke'}:
             time.sleep(.3)
             assert reply_status(schedule_id) is None
             assert all(text != reminder for _, text, _ in client.sent)
@@ -272,7 +409,14 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
         wait_for(lambda: reply_status(schedule_id) == expected)
         sends = wait_for(lambda: [send for send in client.sent if send[1] == reminder])
         assert sends == [('123', reminder, due)]
-        if outcome == 'research_fails':
+        if outcome == 'decline_cancel':
+            wait_for(lambda: schedules.get_task(schedule_id).status == 'completed')
+            assert provider.calls == 5
+        elif outcome in {'delegated', 'manual', 'manual_with_grant'}:
+            assert saved.origin_channel == ({'reminder_grant': grant['version']} if grant else {})
+            wait_for(lambda: schedules.get_task(schedule_id).status == 'completed')
+            assert provider.calls == 2
+        elif outcome == 'research_fails':
             assert not research_failed.is_set()
             release.set()
             assert research_failed.wait(5)
@@ -287,6 +431,17 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
             items = [item for item in daemon.owner_recovery_list() if item['message_id'] == schedule_id]
             assert items == [{'message_id': schedule_id, 'status': 'telegram_delivery_unconfirmed',
                               'prompt': 'Telegram reminder · ' + reminder, 'can_abandon': False}]
+            def notice():
+                saved, = (item for item in daemon.owner_recovery_list(include_triage=True)
+                          if item['message_id'] == schedule_id)
+                return saved
+            assert notice()['reminder_due_at'] == due.isoformat()
+            daemon.triage_owner_recovery([schedule_id], True,
+                expected_statuses={schedule_id: 'telegram_delivery_unconfirmed'})
+            assert notice()['dismissed'] is True
+            assert not any(item['message_id'] == schedule_id for item in daemon.owner_recovery_list())
+            daemon.triage_owner_recovery([schedule_id], False)
+            assert notice()['dismissed'] is False
             assert schedules.get_task(schedule_id).status == 'active'
             assert provider.calls == 2
         time.sleep(.3)

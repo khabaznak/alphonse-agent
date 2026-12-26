@@ -1,19 +1,33 @@
-import type { ChatMessage } from "./types";
+import type { ChatMessage, ConversationImage } from "./types";
 import { decodePrivateProviderSurface } from "./a2ui";
 import { decodeMcpSetupDraft } from "./mcpSetupDraft";
 import { decodeIntegrationDiagnostic } from "./integrationDiagnostic";
 import { decodeScheduleNotice } from "./conversationFailures";
 
-type HistoryMessage = Omit<ChatMessage, "integration_diagnostic"> & { integration_diagnostic?: unknown; private_card?: { provider?: unknown; envelopes?: unknown; draft?: unknown; companion?: unknown } };
+type HistoryMessage = Omit<ChatMessage, "integration_diagnostic"> & { images?: unknown; image_event_id?: unknown; integration_diagnostic?: unknown; private_card?: { provider?: unknown; envelopes?: unknown; draft?: unknown; companion?: unknown } };
 export type HistoryResponse = { messages: HistoryMessage[]; private_cards_checked?: boolean };
 
 export function decodePrivateCardCompanion(value: unknown): string | undefined {
   if (typeof value === "string" && value.trim()) return value;
 }
 
+function isImage(file: unknown): file is ConversationImage {
+  if (!file || typeof file !== "object") return false;
+  const { name, mime_type, position, available } = file as ConversationImage;
+  return typeof name === "string" && name.length > 0 && name.length <= 255 && !/[\\/\r\n]/.test(name)
+    && typeof mime_type === "string" && /^image\/(jpeg|png|webp|gif)$/.test(mime_type)
+    && Number.isInteger(position) && position >= 0 && position < 8 && typeof available === "boolean";
+}
+
 export function desktopHistoryMessages(history: HistoryResponse, owner: string): ChatMessage[] {
-  return history.messages.map(({ private_card: card, schedule_failure, schedule_reply_to, action_recovery: actionRecovery, private_card_companion: _companion, integration_diagnostic: diagnostic, ...rawMessage }) => {
+  return history.messages.map(({ images, image_event_id, imageHistory: _untrusted, private_card: card, schedule_failure, schedule_reply_to, action_recovery: actionRecovery, private_card_companion: _companion, integration_diagnostic: diagnostic, ...rawMessage }) => {
     let message: ChatMessage = rawMessage;
+    if (history.private_cards_checked === true && owner && message.role === "user"
+      && typeof image_event_id === "string" && image_event_id && image_event_id.length <= 240
+      && Array.isArray(images) && images.length && images.length <= 8 && images.every(isImage)
+      && new Set(images.map(file => file.position)).size === images.length) {
+      message = { ...message, imageHistory: { owner, event: image_event_id, files: images } };
+    }
     if (history.private_cards_checked === true && owner && message.role === "user"
       && message.source === "desktop" && /^[0-9a-f]{32}$/.test(message.id)) {
       const refusal = decodeScheduleNotice(message.failure_code, schedule_failure, schedule_reply_to);

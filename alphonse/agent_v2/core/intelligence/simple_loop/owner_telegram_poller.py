@@ -14,7 +14,7 @@ import threading
 from alphonse.agent_v2.integrations.telegram.runtime import TelegramHttpClient
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 
-from .owner_telegram_ingress import _allowed, enqueue_telegram_owner, ensure_telegram_origin_schema
+from .owner_telegram_ingress import _allowed, enqueue_telegram_owner, ensure_telegram_origin_schema, is_direct_submission
 
 
 _ATTACHMENTS = {'voice', 'audio', 'photo', 'document', 'video', 'animation', 'video_note', 'sticker'}
@@ -133,9 +133,7 @@ class TelegramOwnerPoller:
         attachment = {
             'name': name or ('telegram-' + descriptor.kind + suffix),
             'mime_type': mime, 'data_base64': base64.b64encode(data).decode('ascii'),
-            'kind': 'voice' if descriptor.kind == 'voice' and not any(
-                key.startswith('forward_') or key in ('is_automatic_forward', 'via_bot')
-                for key in msg) else 'file',
+            'kind': 'voice' if descriptor.kind == 'voice' and is_direct_submission(msg) else 'file',
         }
         try:
             return enqueue_telegram_owner(self.queue, integration_id=self.integration_id, update=update,

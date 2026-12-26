@@ -29,6 +29,27 @@ def update(text='hello', *, sender=123, chat=123, kind='private', update_id=42):
         'from': {'id': sender}, 'chat': {'id': chat, 'type': kind}}}
 
 
+@pytest.mark.parametrize('fields,direct', [
+    ({}, True),
+    ({'entities': [{'type': 'bold'}]}, True),
+    ({'forward_origin': {'type': 'user'}}, False),
+    ({'entities': [{'type': 'blockquote'}]}, False),
+    ({'entities': [{'type': 'expandable_blockquote'}]}, False),
+    ({'caption_entities': [{'type': 'blockquote'}]}, False),
+    ({'caption_entities': [{'type': 'expandable_blockquote'}]}, False),
+])
+def test_direct_request_is_bound_to_verified_ingress(fixture, fields, direct):
+    from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_ingress import direct_telegram_request_locked
+    queue, _ = fixture
+    event = update('Ya terminé.')
+    event['message'].update(fields)
+    mid = enqueue_telegram_owner(queue, integration_id='telegram-test', update=event)
+    with queue._connect() as conn:
+        assert direct_telegram_request_locked(conn, mid) is direct
+        conn.execute("UPDATE v2_inbound_messages SET metadata_json='{}' WHERE message_id=?", (mid,))
+        assert not direct_telegram_request_locked(conn, mid)
+
+
 def test_atomic_origin_is_distinct_from_desktop_and_deduplicates(fixture):
     queue, owner = fixture
     mid = enqueue_telegram_owner(queue, integration_id='telegram-test', update=update())

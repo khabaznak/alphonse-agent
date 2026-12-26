@@ -1,4 +1,4 @@
-"""Owner attachments are queue-scoped inputs. Only the manifest survives delivery."""
+"""Queue-scoped owner inputs and local speech. Image history has its own lifetime."""
 from __future__ import annotations
 
 import base64
@@ -7,6 +7,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 import hashlib
 import json
+import re
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -91,13 +92,66 @@ def store_media(conn, message_id, attachments):
                      ((message_id, i, _decode(item)) for i, item in enumerate(attachments)))
 
 
-def media_settings(db_path, *, values=None):
-    """Scope opt-ins to the current active owner. A new owner starts with both off."""
+_SAMPLES = {
+    'es': 'Revisa el horno a las siete y cuarto. Debe marcar ciento ochenta grados.',
+    'en': 'Check the oven at seven fifteen. It should read one hundred and eighty degrees.',
+}
+
+
+def installed_voices():
+    """Use the system inventory. No network lookup, preview or speaker playback."""
+    try:
+        output = subprocess.run(['/usr/bin/say', '-v', '?'], capture_output=True,
+                                text=True, timeout=5, check=True).stdout
+    except (OSError, UnicodeError, subprocess.SubprocessError):
+        return []
+    pairs = dict.fromkeys(re.findall(r'^(.+?)\s+([a-z]{2,3}_[A-Z]{2})\s+#', output, re.M))
+    return [{'name': name, 'lang': locale.replace('_', '-')} for name, locale in pairs]
+
+
+def select_voice(voices, language, preference=''):
+    """Honor an installed matching choice, otherwise use a regional local voice."""
+    tag = language.lower()
+    family = tag.split('-')[0]
+    matches = [v for v in voices if v['lang'].lower().split('-')[0] == family]
+    if not matches:
+        raise ValueError('voice_unavailable')
+    if preference and any(v['name'] == preference for v in matches):
+        return preference
+    region = {'es': 'es-mx', 'en': 'en-us'}.get(family, tag)
+    preferred = {'es': 'Paulina', 'en': 'Samantha'}.get(family)
+    def priority(v):
+        locale = v['lang'].lower()
+        return (locale != tag, locale != region,
+                v['name'].split(' (')[0] != preferred, '(Enhanced)' not in v['name'])
+    return min(matches, key=priority)['name']
+
+
+def preview_voice(lang, voice):
+    if not isinstance(lang, str) or lang not in _SAMPLES or not isinstance(voice, str):
+        raise ValueError('owner_media_invalid')
+    selected = select_voice(installed_voices(), lang, voice)
+    if voice and voice != selected:
+        raise ValueError('voice_unavailable')
+    data = render_voice(_SAMPLES[lang], voice=selected)
+    return {'mime_type': 'audio/mp4', 'data_base64': base64.b64encode(data).decode('ascii')}
+
+
+def media_settings(db_path, *, values=None, include_voices=False):
+    """Scope preferences to the active owner and preserve older callers' choices."""
+    choices = None
+    if values is not None:
+        if (not isinstance(values, dict) or set(values) - {'telegram_media', 'telegram_voice', 'telegram_voices'}
+                or any(type(values.get(k)) is not bool for k in ('telegram_media', 'telegram_voice'))):
+            raise ValueError('owner_media_invalid')
+        if 'telegram_voices' in values:
+            choices = values['telegram_voices']
+            if (not isinstance(choices, dict) or set(choices) != set(_SAMPLES)
+                    or any(not isinstance(v, str) for v in choices.values())):
+                raise ValueError('owner_media_invalid')
+    voices = installed_voices() if include_voices or choices is not None else []
     with connect_database(db_path) as conn:
         if values is not None:
-            if (set(values) != {'telegram_media', 'telegram_voice'}
-                    or any(type(v) is not bool for v in values.values())):
-                raise ValueError('owner_media_invalid')
             conn.execute('BEGIN IMMEDIATE')
         owner = conn.execute("""SELECT u.user_id FROM v2_users u JOIN v2_user_settings s
             ON s.key='admin_user_id' AND s.value=u.user_id
@@ -105,21 +159,48 @@ def media_settings(db_path, *, values=None):
         if not owner:
             raise PermissionError('owner_media_unavailable')
         key = 'owner_media:' + owner[0]
-        if values is not None:
-            conn.execute('INSERT OR REPLACE INTO v2_user_settings(key,value,updated_at) VALUES (?,?,CURRENT_TIMESTAMP)',
-                         (key, json.dumps(values)))
         row = conn.execute('SELECT value FROM v2_user_settings WHERE key=?', (key,)).fetchone()
         settings = json.loads(row[0]) if row else {}
-    return {'telegram_media': settings.get('telegram_media') is True,
-            'telegram_voice': settings.get('telegram_voice') is True,
-            'voice_available': all(Path(p).is_file() for p in ('/usr/bin/say', '/usr/bin/afconvert'))}
+        if values is not None:
+            for lang, voice in (choices or {}).items():
+                if (voice and voice != settings.get('telegram_voices', {}).get(lang)
+                        and select_voice(voices, lang, voice) != voice):
+                    raise ValueError('owner_media_invalid')
+            settings.update(values)
+            conn.execute('INSERT OR REPLACE INTO v2_user_settings(key,value,updated_at) VALUES (?,?,CURRENT_TIMESTAMP)',
+                         (key, json.dumps(settings)))
+    result = {'telegram_media': settings.get('telegram_media') is True,
+              'telegram_voice': settings.get('telegram_voice') is True,
+              'telegram_voices': settings.get('telegram_voices', {'en': '', 'es': ''}),
+              'voice_available': all(Path(p).is_file() for p in ('/usr/bin/say', '/usr/bin/afconvert'))}
+    if include_voices:
+        result['available_voices'] = voices
+    return result
 
 
-def render_voice(text: str) -> bytes:
+def spoken_reply(text: str) -> str:
+    """Remove presentation marks from speech only. Keep warnings, values and signs."""
+    # Do not feed embedded speech commands to the local synthesizer.
+    if '[[' in text or ']]' in text or '```' in text:
+        raise ValueError('voice_unavailable')
+    # A spaced sign before a number can be a bullet or a signed quantity.
+    # Preserve the caption as text rather than choosing a meaning for speech.
+    if re.search(r'(?m)^[ \t]*[+-][ \t]+(?=\d)', text):
+        raise ValueError('voice_unavailable')
+    text = re.sub(r'(?m)^[ \t]*(?:#{1,6}|[-*+•])[ \t]+', '', text)
+    text = re.sub(r'(?<!\w)(\*\*|__|\*|_|`)(?=\S)([^\n]+?)(?<!\s)\1(?!\w)', r'\2', text)
+    text = re.sub(r'\[([^\]\n]+)\]\(https?://[^)\s]+\)', r'\1', text)
+    if not text.strip():
+        raise ValueError('voice_unavailable')
+    return text
+
+
+def render_voice(text: str, *, voice='') -> bytes:
     """Render the final reply locally. No command-line message contents or speaker playback."""
     with tempfile.TemporaryDirectory(prefix='alphonse-voice-') as tmp:
         source, output = Path(tmp) / 'input.aiff', Path(tmp) / 'voice.m4a'
-        subprocess.run(['/usr/bin/say', '-o', str(source), '-f', '-'], input=text.encode('utf-8'),
+        options = ['-v', voice] if voice else []
+        subprocess.run(['/usr/bin/say', *options, '-o', str(source), '-f', '-'], input=text.encode('utf-8'),
                        capture_output=True, timeout=30, check=True)
         if source.stat().st_size < 1024:
             raise ValueError('voice_unavailable')
@@ -172,11 +253,12 @@ def recording_descriptor(tool, reference, telegram):
     properties = schema['properties']
     properties['request_quote'] = {'type': 'string', 'enum': [reference]}
     if telegram:
-        properties = {k: properties[k] for k in ('request_quote', 'reminder', 'run_at')}
-        properties['operation'] = {'type': 'string', 'enum': ['create']}
-        schema = {'type': 'object', 'additionalProperties': False, 'properties': properties,
-                  'required': ['request_quote', 'reminder', 'run_at']}
-    channel = ('Save a one-time reminder to this chat. Confirm only the save.' if telegram else
+        properties['operation'] = {'type': 'string', 'enum': ['create', 'revise', 'retire']}
+        schema['allOf'].append({'if': {'required': ['operation'], 'properties': {'operation': {'const': 'retire'}}},
+                                'else': {'required': ['reminder']}})
+    channel = ('Save a one-time reminder to this chat. Use reminder_grant only for delegated checks. '
+               'Use revise or retire only for a managed check from same_chat_checks. Include its '
+               'scheduled_task_id and grant version. For revise include the new run_at and reminder.' if telegram else
                'Save a reminder that appears while Desktop is open. Use due_at for one-time reminders, '
                'or local_time and either weekdays or month_day for a recurring request.')
     return replace(tool, argument_schema=schema, description=channel +

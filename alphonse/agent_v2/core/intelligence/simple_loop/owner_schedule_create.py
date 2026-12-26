@@ -29,7 +29,22 @@ TELEGRAM_REMINDER_SCHEMA = {
     'type': 'object', 'additionalProperties': False, 'required': ['message'],
     'properties': {
         'message': {'type': 'string', 'minLength': 1, 'maxLength': 1000,
-                    'description': 'The reminder to send at the due time. Use the language of the request, name the action, and make no claims about research or other completed work.'},
+                    'description': 'Sent unchanged. Preserve expressly requested literal wording exactly. '
+                                   'Otherwise write briefly in the owner’s language. For two or more items, '
+                                   'use one short sentence. Start with a condition applying to each item '
+                                   'independently. Before any instruction or item name, explicitly exclude '
+                                   'completed and paused work and limit each item to what is still due now '
+                                   'under the current plan. Then give the action and items in that same '
+                                   'sentence. Name each check as the unit of the opening condition, '
+                                   'never the group. A listener may miss any qualification at the end. '
+                                   'Make no claims about research or other completed work.'},
+        'confirmation': {'type': 'string', 'minLength': 1, 'maxLength': 300,
+                         'description': 'Include for a direct text request solely to create one reminder. '
+                                        'Draft a brief reply in the owner’s language naming the subject and '
+                                        'confirming the save only. Use literal {date} and {time} exactly once '
+                                        'each for the local date and 24-hour time supplied by the receipt. '
+                                        'No countdown, delivery claim or other work. Omit for delegated checks, '
+                                        'updates, mixed requests or uncertainty.'},
     },
 }
 
@@ -38,7 +53,28 @@ def owner_schedule_schema(*, telegram):
     schema = deepcopy(SCHEMA)
     if telegram:
         schema['properties']['reminder'] = deepcopy(TELEGRAM_REMINDER_SCHEMA)
-        schema['then']['properties']['reminder'] = False
+        schema['properties']['reminder_grant'] = {
+            'type': 'string', 'pattern': '^[0-9a-f]{32}$',
+            'description': 'Only for a proactive reminder. Supply the current reminder_delegation version.'}
+        properties = schema['properties']
+        properties['operation'].update(enum=['create', 'cancel', 'revise', 'retire'],
+            description='Cancel on explicit instruction. Revise or retire only an eligible managed check.')
+        properties['scheduled_task_id']['description'] = 'Exact check ID from same_chat_checks or owner_schedules.'
+        # Missing operation is the existing one-off create operation.
+        for key in ('if', 'then', 'else'):
+            del schema[key]
+        schema['allOf'] = [
+            {'if': {'required': ['operation'], 'properties': {'operation': {'enum': ['cancel', 'retire']}}},
+             'then': {'properties': {'run_at': False, 'reminder': False}},
+             'else': {'required': ['run_at']}},
+            {'if': {'required': ['operation'], 'properties': {'operation': {'enum': ['revise', 'retire']}}},
+             'then': {'required': ['scheduled_task_id', 'reminder_grant']},
+             'else': {'if': {'required': ['operation'], 'properties': {'operation': {'const': 'cancel'}}},
+                      'then': {'required': ['scheduled_task_id'], 'properties': {'reminder_grant': False}},
+                      'else': {'properties': {'scheduled_task_id': False}}}},
+            {'if': {'required': ['operation'], 'properties': {'operation': {'const': 'revise'}}},
+             'then': {'required': ['reminder']}},
+        ]
     else:
         properties = schema['properties']
         properties['operation']['enum'].extend(['record_completion', 'recover'])
@@ -57,7 +93,7 @@ def owner_schedule_schema(*, telegram):
     return schema
 
 
-def telegram_reminder_arguments(arguments):
+def telegram_reminder_arguments(arguments, *, optional_draft=False):
     if 'reminder' not in arguments:
         return None
     reminder = arguments['reminder']
@@ -65,18 +101,30 @@ def telegram_reminder_arguments(arguments):
         message = reminder['message']
         if isinstance(message, str) and 1 <= len(message.strip()) <= 1000:
             return {'message': message.strip()}
-    # Older persisted observations also carry a confirmation template.
+    # The template belongs to this conversation, never to the scheduled payload.
     if not isinstance(reminder, dict) or set(reminder) != {'message', 'confirmation'}:
         raise ValueError('telegram_reminder_arguments_invalid')
     message, confirmation = reminder['message'], reminder['confirmation']
     if (not isinstance(message, str) or not 1 <= len(message.strip()) <= 1000
-            or not isinstance(confirmation, str) or not 1 <= len(confirmation.strip()) <= 300
-            or any(confirmation.count(field) != 1 for field in ('{date}', '{time}'))):
+            or not isinstance(confirmation, str) or not 1 <= len(confirmation) <= 300):
         raise ValueError('telegram_reminder_arguments_invalid')
     remainder = confirmation.replace('{date}', '').replace('{time}', '')
-    if not remainder.strip() or '{' in remainder or '}' in remainder:
+    if (not remainder.strip() or '{' in remainder or '}' in remainder
+            or any(confirmation.count(field) != 1 for field in ('{date}', '{time}'))):
+        if optional_draft:
+            return {'message': message.strip()}
         raise ValueError('telegram_reminder_arguments_invalid')
     return {'message': message.strip(), 'confirmation': confirmation.strip()}
+
+
+def reminder_confirmation(arguments, due, timezone_name):
+    """Render the same local text for independent review and verified readback."""
+    reminder = telegram_reminder_arguments(arguments, optional_draft=True)
+    if not reminder or 'confirmation' not in reminder or 'reminder_grant' in arguments:
+        return None
+    local = datetime.fromisoformat(due).astimezone(ZoneInfo(timezone_name))
+    stamp = local.time().isoformat()
+    return reminder['confirmation'].replace('{date}', local.date().isoformat()).replace('{time}', stamp)
 
 
 _ISO_INSTANT = re.compile(
@@ -140,7 +188,10 @@ def schedule_clock_is_fresh(observed_at, *, now):
 
 def validate_schedule_request(task, arguments, timezone_name, *, observed_at, now):
     from alphonse.agent_v2.owner_media import request_matches
-    if (not isinstance(arguments, dict) or (set(arguments) - {'operation', 'reminder', 'recurrence'}) != {'run_at', 'request_quote'}
+    if (not isinstance(arguments, dict) or (set(arguments) - {'operation', 'reminder', 'recurrence', 'reminder_grant'}) != {'run_at', 'request_quote'}
+            or ('reminder_grant' in arguments and ('reminder' not in arguments
+                or not isinstance(arguments['reminder_grant'], str)
+                or not re.fullmatch(r'[0-9a-f]{32}', arguments['reminder_grant'])))
             or ('recurrence' in arguments and (arguments['recurrence'] != 'daily' or 'reminder' in arguments))
             or arguments.get('operation', 'create') != 'create'
             or not isinstance(task.goal, str) or not task.goal.strip()
@@ -166,12 +217,15 @@ def valid_schedule_locked(conn, actor, arguments, observation, *, task, historic
     try:
         from .candidate_decision_policy import reply_language_tag
         from .owner_schedule_origin import verified_schedule_origin_locked
+        if arguments.get('operation') in ('revise', 'retire'):
+            from .owner_reminder_management import valid_change_locked
+            return valid_change_locked(conn, actor, arguments, observation, task=task, historical=historical)
         if arguments.get('operation') == 'recover':
             from .owner_commitments import verified
             return verified(conn, actor, task, arguments, observation)
         if arguments.get('operation') == 'record_completion':
             return valid_completion_locked(conn, actor, arguments, observation, task=task)
-        reminder = telegram_reminder_arguments(arguments)
+        reminder = telegram_reminder_arguments(arguments, optional_draft=True)
         fields = {'id', 'run_at', 'prompt'} | ({'reminder'} if reminder else set())
         daily = arguments.get('recurrence') == 'daily'
         if daily:
@@ -206,6 +260,8 @@ def valid_schedule_locked(conn, actor, arguments, observation, *, task, historic
         if reminder is None:
             return row['job_kind'] == 'prompt' and row['delivery_mode'] == 'pdca'
         return (row['job_kind'] == OWNER_TELEGRAM_REMINDER and row['delivery_mode'] == 'direct'
+                and json.loads(row['origin_channel_json']) == (
+                    {'reminder_grant': arguments['reminder_grant']} if 'reminder_grant' in arguments else {})
                 and reminder['message'] == observation['reminder']
                 and json.loads(row['payload_json']) == {'message': observation['reminder']})
     except Exception:

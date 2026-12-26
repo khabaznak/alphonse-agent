@@ -229,3 +229,73 @@ The scenario scripts people's actions and changes in their circumstances.
 Alphonse chooses how to help within its authority. This lets instructors
 observe decisions, effects, and the experience people actually have, then
 use that evidence to guide changes to the product.
+
+## Decision 010 — Personal Alphonse and optional household membership
+
+**Status** Accepted design direction · December 12, 2026
+
+### Decision
+
+Alphonse serves an individual with or without a household. Maintain one
+versioned harness and Desktop product. Separate installations can run the
+same loop with different personal histories, skills, resources and authority.
+Personal identity survives a change of device, household or administrative
+role. Each household decides which identities and devices it recognizes
+and which permissions apply there.
+
+Household participation shares selected facts, resources and commitments
+with defined audiences. Private conversation history, reasoning checkpoints,
+credentials and personal memory stay under the individual's control. A
+person can authorize a particular disclosure without opening its source.
+Support relationships can cross household boundaries.
+
+### Rationale
+
+A family can agree on a pickup time without everyone reading the calendars
+behind it. A person can ask a relative to maintain their computer and still
+keep a conversation private. A single family-wide owner account cannot
+express either distinction. Separate product forks would make it harder to
+apply the same fixes and rehearse the same protections for everyone.
+
+### Consequences
+
+The existing owner conversation path remains owner-only. A remote peer
+needs its own verified identity and permissions before any retrieval,
+action or delivery. Local ownership alone grants no household role.
+Leaving ends future access under that membership. Personal history and
+records already shared with others have different lifecycles.
+
+## Decision 011 — Household coordination and delegated judgment
+
+**Status** Accepted design direction · December 12, 2026
+
+### Decision
+
+Keep administration, hosting and responsibility for a task independent.
+One computer can initially serve all three purposes. An optional household
+service enforces membership and permissions, stores shared records and
+delivers updates. It must be able to do this without model inference.
+
+Personal Alphonses reason about requests. When a shared goal needs an
+ongoing coordinator, delegate it to an authorized instance with a defined
+scope, audience and handoff. An administrator does not acquire that work
+by becoming an administrator.
+
+### Rationale
+
+Recording who accepted a pickup needs a consistent record. Finding a new
+driver after a cancellation may require judgment. Keeping these jobs
+separate lets a family host the record independently of a personal computer
+and decide who may act on its behalf.
+
+### When to revisit
+
+Consider a dedicated instance of the same harness if recurring household
+work needs judgment while personal instances are unavailable. First show
+where delegation fails in a rehearsal. A host outage alone calls for an
+availability fix.
+
+The [federation design](design/household-federation.md) describes open
+implementation choices and the [Dojo scenarios](agent-loop/dojo-independent-living.md)
+describe the evidence needed. These decisions establish intent. They do
+not certify multi-person operation, remote access or assistance delivery.

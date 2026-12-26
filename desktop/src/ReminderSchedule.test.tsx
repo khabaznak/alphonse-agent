@@ -182,3 +182,96 @@ it("requires a current monthly preview and ignores an older response", async () 
     vi.unstubAllGlobals();
   }
 });
+
+it("requires explicit grant consent, keeps cancellation separate and refreshes after an uncertain change", async () => {
+  const { host, render, click } = await mountReminders();
+  const destination = "d".repeat(64);
+  const version = "b".repeat(32);
+  const changes: unknown[] = [];
+  const row = { destination, label: "Private chat ending 9988", available: true, activity: null, expires_at: null, managed: false };
+  let paused = false;
+  vi.spyOn(api, "daemonRequest").mockImplementation(async (method, params) => {
+    if (method === "owner_reminder_take") return { reminder: null };
+    if (method === "owner_reminder_list") return { reminders: [] };
+    if (method !== "experimental_owner_reminder_grants") throw Error();
+    if (params?.action === "list") {
+      return { destinations: [{ ...row, version: paused ? "c".repeat(32) : null, status: paused ? "paused" : "off" }] };
+    }
+    changes.push(params);
+    if (params?.action === "pause") {
+      paused = true;
+      throw Error("Timed out");
+    }
+    return { destinations: [{ ...row, status: "active", version }], cancelled: 0 };
+  });
+  await render(1);
+  await act(async () => {
+    const details = host.querySelector("details")!;
+    details.open = true;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  });
+  await click("Set up");
+  expect(host.querySelector("select")?.value).toBe("activity");
+  await click("Cancel");
+  expect(changes).toEqual([]);
+  await click("Set up");
+  await act(async () => {
+    const select = host.querySelector("select")!;
+    select.value = "standing";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await click("Allow proactive reminders");
+  expect(changes).toEqual([{ action: "allow", confirm_create: true, destination, version: null,
+    activity: null, expires_at: null }]);
+  expect(host.textContent).toContain("can only create proactive reminders");
+  await click("Pause");
+  expect(changes[1]).toEqual({ action: "pause", destination, version });
+  expect(host.textContent).toContain("Change unconfirmed");
+  await click("Check again");
+  expect(changes).toHaveLength(2);
+  expect(host.textContent).toContain("Paused");
+});
+
+it("requires fresh opt-in to manage pending checks and verifies the saved permission", async () => {
+  const { host, render, click } = await mountReminders();
+  const destination = "e".repeat(64);
+  const version = "a".repeat(32);
+  const changes: unknown[] = [];
+  const row = { destination, label: "Private chat ending 9988", available: true, activity: null, expires_at: null };
+  vi.spyOn(api, "daemonRequest").mockImplementation(async (method, params) => {
+    if (method === "owner_reminder_take") return { reminder: null };
+    if (method === "owner_reminder_list") return { reminders: [] };
+    if (method !== "experimental_owner_reminder_grants") throw Error();
+    if (params?.action === "list") return { destinations: [{ ...row, status: "off", version: null, managed: false }] };
+    changes.push(params);
+    return { destinations: [{ ...row, status: "active", version: changes.length === 1 ? version : "b".repeat(32),
+      managed: true }], cancelled: 0 };
+  });
+  await render(1);
+  await act(async () => {
+    host.querySelector("details")!.open = true;
+    await new Promise(resolve => setTimeout(resolve, 5));
+  });
+  const checkbox = () => host.querySelector<HTMLInputElement>("article .time-check input")!;
+  await click("Set up");
+  expect(checkbox().checked).toBe(false);
+  await act(async () => checkbox().click());
+  await act(async () => {
+    const select = host.querySelector("select")!;
+    select.value = "standing";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(checkbox().checked).toBe(false);
+  await act(async () => checkbox().click());
+  await click("Allow reminders and changes");
+  expect(changes).toEqual([{ action: "allow", confirm_create: true, confirm_manage: true, destination,
+    version: null, activity: null, expires_at: null }]);
+  expect(host.textContent).toContain("create, update and cancel its proactive reminders");
+  await click("Review and change");
+  expect(checkbox().checked).toBe(false);
+  expect(host.textContent).toContain("Saving replaces your current permission");
+  await click("Allow proactive reminders");
+  expect(changes[1]).toEqual({ action: "allow", confirm_create: true, destination, version,
+    activity: null, expires_at: null });
+  expect(host.textContent).toContain("Change unconfirmed");
+});

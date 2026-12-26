@@ -177,11 +177,13 @@ def make_request(*, projection: str, catalog: list[dict[str, Any]], cancellation
             'unless the host has actually confirmed it.\n\n')
     if 'native.scheduled_task' in tool_ids:
         instructions += (
-            'To cancel an existing owner task, first list owner_schedules and select its exact ID. '
+            'To cancel on explicit instruction use the exact scheduled_task_id from same_chat_checks '
+            'when present, otherwise first list owner_schedules. '
             'If the owner’s intended task is ambiguous, ask rather than guess. '
             'After a cancellation effect is verified, explain the observed result naturally in the user’s language. '
             'If execution_may_have_started is true, explicitly say the work may already have started. '
-            'For future work, read owner_clock first and provide the requested time with '
+            'For scheduled work resolve relative times from owner_time if available. Read owner_clock '
+            'when a fresh observation is needed. Provide the requested time with '
             'the owner timezone offset and quote the whole current request exactly. The result will '
             'be recorded in the conversation, but execution success and delivery are not guaranteed. '
             'Ask when the time is unclear. Do not treat older paused schedules as newly enabled.\n\n')

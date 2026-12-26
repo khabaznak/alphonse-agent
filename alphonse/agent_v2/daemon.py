@@ -574,6 +574,9 @@ class V2Daemon:
                 # object share the process lock and otherwise can both start
                 # an owner worker before either publishes its thread.
                 self._stop.clear()
+                from .owner_image_history import purge_unconsented_images
+                with self.runtime.queue._connect() as conn:
+                    purge_unconsented_images(conn)
                 processor.selected_draft_sink = self.register_owner_checkpoint
                 if self.owner_telegram_enabled:
                     from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_delivery import ensure_schema
@@ -1264,7 +1267,8 @@ class V2Daemon:
                     self._owner_checkpoints.pop(message_id, None)
                 ready = message_id in self._owner_checkpoints
                 pair = self._owner_checkpoints.get(message_id)
-            telegram_status = None
+            telegram_status = ('superseded' if result.status == ProcessingStatus.SUPERSEDED
+                               and worker_claim is not None and worker_claim.telegram_origin else None)
             if ready and pair is not None and pair[0].telegram_origin and not cancelled.is_set():
                 from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_handoff import (
                     stage_telegram_reply, dispatch_telegram_reply, finalize_telegram_reply, send_failure_reply,
@@ -1867,12 +1871,15 @@ class V2Daemon:
             dismissed = dismissible and row['dismissed'] == 1 and row['reviewed_status'] == item['status']
             if include_triage:
                 item.update(channel=channel, can_dismiss=dismissible, dismissed=dismissed)
-                try:
-                    timestamp = datetime.fromisoformat(row['requested_at'])
-                    if timestamp.utcoffset() is not None:
-                        item['requested_at'] = timestamp.astimezone(timezone.utc).isoformat()
-                except (TypeError, ValueError, OverflowError):
-                    pass
+                for field in ('requested_at', 'reminder_due_at'):
+                    if field not in row.keys() or (field == 'reminder_due_at' and channel != 'telegram'):
+                        continue
+                    try:
+                        timestamp = datetime.fromisoformat(row[field])
+                        if timestamp.utcoffset() is not None:
+                            item[field] = timestamp.astimezone(timezone.utc).isoformat()
+                    except (TypeError, ValueError, OverflowError):
+                        pass
             if include_triage or not dismissed:
                 items.append(item)
 
@@ -1934,7 +1941,8 @@ class V2Daemon:
 
         if (type(dismissed) is not bool or not isinstance(message_ids, list)
                 or not 1 <= len(message_ids) <= MAX_TRIAGE_SELECTION
-                or any(not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{32}', value) for value in message_ids)
+                or any(not isinstance(value, str) or not re.fullmatch(
+                    r'(?:[0-9a-f]{32}|scheduled_task_[0-9a-f]{16})', value) for value in message_ids)
                 or len(set(message_ids)) != len(message_ids)):
             raise ValueError('owner_recovery_triage_payload_denied')
         if dismissed:
@@ -2469,6 +2477,20 @@ class V2Daemon:
             if (row is None or row['owner_user_id'] != actor_user_id
                     or row['status'] not in {'active', 'paused'}):
                 raise ValueError('owner_schedule_cancel_unavailable')
+            from .core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
+            if row['job_kind'] == OWNER_TELEGRAM_REMINDER:
+                from .core.intelligence.simple_loop.owner_schedule_origin import verified_telegram_schedule_destination_locked
+                from .core.intelligence.simple_loop.owner_reminder_grants import valid_at_dispatch
+                from .core.intelligence.simple_loop.owner_recovery_triage import active_owner_id
+                destination = verified_telegram_schedule_destination_locked(conn, scheduled_task_id)
+                # Once dispatch has started the owner needs the actual delivery
+                # state. Cancellation cannot recall a message or erase its warning.
+                if (active_owner_id(conn) != actor_user_id or not destination
+                        or destination['owner_id'] != actor_user_id
+                        or not valid_at_dispatch(conn, row['origin_channel_json'], destination, queue._owner_schedule_clock())
+                        or conn.execute("SELECT 1 FROM v2_owner_telegram_replies WHERE message_id=? AND status!='pending'",
+                                        (scheduled_task_id,)).fetchone()):
+                    raise ValueError('owner_schedule_cancel_unavailable')
             occurrence = conn.execute('''SELECT x.message_id,q.status AS queue_status
                 FROM v2_owner_schedule_occurrences x LEFT JOIN v2_inbound_messages q ON q.message_id=x.message_id
                 WHERE x.schedule_id=? AND x.state='queued' ''', (scheduled_task_id,)).fetchone()
@@ -3521,9 +3543,18 @@ class V2Daemon:
             self._record_question_conversation_event(question)
         timeline = self.runtime.conversation_store.list_between(owner_user_id=normalized_user, start_utc=start.isoformat(), end_utc=end.isoformat())
         private_cards = {}
+        images = {}
+        reply_languages = {}
         diagnostics = {}
         unconfirmed_history = {}
         if include_verified_private_cards and self.experimental_owner_only and user == normalized_user:
+            from alphonse.agent_v2.owner_image_history import image_descriptors
+            from alphonse.agent_v2.core.intelligence.simple_loop.owner_private_history import history_reply_languages
+            with self.runtime.queue._connect() as conn:
+                conn.execute('BEGIN')
+                images = image_descriptors(conn, normalized_user, [
+                    event.event_id for event in timeline if event.role == 'user' and event.visibility == 'private'])
+                reply_languages = history_reply_languages(conn, normalized_user, timeline)
             from alphonse.agent_v2.core.intelligence.simple_loop.owner_private_history import private_cards_for_desktop_history
             private_cards = private_cards_for_desktop_history(
                 self.runtime.queue, owner=normalized_user, events=timeline, timezone_name=zone.key)
@@ -3584,6 +3615,12 @@ class V2Daemon:
                 messages[message_id]['failure_code'] = 'action_unconfirmed'
             if event.event_id in private_cards:
                 messages[message_id]['private_card'] = private_cards[event.event_id]
+            if event.event_id not in redactions:
+                if images.get(event.event_id):
+                    messages[message_id]['image_event_id'] = event.event_id
+                    messages[message_id]['images'] = images[event.event_id]
+                if event.event_id in reply_languages:
+                    messages[message_id]['reply_language'] = reply_languages[event.event_id]
             if event.event_id in diagnostics:
                 messages[message_id]['integration_diagnostic'] = diagnostics[event.event_id]
             if self.experimental_owner_only and event.source_message_id.startswith('outbound:owner:'):

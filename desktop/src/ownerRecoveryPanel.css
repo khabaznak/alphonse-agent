@@ -59,3 +59,8 @@
   .owner-request-card { column-gap: 7px; padding: 8px; }
   .owner-recovery-selection { gap: 4px; }
 }
+
+.reminder-delivery-notice { margin: 12px auto; width: min(100%, 680px); font-size: 14px; line-height: 1.5; }
+.reminder-delivery-notice .owner-request-card { border-left: 3px solid var(--accent); }
+.reminder-delivery-notice .owner-request-card-actions { margin-top: 8px; }
+.reminder-delivery-notice button { min-height: 32px; font-size: 13px; }

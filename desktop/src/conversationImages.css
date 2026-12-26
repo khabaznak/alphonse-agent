@@ -1,0 +1,59 @@
+.conversation-images {
+  width: min(320px, 100%);
+  display: grid;
+  gap: 6px;
+  white-space: normal;
+}
+.conversation-images:has(> :nth-child(2)) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.conversation-image { min-width: 0; }
+.conversation-image-caption { margin-top: 8px; }
+.conversation-image-preview {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(320px, 47vw);
+  max-width: 100%;
+  aspect-ratio: 4 / 3;
+  background: var(--surface-subtle);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 13px;
+  padding: 0;
+  cursor: zoom-in;
+}
+.conversation-image-preview img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.conversation-image-preview span {
+  position: absolute;
+  bottom: 8px;
+  right: 8px;
+  padding: 7px;
+  display: grid;
+  color: white;
+  background: #121e1bba;
+  border-radius: 50%;
+}
+.conversation-image-preview:focus-visible, .conversation-image-dialog button:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.conversation-image-error { display: flex; gap: 10px; align-items: center; font-size: 13px; }
+.conversation-image-error svg { flex: none; }
+.conversation-image-error small { display: block; color: var(--muted); }
+.conversation-image-dialog {
+  border: none;
+  background: var(--surface);
+  color: var(--text);
+  padding: 0;
+  border-radius: 12px;
+  max-width: 94vw;
+  max-height: 94vh;
+  overflow: auto;
+  box-shadow: 0 16px 72px #0004;
+}
+.conversation-image-dialog::backdrop { background: #09100fbd; }
+.conversation-image-dialog header { display: flex; align-items: center; justify-content: space-between; padding: 8px 8px 8px 16px; gap: 16px; }
+.conversation-image-dialog header span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-image-dialog button { flex: none; border: 0; border-radius: 50%; padding: 10px; display: grid; color: var(--text); background: var(--surface-subtle); }
+.conversation-image-dialog img { display: block; max-width: 94vw; margin: auto; max-height: calc(94vh - 56px); object-fit: contain; }
