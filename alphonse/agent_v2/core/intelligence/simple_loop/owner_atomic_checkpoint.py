@@ -285,6 +285,9 @@ class OwnerAtomicCheckpoint:
         self.version = None
         self._household_view = None
         self._opening_language_candidate = None
+        self.reminder_choices = ()
+        self.reminder_context = ()
+        self.refused_reply = None
         self.private_gmail_web_summary = None
 
     def household_defaults(self):
@@ -1405,6 +1408,47 @@ class OwnerAtomicCheckpoint:
                     raise CheckpointConflict('owner_atomic_observation_bindings_invalid')
                 if write_followup(observations) is not None and state.response != compound_write_reply(observations):
                     raise CheckpointConflict('owner_mcp_inventory_unavailable')
+                refusal_status = None
+                grounded_question = (self.telegram_origin and expected_kind == 'question'
+                                     and raw['metadata'].get('owner_cancel_review')
+                                     and self.refused_reply is None
+                                     and not any(item['tool_id'] == 'native.scheduled_task' for item in observations.values()))
+                if (grounded_question and not self.reminder_choices
+                        and self.reminder_context == (raw['metadata']['owner_cancel_review']['target'],)):
+                    # A single verified refusal with no offered choices has
+                    # no selection to make. Recheck this status at handoff.
+                    from .owner_telegram_handoff import _failed_change_text
+                    refusal_status = _failed_change_text(
+                        conn, raw, self.task, self.queue._owner_schedule_clock(), selecting=True)
+                    if not refusal_status:
+                        raise CheckpointConflict('owner_cancel_review_unavailable')
+                    state.status, state.blocker, state.response = 'completed', '', refusal_status
+                    expected_kind = 'answer'
+                elif grounded_question:
+                    # An omitted claim can also hide in a follow-up question.
+                    # Keep the clarification, never its unverified preamble.
+                    from .owner_failure_recovery import _opening_reply_language
+                    from .owner_reminder_choices import cancellation_question
+                    language = _opening_reply_language(raw, budget)
+                    spanish = language and language.split('-')[0] == 'es'
+                    state.response = cancellation_question(conn, self.task, self.reminder_choices,
+                                                           self.queue._owner_schedule_clock(), spanish)
+                    if not self.reminder_choices and not self.reminder_context:
+                        self.reminder_context = (raw['metadata']['owner_cancel_review']['target'],)
+                elif (self.telegram_origin and self.refused_reply
+                        and raw['metadata'].get('owner_cancel_review')):
+                    # Even an approved reply with no declared changes could
+                    # contain an omitted success claim. Author the status from
+                    # the matching live receipt, never the proposed wording.
+                    from .owner_telegram_handoff import _failed_change_text
+                    digest, projection, independent = self.refused_reply
+                    if digest != marker['decision_sha256'] or projection != marker['projection_sha256']:
+                        raise CheckpointConflict('owner_cancel_review_mismatch')
+                    refusal_status = _failed_change_text(
+                        conn, raw, self.task, self.queue._owner_schedule_clock(), selecting=True)
+                    if not refusal_status:
+                        raise CheckpointConflict('owner_cancel_review_unavailable')
+                    state.response = ' '.join(filter(None, (refusal_status, independent)))
                 # This records provenance of an undelivered selection only.
                 # It does not establish semantic support or current access to
                 # external sources, and is never a publication capability.
@@ -1418,6 +1462,14 @@ class OwnerAtomicCheckpoint:
                     'evidence_refs': list(state.evidence_sources),
                     'evidence_bindings_sha256': _decision_digest(observations),
                 }
+                if self.telegram_origin and expected_kind == 'question' and self.reminder_choices:
+                    raw['metadata']['owner_read_selected_draft']['reminder_choices'] = list(self.reminder_choices)
+                    if grounded_question:
+                        raw['metadata']['owner_read_selected_draft']['grounded_question'] = True
+                if self.telegram_origin and expected_kind == 'question' and self.reminder_context:
+                    raw['metadata']['owner_read_selected_draft']['reminder_context'] = list(self.reminder_context)
+                if refusal_status:
+                    raw['metadata']['owner_read_selected_draft']['refusal_status_length'] = len(refusal_status)
                 if self._household_view is not None and 'owner_household_view' in raw['metadata']:
                     self._check_household(conn, state.actor, raw['metadata'])
                     raw['metadata']['owner_read_selected_draft']['household_view'] = raw['metadata']['owner_household_view']
@@ -1650,8 +1702,19 @@ class OwnerAtomicCheckpoint:
             if (self.telegram_origin and reviewed_decision
                     and reviewed_decision.get('tool_id') == 'native.scheduled_task'):
                 args = reviewed_decision.get('arguments') or {}
-                if outcome == 'failure' and args.get('operation') in ('revise', 'retire', 'cancel'):
+                if outcome == 'failure' and args.get('operation') in ('revise', 'retire'):
                     raw['metadata']['owner_failed_reminder_review'] = args.get('scheduled_task_id')
+                # A successfully metered review can still refuse the change.
+                # Bind only a locator. Recovery checks the actual rejection
+                # and current delivery ledger under the dispatch transaction.
+                if (args.get('operation') == 'cancel' and args.get('request_quote') == self.task.goal
+                        and set(args) == {'operation', 'request_quote', 'scheduled_task_id'}):
+                    from .prerequisite import proposal_key
+                    target = args['scheduled_task_id']
+                    raw['metadata']['owner_cancel_review'] = {
+                        'target': target, 'reservation_id': reservation_id,
+                        'binding': _decision_digest([self.task.message_id, self.task.user,
+                                                     reservation_id, proposal_key(reviewed_decision)])}
                 # Even a successful review may race a withdrawn grant before
                 # commit or handoff. Keep identities only, never proposed text.
                 if 'reminder_grant' in args:
@@ -2599,8 +2662,24 @@ class OwnerAtomicCheckpoint:
         self.version = result.version
         return result.state
 
+    def _select_schedule_reply(self, raw, state, marker, observations, *, late_receipt=None):
+        """Bind a complete reviewed reply to its exact effects and original proposal."""
+        raw['metadata']['owner_read_selected_draft'] = {
+            'schema_version': 1, 'kind': 'answer', 'decision_sha256': marker['decision_sha256'],
+            'answer_sha256': hashlib.sha256(state.response.encode('utf-8')).hexdigest(),
+            'projection_sha256': marker['projection_sha256'], 'model_reservation_id': marker['reservation_id'],
+            'claim_digest': marker['claim_digest'], 'evidence_refs': list(state.evidence_sources),
+            'evidence_bindings_sha256': _decision_digest(observations),
+        }
+        if late_receipt:
+            raw['metadata']['owner_read_selected_draft']['late_cancellation'] = late_receipt
+        raw['metadata']['owner_read_ready_handoff'] = {
+            'schema_version': 1, 'claim_digest': _claim_digest(self.receipt),
+            'selected_sha256': _decision_digest(raw['metadata']['owner_read_selected_draft']),
+        }
+
     def amend_owner_schedule(self, *, context, decision, projection_fingerprint, now_ms, observed,
-                             reviewed_commitments=None, reviewed_updates=()):
+                             reviewed_commitments=None, reviewed_updates=(), reviewed_confirmation=None):
         """Change a single observed owner schedule and checkpoint the result atomically."""
         from .owner_schedule_create import (SCHEDULED_TASK_TOOL_ID, active_commitments_locked,
                                             record_completion_locked, valid_schedule_locked)
@@ -2637,7 +2716,9 @@ class OwnerAtomicCheckpoint:
             completion = args.get('operation') == 'record_completion'
             refusal = None
             if chat_cancel:
-                from .owner_schedule_cancel import cancel_race_reason, chat_cancel_snapshot_locked, subsequent_updates_locked
+                from .owner_schedule_cancel import (
+                    cancel_race_reason, chat_cancel_snapshot_locked, sole_active_target, subsequent_updates_locked,
+                )
                 from .owner_telegram_reminders import change_review_current_locked
                 from .prerequisite import ActionRejected
                 now = self.queue._owner_schedule_clock()
@@ -2690,6 +2771,30 @@ class OwnerAtomicCheckpoint:
                 state.evidence_sources.append(ref)
             budget.settle(reservation, outcome='failure' if refusal else 'success')
             del raw['metadata']['owner_read_pending_decision']
+            if (refusal == 'owner_cancel_provider_accepted' and reviewed_confirmation and not reviewed_updates
+                    and evidence_ref is None and len(reviewed_commitments) == 1
+                    and sole_active_target(reviewed_commitments, target_id) and not state.evidence_sources
+                    and len(state.action_rejections) == 1 and 'owner_media' not in self.task.metadata):
+                from .owner_failure_recovery import _opening_reply_language
+                from .owner_schedule_cancel import (
+                    cancellation_confirmation, late_cancellation_notice, late_cancellation_receipt_locked,
+                )
+                language = _opening_reply_language(raw, budget)
+                late = late_cancellation_receipt_locked(conn, self.task, target_id, now)
+                if late and reviewed_confirmation == cancellation_confirmation(language):
+                    # Keep the refusal and failed tool accounting. The answer
+                    # reports the alert's acceptance, never a cancellation.
+                    state.status, state.response = 'completed', late_cancellation_notice(language)
+                    self._select_schedule_reply(raw, state, marker, observations, late_receipt=late)
+            if (chat_cancel and not refusal and reviewed_confirmation and not reviewed_updates
+                    and evidence_ref is None and sole_active_target(reviewed_commitments, target_id)
+                    and not state.action_rejections and state.evidence_sources == [ref]
+                    and 'owner_media' not in self.task.metadata and effect['execution_may_have_started'] is False):
+                from .owner_failure_recovery import _opening_reply_language
+                from .owner_schedule_cancel import cancellation_confirmation
+                if reviewed_confirmation == cancellation_confirmation(_opening_reply_language(raw, budget)):
+                    state.status, state.response = 'completed', reviewed_confirmation
+                    self._select_schedule_reply(raw, state, marker, observations)
             result = self.store._write(conn, row, raw, state, budget)
         self.version = result.version
         return state, ref, effect
@@ -2873,17 +2978,7 @@ class OwnerAtomicCheckpoint:
                     state.response = format_linked_schedule_confirmation(work, due, zone, confirmation_language)
                 else:
                     state.response = f"Task scheduled for {datetime.fromisoformat(due).astimezone(ZoneInfo(zone)).isoformat()} ({zone})."
-                raw['metadata']['owner_read_selected_draft'] = {
-                    'schema_version': 1, 'kind': 'answer', 'decision_sha256': marker['decision_sha256'],
-                    'answer_sha256': hashlib.sha256(state.response.encode('utf-8')).hexdigest(),
-                    'projection_sha256': marker['projection_sha256'], 'model_reservation_id': marker['reservation_id'],
-                    'claim_digest': marker['claim_digest'], 'evidence_refs': list(state.evidence_sources),
-                    'evidence_bindings_sha256': _decision_digest(observations),
-                }
-                raw['metadata']['owner_read_ready_handoff'] = {
-                    'schema_version': 1, 'claim_digest': _claim_digest(self.receipt),
-                    'selected_sha256': _decision_digest(raw['metadata']['owner_read_selected_draft']),
-                }
+                self._select_schedule_reply(raw, state, marker, observations)
             result = self.store._write(conn, row, raw, state, budget)
         self.version = result.version
         return state

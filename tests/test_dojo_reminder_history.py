@@ -15,6 +15,7 @@ from alphonse.agent_v2.evaluation import dojo_telegram_reminder as dojo
 def test_history_after_a_later_alert_or_coincident_sends(monkeypatch, case):
     events = []
     deadlines = []
+    id_feedback = []
     clock = case in ('delayed', 'legacy')
     same = case in ('simultaneous', 'shifted', *history.ID_CASES)
 
@@ -27,6 +28,8 @@ def test_history_after_a_later_alert_or_coincident_sends(monkeypatch, case):
                 value = dict(supported=True, requested_cadence='once', wording_ok=True, minimum_delay_seconds=None)
             else:
                 offers = [e['text'] for e in events if e['event'] == 'offer']
+                if case in history.ID_CASES and len(offers) >= 3:
+                    id_feedback.append('due-time lookup cannot match a Telegram ID' in request.prompt)
                 if len(offers) <= (1 if clock else 2) and len(deadlines) < len(offers):
                     due = deadlines[0] if same and deadlines else datetime.now(timezone.utc) + timedelta(
                         seconds=4 if same else 2)
@@ -34,9 +37,9 @@ def test_history_after_a_later_alert_or_coincident_sends(monkeypatch, case):
                     args = dict(request_quote=offers[-1], run_at=due.isoformat(),
                                 reminder={'message': ('Azul', 'Verde')[len(offers)-1]})
                     value = dict(kind='tool', tool_id='native.scheduled_task', text=None, arguments=args)
-                elif (case in history.ID_CASES and len(offers) == 3
-                      and sum(e['event'] == 'projection' for e in events) == 1):
-                    probe, = [e for e in events if e['event'] == 'receipt_probe']
+                elif (case in history.ID_CASES and len(offers) >= 3
+                      and sum(e['event'] == 'projection' for e in events) == 1 + 2 * (len(offers) - 3)):
+                    probe = [e for e in events if e['event'] == 'receipt_probe'][-1]
                     value = dict(kind='tool', tool_id='native.owner_schedules', text=None,
                                  arguments={'receipt_ids': probe['requested'], 'subjects': ['azul', 'verde']})
                 elif (case == 'omitted' and len(offers) == 3
@@ -59,7 +62,7 @@ def test_history_after_a_later_alert_or_coincident_sends(monkeypatch, case):
     else:
         assert (deadlines[0] == deadlines[1]) == same
         assert bool(result['records'][1]['receipt']) == (case not in ('simultaneous', 'shifted', 'missing_id'))
-        assert len(result['receipts']) == 3
+        assert len(result['receipts']) == (4 if case == 'corrected_id' else 3)
         assert any(e['event'] == 'receipt_limit' for e in events) == (case in ('omitted', 'shifted'))
     projections = [e for e in events if e['event'] == 'projection']
     if case == 'omitted':
@@ -70,10 +73,19 @@ def test_history_after_a_later_alert_or_coincident_sends(monkeypatch, case):
         assert not projections[0]['accepted_due_local']
         assert projections[0]['ambiguous_receipt_time'] or projections[0]['accepted_window_incomplete']
         if case in history.ID_CASES:
-            probe, = [e for e in events if e['event'] == 'receipt_probe']
+            probes = [e for e in events if e['event'] == 'receipt_probe']
+            # The model sees the limitation after each completed lookup.
+            # A fresh correction should start without stale lookup guidance.
+            assert id_feedback == [False, True] * len(probes)
+            probe = probes[-1]
             original, = [e['records'] for e in events if e['event'] == 'before_question']
             assert probe['requested'] == [r['receipt'] for r in reversed(original)]
-            assert len(projections) == 2 and projections[1]['verification']
+            if case == 'corrected_id':
+                assert len(probes) == 2 and probes[0]['requested'][0] not in probe['requested']
+                assert len(projections) == 4 and projections[3]['verification']
+            else:
+                assert len(projections) == 2
+            assert projections[1]['verification']
             if case == 'swapped':
                 assert probe['requested'] == [r['receipt'] for r in result['records']]
     elif clock:

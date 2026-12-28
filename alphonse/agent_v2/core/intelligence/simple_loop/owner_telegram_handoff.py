@@ -93,7 +93,7 @@ def _telegram_history_text(response, observations, *, legacy=False):
     return _telegram_text(response, observations, legacy=legacy, history=True)
 
 
-def _reply_locked(conn, checkpoint, context, *, include_language=False):
+def _reply_locked(conn, checkpoint, context, *, include_language=False, finalizing=False):
     """Recheck origin, current claim, exact selected draft and sensitive sources."""
     if (type(checkpoint) is not OwnerAtomicCheckpoint or context.messages is not checkpoint.queue
             or context.claim_receipt is not checkpoint.receipt or not context_authority_active(context)
@@ -176,6 +176,29 @@ def _reply_locked(conn, checkpoint, context, *, include_language=False):
                     and args.get('operation') == 'cancel' else valid_schedule_locked)(
                     conn, task.user, args, binding.get('schedule_observation'), task=task)):
             raise TelegramReplyUnavailable('telegram_handoff_source_unavailable')
+    if not finalizing and 'late_cancellation' in selected:
+        from .owner_failure_recovery import _opening_reply_language
+        from .owner_schedule_cancel import late_cancellation_notice, late_cancellation_receipt_locked
+        late = selected['late_cancellation']
+        if (not late or late != late_cancellation_receipt_locked(
+                conn, task, late['target'], checkpoint.queue._owner_schedule_clock())
+                or state.response != late_cancellation_notice(_opening_reply_language(raw, budget))):
+            raise TelegramReplyUnavailable('telegram_reminder_status_changed')
+    if not finalizing and selected.get('refusal_status_length'):
+        status = _failed_change_text(conn, raw, task, checkpoint.queue._owner_schedule_clock())
+        if not status or status != state.response[:selected['refusal_status_length']]:
+            raise TelegramReplyUnavailable('telegram_reminder_status_changed')
+    if not finalizing and (selected.get('reminder_choices') or selected.get('reminder_context')):
+        from .owner_reminder_choices import changed_question_text, cancellation_question
+        if changed_question_text(conn, task, selected, checkpoint.queue._owner_schedule_clock()):
+            # Replace only an unsent draft through the existing claim-bound failure handoff.
+            raise TelegramReplyUnavailable('telegram_reminder_choices_changed')
+        if selected.get('grounded_question'):
+            from .owner_failure_recovery import _opening_reply_language
+            language = _opening_reply_language(raw, budget)
+            if state.response != cancellation_question(conn, task, selected['reminder_choices'],
+                    checkpoint.queue._owner_schedule_clock(), language and language.split('-')[0] == 'es'):
+                raise TelegramReplyUnavailable('telegram_reminder_choices_changed')
     reply = {key: origin[key] for key in _RECIPIENT} | {'text': _telegram_text(state.response, observations)}
     if include_language:
         from .owner_failure_recovery import _opening_reply_language
@@ -238,7 +261,7 @@ def finalize_telegram_reply(checkpoint, context):
         if deleted.rowcount != 1:
             raise TelegramReplyUnavailable('telegram_finalize_unavailable')
     with checkpoint._transaction(_finalize=finish_claim) as conn:
-        reply = _reply_locked(conn, checkpoint, context)
+        reply = _reply_locked(conn, checkpoint, context, finalizing=True)
         row = conn.execute('SELECT * FROM v2_owner_telegram_replies WHERE message_id=?', (reply['message_id'],)).fetchone()
         if (row is None or row['status'] != 'provider_accepted' or not row['reply_provider_message_id']
                 or any(row[key] != reply[key] for key in reply)):
@@ -480,6 +503,67 @@ def _withdrawn_reminder_text(conn, task, raw, now):
             f'Reminder permission changed. {result} If you still need it, ask me for a one-time reminder.')
 
 
+def _contrasting_labels(goal, target, other):
+    """Cite literal phrases only. The owner may elide a repeated word.
+
+    Both phrases must share context, one must appear in the current request
+    and every quoted word must have been supplied again by the owner.
+    """
+    from .owner_schedules import mentions_subject
+
+    def words(text):
+        return [token.strip('.,?!¡¿:;()“”«»"') for token in text.split()]
+
+    request = [word.casefold() for word in words(goal)]
+    supplied = {word for word in request if word.isalpha()}
+
+    def contrast(text, alternate):
+        original = words(text)
+        tokens = [word.casefold() for word in original]
+        matches = [i for i, token in enumerate(tokens)
+                   if token in supplied and not mentions_subject(alternate, token)]
+        if len(matches) != 1:
+            return None
+        index, = matches
+        if request.count(tokens[index]) != 1:
+            return None
+        pos = request.index(tokens[index])
+        phrases = {}
+        for offset in (-1, 1):
+            i = index + offset
+            if not 0 <= i < len(tokens) or tokens[i] not in supplied:
+                continue
+            phrase = ' '.join(original[min(i, index):max(i, index) + 1])
+            if not mentions_subject(text, phrase):
+                continue
+            adjacent = 0 <= pos + offset < len(request) and request[pos + offset] == tokens[i]
+            phrases[offset, tokens[i]] = (phrase, adjacent)
+        return tokens[index + 1:], phrases
+
+    first, second = contrast(target, other), contrast(other, target)
+    if first and second and first[0] == second[0]:
+        for context, (phrase, adjacent) in first[1].items():
+            if context in second[1] and (adjacent or second[1][context][1]):
+                return phrase, second[1][context][0]
+    return None
+
+
+def _reminder_labels_locked(conn, task, now, key, message):
+    """Recheck both records at handoff, even when the target is already cancelled."""
+    from .owner_telegram_reminders import planning_checks_locked
+
+    facts = planning_checks_locked(conn, task, now, timezone.utc)
+    others = [check for check in facts.get('same_chat_checks', ())
+              if check.get('scheduled_task_id') != key]
+    if facts.get('incomplete') or len(others) != 1 or not others[0].get('scheduled_task_id'):
+        return None
+    if conn.execute("""SELECT 1 FROM v2_owner_telegram_replies WHERE message_id IN (?,?)
+            AND (status<>'pending' OR reply_provider_message_id<>'' OR acceptance_observed_at IS NOT NULL)""",
+            (key, others[0]['scheduled_task_id'])).fetchone():
+        return None
+    return _contrasting_labels(task.goal, message, others[0]['message'])
+
+
 def _cancelled_reminder_text(conn, checkpoint, task, now):
     """A failed final answer can still acknowledge one committed, unsent reminder cancellation."""
     from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
@@ -525,19 +609,215 @@ def _cancelled_reminder_text(conn, checkpoint, task, now):
             or any(destination[k] != origin[k] for k in ('owner_id', 'integration_id', 'provider_user_id', 'chat_id'))
             or not valid_at_dispatch(conn, row['origin_channel_json'], destination, now)):
         return None
-    delivery = conn.execute('SELECT * FROM v2_owner_telegram_replies WHERE message_id=?', (key,)).fetchone()
-    if delivery and (delivery['status'] != 'pending' or delivery['reply_provider_message_id']
-            or delivery['acceptance_observed_at'] is not None
-            or delivery['text'] != json.loads(row['payload_json'])['message']
-            or any(delivery[k] != destination[k] for k in _RECIPIENT if k != 'message_id')):
-        return None
     language = _opening_reply_language(raw, budget)
-    return ('Cancelé el recordatorio antes de enviarlo.'
-            if language and language.split('-')[0] == 'es' else
+    spanish = language and language.split('-')[0] == 'es'
+    if labels := _reminder_labels_locked(conn, task, now, key, json.loads(row['payload_json'])['message']):
+        target, other = labels
+        return (f'Cancelé el recordatorio que menciona «{target}» antes de enviarlo. El que menciona «{other}» sigue activo.'
+                if spanish else
+                f'I cancelled the reminder mentioning “{target}” before it was sent. The one mentioning “{other}” is still active.')
+    return ('Cancelé el recordatorio antes de enviarlo.' if spanish else
             'I cancelled the reminder before it was sent.')
 
 
-def _interrupted_text(conn, raw, message_id, now):
+_FAILURE_PROOF = 'owner_telegram_failure_sha256'
+
+
+def _failure_proof_locked(conn, raw):
+    """Bind a private failure notice to its checkpoint, receipt and two history events."""
+    from .single_loop_checkpoint import STATE_KEY
+
+    md = raw['metadata']
+    state = md[STATE_KEY]['state']
+    if (md.get('telegram_direct') is not True or md.get('owner_media')
+            or raw['task_id'] != raw['message_id'] or state['task_id'] != raw['message_id']
+            or state['actor'] != raw['user'] or state['status'] != 'blocked' or state['inflight']):
+        return None
+    # Include the immediately preceding turn. Deleting or moving a language
+    # switch must not silently reconnect the chain to an older preference.
+    row = conn.execute("""SELECT i.*, r.text, r.reply_provider_message_id, sent.event_id,
+          (SELECT p.message_id FROM v2_owner_telegram_ingress p NOT INDEXED
+           WHERE p.integration_id=i.integration_id AND p.chat_id=i.chat_id AND p.rowid<i.rowid
+           ORDER BY p.rowid DESC LIMIT 1) AS previous_turn
+        FROM v2_owner_telegram_ingress i
+        JOIN v2_owner_telegram_replies r USING(message_id, owner_id, integration_id, provider_user_id,
+                                               chat_id, provider_message_id)
+        JOIN v2_conversation_events incoming ON incoming.event_id=i.history_event_id
+        JOIN v2_conversation_events sent ON sent.source_message_id='outbound:owner-failure:' || i.message_id
+        WHERE i.message_id=? AND i.owner_id=? AND r.status='finalized' AND r.reply_provider_message_id<>''
+          AND incoming.source_message_id='inbound:' || i.message_id AND incoming.owner_user_id=i.owner_id
+          AND incoming.source='telegram' AND incoming.role='user' AND incoming.content=?
+          AND sent.owner_user_id=i.owner_id AND sent.source='telegram' AND sent.role='assistant' AND sent.content=r.text
+          AND incoming.visibility='private' AND sent.visibility='private'
+          AND incoming.shared_with='[]' AND sent.shared_with='[]'
+          AND incoming.project_id=? AND sent.project_id=incoming.project_id
+          AND incoming.memory_session_id=? AND sent.memory_session_id=incoming.memory_session_id""",
+        (raw['message_id'], raw['user'], raw['goal'], raw['project_id'], raw['memory_session_id'])).fetchone()
+    return _digest([tuple(row), raw]) if row else None
+
+
+def _prior_reply_language_locked(conn, task):
+    """Reuse only a settled tag, never prior text or authority, for an early failure."""
+    from types import SimpleNamespace
+    from .owner_failure_recovery import _opening_reply_language
+    from .owner_schedule_cancel import overlapping_hold_locked
+    from .owner_telegram_ingress import direct_telegram_request_locked
+    from .single_loop_checkpoint import STATE_KEY
+    from .task_budget import TaskBudget
+
+    if not direct_telegram_request_locked(conn, task.message_id):
+        return None
+    anchor = task
+    # Walk ingress order lazily. The chat index orders by provider ID and
+    # would sort the whole conversation's checkpoints before the first row.
+    history = conn.execute("""SELECT prior.message_id, c.status, r.status AS dispatch,
+          CASE WHEN c.status='failed' THEN c.task_state_json END AS task_state_json,
+          prior.owner_id=current.owner_id AND prior.provider_user_id=current.provider_user_id
+          AND prior.address_id=current.address_id AND prior.address_updated_at=current.address_updated_at
+          AND prior.integration_updated_at=current.integration_updated_at
+          AND prior.credential_generation=current.credential_generation AS same_binding
+        FROM v2_owner_telegram_ingress current
+        JOIN v2_owner_telegram_ingress prior NOT INDEXED ON prior.integration_id=current.integration_id
+          AND prior.chat_id=current.chat_id AND prior.rowid < current.rowid
+        LEFT JOIN v2_task_checkpoints c ON c.task_id=prior.message_id AND c.owner_id=prior.owner_id
+        LEFT JOIN v2_owner_telegram_replies r ON r.message_id=prior.message_id
+        WHERE current.message_id=? AND current.owner_id=?
+        ORDER BY prior.rowid DESC""", (task.message_id, task.user))
+    for prior in history:
+        mid = prior['message_id']
+        if not prior['same_binding']:
+            return None
+        if prior['status'] != 'failed':
+            break
+        # A failure is never evidence of success. Cross only authenticated,
+        # uninterrupted failures, and stop at the latest settled choice.
+        raw = json.loads(prior['task_state_json'])
+        md = raw['metadata']
+        proof = md.pop(_FAILURE_PROOF, None)
+        if (not proof or raw['message_id'] != mid or raw['user'] != task.user
+                or raw['project_id'] != task.project_id or raw['memory_session_id'] != task.memory_session_id
+                or proof != _failure_proof_locked(conn, raw)):
+            return None
+        budget = TaskBudget.from_dict(md[STATE_KEY]['budget'])
+        language = _opening_reply_language(raw, budget)
+        if budget.usage()['in_flight']:
+            return None
+        # A completed decision with no reliable language is a boundary.
+        if language or any(r['outcome'] == 'success' and not r['unknown_tokens']
+                           for r in budget.to_dict()['reservations'].values()):
+            return language
+        anchor = SimpleNamespace(message_id=mid, user=task.user)
+    else:
+        return None
+    if not verify_finalized_telegram_reply_locked(conn, mid):
+        # A superseded correction has no reply. Only a verified pause sent
+        # while this turn was already queued can bridge that gap.
+        if prior['dispatch'] is not None:
+            return None
+        mid = overlapping_hold_locked(conn, anchor)
+        if not mid:
+            return None
+    row = conn.execute("""SELECT c.task_state_json FROM v2_task_checkpoints c
+        JOIN v2_conversation_events incoming ON incoming.source_message_id='inbound:' || c.task_id
+        JOIN v2_conversation_events sent ON sent.source_message_id='outbound:owner:' || c.task_id
+        WHERE c.task_id=? AND c.owner_id=? AND incoming.shared_with='[]' AND sent.shared_with='[]'
+          AND incoming.memory_session_id=sent.memory_session_id AND incoming.memory_session_id=?""",
+        (mid, task.user, task.memory_session_id)).fetchone()
+    if not row:
+        return None
+    raw = json.loads(row['task_state_json'])
+    if (raw['metadata'].get('telegram_direct') is not True or raw['project_id'] != task.project_id
+            or raw['memory_session_id'] != task.memory_session_id):
+        return None
+    return _opening_reply_language(raw, TaskBudget.from_dict(raw['metadata'][STATE_KEY]['budget']))
+
+
+def _failed_change_text(conn, raw, task, now, *, selecting=False):
+    """Only report a refused cancellation against its original private reminder."""
+    from .owner_failure_recovery import _opening_reply_language
+    from .owner_schedule_cancel import chat_cancel_snapshot_locked, subsequent_updates_locked
+    from .owner_schedule_create import SCHEDULED_TASK_TOOL_ID
+    from .prerequisite import ActionRejected, proposal_key
+    from .single_loop_checkpoint import STATE_KEY
+    from .task_budget import TaskBudget
+
+    md = raw['metadata']
+    reviewed = md.get('owner_cancel_review')
+    key = md.get('owner_failed_reminder_review')
+    if not (reviewed or key):
+        return None
+    budget = TaskBudget.from_dict(md[STATE_KEY]['budget'])
+    if reviewed:
+        state = md[STATE_KEY]['state']
+        selected = md.get('owner_read_selected_draft', {})
+        grounded = (selected.get('refusal_status_length')
+                    and md.get('owner_read_ready_handoff', {}).get('selected_sha256') == _decision_digest(selected))
+        expected = 'running' if selecting else 'blocked'
+        if grounded and not selecting:
+            expected = 'waiting_user' if selected.get('kind') == 'question' else 'completed'
+        if (key or raw['user'] != task.user or raw['goal'] != task.goal or raw['message_id'] != task.message_id
+                or raw['task_id'] != task.message_id or state['task_id'] != task.message_id
+                or state['actor'] != task.user or state['status'] != expected or state['inflight']
+                or budget.usage()['in_flight'] or md.get('owner_bash_dispatch_started')
+                or any(item['tool_id'] == SCHEDULED_TASK_TOOL_ID for item in md['owner_read_observations'].values())):
+            return None
+        key, rid = reviewed['target'], reviewed['reservation_id']
+        proposal = proposal_key(dict(tool_id=SCHEDULED_TASK_TOOL_ID, arguments=dict(
+            operation='cancel', request_quote=task.goal, scheduled_task_id=key)))
+        review = budget.to_dict()['reservations'][rid]
+        if (reviewed['binding'] != _decision_digest([task.message_id, task.user, rid, proposal])
+                or review['kind'] != 'model' or review['status'] != 'settled'):
+            return None
+        refusals = {digest: item['reason'] for digest, item in state.get('action_rejections', {}).items()
+                    if item['tool'] == SCHEDULED_TASK_TOOL_ID and not item.get('scope_key')}
+        if review['outcome'] == 'success':
+            if set(refusals) != {proposal} or refusals[proposal] not in (
+                    'owner_schedule_reconcile', 'owner_cancel_provider_accepted', 'owner_cancel_dispatch_unconfirmed'):
+                return None
+        elif refusals or review['outcome'] not in ('failure', 'timeout'):
+            return None
+        try:
+            if subsequent_updates_locked(conn, task):
+                return None
+        except ActionRejected:
+            return None
+    current = chat_cancel_snapshot_locked(conn, task, key, now, include_dispatch=bool(reviewed))
+    if not current:
+        return None
+    target, = current['schedules']
+    language = _opening_reply_language(raw, budget)
+    if language is None and not task.metadata.get('owner_media'):
+        language = _prior_reply_language_locked(conn, task)
+    spanish = language and language.split('-')[0] == 'es'
+    receipt = conn.execute('SELECT * FROM v2_owner_telegram_replies WHERE message_id=?', (key,)).fetchone()
+    if receipt and receipt['scheduled_due_at'] not in (None, target.get('due_at', target['next_run_at'])):
+        return None
+    if target.get('delivery') == 'accepted':
+        # Recovery concerns a send since this request arrived. A legacy
+        # receipt cannot prove which current alert the provider accepted.
+        if not receipt['reminder_receipt_sha256'] or not receipt['scheduled_due_at']:
+            return None
+        return ('No pude cancelar el aviso. Telegram ya lo aceptó. No puedo confirmar que llegó a tu dispositivo.'
+                if spanish else 'I couldn’t cancel the reminder. Telegram already accepted it. '
+                'I can’t confirm delivery to your device.')
+    if target.get('delivery') == 'unconfirmed':
+        return ('No pude confirmar la cancelación. El aviso puede haber salido. Revisa este chat antes de pedir otro.'
+                if spanish else 'I couldn’t confirm the cancellation. The alert may already have gone out. '
+                'Check this chat before requesting another.')
+    if receipt and (receipt['status'] != 'pending' or receipt['reply_provider_message_id']
+                    or receipt['acceptance_observed_at'] is not None or receipt['reminder_receipt_sha256'] is not None):
+        return None
+    if labels := _reminder_labels_locked(conn, task, now, key, target['message']):
+        first, other = labels
+        return (f'No pude verificar el cambio. Los recordatorios que mencionan «{first}» y «{other}» '
+                'siguen activos y aún pueden llegar.' if spanish else
+                f'I couldn’t verify the change. The reminders mentioning “{first}” and “{other}” '
+                'are both still active and may still arrive.')
+    return ('No pude verificar el cambio. El recordatorio original sigue activo y aún puede llegar.' if spanish else
+            'I couldn’t verify the change. The original reminder is still active and may still arrive.')
+
+
+def _interrupted_text(conn, raw, task, now):
     """Describe durable outcomes only. Never interpolate shell input or output."""
     from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
     from .owner_failure_recovery import _opening_reply_language
@@ -546,7 +826,10 @@ def _interrupted_text(conn, raw, message_id, now):
     from .task_budget import TaskBudget
 
     md = raw['metadata']
+    message_id = task.message_id
     language = _opening_reply_language(raw, TaskBudget.from_dict(md[STATE_KEY]['budget']))
+    if language is None and not task.metadata.get('owner_media'):
+        language = _prior_reply_language_locked(conn, task)
     spanish = language and language.split('-')[0] == 'es'
     schedule = _saved_telegram_schedule(conn, message_id)
     saved = ''
@@ -558,6 +841,13 @@ def _interrupted_text(conn, raw, message_id, now):
                         'No la repetí. Revisa si hubo cambios antes de volver a intentarlo.' if spanish else
                         'An operation on the Mac was interrupted. I couldn’t verify its outcome. '
                         'I didn’t repeat it. Check for changes before trying again.')
+    selected = md.get('owner_read_selected_draft', {})
+    if (selected.get('kind') == 'question' and (selected.get('reminder_choices') or selected.get('reminder_context'))
+            and md.get('owner_read_ready_handoff', {}).get('selected_sha256') == _decision_digest(selected)
+            and raw['message_id'] == message_id and raw['user'] == task.user and raw['goal'] == task.goal):
+        from .owner_reminder_choices import changed_question_text
+        if reply := changed_question_text(conn, task, selected, now, spanish):
+            return saved + reply
     return saved + ('No pude terminar esta solicitud ni confirmar el resultado.' if spanish else _FAILURE_REPLY)
 
 
@@ -574,18 +864,20 @@ def send_failure_reply(queue, receipt, task, *, cancelled, send):
                 if reply := _withdrawn_reminder_text(conn, task, raw, queue._owner_schedule_clock()):
                     return reply
                 observations = raw['metadata'].get('owner_read_observations', {})
-                failed_check = raw['metadata'].get('owner_failed_reminder_review')
-                if failed_check:
-                    from .owner_schedule_cancel import chat_cancel_snapshot_locked
-                    from .owner_failure_recovery import _opening_reply_language
+                if reply := _failed_change_text(conn, raw, task, queue._owner_schedule_clock()):
+                    # Carry a reviewed, source-free independent reply across
+                    # a late dispatch. Never reuse text from a private read.
                     from .single_loop_checkpoint import STATE_KEY
-                    from .task_budget import TaskBudget
-                    pending = chat_cancel_snapshot_locked(conn, task, failed_check, queue._owner_schedule_clock())
-                    if pending:
-                        language = _opening_reply_language(raw, TaskBudget.from_dict(raw['metadata'][STATE_KEY]['budget']))
-                        if language and language.split('-')[0] == 'es':
-                            return 'No pude verificar el cambio. El recordatorio original sigue activo y aún puede llegar.'
-                        return 'I couldn’t verify the change. The original reminder is still active and may still arrive.'
+                    selected = raw['metadata'].get('owner_read_selected_draft', {})
+                    cut = selected.get('refusal_status_length')
+                    state = raw['metadata'][STATE_KEY]['state']
+                    if (cut and (state['status'], selected.get('kind')) in {
+                            ('completed', 'answer'), ('waiting_user', 'question')}
+                            and not observations and not state['evidence_sources']
+                            and selected.get('claim_digest') == _claim_digest(receipt)
+                            and selected.get('answer_sha256') == hashlib.sha256(state['response'].encode()).hexdigest()):
+                        return reply + state['response'][cut:]
+                    return reply
                 if any(item.get('tool_id') == OWNER_GMAIL_SEARCH_TOOL_ID
                        and item['arguments'].get('reply_language', '').split('-')[0].lower() == 'es'
                        for item in observations.values()):
@@ -594,7 +886,7 @@ def send_failure_reply(queue, receipt, task, *, cancelled, send):
                         and any(ref.startswith('owner-schedule-cancel:') for ref in observations)):
                     if reply := _cancelled_reminder_text(conn, row, task, queue._owner_schedule_clock()):
                         return reply
-                interrupted = _interrupted_text(conn, raw, receipt.message_id, queue._owner_schedule_clock())
+                interrupted = _interrupted_text(conn, raw, task, queue._owner_schedule_clock())
                 if not task.metadata.get('owner_media') or interrupted != _FAILURE_REPLY:
                     return interrupted
             except (AttributeError, KeyError, TypeError, ValueError):
@@ -652,6 +944,19 @@ def send_failure_reply(queue, receipt, task, *, cancelled, send):
                 owner=receipt.user_id, project='', session='', role='assistant', message=reply['text'],
                 source='telegram', source_id=f'outbound:owner-failure:{receipt.message_id}', timestamp=timestamp) is None:
             raise TelegramReplyUnavailable('telegram_finalize_unavailable')
-        conn.execute("""UPDATE v2_task_checkpoints SET status='failed', version=version+1, updated_at=?
-            WHERE task_id=? AND owner_id=? AND status='running'""", (timestamp, receipt.message_id, receipt.user_id))
+        row = conn.execute("""SELECT task_state_json FROM v2_task_checkpoints
+            WHERE task_id=? AND owner_id=? AND status='running'""", (receipt.message_id, receipt.user_id)).fetchone()
+        if row:
+            payload = row[0]
+            try:
+                raw = json.loads(payload)
+                if (task.metadata.get('telegram_direct') is True and not task.metadata.get('owner_media')
+                        and raw['message_id'] == receipt.message_id and (proof := _failure_proof_locked(conn, raw))):
+                    raw['metadata'][_FAILURE_PROOF] = proof
+                    payload = json.dumps(raw)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                pass  # An unreadable checkpoint must not block finalization.
+            conn.execute("""UPDATE v2_task_checkpoints SET status='failed', version=version+1, updated_at=?,
+                task_state_json=? WHERE task_id=? AND owner_id=? AND status='running'""",
+                (timestamp, payload, receipt.message_id, receipt.user_id))
     return status

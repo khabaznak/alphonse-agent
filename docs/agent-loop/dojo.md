@@ -23,6 +23,18 @@ The [hands-free household exercise](dojo-hands-free-phase-two.md) covers a chang
 
 [Phase eleven](dojo-hands-free-phase-eleven.md) checks rapid corrections, urgent cancellation startup costs and matching simultaneous Telegram reminders by ID.
 
+[Phase twelve](dojo-hands-free-phase-twelve.md) tests recovery wording across an interrupted cancellation, a requested repeat, corrected message IDs and the timing of independent approval.
+
+[Phase thirteen](dojo-hands-free-phase-thirteen.md) measures cancellation confirmations and checks language continuity when model calls fail or another instruction arrives mid-decision.
+
+[Phase fourteen](dojo-hands-free-phase-fourteen.md) tests truthful replies after refusal, language across consecutive interruptions and urgent cancellations alongside paused work.
+
+[Phase fifteen](dojo-hands-free-phase-fifteen.md) checks which reminders can still be cancelled, what Alphonse reports after a refusal and when it can skip a duplicate review.
+
+[Phase sixteen](dojo-hands-free-phase-sixteen.md) measures recovery after a refusal, tests missing evidence in cancellation replies and compares urgent requests with the same launch schedule.
+
+[Phase seventeen](dojo-hands-free-phase-seventeen.md) checks useful follow-up after a refusal, independent questions and answers, and the time to warn when an alert has already gone out.
+
 > **Current status:** The owner loop can use Bash when trusted local
 > development mode is explicitly enabled in Desktop settings. This mode uses
 > the host user's permissions and is not a protected household boundary. The

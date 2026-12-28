@@ -65,7 +65,7 @@ def wait_respected(clock, seconds):
             and 0 < seconds <= delay)
 
 
-def timing_guidance(facts):
+def timing_guidance(facts, *, schedule_reads=()):
     """Append the fresh timing sample after the evidence fingerprint is built."""
     import json
     guidance = (
@@ -101,18 +101,31 @@ def timing_guidance(facts):
             'acceptance time is unknown when relevant. '
             'If cancellation came too late, say so and advise disregarding that alert. '
             'Never substitute a different pending check. ')
-    if facts.get('checked_receipt_times'):
+    checked = [args['receipt_due_at'] for args in schedule_reads if 'receipt_due_at' in args]
+    if checked:
+        facts = dict(facts, checked_receipt_times=checked)
         guidance += (
             'checked_receipt_times lists instants already checked this turn. Use those results. '
             'Only repeat an exact lookup if new evidence could change the outcome. ')
-    if facts.get('accepted_window_incomplete'):
+    # An ID query can be inconclusive even when no verified time survived
+    # to flag an overlap. Its results are already in the tool observation.
+    checked_ids = any('receipt_ids' in args for args in schedule_reads)
+    if checked_ids:
         guidance += (
-            'Some receipt records were omitted or could not be verified. For a known exact due time '
-            'outside the window that has not yet been checked, use owner_schedules with receipt_due_at. '
-            'When discussing a missing '
-            'confirmation, explicitly explain the incomplete records even when asking which alert '
-            'the owner means. Never infer a send or its absence from a gap. ')
-    if facts.get('ambiguous_receipt_time'):
+            'Use the receipt ID results already obtained. A due-time lookup cannot match a Telegram ID '
+            'to an alert, even at the exact shared time. Report verified pairs and explain any unresolved IDs. '
+            'Check further only for new distinguishing evidence or a separate question, such as acceptance '
+            'at a unique due time via receipt_due_at. Never resend an alert. ')
+    if facts.get('accepted_window_incomplete'):
+        guidance += 'Some receipt records were omitted or could not be verified. '
+        if not checked_ids:
+            guidance += (
+                'For a known exact due time outside the window that has not yet been checked, '
+                'use owner_schedules with receipt_due_at. ')
+        guidance += (
+            'When discussing a missing confirmation, explicitly explain the incomplete records even when '
+            'asking which alert the owner means. Never infer a send or its absence from a gap. ')
+    if facts.get('ambiguous_receipt_time') and not checked_ids:
         guidance += (
             'Overlapping due times alone cannot identify individual alerts. If the owner supplied Telegram '
             'message IDs and distinguishing words, check owner_schedules with receipt_ids and subjects. '

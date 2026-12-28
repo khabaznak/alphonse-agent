@@ -1,0 +1,11 @@
+--- a/alphonse/agent_v2/core/inference/openai_codex.py
++++ b/alphonse/agent_v2/core/inference/openai_codex.py
+@@ -175,6 +175,8 @@
+             # Alphonse's native Bash from the tool catalog or dispatch path.
+             # Some CLI versions may keep unified_exec enabled despite the
+             # explicit feature flag, so this is not an OS security boundary.
++            if request.purpose == InferencePurpose.SIMPLE_LOOP_ACTION:
++                command.extend(["-c", 'model_reasoning_effort="low"'])
+             command.extend(["--ignore-user-config", "--ephemeral", "--sandbox", "read-only",
+                             "--disable", "shell_tool", "--disable", "unified_exec",
+                             "--disable", "apps", "--disable", "browser_use", "--disable", "tool_suggest"])

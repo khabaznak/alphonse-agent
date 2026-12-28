@@ -351,6 +351,83 @@ def test_cli_usage_does_not_fill_missing_counters_or_accept_malformed_trace():
     assert _reported_codex_usage('{"type":"turn.completed","usage":{"input_tokens":3}}\n{') == {}
 
 
+@pytest.mark.parametrize('separator', ['\u0085', '\u2028', '\u2029'])
+def test_cli_unicode_string_is_not_an_event_boundary(separator):
+    from alphonse.agent_v2.core.inference.openai_codex import _reported_codex_usage, _raise_terminal_rejection
+
+    data = json.dumps({'type': 'item.completed', 'item': {'text': 'private' + separator + 'content'}},
+                      ensure_ascii=False)
+    assert _reported_codex_usage(data + '\r\n' + json.dumps(_COMPLETED_WITH_USAGE)) == {
+        'input_tokens': 101, 'output_tokens': 7}
+    assert _reported_codex_usage(data + separator + json.dumps(_COMPLETED_WITH_USAGE)) == {}
+    failure = {'type': 'turn.failed', 'error': {'code': 'usage_limit_reached'}}
+    with pytest.raises(ValueError, match='^openai_codex_usage_quota$'):
+        _raise_terminal_rejection(data + '\n' + json.dumps(failure))
+
+
+@pytest.mark.parametrize(('trace', 'reason'), [
+    ('{', 'cli_invalid_trace'),
+    ('{"type":"turn.started"}', 'cli_unconfirmed_completion'),
+    ('{"type":"turn.completed"}', 'cli_unconfirmed_counters'),
+    ('{"type":"turn.completed","usage":{"input_tokens":0,"output_tokens":0}}', 'cli_unconfirmed_counters'),
+    ('{"type":"error","message":"private"}\n' + json.dumps(_COMPLETED_WITH_USAGE), 'cli_unrecognized_errors'),
+])
+def test_incomplete_usage_exposes_only_safe_shape(trace, reason):
+    from alphonse.agent_v2.core.inference.openai_codex import _reported_codex_usage
+    from alphonse.agent_v2.core.inference.timing import capture_inference_timing
+
+    with capture_inference_timing() as timing:
+        assert _reported_codex_usage(trace) == {}
+    assert timing[reason] == 1
+    assert 'private' not in repr(timing)
+
+
+def test_concurrent_turns_isolate_recovered_event_missing_usage_and_timeout(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+    from alphonse.agent_v2.core.inference import openai_codex as cli
+    from alphonse.agent_v2.core.inference.timing import capture_inference_timing
+
+    starts = []
+    barrier = Barrier(3, timeout=10)
+    provider = OpenAICodexProvider()
+
+    def run(command, **kw):
+        if command[-2:] == ['login', 'status']:
+            return SimpleNamespace(returncode=0, stdout='Logged in using ChatGPT', stderr='')
+        case = json.loads(kw['input'])['prompt']
+        starts.append((case, kw['cwd']))
+        barrier.wait()
+        Path(command[command.index('--output-last-message') + 1]).write_text('{"kind":"answer"}')
+        item = {'type': 'item.completed', 'item': {'text': 'private\u2028detail'}}
+        error = _RECONNECT if case != 'ambiguous' else {'type': 'error', 'message': 'Reconnecting... private'}
+        trace = '\n'.join(json.dumps(e, ensure_ascii=False) for e in (item, error, _COMPLETED_WITH_USAGE))
+        if case == 'timeout':
+            raise subprocess.TimeoutExpired(command, 1, output=trace.encode())
+        return SimpleNamespace(returncode=0, stdout=trace, stderr='private stderr')
+
+    monkeypatch.setattr(cli, '_resolve_cli', lambda _: ('fixture-cli', None))
+    monkeypatch.setattr(cli.subprocess, 'run', run)
+
+    def decide(case):
+        with capture_inference_timing() as timing:
+            request = InferenceRequest(prompt=case, purpose=InferencePurpose.SIMPLE_LOOP_ACTION)
+            if case == 'timeout':
+                with pytest.raises(ValueError, match='^openai_codex_timeout$'):
+                    provider.generate_json(request)
+                return None, timing
+            return provider.generate_json(request).usage, timing
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        valid, ambiguous, timeout = pool.map(decide, ('valid', 'ambiguous', 'timeout'))
+    assert len(starts) == len({directory for _, directory in starts}) == 3
+    assert valid[0] == {'input_tokens': 101, 'output_tokens': 7} and valid[1]['cli_reconnects'] == 1
+    assert ambiguous[0] == {} and ambiguous[1]['cli_unrecognized_reconnects'] == 1
+    assert timeout[0] is None and timeout[1]['cli_reconnects'] == 1
+    assert 'cached_input_tokens' not in ambiguous[1] and 'cached_input_tokens' not in timeout[1]
+    assert 'private' not in repr((valid, ambiguous, timeout))
+
+
 def test_codex_provider_plan_tool_call_transports_tools_and_normalizes_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

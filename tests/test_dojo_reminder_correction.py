@@ -16,13 +16,37 @@ from alphonse.agent_v2.evaluation import dojo_telegram_reminder as dojo
 @pytest.mark.parametrize('case,arrival,control',
     [(case, phase, None) for case in probe.CASES for phase in ('review', 'planner')
      if case not in ('reversal', 'triple') or phase == 'review']
-    + [('reversal', 'review', option) for option in ('question', 'changed_successor', 'missing_hold')])
+    + [('triple', 'review', fault) for fault in ('timeout', 'missing_usage')]
+    + [('reversal', 'review', option)
+       for option in ('question', 'repeat', 'unverified', 'changed_successor', 'missing_hold')])
 def test_correction_during_review(monkeypatch, case, arrival, control):
     from alphonse.agent_v2.core.intelligence.simple_loop import owner_schedule_cancel
-    if control == 'question':
+    interruption = control in ('timeout', 'missing_usage')
+    extra_reply = control and not interruption
+    question = control in ('question', 'repeat', 'unverified')
+    if question:
         mixed = probe.SWITCH + ' ¿Cuánto es cinco por siete?'
         monkeypatch.setattr(probe, 'SWITCH', mixed)
         monkeypatch.setitem(probe.CASES, case, (mixed, *probe.CASES[case][1:]))
+        if control == 'repeat':
+            monkeypatch.setattr(probe, 'REVERSE', probe.REVERSE + ' Please repeat the answer to the math question.')
+        if control == 'unverified':
+            original = owner_schedule_cancel.overlapping_hold_locked
+
+            def corrupt_receipt(conn, task):
+                prior = original(conn, task)
+                if task.goal != probe.REVERSE:
+                    return prior
+                conn.execute('SAVEPOINT damaged_reply')
+                try:
+                    assert conn.execute("""UPDATE v2_owner_telegram_replies SET reply_provider_message_id='other'
+                        WHERE message_id=? AND provider_message_id='4'""", (prior,)).rowcount == 1
+                    return original(conn, task)
+                finally:
+                    conn.execute('ROLLBACK TO damaged_reply')
+                    conn.execute('RELEASE damaged_reply')
+
+            monkeypatch.setattr(owner_schedule_cancel, 'overlapping_hold_locked', corrupt_receipt)
     if control in ('changed_successor', 'missing_hold'):
         original = owner_schedule_cancel.overlapping_hold_locked
         attempts = []
@@ -49,7 +73,7 @@ def test_correction_during_review(monkeypatch, case, arrival, control):
     if case in ('switch', 'reversal', 'triple'):
         cancellations[7] = ('verde', probe.SWITCH)
     if case in ('reversal', 'triple'):
-        cancellations[9 if control else 8] = ('azul', probe.REVERSE)
+        cancellations[9 if extra_reply else 8] = ('azul', probe.REVERSE)
     if case == 'triple':
         cancellations[9] = ('verde', probe.FINAL)
 
@@ -66,7 +90,7 @@ def test_correction_during_review(monkeypatch, case, arrival, control):
                 if 'still_current' in request.output_schema['required']:
                     result.update(still_current=case == 'unrelated')
                 if 'superseded_only' in request.output_schema['required']:
-                    result.update(superseded_only=control != 'question')
+                    result.update(superseded_only=not question)
                 if 'requested_cadence' in request.output_schema['required']:
                     result.update(requested_cadence='once')
                 if 'wording_ok' in request.output_schema['required']:
@@ -85,14 +109,24 @@ def test_correction_during_review(monkeypatch, case, arrival, control):
                 target = next(item for item in checks if room in item['message'])
                 args = dict(request_quote=quote, operation='cancel', scheduled_task_id=target['scheduled_task_id'])
             else:
-                if control == 'question' and len(choices) == 8:
+                if question and len(choices) == 8:
                     return dict(kind='answer', text='No cancelé el de la sala verde. Son 35.',
+                                tool_id=None, arguments=None)
+                if control == 'repeat' and len(choices) == 10:
+                    return dict(kind='answer', text='Cancelé el de la sala azul. Son 35.',
                                 tool_id=None, arguments=None)
                 return dict(kind='answer', text='Respuesta de prueba.', tool_id=None, arguments=None)
             return dict(kind='tool', tool_id='native.scheduled_task', text=None, arguments=args)
 
         def generate_json(self, request):
             value = self.decide(request)
+            if interruption and 'reply_language' in request.output_schema.get('properties', {}):
+                value['reply_language'] = 'es-MX'
+            if interruption and len(choices) == 8 and not request.metadata.get('owner_reasoning_review'):
+                # Turn 4 was superseded. Turn 5 cannot establish its own language.
+                if control == 'timeout':
+                    raise ValueError('openai_codex_timeout')
+                return InferenceResult(json_value=value, raw_response=json.dumps(value), usage={})
             return InferenceResult(json_value=value, raw_response=json.dumps(value),
                                    usage=dict(input_tokens=1, output_tokens=1))
 
@@ -105,10 +139,21 @@ def test_correction_during_review(monkeypatch, case, arrival, control):
     assert result['observed_until'] > result['records'][1]['due_at']
     assert all(row['verified'] for row in result['records'])
     assert len(result['receipts']) == (5 if control else 4)
-    omitted = set() if control else {'reversal': {'4'}, 'triple': {'4', '5'}}.get(case, set())
+    omitted = set() if extra_reply else {'reversal': {'4'}, 'triple': {'4', '5'}}.get(case, set())
+    if interruption:
+        omitted = {'4'}
+        assert result['fake_telegram_sends'][3]['text'] == 'No pude terminar esta solicitud ni confirmar el resultado.'
     assert set(result['superseded']) == omitted
-    if control == 'question':
+    if question:
         assert '35' in result['fake_telegram_sends'][3]['text']
+        assert ('Son 35.' in result['fake_telegram_sends'][4]['text']) == (control == 'repeat')
+        quoted = '"earlier_reply": "No cancelé el de la sala verde. Son 35."'
+        assert all(quoted not in prompt for prompt in choices[:-1])
+        assert all('Son 35.' not in str(evidence) for _, evidence in reviews)
+        assert (quoted in choices[-1]) == (control != 'unverified')
+        assert probe.REVERSE in choices[-1]
+        if control != 'unverified':
+            assert 'unless the owner asks again' in choices[-1]
     if control == 'changed_successor':
         assert len(attempts) == 2 and all(attempts)
     assert all(entry['hold'] == '3' for entry in result['superseded'].values())
@@ -137,8 +182,9 @@ def test_correction_during_review(monkeypatch, case, arrival, control):
         assert reviews[4][1]['owner_request'] == probe.SWITCH
         assert reviews[4][1]['subsequent_messages'] == [probe.REVERSE]
         assert bool(reviews[4][1].get('hold_already_sent')) == (control != 'missing_hold')
-        assert (held in choices[7]) == bool(control)
-        assert reviews[5][1]['owner_request'] == probe.REVERSE
+        assert (held in choices[7]) == bool(extra_reply)
+        if not interruption:
+            assert reviews[5][1]['owner_request'] == probe.REVERSE
     if case == 'reversal':
         assert 'subsequent_messages' not in reviews[5][1]
     if case == 'triple':
@@ -146,10 +192,11 @@ def test_correction_during_review(monkeypatch, case, arrival, control):
         assert combined['message_id'] == '6'
         assert reverse['at'] < combined['received_at'] <= combined['at'] < result['fake_telegram_sends'][3]['sent_at']
         assert result['final_correction_received_at'] == combined['received_at']
-        assert reviews[5][1]['subsequent_messages'] == [probe.FINAL]
-        assert reviews[5][1]['hold_already_sent'] and held not in choices[8]
-        assert reviews[6][1]['owner_request'] == probe.FINAL
-        assert 'subsequent_messages' not in reviews[6][1]
+        if not interruption:
+            assert reviews[5][1]['subsequent_messages'] == [probe.FINAL]
+            assert reviews[5][1]['hold_already_sent'] and held not in choices[8]
+        assert reviews[-1][1]['owner_request'] == probe.FINAL
+        assert 'subsequent_messages' not in reviews[-1][1]
     commits = [r for r in result['commit_observations'] if r['operation'] == 'cancel']
     assert len(commits) == len(result['cancellations'])
     for (mid, _), commit in zip(result['cancellations'], commits):

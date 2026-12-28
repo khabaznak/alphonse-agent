@@ -246,6 +246,10 @@ class OpenAICodexProvider:
                 last_message = (output_path.read_text(encoding="utf-8").strip()
                                 if collect_usage and output_path.is_file() else "")
         except subprocess.TimeoutExpired as exc:
+            if collect_usage and measurements() is not None:
+                # Inspect only for opt-in diagnostics. An incomplete process
+                # can never settle a reservation or supply a decision.
+                _cli_events(exc.output or '')
             raise ValueError("openai_codex_timeout") from exc
 
         stdout = str(completed.stdout or "").strip()
@@ -292,14 +296,35 @@ class OpenAICodexProvider:
         return stdout, {}
 
 
+def _cli_events(jsonl: str | bytes) -> list[dict]:
+    """Frame CLI JSONL at LF. Unicode line separators are legal string data."""
+    timing = measurements()
+    try:
+        if isinstance(jsonl, bytes):
+            jsonl = jsonl.decode('utf-8')
+        events = [json.loads(line) for line in jsonl.split('\n') if line.strip(' \r\t')]
+        if any(not isinstance(event, dict) for event in events):
+            raise ValueError
+    except (TypeError, ValueError, RecursionError):
+        if timing is not None:
+            timing['cli_invalid_trace'] = 1
+        return []
+    if timing is not None:
+        for event in events:
+            if event.get('type') == 'error':
+                key = 'cli_unrecognized_errors'
+                if _is_codex_reconnect_notice(event):
+                    key = 'cli_reconnects'
+                elif isinstance(event.get('message'), str) and event['message'].startswith('Reconnecting...'):
+                    key = 'cli_unrecognized_reconnects'
+                timing[key] = timing.get(key, 0) + 1
+    return events
+
+
 def _raise_terminal_rejection(jsonl: str) -> None:
     """Accept an explicit terminal provider code; free-text errors are ambiguous."""
-    try:
-        events = [json.loads(line) for line in jsonl.splitlines() if line.strip()]
-    except (TypeError, ValueError):
-        return
-    if (not events or any(not isinstance(event, dict) for event in events)
-            or events[-1].get('type') != 'turn.failed'
+    events = _cli_events(jsonl)
+    if (not events or events[-1].get('type') != 'turn.failed'
             or any(event.get('type') in ('turn.completed', 'turn.failed') for event in events[:-1])):
         return
     error = events[-1].get('error')
@@ -317,28 +342,28 @@ def _reported_codex_usage(jsonl: str) -> dict[str, int]:
     CLI event data may contain private source content; discard it immediately.
     Missing, malformed, duplicate, failed or partial events are unknown, not 0.
     """
-    try:
-        events = [json.loads(line) for line in jsonl.splitlines() if line.strip()]
-    except (TypeError, ValueError):
-        return {}
-    if not events or any(not isinstance(event, dict) for event in events):
-        return {}
-    if (events[-1].get("type") != "turn.completed"
+    events = _cli_events(jsonl)
+    timing = measurements()
+    if (not events or events[-1].get("type") != "turn.completed"
             or any(event.get("type") in ("turn.completed", "turn.failed") for event in events[:-1])):
+        if timing is not None:
+            timing['cli_unconfirmed_completion'] = 1
         return {}
     errors = [event for event in events[:-1] if event.get("type") == "error"]
     if any(not _is_codex_reconnect_notice(event) for event in errors):
         return {}
     usage = events[-1].get("usage")
     if not isinstance(usage, dict):
-        return {}
+        usage = {}
     counters = {key: usage[key] for key in ("input_tokens", "output_tokens")
                 if type(usage.get(key)) is int and usage[key] >= 0}
     # A completed exec turn can contain default zeros if no usage arrived.
-    if errors and (len(counters) != 2 or not any(counters.values())):
-        return {}
+    if len(counters) != 2 or not any(counters.values()):
+        if timing is not None:
+            timing['cli_unconfirmed_counters'] = 1
+        if errors or not any(counters.values()):
+            return {}
     # A cache hit still counts toward the existing input usage ledger.
-    timing = measurements()
     cached = usage.get('cached_input_tokens')
     if timing is not None and type(cached) is int and 0 <= cached <= counters.get('input_tokens', -1):
         timing['cached_input_tokens'] = cached

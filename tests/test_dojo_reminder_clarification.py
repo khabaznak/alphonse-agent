@@ -24,6 +24,10 @@ def test_room_choice_across_first_deadline(monkeypatch, case):
         def decide(self, request):
             if request.metadata.get('owner_reasoning_review'):
                 result = dict(supported=True)
+                if 'cancel_choices' in request.output_schema['required']:
+                    options = json.loads(request.prompt.split('\n\n', 1)[1])['reminder_options']
+                    result['cancel_choices'] = [r['scheduled_task_id'] for r in options]
+                    result['unrelated_request'] = ''
                 if 'requested_cadence' in request.output_schema['required']:
                     result.update(requested_cadence='once')
                 if 'wording_ok' in request.output_schema['required']:

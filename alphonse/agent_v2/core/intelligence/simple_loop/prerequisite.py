@@ -189,7 +189,7 @@ REJECTION_FEEDBACK = {
     'owner_reminder_dispatch_started': 'The change was refused because this reminder already entered dispatch. '
                                        'It may arrive. Do not retry cancellation, claim receipt or create a replacement. '
                                        'Explain the uncertainty and suggest checking the chat.',
-    'owner_schedule_reconcile': 'No change made. Check owner_schedules for an existing commitment. '
+    'owner_schedule_reconcile': 'No change made. Use current verified checks or consult owner_schedules for missing evidence. '
                                 'Reconcile retries without creating another task. Check the requested cadence, '
                                 'time and scope, or ask about a genuine ambiguity.',
     'owner_schedule_request_invalid': 'The scheduled action did not match the current request. '
