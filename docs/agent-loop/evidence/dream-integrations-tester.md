@@ -1,0 +1,15 @@
+# Independent runtime review of per-scope Dreaming
+
+**PASS 9/10** for the disposable runtime scenarios. Base `427fbc8f`, final working-tree SHA-256 prefix `14c6f409fc46` for dreaming.py. Rehearsal used [integration tests](../../../tests/test_dream_integrations.py), [adapter tests](../../../tests/test_dream_sources.py) and six independent temporary probes. The final run passed 20 tests in 9.62 s. One opt-in live test was skipped. No real account access, inference charges or household effects.
+
+The probes used the running owner daemon on a temporary Unix socket and SQLite database with a simulated clock, direct review ticks, scripted JSON inference and the [Home Assistant protocol fixture](../../../tests/test_mcp_connections.py). I used Desktop IPC to prepare and commit the actual MCP service, approve a snapshot, a context read and a write, discover the saved binding in Dreaming, save a daily seven-day scope, approve in Conversation, list the result and test draft validation. MCP network and credentials were fictional. See the [Critic review](dream-integrations-critic.md) for independent rendered screens.
+
+| Dimension | Score | Evidence |
+|---|---|---|
+| Settings and authorization | 2 | No source before connection. Pending consent produced zero calls. Decline, stale revision, forged grant, Google confirmation and source isolation checks passed. |
+| Discovery | 2 | Only Home Assistant was available in the independent probes. The same-lookback suite kept Gmail and Calendar evidence separate. A missing device matched zero records. |
+| Invocation and delivery | 2 | Each probe made one snapshot read across two due ticks. A Spanish lamp concern received a labeled, dated Desk lamp citation. The model saw neither the unrelated hall light nor a secret text entity. IPC draft succeeded. Pausing the MCP connection removed the offer and blocked validation. |
+| Effect accuracy | 2 | The write capability was available in MCP settings. No probe issued a device command, changed the simulated device or enqueued inbound work. Pausing access or disabling reviews during receipt prevented study and delivery. |
+| Recovery | 1 | Timeout and 500 matching lights both marked Home Assistant incomplete. The large response delivered 146 observations to scripted study. No raw timeout text leaked, and no second read occurred. The next scheduled retry after a real outage remains unverified. |
+
+The final statuses named the daily seven-day scope, reported two model calls and 50 simulated tokens for normal, missing, timeout and bulk cases, and distinguished interrupted from off. The two interruptions each stopped after one model call. Results cover explicit local grant changes, including the suite's dismissal expiry and disconnect purge. No measurement of elapsed retention while offline, upstream-only revocation, real provider account policy, native WebKit or unscripted judgment was attempted. Product behavior outside Dreaming, including device control and reconciliation, was unchanged and outside this review.

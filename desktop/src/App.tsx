@@ -1256,7 +1256,11 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
           try {
             await dreamAction(dreamDraft.id, "validate");
           } catch {
-            throw new Error("Couldn’t verify the suggestion. Nothing was sent.");
+            if (dreamDraftCurrent.current.dreamDraft === dreamDraft) {
+              setPrompt("");
+              setDreamDraft(undefined);
+            }
+            throw new Error("Couldn’t verify the suggestion. Its draft was removed. Nothing was sent.");
           } finally { validatingDream.current = false; }
           if (ownerConversationRef.current !== ownerConversation || dreamDraftCurrent.current.prompt !== draftSnapshot
             || dreamDraftCurrent.current.dreamDraft !== dreamDraft || ownerConversation.isWorking()) return;

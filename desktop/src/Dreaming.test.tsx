@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vitest";
-import { DreamSettings } from "./Dreaming";
+import { DreamSettings, DreamSuggestions } from "./Dreaming";
 import { canOpenSettingsSection } from "./layoutState";
 
 const request = vi.hoisted(() => vi.fn());
@@ -86,5 +86,137 @@ describe("Dreaming settings", () => {
       expect(target.querySelector<HTMLButtonElement>(".dream-primary")?.disabled).toBe(false);
       expect(request).toHaveBeenCalledExactlyOnceWith("get_dream_settings");
     } finally { await act(async () => root.unmount()); }
+  });
+});
+
+describe("Dreaming source access", () => {
+  const integrations = { home_assistant: "private-h" };
+  const offer = { id: "one", title: "Make a list?", reason: "A weekly chore", draft: "Please prepare a list.",
+    sources: [{ date: "Dec 11", source: "Home Assistant", text: "3 lights on" }] };
+  const settingsView = <DreamSettings active />;
+  const conversation = <DreamSuggestions blocked={false} onDraft={vi.fn()} onWithdraw={vi.fn()} />;
+
+  async function render(view: React.ReactElement, check: (target: HTMLDivElement) => Promise<void>) {
+    const target = document.createElement("div");
+    const root = createRoot(target);
+    try {
+      await act(async () => root.render(view));
+      await check(target);
+    } finally { await act(async () => root.unmount()); }
+  }
+
+  function button(target: HTMLElement, text: string) {
+    return [...target.querySelectorAll("button")].find(b => b.textContent === text)!;
+  }
+
+  it("keeps optional sources off by default and transmits only each scope's selections", async () => {
+    let stored = { ...settings, integrations, enabled: true, pending_consent: false,
+      integration_reasons: { gmail: "Pending provider review.", calendar: "Pending calendar review.", outlook: "Pending provider review." } };
+    request.mockReset().mockImplementation(async (method, params) => {
+      if (method === "set_dream_settings") stored = { ...stored, ...params, pending_consent: params.enabled };
+      return stored;
+    });
+    await render(settingsView, async target => {
+      const check = (name: string) => target.querySelector<HTMLInputElement>(`[aria-label="${name}"]`)!;
+      const save = () => act(async () => button(target, "Save changes").click());
+      expect(target.querySelectorAll(".dream-sources input:checked")).toHaveLength(0);
+      expect(target.textContent).not.toContain("private-");
+      expect(target.textContent).toContain("read-only");
+      await act(async () => check("Scope 1 Home Assistant").click());
+      expect(check("Scope 2 Google Calendar").disabled).toBe(true);
+      expect(target.textContent).toContain("Pending calendar review.");
+      expect(check("Scope 2 Home Assistant").checked).toBe(false);
+      await act(async () => button(target, "+ Add scope").click());
+      expect(check("Scope 3 Google Calendar").checked).toBe(false);
+      await save();
+      const params = request.mock.calls.find(([method]) => method === "set_dream_settings")![1];
+      expect(params).not.toHaveProperty("integrations");
+      expect(params.scopes).toEqual([
+        { frequency: "daily", days: 1, integrations: { home_assistant: integrations.home_assistant } },
+        { frequency: "weekly", days: 7 },
+        { frequency: "monthly", days: 90 },
+      ]);
+      expect(target.textContent).toContain("Open Conversation");
+      await act(async () => check("Allow dreaming").click());
+      await save();
+      expect(stored.scopes.every(scope => !("integrations" in scope))).toBe(true);
+    });
+  });
+
+  it("requires explicit selection of a replacement and removal of an unavailable connection", async () => {
+    request.mockReset().mockResolvedValue({ ...settings, enabled: true, integrations,
+      scopes: [{ ...settings.scopes[0], integrations: { home_assistant: "old", outlook: "old" } }] });
+    await render(settingsView, async target => {
+      expect(target.textContent).toContain("Home Assistant changed");
+      expect(target.textContent).toContain("Outlook is unavailable");
+      const home = target.querySelector<HTMLInputElement>('[aria-label="Scope 1 Home Assistant"]')!;
+      expect(home.checked).toBe(false);
+      expect(target.querySelector<HTMLInputElement>('[aria-label="Scope 1 Outlook"]')!.disabled).toBe(true);
+      await act(async () => home.click());
+      expect(button(target, "Save changes").disabled).toBe(true);
+      await act(async () => target.querySelector<HTMLButtonElement>('[aria-label="Remove scope 1 Outlook access"]')!.click());
+      await act(async () => button(target, "Save changes").click());
+      expect(request).toHaveBeenLastCalledWith("set_dream_settings", expect.objectContaining({
+        scopes: [{ ...settings.scopes[0], integrations }],
+      }));
+      expect(target.textContent).toContain("Couldn’t confirm");
+    });
+  });
+
+  it.each(["approve", "decline", "refused"])("requires informed, revision-bound consent for Home Assistant access (%s)", async mode => {
+    const consent = { revision: 5, provider: settings.provider, scopes: [{ ...settings.scopes[1], integrations }] };
+    let pending = true;
+    request.mockReset().mockImplementation(async method => {
+      if (method === "dream_consent") {
+        pending = mode === "refused";
+        return { ok: !pending };
+      }
+      return pending ? { items: [], consent } : { items: mode === "approve" ? [offer] : [] };
+    });
+    await render(conversation, async target => {
+      expect(target.textContent).toContain("Weekly · Past 7 days");
+      expect(target.textContent).toContain(settings.provider);
+      expect(target.textContent).toContain("count of matching lights on");
+      expect(target.textContent).toContain("outside your home");
+      expect(target.textContent).toContain("expire after 24 hours");
+      expect(target.textContent).toContain("household permission");
+      expect(target.textContent).not.toContain("private-");
+      const approve = button(target, "Allow scheduled reviews");
+      expect(approve.disabled).toBe(true);
+      if (mode !== "decline") {
+        await act(async () => target.querySelector("input")!.click());
+        expect(approve.disabled).toBe(false);
+      }
+      await act(async () => (mode === "decline" ? button(target, "Decline") : approve).click());
+      expect(request).toHaveBeenCalledWith("dream_consent", mode === "decline"
+        ? { revision: 5, approve: false } : { revision: 5, approve: true, household_permission: true });
+      if (mode === "approve") expect(target.textContent).toContain("Home Assistant · Dec 11");
+      if (mode === "decline") expect(target.textContent).toContain("Optional sources cleared");
+      if (mode === "refused") expect(target.textContent).toContain("Couldn’t confirm your choice");
+    });
+  });
+
+  it("blocks consent to a legacy Outlook review", async () => {
+    request.mockReset().mockResolvedValueOnce({ items: [], consent: { revision: 5, provider: settings.provider,
+      scopes: [{ ...settings.scopes[1], integrations: { outlook: "sample" } }] } });
+    await render(conversation, async target => {
+      expect(target.querySelector("input")).toBeNull();
+      expect(button(target, "Allow scheduled reviews").disabled).toBe(true);
+      expect(target.textContent).toContain("unsupported");
+    });
+  });
+
+  it.each(["revoked", "offline"])("withdraws a draft when a refresh finds access %s", async state => {
+    const withdraw = vi.fn();
+    request.mockReset().mockResolvedValueOnce({ items: [offer] });
+    if (state === "revoked") request.mockResolvedValueOnce({ items: [] });
+    else request.mockRejectedValueOnce(new Error("offline"));
+    await render(<DreamSuggestions blocked draftId="one" onDraft={vi.fn()} onWithdraw={withdraw} />, async target => {
+      expect(target.textContent).toContain(offer.title);
+      expect(withdraw).not.toHaveBeenCalled();
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(withdraw).toHaveBeenCalledOnce();
+      expect(target.textContent).not.toContain(offer.title);
+    });
   });
 });

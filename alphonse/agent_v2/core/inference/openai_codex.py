@@ -161,7 +161,8 @@ class OpenAICodexProvider:
             # --ignore-user-config. Decisions must use the tools advertised by
             # Alphonse, whose observations are fenced and recorded by the host.
             # This does not disable Alphonse's native web tools.
-            options = ["-c", 'model_provider="openai"', "-c", 'cli_auth_credentials_store="auto"',
+            store = "file" if request.metadata.get("dream_file_session") is True else "auto"
+            options = ["-c", 'model_provider="openai"', "-c", f'cli_auth_credentials_store="{store}"',
                        "-c", 'web_search="disabled"']
         if fallback_path:
             if env is None:
