@@ -9,16 +9,15 @@ export function GooglePrivacy({ dreaming = false }: { dreaming?: boolean }) {
       <p>When you ask for a Gmail summary in Conversation, matching excerpts go to your configured AI model.
         A cloud provider processes them under its own privacy and retention policies.
         Revoking access stops future reads under that permission. It doesn’t erase existing conversations or copies already sent.</p>
-      <p>Manage read access in Settings → Integrations. In Settings → Dreaming, choose sources for each schedule,
-        save and approve in Conversation. To stop scheduled checks, clear the source and save.</p>
-      <p>Only you see private Google suggestions. Dismiss them to clear them now.
-        They expire after 24 hours and clear on the next check or when Alphonse restarts.</p>
-      <strong>Unavailable for Google Dreaming</strong>
-      <label><input type="checkbox" disabled />Cloud analysis of Google data during Dreaming</label>
-      <label><input type="checkbox" disabled />Save Google insights as lasting memories</label>
+      <p>Manage read access in Settings → Integrations. In Settings → Dreaming, choose sources for each scope.
+        Codex analysis requires separate approval in Conversation. It can send Inbox subjects and previews
+        or past event titles and dates to OpenAI using your ChatGPT plan. To stop checks, clear the source and save.</p>
+      <p>In Alphonse, only you see private Google insights. Alphonse keeps them in memory for up to 24 hours.
+        Dismiss them to clear them sooner. Restarting Alphonse clears them too.
+        Alphonse never saves these insights as lasting memories.</p>
     </details>
     <p>{dreaming
-      ? "Your configured AI provider receives selected Desktop messages and memories to plan reviews. Results from these scheduled Google checks stay on this Mac."
+      ? "Your configured AI provider receives selected Desktop messages and memories to plan reviews. Google checks start with local counts. Choose Codex analysis separately for each scope."
       : "Your Desktop history is stored locally. AI requests can send information to your provider. Connecting alone doesn’t start Dreaming."}</p>
   </div>;
 }
