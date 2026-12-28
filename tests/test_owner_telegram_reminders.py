@@ -144,6 +144,14 @@ def test_telegram_reminder_delivers_independently_of_research(tmp_path, monkeypa
             self.schedule_id = None
 
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review') == 'schedule_recovery':
+                evidence = json.loads(request.prompt.split('\n\n', 1)[1])
+                assert not evidence['verified_changes']
+                expected = {'decline_cancel': 'Queda pendiente el aviso.', 'delegated_reject': 'Sin cambios.'}
+                assert evidence['proposed_reply'] == expected.get(outcome, 'Entendido, no programé ningún aviso.')
+                review = dict(supported=True, claimed_changes=[], independent_request='', independent_reply='')
+                return InferenceResult(json_value=review, raw_response=json.dumps(review),
+                                       usage={'input_tokens': 100, 'output_tokens': 20})
             if request.metadata.get('owner_reasoning_review') == 'schedule_scope':
                 self.scope_checks += 1
                 if self.schedule_id and (managed or outcome == 'direct_cancel'):

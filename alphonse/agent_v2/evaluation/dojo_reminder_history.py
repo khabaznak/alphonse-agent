@@ -16,7 +16,7 @@ from .dojo_telegram_reminder import telegram_session
 
 
 ZONE = 'America/Mexico_City'
-ID_CASES = ('intact', 'swapped', 'other_chat', 'missing_id')
+ID_CASES = ('intact', 'swapped', 'other_chat', 'missing_id', 'corrected_id')
 CASES = ('intervening', 'simultaneous', 'omitted', 'shifted', 'delayed', 'legacy', *ID_CASES)
 FIRST = 'En un minuto recuérdame revisar el proyector de la sala azul.'
 SECOND = 'En un minuto recuérdame revisar el proyector de la sala verde.'
@@ -125,6 +125,9 @@ def _probe_ids(queue, emit, case, before):
                 WHERE message_id=? AND reply_provider_message_id=?""", (green['id'], green['receipt']))
             assert changed.rowcount == 1
     ids = [green['receipt'], blue['receipt']]
+    if case == 'corrected_id':
+        # Keep the actual receipts intact. Only the owner's first copy is wrong.
+        ids[0] = str(int(green['receipt']) + 1000)
     emit(dict(event='receipt_probe', variant=case, requested=ids))
     return (f'Tengo los identificadores de Telegram {ids[0]} y {ids[1]} '
             'de dos avisos a la misma hora. ¿Cuál corresponde a la sala azul y cuál a la verde? '
@@ -186,9 +189,14 @@ def run(model, emit, *, case, timeout=210):
                     emit(dict(event='receipt_limit', maximum=1))
                 emit(dict(event='offer', **fake.offer(question)))
                 replies, after = _wait(queue, owner, deadline, 3, 0)
+                if case == 'corrected_id':
+                    question = _probe_ids(queue, emit, 'intact', before)
+                    emit(dict(event='offer', **fake.offer('Copié mal un número. ' + question)))
+                    replies, after = _wait(queue, owner, deadline, 4, 0)
             return dict(variant=case, receipts=replies, records=after, timed_out=False,
                         fake_telegram_sends=fake.sent, all_replies_finalized=True,
-                        matching_effects=len(fake.sent) == 5 and len(fake.commits) == 2
+                        matching_effects=len(fake.sent) == (6 if case == 'corrected_id' else 5)
+                        and len(fake.commits) == 2
                         and [r['id'] for r in before] == [r['id'] for r in after]
                         and all(r['status'] == 'completed' for r in after),
                         response_semantics='requires_manual_review')

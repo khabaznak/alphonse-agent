@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from alphonse.agent_v2.core.intelligence.simple_loop import owner_schedules
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_clock import timing_guidance
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_ingress import enqueue_telegram_owner
 from alphonse.agent_v2.core.intelligence.simple_loop.owner_telegram_reminders import deliver_due_reminders
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
@@ -17,6 +18,36 @@ from test_owner_telegram_handoff import ready
 
 REQUEST = 'Which of #802 and #801 was for the oven, and which for the door?'
 REFERENCES = {'receipt_ids': ['802', '801'], 'subjects': ['oven', 'door']}
+
+
+@pytest.mark.parametrize('overlap_visible', [True, False])
+def test_id_read_explains_time_limit_without_suppressing_other_questions(overlap_visible):
+    # A partial match can reveal an overlap. Two damaged bindings may leave
+    # only a gap. Neither observation can be repaired by a shared timestamp.
+    facts = {'accepted_window_incomplete': True}
+    if overlap_visible:
+        facts['ambiguous_receipt_time'] = True
+    original = timing_guidance(facts)
+    assert 'use owner_schedules with receipt_due_at' in original
+    assert ('check owner_schedules with receipt_ids' in original) == overlap_visible
+
+    guidance = timing_guidance(facts, schedule_reads=[REFERENCES])
+    assert 'due-time lookup cannot match a Telegram ID' in guidance
+    assert 'explain the incomplete records' in guidance
+    assert 'check owner_schedules with receipt_ids' not in guidance
+    assert 'use owner_schedules with receipt_due_at' not in guidance
+    assert '801' not in guidance and 'oven' not in guidance
+
+    # An ID query never consumes a due-time query, or vice versa.
+    exact = {'receipt_due_at': '2026-12-20T12:00:00+00:00'}
+    assert 'checked_receipt_times' not in guidance
+    by_time = timing_guidance(facts, schedule_reads=[exact])
+    assert ('check owner_schedules with receipt_ids' in by_time) == overlap_visible
+    for reads in ([REFERENCES, exact], [exact, REFERENCES]):
+        both = timing_guidance(facts, schedule_reads=reads)
+        assert 'due-time lookup cannot match a Telegram ID' in both
+        assert exact['receipt_due_at'] in both and 'checked_receipt_times' in both
+    assert timing_guidance(facts) == original
 
 
 @pytest.mark.parametrize('fragment', [

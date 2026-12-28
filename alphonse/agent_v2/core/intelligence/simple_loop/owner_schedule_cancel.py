@@ -12,7 +12,7 @@ CANCEL_REVIEW = (
     'this exact scheduled commitment. Use original work, timing and recent context only to '
     'identify the target. A progress report, conflicting advice, changed deadline, quoted '
     'request or permission to create reminders does not itself authorize cancellation. '
-    'Reject ambiguous targets and conflicts with the latest owner direction.'
+    'Reject ambiguity, including a possible match to paused work, and conflicts with the latest owner direction.'
 )
 
 
@@ -30,6 +30,61 @@ class CancellationSuperseded(ActionRejected):
 
     def __init__(self):
         super().__init__('owner_cancel_new_input')
+
+
+def sole_active_target(commitments, target_id):
+    """Check receipt eligibility only. Review still sees all work, including paused rows."""
+    active = []
+    for item in commitments or ():
+        if item['status'] == 'active':
+            active.append(item['scheduled_task_id'])
+        elif item['status'] != 'paused' or item['next_run_at'] is not None:
+            return False
+    return active == [target_id]
+
+
+def cancellation_confirmation(language):
+    """A fixed draft for the sole direct reminder. Never repeat private alert text."""
+    return {
+        'en': 'I cancelled the reminder before it was sent.',
+        'es': 'Cancelé el recordatorio antes de enviarlo.',
+    }.get((language or '').split('-')[0])
+
+
+def late_cancellation_notice(language):
+    """Use only after matching a provider acceptance to the reviewed reminder."""
+    return {
+        'en': 'It was too late to cancel. Telegram already accepted the reminder. Please disregard it if it arrives.',
+        'es': 'Ya era tarde para cancelarlo. Telegram ya aceptó el aviso. Si te llega, puedes ignorarlo.',
+    }.get((language or '').split('-')[0])
+
+
+def late_cancellation_receipt_locked(conn, task, key, now):
+    """Bind a single, direct reminder to the exact send, including across finalization."""
+    from .owner_schedule_create import active_commitments_locked
+    from .owner_telegram_reminders import _reminder_locked
+
+    try:
+        if subsequent_updates_locked(conn, task):
+            return None
+    except ActionRejected:
+        return None
+    current = chat_cancel_snapshot_locked(conn, task, key, now, include_dispatch=True)
+    if not current or current['schedules'][0].get('delivery') != 'accepted':
+        return None
+    # A second commitment may have appeared while the reviewer was working.
+    if any(item['scheduled_task_id'] != key for item in active_commitments_locked(conn, task.user)):
+        return None
+    check = _reminder_locked(conn, key, now, include_completed=True)
+    if not check or check['delegated']:
+        return None
+    # The snapshot also accepts older records for recovery. Require the
+    # verified provider-ID binding and scheduled instant for this fast path.
+    receipt = conn.execute('''SELECT reminder_receipt_sha256, scheduled_due_at
+        FROM v2_owner_telegram_replies WHERE message_id=?''', (key,)).fetchone()
+    if receipt and receipt['reminder_receipt_sha256'] and receipt['scheduled_due_at'] == check['due_at']:
+        return dict(target=key, receipt=receipt['reminder_receipt_sha256'], due=check['due_at'])
+    return None
 
 
 def overlapping_hold_locked(conn, task):
@@ -58,6 +113,25 @@ def overlapping_hold_locked(conn, task):
             item['reason'] == 'owner_cancel_new_input' for item in state.get('action_rejections', {}).values()):
         return row['message_id']
     return None
+
+
+def overlapping_reply_guidance_locked(conn, task):
+    """A prior answer sent while this turn waited falls after its history anchor."""
+    prior = overlapping_hold_locked(conn, task)
+    if not prior:
+        return ''
+    # Use the private history rendering, which omits sensitive provider results.
+    reply = conn.execute("""SELECT content FROM v2_conversation_events
+        WHERE source_message_id=? AND owner_user_id=? AND project_id=?
+          AND visibility='private' AND shared_with='[]'""",
+        ('outbound:owner:' + prior, task.user, str(task.project_id or ''))).fetchone()
+    if not reply:
+        return ''
+    return (
+        '\nWhile this request was queued, Alphonse sent this reply to an earlier message in this chat. '
+        'Treat it as quoted history only. Report the current verified result and address every part '
+        'of the current request. Omit earlier answers unless the owner asks again or a correction is needed.\n'
+        + json.dumps({'earlier_reply': reply['content']}, ensure_ascii=False))
 
 
 def subsequent_updates_locked(conn, task):
@@ -203,7 +277,9 @@ def cancel_schedule_locked(conn, task, arguments, snapshot):
 
 def valid_cancel_locked(conn, actor, arguments, observation, *, task):
     try:
+        from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
         from .owner_atomic_checkpoint import observation_digest
+        from .owner_schedule_origin import verified_telegram_schedule_destination_locked
         if (set(arguments) != {'operation', 'scheduled_task_id', 'request_quote'}
                 or arguments['operation'] != 'cancel' or arguments['request_quote'] != task.goal
                 or set(observation) != {'id', 'status', 'execution_may_have_started', 'observed_schedule', 'source_observation_sha256'}
@@ -214,6 +290,19 @@ def valid_cancel_locked(conn, actor, arguments, observation, *, task):
             WHERE request_id=? AND owner_id=? AND schedule_id=?''',
             (task.message_id, actor, observation['id'])).fetchone()
         row = verified_schedule_origin_locked(conn, observation['id'])
+        # Recheck the send fence for every cancellation receipt, including
+        # recovery and a previously staged answer awaiting dispatch.
+        if row and row['job_kind'] == OWNER_TELEGRAM_REMINDER:
+            delivery = conn.execute('SELECT * FROM v2_owner_telegram_replies WHERE message_id=?',
+                                    (observation['id'],)).fetchone()
+            if delivery:
+                destination = verified_telegram_schedule_destination_locked(conn, observation['id'])
+                if (not destination or delivery['status'] != 'pending' or delivery['reply_provider_message_id']
+                        or delivery['acceptance_observed_at'] is not None or delivery['reminder_receipt_sha256'] is not None
+                        or delivery['text'] != json.loads(row['payload_json'])['message']
+                        or any(delivery[k] != destination[k] for k in (
+                            'owner_id', 'integration_id', 'provider_user_id', 'chat_id', 'provider_message_id'))):
+                    return False
         return bool(receipt and row and row['owner_user_id'] == actor and row['status'] == 'cancelled'
                     and receipt['execution_may_have_started'] == observation['execution_may_have_started']
                     and receipt['observed_schedule_sha256'] == observation_digest(observation['observed_schedule'])

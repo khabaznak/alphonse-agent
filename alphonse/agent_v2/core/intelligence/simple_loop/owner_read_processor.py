@@ -106,7 +106,7 @@ from .owner_reasoning_review import (
 )
 from .prerequisite import (
     ANSWER_NOT_VERIFIED, ANSWER_SEARCH_SCOPE_UNREVIEWED, ANSWER_SOURCE_INCOMPLETE, ANSWER_SOURCE_TEXT_MISSING,
-    ActionRejected, QUESTION_AUTHORITY_CHANGED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP, recovery_key,
+    ActionRejected, QUESTION_AUTHORITY_CHANGED, QUESTION_PRIVATE_REPLY, QUESTION_SKILL_LOOKUP, proposal_key, recovery_key,
 )
 from datetime import datetime, timezone
 
@@ -356,6 +356,7 @@ class OwnerReadConversationProcessor:
         return self._process(task, context)
 
     def _process(self, task, context):
+        question_checks = []
         from alphonse.agent_v2.owner_media import voice_reference, media_stopped
         has_media = 'owner_media' in task.metadata
         recording = voice_reference(task)
@@ -747,6 +748,8 @@ class OwnerReadConversationProcessor:
                                + json.dumps(remaining, ensure_ascii=False))
 
             def timing_context():
+                nonlocal question_checks
+                question_checks = []
                 # Sample once for this decision, outside the durable source
                 # fingerprint. Rechecking evidence cannot advance this sample.
                 if atomic is None or scheduled_origin or clock_descriptor is None or not clock_descriptor.read_only:
@@ -758,10 +761,26 @@ class OwnerReadConversationProcessor:
                     facts = planning_time_locked(conn, task, context.messages._owner_schedule_clock(),
                                                  telegram=telegram_origin and schedule_enabled,
                                                  schedule_read={} in reads)
-                checked = [args['receipt_due_at'] for args in reads if 'receipt_due_at' in args]
-                if checked:
-                    facts['checked_receipt_times'] = checked
-                return timing_guidance(facts)
+                    question_checks = [c for c in facts.get('same_chat_checks', ()) if c.get('scheduled_task_id')]
+                    # A read can replace the running state. Match the checkpoint's
+                    # refusal against only the live, same-chat pending options.
+                    if question_checks and (observations or candidate_state.action_rejections):
+                        _, _, state, _ = atomic._load(conn, atomic.version)
+                        for check in question_checks:
+                            key = proposal_key(dict(tool_id=SCHEDULED_TASK_TOOL_ID, arguments=dict(
+                                operation='cancel', request_quote=task.goal,
+                                scheduled_task_id=check['scheduled_task_id'])))
+                            if state.action_rejections.get(key) == dict(
+                                    tool=SCHEDULED_TASK_TOOL_ID, reason='owner_schedule_reconcile'):
+                                check['cancellation_refused'] = True
+                guidance = timing_guidance(facts, schedule_reads=reads)
+                if any(check.get('cancellation_refused') for check in question_checks):
+                    guidance += (
+                        '\nThe cancellation_refused check is already verified pending. This proposal made no '
+                        'change. A schedule lookup cannot authorize it. Before another action identify a '
+                        'material gap or changed evidence. If none, tell the owner now the reminder may '
+                        'still arrive and answer any independent request. Clarify a genuinely ambiguous target.')
+                return guidance
 
             def prepare_choice(projection: str, max_output_tokens: int, *, include_study=False,
                                offer_study=False, force_study=False, study_inputs=None):
@@ -1110,6 +1129,18 @@ class OwnerReadConversationProcessor:
                                  and known_reply_language is None and not observations
                                  and not scheduled_origin and (not telegram_origin or mcp_channel == 'telegram') else None)
                 projection += timing_context()
+                if rejected_schedule_replies:
+                    projection += (
+                        '\nA schedule reply was not verified. A refused proposal made no change. '
+                        'Use only verified results for the exact target. Resolve a material gap if possible, '
+                        'otherwise state what remains unconfirmed and answer independent requests.')
+                if telegram_origin and any(
+                        tool == SCHEDULED_TASK_TOOL_ID and args.get('operation') == 'cancel'
+                        and result.get('status') == 'cancelled'
+                        for tool, args, result in returned_observations().values()):
+                    from .owner_schedule_cancel import overlapping_reply_guidance_locked
+                    with atomic._transaction() as conn:
+                        projection += overlapping_reply_guidance_locked(conn, task)
                 generate = selected.prepare(projection, max_output_tokens, reply_language_sink=language_sink)
                 return lambda: finish_decision(generate())
 
@@ -2470,6 +2501,83 @@ class OwnerReadConversationProcessor:
             return None
 
         separate_scope_refused = False
+        rejected_schedule_replies = set()
+
+        def schedule_refused(state):
+            # Consult the checkpoint, including after further reads or a restart.
+            # A newer instruction and a late dispatch have their own outcomes.
+            return telegram_origin and any(
+                item['tool'] == SCHEDULED_TASK_TOOL_ID and item['reason'] in {
+                    'owner_schedule_reconcile', 'owner_schedule_request_invalid', 'owner_schedule_scope_too_large',
+                    'owner_reminder_change_scope', 'owner_schedules',
+                } for item in state.action_rejections.values())
+
+        def schedule_reply_key(state, decision, fingerprint, evidence):
+            """A refusal can suppress only a duplicate review in this execution."""
+            from .owner_clock import planning_time_locked
+            from .owner_schedule_cancel import subsequent_updates_locked
+
+            if has_media or not self._authorized(task, context):
+                return None
+            with atomic._transaction() as conn:
+                try:
+                    if subsequent_updates_locked(conn, task):
+                        return None
+                except ActionRejected:
+                    return None
+                now = context.messages._owner_schedule_clock()
+                facts = planning_time_locked(conn, task, now, telegram=True)
+            # The projection binds the current grant, corrections and sources.
+            # Also bind live delivery changes and deadline crossings, not clock ticks.
+            facts['owner_time'].pop('sampled_local', None)
+            refused = {k: v for k, v in state.action_rejections.items() if v['tool'] == SCHEDULED_TASK_TOOL_ID}
+            return hashlib.sha256(json.dumps(
+                [fingerprint, decision['kind'], evidence, refused, facts], sort_keys=True).encode()).digest()
+
+        def review_schedule_recovery(state, decision, fingerprint):
+            # Private provider data is never authorized for this review.
+            if private_provider_observed() or any(tool == OWNER_GMAIL_TOOL_ID for tool, _, _ in observations.values()):
+                return False
+            changes = {}
+            reads = []
+            for ref in state.evidence_sources:
+                tool, args, result = observations[ref]
+                if tool in (SCHEDULED_TASK_TOOL_ID, OWNER_SCHEDULES_TOOL_ID):
+                    if not access(actor, ref):
+                        return False
+                    if tool == SCHEDULED_TASK_TOOL_ID:
+                        changes[args.get('operation', 'create')] = result
+                    else:
+                        reads.append(result)
+            evidence = {'owner_request': task.goal, 'proposed_reply': decision['text'],
+                        'verified_changes': changes, 'schedule_reads': reads}
+            corrections = atomic.steering_context()
+            if corrections:
+                evidence['owner_corrections'] = corrections
+            if decision['kind'] == 'question' and question_checks:
+                evidence['reminder_options'] = question_checks
+            elif decision['kind'] == 'answer':
+                # Give the reviewer the same scoped pending evidence as Planner.
+                # Only the delivery handoff can establish the final status.
+                pending = [check for check in question_checks if check.get('cancellation_refused')]
+                if pending:
+                    evidence['same_chat_checks'] = pending
+            key = schedule_reply_key(state, decision, fingerprint, evidence)
+            if key in rejected_schedule_replies:
+                return False
+            supported = reason_about(decision, fingerprint, 'schedule_recovery',
+                'A scheduling proposal was refused without making a change. Judge the proposed reply in its '
+                'original language. Only verified_changes proves effects in this request. Require the exact '
+                'operation and target. Schedule reads and same_chat_checks can show a pending reminder '
+                'but cannot prove a mutation. A refused cancellation made no change to the pending alert. '
+                'Reject unsupported assurances, promises, delivery claims and unverified changes. Allow a '
+                'truthful limitation, a useful clarification or a supported independent answer.',
+                evidence)
+            if key is not None and supported is False:
+                rejected_schedule_replies.add(key)
+            else:
+                rejected_schedule_replies.clear()
+            return supported
 
         def provenance(state, decision, fingerprint) -> bool | str:
             """Check source access and review protected replies before draft selection."""
@@ -2481,6 +2589,8 @@ class OwnerReadConversationProcessor:
             if not context_authority_active(context):
                 return False
             if not (text.strip() and self._authorized(task, context) and all(access(actor_id, ref) for ref in refs)):
+                return False
+            if schedule_refused(state) and not review_schedule_recovery(state, decision, fingerprint):
                 return False
             # A reminder success is selected only by the atomic mutation path;
             # free-form model answers cannot establish that an effect occurred.
@@ -2778,6 +2888,7 @@ class OwnerReadConversationProcessor:
             chat_snapshot = None
             def review_change():
                 nonlocal reviewed_grant, reviewed_target, reviewed_confirmation, reviewed_updates, hold
+                cancel_reply = None
                 now = context.messages._owner_schedule_clock()
                 zone = self.users.timezone(actor)
                 if operation == 'create':
@@ -2790,10 +2901,17 @@ class OwnerReadConversationProcessor:
                 with atomic._transaction() as conn:
                     existing = active_commitments_locked(conn, actor)
                     if telegram_origin and operation == 'cancel':
-                        from .owner_schedule_cancel import overlapping_hold_locked, subsequent_updates_locked
+                        from .owner_schedule_cancel import overlapping_hold_locked, sole_active_target, subsequent_updates_locked
                         reviewed_updates = subsequent_updates_locked(conn, task)
                         if reviewed_updates and chat_snapshot and not observations:
                             hold = overlapping_hold_locked(conn, task)
+                        if (chat_snapshot and not reviewed_updates and not observations and not has_media
+                                and not state.action_rejections and sole_active_target(existing, proposed['scheduled_task_id'])):
+                            from .owner_telegram_reminders import _reminder_locked
+                            target = _reminder_locked(conn, proposed['scheduled_task_id'], now)
+                            if target and not target['delegated'] and target['delivery'] == 'pending':
+                                from .owner_schedule_cancel import cancellation_confirmation
+                                cancel_reply = cancellation_confirmation(known_reply_language)
                     from .owner_clock import WAIT_REVIEW, planning_time_locked
                     timing = planning_time_locked(
                         conn, task, now, proposed_run_at=proposed.get('run_at')) if telegram_origin else {}
@@ -2827,11 +2945,16 @@ class OwnerReadConversationProcessor:
                         and not observations and not corrections and 'reminder' in proposed):
                     from .owner_schedule_create import reminder_confirmation
                     receipt = reminder_confirmation(proposed, proposed['run_at'], zone)
+                if not corrections and cancel_reply:
+                    receipt = cancel_reply
+                from .owner_schedule_cancel import late_cancellation_notice
                 review = reason_about(decision, fingerprint, 'schedule_scope', instructions, {
                         'owner_request': task.goal, 'corrections': corrections,
                         **({'subsequent_messages': [text for _, text in reviewed_updates]} if reviewed_updates else {}),
                         **({'hold_already_sent': True} if hold and not corrections else {}),
-                        **({'receipt_if_saved': receipt} if receipt else {}),
+                        **({'receipt_if_cancelled' if cancel_reply else 'receipt_if_saved': receipt} if receipt else {}),
+                        **({'receipt_if_already_accepted': late_cancellation_notice(known_reply_language)}
+                           if cancel_reply and receipt else {}),
                         'proposed_action': proposed, 'existing_commitments': existing, **timing,
                         **({'target': reviewed_target} if managing else {}),
                         **({'target': chat_snapshot['schedules'][0]} if chat_snapshot else {}),
@@ -2903,7 +3026,7 @@ class OwnerReadConversationProcessor:
                 saved_state, effect_ref, effect = context.owner_effect_commit(lambda: atomic.amend_owner_schedule(
                     context=context, decision=decision, projection_fingerprint=fingerprint,
                     now_ms=self.now_ms(), observed=seen[-1], reviewed_commitments=reviewed,
-                    reviewed_updates=reviewed_updates))
+                    reviewed_updates=reviewed_updates, reviewed_confirmation=reviewed_confirmation))
             if operation in ('cancel', 'record_completion', 'recover', 'revise', 'retire'):
                 for ref in list(observations):
                     if observations[ref][0] == OWNER_SCHEDULES_TOOL_ID:
@@ -3040,6 +3163,10 @@ class OwnerReadConversationProcessor:
             return result
 
         def allow_question(decision, fingerprint):
+            if atomic is not None:
+                atomic.reminder_choices = ()
+                atomic.reminder_context = ()
+                atomic.refused_reply = None
             if separate:
                 return False
             from .owner_authority_bridge import context_authority_active
@@ -3064,10 +3191,18 @@ class OwnerReadConversationProcessor:
                 return False
             if skill_status == 'missing':
                 return QUESTION_SKILL_LOOKUP
+            if telegram_origin and atomic is not None:
+                # A repaired decision may have replaced the loop's original state.
+                with atomic._transaction() as conn:
+                    _, _, current, _ = atomic._load(conn, atomic.version)
+                if schedule_refused(current):
+                    return review_schedule_recovery(current, decision, fingerprint)
             receipts = reminder_receipts()
             if receipts:
                 return review_reminder_reply(decision, fingerprint, 'question', receipts)
             evidence = {'owner_request': task.goal, 'proposed_reply': decision['text']}
+            if telegram_origin and question_checks:
+                evidence['reminder_options'] = question_checks
             if skill_status:
                 evidence['requested_skill_status'] = skill_status
             instructions = REPLY_INSTRUCTIONS
