@@ -1,0 +1,315 @@
+{
+  "revision": "18d91fbed707332fa4730f0e8e8d18fcbc31801c",
+  "fixture": "jsdom, existing compiled Rust commands and non-session subscriptions validated against staged source, session watch frames read directly by a Python socket adapter, disposable SQLite on local Unix sockets, replacement daemon with independently built runtime, scripted model and no external providers",
+  "runs": {
+    "ack.log": {
+      "result": "PASS",
+      "desktop_poll": 0,
+      "ingress": 1,
+      "TAKE": 2,
+      "ACK": 2,
+      "deliveries": [
+        [
+          "take_draft",
+          "294420965ee5440298d2b1bd2da8630a"
+        ],
+        [
+          "ack_draft",
+          "294420965ee5440298d2b1bd2da8630a"
+        ],
+        [
+          "take_draft",
+          "691816950aae46bd93942b2b47132af3"
+        ],
+        [
+          "ack_draft",
+          "691816950aae46bd93942b2b47132af3"
+        ]
+      ],
+      "history": [
+        "inbound:294420965ee5440298d2b1bd2da8630a",
+        "outbound:owner:294420965ee5440298d2b1bd2da8630a",
+        "inbound:691816950aae46bd93942b2b47132af3",
+        "outbound:owner:691816950aae46bd93942b2b47132af3"
+      ]
+    },
+    "active.log": {
+      "result": "PASS",
+      "desktop_poll": 0,
+      "ingress": 2,
+      "TAKE": 1,
+      "ACK": 1,
+      "deliveries": [
+        [
+          "take_draft",
+          "e2588001a8174ca68db3485a51a39121"
+        ],
+        [
+          "ack_draft",
+          "e2588001a8174ca68db3485a51a39121"
+        ]
+      ],
+      "history": [
+        "inbound:e2588001a8174ca68db3485a51a39121",
+        "outbound:owner:e2588001a8174ca68db3485a51a39121",
+        "inbound:cf89c213fda8489da8647f000a175b94"
+      ],
+      "experimental_owner_status": {
+        "status": "unavailable"
+      },
+      "experimental_owner_work_log": {
+        "activity": {
+          "latest": null,
+          "outcome_counts": [],
+          "pending_intent": null,
+          "pending_tool": false,
+          "recorded_action_count": 0,
+          "unconfirmed_effect_count": 0
+        },
+        "events": [],
+        "failure_code": null,
+        "notice": "This log shows recorded tool observations; it may not include every activity.",
+        "status": "running"
+      },
+      "experimental_owner_recovery_list": {
+        "items": [
+          {
+            "can_abandon": false,
+            "message_id": "cf89c213fda8489da8647f000a175b94",
+            "prompt": "What should I bake?",
+            "status": "unavailable"
+          }
+        ]
+      },
+      "interrupted_request_history_metadata": {
+        "failure_code": null,
+        "status": null,
+        "role": "user"
+      }
+    },
+    "inflight.log": {
+      "result": "PASS",
+      "desktop_poll": 0,
+      "ingress": 2,
+      "TAKE": 1,
+      "ACK": 1,
+      "deliveries": [
+        [
+          "take_draft",
+          "7833b97a6b754460921f8c449d79bbb1"
+        ],
+        [
+          "ack_draft",
+          "7833b97a6b754460921f8c449d79bbb1"
+        ]
+      ],
+      "history": [
+        "inbound:7833b97a6b754460921f8c449d79bbb1",
+        "outbound:owner:7833b97a6b754460921f8c449d79bbb1",
+        "inbound:80faf445c9174455857d80f1125088fd"
+      ],
+      "opened_log": "Work logOutcome unconfirmedScope This conversationRequestInterruptedWork stopped before the outcome could be confirmed.No tool observations were recorded for this request.This log shows recorded tool observations; it may not include every activity.",
+      "experimental_owner_status": {
+        "status": "unavailable"
+      },
+      "experimental_owner_work_log": {
+        "activity": {
+          "latest": null,
+          "outcome_counts": [],
+          "pending_intent": null,
+          "pending_tool": false,
+          "recorded_action_count": 0,
+          "unconfirmed_effect_count": 0
+        },
+        "events": [],
+        "failure_code": null,
+        "notice": "This log shows recorded tool observations; it may not include every activity.",
+        "status": "interrupted"
+      },
+      "experimental_owner_recovery_list": {
+        "items": [
+          {
+            "can_abandon": false,
+            "message_id": "80faf445c9174455857d80f1125088fd",
+            "prompt": "What should I bake?",
+            "status": "unavailable"
+          }
+        ]
+      },
+      "interrupted_request_history_metadata": {
+        "failure_code": null,
+        "status": null,
+        "role": "user"
+      }
+    },
+    "restart.log": {
+      "result": "PASS",
+      "desktop_poll": 0,
+      "ingress": 2,
+      "TAKE": 2,
+      "ACK": 2,
+      "deliveries": [
+        [
+          "take_draft",
+          "5a91c9ad49044b6f951c5d9c5b79ea75"
+        ],
+        [
+          "ack_draft",
+          "5a91c9ad49044b6f951c5d9c5b79ea75"
+        ],
+        [
+          "take_draft",
+          "c97d7d9a11bc484aba867b79eeb4d6bd"
+        ],
+        [
+          "ack_draft",
+          "c97d7d9a11bc484aba867b79eeb4d6bd"
+        ]
+      ],
+      "history": [
+        "inbound:5a91c9ad49044b6f951c5d9c5b79ea75",
+        "outbound:owner:5a91c9ad49044b6f951c5d9c5b79ea75",
+        "inbound:c97d7d9a11bc484aba867b79eeb4d6bd",
+        "outbound:owner:c97d7d9a11bc484aba867b79eeb4d6bd"
+      ]
+    },
+    "stale.log": {
+      "result": "PASS",
+      "desktop_poll": 0,
+      "ingress": 0,
+      "TAKE": 0,
+      "ACK": 0,
+      "deliveries": [],
+      "history": [
+        "inbound:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ],
+      "authorized_history": {
+        "content": "Make tea before lunch.",
+        "created_at": "2026-12-28T19:44:34.359277+00:00",
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "project_id": "",
+        "role": "user",
+        "sequence": 2,
+        "source": "desktop"
+      }
+    },
+    "stopped.log": {
+      "result": "PASS",
+      "desktop_poll": 0,
+      "ingress": 3,
+      "TAKE": 2,
+      "ACK": 2,
+      "deliveries": [
+        [
+          "take_draft",
+          "8865817e3b354a619dadcdb3c89c12ac"
+        ],
+        [
+          "ack_draft",
+          "8865817e3b354a619dadcdb3c89c12ac"
+        ],
+        [
+          "take_draft",
+          "dc74ba864e284052b55cb67ca22bbb03"
+        ],
+        [
+          "ack_draft",
+          "dc74ba864e284052b55cb67ca22bbb03"
+        ]
+      ],
+      "history": [
+        "inbound:8865817e3b354a619dadcdb3c89c12ac",
+        "outbound:owner:8865817e3b354a619dadcdb3c89c12ac",
+        "inbound:3ff1a10fb06c4e348a0ae61690d6cf6f",
+        "inbound:dc74ba864e284052b55cb67ca22bbb03",
+        "outbound:owner:dc74ba864e284052b55cb67ca22bbb03"
+      ],
+      "opened_log": "Work logCancelledScope This conversationRequestCancelledThis request was cancelled.No tool observations were recorded for this request.This log shows recorded tool observations; it may not include every activity.",
+      "experimental_owner_status": {
+        "failure_code": "cancelled",
+        "status": "failed"
+      },
+      "experimental_owner_work_log": {
+        "activity": {
+          "latest": null,
+          "outcome_counts": [],
+          "pending_intent": null,
+          "pending_tool": false,
+          "recorded_action_count": 0,
+          "unconfirmed_effect_count": 0
+        },
+        "events": [],
+        "failure_code": null,
+        "notice": "This log shows recorded tool observations; it may not include every activity.",
+        "status": "cancelled"
+      },
+      "experimental_owner_recovery_list": {
+        "items": []
+      },
+      "interrupted_request_history_metadata": {
+        "failure_code": "cancelled",
+        "status": null,
+        "role": "user"
+      },
+      "fresh_status": {
+        "status": "client_acknowledged"
+      }
+    },
+    "take.log": {
+      "result": "PASS",
+      "desktop_poll": 0,
+      "ingress": 1,
+      "TAKE": 1,
+      "ACK": 0,
+      "deliveries": [
+        [
+          "take_draft",
+          "369edb404ab24e3394d58f2a027f37dd"
+        ]
+      ],
+      "history": [
+        "inbound:369edb404ab24e3394d58f2a027f37dd"
+      ]
+    },
+    "wrong-owner.log": {
+      "result": "PASS",
+      "desktop_poll": 0,
+      "ingress": 2,
+      "TAKE": 1,
+      "ACK": 1,
+      "deliveries": [
+        [
+          "take_draft",
+          "ff437a74bac04c45b2b41d2d9a0089e6"
+        ],
+        [
+          "ack_draft",
+          "ff437a74bac04c45b2b41d2d9a0089e6"
+        ]
+      ],
+      "history": [
+        "inbound:ff437a74bac04c45b2b41d2d9a0089e6",
+        "outbound:owner:ff437a74bac04c45b2b41d2d9a0089e6",
+        "inbound:c3d0df4af81a425391a2825bc61fbe90"
+      ],
+      "experimental_owner_status": {
+        "status": "unavailable"
+      },
+      "experimental_owner_recovery_list": {
+        "items": [
+          {
+            "can_abandon": false,
+            "message_id": "c3d0df4af81a425391a2825bc61fbe90",
+            "prompt": "What should I bake?",
+            "status": "unavailable"
+          }
+        ]
+      },
+      "interrupted_request_history_metadata": {
+        "failure_code": null,
+        "status": null,
+        "role": "user"
+      }
+    }
+  }
+}
