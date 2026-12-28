@@ -9,7 +9,7 @@ import sqlite3
 import uuid
 from zoneinfo import ZoneInfo
 
-from . import dream_schedule, dream_study, dream_access
+from . import dream_schedule, dream_study, dream_access, dream_semantic
 from .conversations import _event
 from .core.memory.contracts import conversation_item
 from .core.memory.knowledge import KnowledgeRecord, KnowledgeStore, SOURCE_BINDING_VERSION
@@ -215,14 +215,18 @@ def _offers(conn, owner, now, *, catalog, visible_only=False, selected=None, cit
 def _explore(runtime, owner, bindings, start, finish, local, prior, allowed, usage, outcomes, check_dispatch):
     """Choose a single targeted read at a time. No provider receives another provider's query."""
     evidence = dict(local)
+    deferred = {}
     remaining = set(bindings)
     while remaining and evidence:
         check_dispatch()
         choice = dream_study.choose(runtime, evidence, prior, remaining, outcomes, allowed, usage)
         if choice is None:
             break
-        source, query = choice
+        source, query, lead = choice
         remaining.remove(source)
+        if source in dream_access.GOOGLE:
+            deferred[source] = (query, lead)
+            continue
         check_dispatch()
         try:
             rows, complete = dream_access.read(runtime, owner, source, bindings[source],
@@ -236,12 +240,36 @@ def _explore(runtime, owner, bindings, start, finish, local, prior, allowed, usa
         for row in rows:
             # A provider's opaque IDs never enter inference, logs or citations.
             at = datetime.fromisoformat(row['date'])
-            if at.utcoffset() is None or (source in ('gmail', 'calendar') and not start <= at < finish):
+            if at.utcoffset() is None:
                 raise ValueError('dream_source_invalid')
             key = source + ':' + _digest([owner, bindings[source], row['id'], row['text'], row['date']])
             evidence[key] = dict(id=key, role=source, date=row['date'], text=row['text'])
         outcomes[source] = dict(matches=len(rows), complete=complete)
-    return evidence
+    return evidence, deferred
+
+
+def _local_checks(runtime, owner, bindings, start, finish, zone, deferred, proposals, allowed, check_dispatch):
+    """Only after the last inference call. Never attach results to a persisted proposal."""
+    checks = {}
+    for source, (query, lead) in deferred.items():
+        if not any(lead in offer['source_ids'] for offer in proposals):
+            continue
+        check_dispatch()
+        try:
+            rows, complete = dream_access.read(runtime, owner, source, bindings[source],
+                                               start, finish, query, allowed)
+            count = len(rows)
+        except Exception:
+            count, complete = 0, False
+        check_dispatch()
+        label = 'Inbox subjects' if source == 'gmail' else 'past event titles'
+        text = f'Matching {label} · {count}' + ('' if complete else ' (incomplete)')
+        if not complete and not count:
+            text = f'{label} · Check unavailable (incomplete)'
+        checks[source] = (lead, dict(source='Gmail' if source == 'gmail' else 'Google Calendar',
+                                     date=finish.astimezone(ZoneInfo(zone)).date().isoformat(),
+                                     text=text))
+    return checks
 
 
 def _report(policy, progress, occurrences, message):
@@ -256,8 +284,26 @@ def _report(policy, progress, occurrences, message):
 class Dreaming:
     def __init__(self, runtime, clock=lambda: datetime.now(UTC)):
         self.runtime = runtime
+        self._local_sources = {}
+        self._private = {}
         self.clock = clock
         self.worker = dream_schedule.DreamWorker(self.tick)
+
+    def _clean_private(self, conn, owner, policy, catalog):
+        for key, (stamp, saved, start, finish, digest, _) in list(self._private.items()):
+            now = self.clock()
+            if (stamp != owner or saved != policy or now >= finish + timedelta(days=1)
+                    or not _current(_bindings(policy), catalog)
+                    or policy.get('provider') != dream_study.provider(self.runtime)
+                    or policy.get('timezone') != _owner(conn)[1]
+                    or _digest(_evidence(conn, owner, start, now.isoformat(), now, desktop_only=True)) != digest):
+                self._private.pop(key, None)
+
+    def _clean_sources(self, conn):
+        if self._local_sources:
+            live = {r[0] for r in conn.execute('SELECT id FROM v2_dream_offers WHERE dismissed=0')}
+            for key in self._local_sources.keys() - live:
+                del self._local_sources[key]
 
     def _connect(self):
         path = self.runtime.queue.db_path
@@ -283,8 +329,10 @@ class Dreaming:
             catalog = (dream_access.catalog(self.runtime, owner, connection=conn)
                        if settings or _bindings(policy) else {})
             pending = policy.get('pending_consent', False)
+            self._clean_private(conn, owner, policy, catalog)
             if _bindings(policy):
                 _purge_external(conn, owner, self.clock(), catalog)
+                self._clean_sources(conn)
                 if method != 'set_dream_settings':
                     _invalidate(conn, owner, policy, catalog)
                     if not _current(_bindings(policy), catalog):
@@ -297,15 +345,18 @@ class Dreaming:
                 bindings = _bindings(policy)
                 if (not active or not pending or not bindings or type(approve) is not bool
                         or type(params.get('revision')) is not int or params['revision'] != policy['revision']
-                        or set(params) - {'revision', 'approve', 'training_disabled', 'household_permission'}
+                        or set(params) - {'revision', 'approve', 'google_local_only', 'household_permission', 'semantic_review'}
+                        or (approve and any(s.get('semantic') for s in policy['scopes'])
+                            and (params.get('semantic_review') is not True or not dream_semantic.available()))
                         or (approve and 'home_assistant' in bindings and params.get('household_permission') is not True)
                         or (approve and not _current(bindings, catalog))
                         or (approve and bindings.keys() & {'gmail', 'calendar'}
-                            and params.get('training_disabled') is not True)):
+                            and params.get('google_local_only') is not True)):
                     raise ValueError('dream_consent_invalid')
                 if not approve:
                     for scope in policy['scopes']:
                         scope.pop('integrations', None)
+                        scope.pop('semantic', None)
                 policy.update(pending_consent=False, revision=policy['revision'] + 1)
                 conn.execute("""UPDATE v2_dream_policy SET config=?, activated=?, progress='{}',
                     status='Waiting for the next scheduled review.' WHERE owner=?""",
@@ -319,11 +370,15 @@ class Dreaming:
                     raise ValueError('dream_settings_changed')
                 if any(not _current(scope.get('integrations', {}), catalog) for scope in data['scopes']):
                     raise ValueError('dream_connection_changed')
+                if any(s.get('semantic') for s in data['scopes']) and not dream_semantic.available():
+                    raise ValueError('dream_local_unavailable')
                 pending = bool(_bindings(data))
                 policy = dict(data, revision=data['revision'] + 1, provider=provider, timezone=zone,
                               pending_consent=pending)
                 status = 'Waiting for the next scheduled review.' if data['enabled'] else 'Off'
                 conn.execute('DELETE FROM v2_dream_offers WHERE owner=?', (owner,))
+                self._local_sources.clear()
+                self._private.clear()
                 conn.execute("""INSERT INTO v2_dream_policy VALUES(?,?,?,'{}',?)
                     ON CONFLICT(owner) DO UPDATE SET config=excluded.config,activated=excluded.activated,
                     progress='{}', status=excluded.status""", (owner, json.dumps(policy), self.clock().isoformat(), status))
@@ -335,6 +390,7 @@ class Dreaming:
                     return dict(items=[], consent=dict(revision=policy['revision'], provider=provider,
                                                        scopes=policy['scopes']))
                 if active:
+                    items.extend(entry[-1] for entry in self._private.values())
                     for offer, proposal, evidence in _offers(conn, owner, self.clock(), catalog=catalog, visible_only=True):
                         if not offer['dismissed']:
                             refs = proposal['source_ids']
@@ -345,16 +401,20 @@ class Dreaming:
                                 if key in proposal.get('_citations', {}):
                                     citation['source'] = {'gmail': 'Gmail', 'calendar': 'Google Calendar',
                                         'outlook': 'Outlook', 'home_assistant': 'Home Assistant'}[evidence[key]['role']]
+                            sources.extend(self._local_sources.get(offer['id'], ()))
                             items.append(dict(id=offer['id'], sources=sources, title=proposal['title'],
                                               reason=proposal['reason'], draft=proposal['draft']))
                 return {'items': items}
             elif method == 'dream_suggestion' and active and set(params) == {'id','action'}:
                 action = params['action']
+                if action == 'dismiss' and isinstance(params['id'], str) and self._private.pop(params['id'], None):
+                    return {'ok': True}
                 for offer, proposal, evidence in _offers(conn, owner, self.clock(), catalog=catalog, selected=params['id']):
                     if offer['id'] != params['id'] or bool(offer['dismissed']) != (action == 'undo'):
                         continue
                     if action in ('undo', 'dismiss'):
                         if action == 'dismiss':
+                            self._local_sources.pop(offer['id'], None)
                             proposal['_citation_digest'] = _digest([evidence[k] for k in proposal['source_ids']])
                         conn.execute('UPDATE v2_dream_offers SET dismissed=?, proposal=? WHERE id=?',
                                      (int(action == 'dismiss'), json.dumps(proposal), offer['id']))
@@ -365,7 +425,9 @@ class Dreaming:
             else:
                 raise ValueError('dream_payload_invalid')
             paused = policy['enabled'] and (policy['provider'] != provider or policy['timezone'] != zone)
-            return dict(policy, provider=provider, timezone=zone, status=status, paused=paused,
+            availability = {} if dream_semantic.available() else dict(
+                semantic_unavailable='On-device analysis needs an available Apple Intelligence model on this Mac.')
+            return dict(policy, **availability, provider=provider, timezone=zone, status=status, paused=paused,
                         integrations=catalog, integration_reasons=dream_access.reasons(catalog),
                         pending_consent=pending and not paused and _current(_bindings(policy), catalog))
 
@@ -413,7 +475,9 @@ class Dreaming:
             catalog = dream_access.catalog(self.runtime, owner, connection=conn) if _bindings(policy) else {}
             if _bindings(policy):
                 _purge_external(conn, owner, now, catalog)
+                self._clean_sources(conn)
                 _invalidate(conn, owner, policy, catalog)
+            self._clean_private(conn, owner, policy, catalog)
             if not policy['enabled'] or policy.get('pending_consent') or not self._allowed(conn, owner, policy):
                 return
             progress = json.loads(row['progress'])
@@ -421,13 +485,13 @@ class Dreaming:
             for i, scope in enumerate(policy['scopes']):
                 due = dream_schedule.due(policy, scope['frequency'], datetime.fromisoformat(row['activated']), now)
                 if due and progress.get(str(i)) != due.isoformat():
-                    group = (scope['days'], tuple(sorted(scope.get('integrations', {}).items())))
+                    group = (scope['days'], tuple(sorted(scope.get('integrations', {}).items())), scope.get('semantic', False))
                     pending.setdefault(group, {})[str(i)] = due.isoformat()
             if not pending:
                 return
             # One complete snapshot per tick. Broader simultaneous reviews go first.
             group = max(pending)
-            days, selected = group
+            days, selected, semantic = group
             bindings = dict(selected)
             if not _current(bindings, catalog):
                 progress.update(pending[group])
@@ -491,14 +555,43 @@ class Dreaming:
                 if _evidence(current, owner, start, at.isoformat(), at, desktop_only=True) != evidence:
                     raise ValueError('dream_cancelled')
 
-        usage, outcomes = {}, {}
+        usage, outcomes, checks = {}, {}, {}
+        private, incomplete, attempted = [], False, []
         try:
-            explored = _explore(self.runtime, owner, bindings, datetime.fromisoformat(start), now,
+            explored, deferred = _explore(self.runtime, owner, bindings, datetime.fromisoformat(start), now,
                                 evidence, prior, allowed, usage, outcomes, check_dispatch)
             if bindings and explored:
                 check_dispatch()
             proposals = [] if unchanged else dream_study.study(
                 self.runtime, list(explored.values()), prior, allowed=allowed, usage=usage, outcomes=outcomes if bindings else None)
+            candidates = [p for p in proposals if _digest(p['draft'].strip().casefold()) not in existing
+                          and not set(p['source_ids']) <= cited]
+            if semantic:
+                # Finish every hosted call first. No Google observation, choice or
+                # resulting suggestion is inserted into a future hosted snapshot.
+                rows = []
+                check_dispatch()
+                incomplete = not dream_semantic.available()
+                attempted = [] if incomplete else sorted(bindings.keys() & dream_access.GOOGLE)
+                for source in attempted:
+                    check_dispatch()
+                    try:
+                        batch, complete = dream_access.review(self.runtime, owner, source, bindings[source],
+                                                              datetime.fromisoformat(start), now, allowed)
+                        rows.extend(batch)
+                        incomplete |= not complete
+                    except Exception:
+                        incomplete = True
+                    check_dispatch()
+                if rows:
+                    try:
+                        private = dream_semantic.analyze(rows, now, [q for q, _ in deferred.values()], allowed)
+                    except (OSError, ValueError):
+                        incomplete = True
+                check_dispatch()
+            else:
+                checks = _local_checks(self.runtime, owner, bindings, datetime.fromisoformat(start), now,
+                                       policy['timezone'], deferred, candidates, allowed, check_dispatch)
         except ValueError as exc:
             if str(exc) == 'dream_cancelled':
                 if dispatched:
@@ -529,26 +622,34 @@ class Dreaming:
             else:
                 if not bindings:
                     progress['snapshot'] = digest
+                if semantic:
+                    for item in private:
+                        self._private[item['id']] = (owner, policy, start, now, digest, item)
                 count = 0
-                for proposal in proposals:
-                    key = _digest(proposal['draft'].strip().casefold())
-                    if key in existing or set(proposal['source_ids']) <= cited:
-                        continue
-                    existing.add(key)
+                for proposal in candidates:
                     if bindings:
                         proposal['_access'] = bindings
                         proposal['_citations'] = {k: explored[k] for k in proposal['source_ids'] if k not in evidence}
+                    offer_id = uuid.uuid4().hex
+                    local = [item for lead, item in checks.values() if lead in proposal['source_ids']]
+                    if local:
+                        self._local_sources[offer_id] = local
                     conn.execute("""INSERT INTO v2_dream_offers(id,owner,start,finish,digest,proposal)
-                        VALUES(?,?,?,?,?,?)""", (uuid.uuid4().hex, owner, start, finish,
+                        VALUES(?,?,?,?,?,?)""", (offer_id, owner, start, finish,
                         digest, json.dumps(proposal)))
                     count += 1
                 status = f'Reviewed {len(explored)} records over {days}d. New suggestions: {count}.'
+                if semantic:
+                    status = f'Reviewed {len(explored)} Desktop and related records over {days}d.'
                 if unchanged:
                     status = f'No changes in the {days}d review. Reused the last result.'
             if bindings:
-                status += ' Sources checked: ' + (', '.join(
-                    name + (' (incomplete)' if not outcome['complete'] else '')
-                    for name, outcome in outcomes.items()) or 'none') + '.'
+                sources = [name + (' (incomplete)' if not outcome['complete'] else '')
+                           for name, outcome in outcomes.items()]
+                if semantic:
+                    sources.extend(attempted)
+                    status += ' On-device review incomplete. Try a shorter scope.' if incomplete else ' On-device review ran.'
+                status += ' Sources attempted: ' + (', '.join([*sources, *checks]) or 'none') + '.'
             calls = usage.get('calls', 0)
             status += f" {finish[:16]} UTC · {calls} model call{'s' if calls != 1 else ''}"
             if 'input_tokens' in usage and 'output_tokens' in usage:

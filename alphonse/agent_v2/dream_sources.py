@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from email import policy
-from email.parser import BytesHeaderParser
+from email.parser import BytesParser
 from hashlib import sha256
 import json
 import os
 import sqlite3
 import unicodedata
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from .accounts import AccountHandle, AccountSession, GMAIL_CONTENT_OPERATION
@@ -16,7 +17,7 @@ from .core.intelligence.simple_loop import owner_calendar, owner_gmail_search, o
 from .integrations.acquisition import CursorExpired, ReadLimits
 from .integrations.gmail import (
     GMAIL_LABEL_SEARCH_MAX, GMAIL_LABEL_SEARCH_MAX_PAGES, GmailHTTPError, GmailReadContext,
-    GmailSearchDiagnostics, GmailTransport,
+    GmailSearchDiagnostics, GmailTransport, _WINDOW_PREVIEW_CHARS,
 )
 from .integrations.home_assistant_context import ASSIST_SNAPSHOT_URI, entity_evidence, valid_entity_evidence
 from .services.project_check_worker import CheckStopped
@@ -139,9 +140,17 @@ def _gmail(service, owner, authority, start, finish, term, guard):
         if not record.preview_only or record.resource != 'INBOX' or not start <= at < finish:
             complete = False
             continue
-        header = BytesHeaderParser(policy=policy.default).parsebytes(record.mime)
-        subject = ' '.join(str(header.get('Subject', '')).split())
-        if term in _key(subject):
+        # The adapter constructs preview-only MIME locally from minimal
+        # metadata. Its sole text part is the snippet, never a message body.
+        preview = BytesParser(policy=policy.default).parsebytes(record.mime)
+        subject = ' '.join(str(preview.get('Subject', '')).split())
+        if term is None:
+            snippet = ' '.join(preview.get_content().split())
+            if max(len(subject), len(snippet)) >= _WINDOW_PREVIEW_CHARS:
+                complete = False
+            text = ' · '.join(filter(None, (subject, snippet)))
+            rows.append(_row('gmail', at, text.strip()))
+        elif term in _key(subject):
             rows.append(_row('gmail', at, 'Gmail Inbox subject · ' + subject))
     return rows, complete
 
@@ -153,7 +162,10 @@ def _calendar(service, owner, start, finish, term, guard):
     # cannot duplicate events because each start belongs to just one interval.
     while end > start:
         begin = max(start, end - timedelta(days=owner_calendar.MAX_ABSOLUTE_DAYS))
-        result = service._observe_window(owner, (begin, end), started=datetime.now(UTC), guard=guard)
+        result = service._managed_window(owner, (begin, end), started=datetime.now(UTC), guard=guard)
+        if result.get('reason') == 'approval_required':
+            # Never continue an unattended run through an interactive challenge.
+            return [], False
         if result['status'] not in ('complete', 'partial'):
             return rows, False
         complete &= result['status'] == 'complete'
@@ -161,7 +173,13 @@ def _calendar(service, owner, start, finish, term, guard):
             at = datetime.fromisoformat(event['start'])
             if event['all_day']:
                 at = at.replace(tzinfo=ZoneInfo(result['timezone']))
-            if begin <= at < end and term in _key(event['title']):
+            if not begin <= at < end:
+                continue
+            if term is None:
+                if event['title'].endswith('…'):
+                    complete = False
+                rows.append(_row('calendar', at, event['title']))
+            elif term in _key(event['title']):
                 rows.append(_row('calendar', at, 'Google Calendar event title · ' + event['title']))
         end = begin
     return rows, complete
@@ -189,7 +207,7 @@ def _home(service, owner, authority, term, guard):
 
 
 def read(runtime, owner, source, binding, start, finish, query, allowed):
-    """Read one fixed capability. Only verified, locally matching fields reach the model."""
+    """Read one fixed capability. Google matches are for local counting only."""
     if (source not in _SERVICES or not isinstance(query, str) or not query.isprintable()
             or len(query) > owner_gmail_search.MAX_QUERY or (source != 'outlook' and not query.strip())
             or start.utcoffset() is None or finish.utcoffset() is None
@@ -199,6 +217,36 @@ def read(runtime, owner, source, binding, start, finish, query, allowed):
     if source != 'outlook' and not any(c.isalnum() for c in term):
         raise ValueError('dream_source_invalid')
 
+    return _read(runtime, owner, source, binding, start, finish, term, allowed)
+
+
+def review_rows(runtime, owner, source, grant, start, finish, allowed):
+    """Prepare private Google previews locally for explicit owner selection."""
+    if (source not in ('gmail', 'calendar') or start.utcoffset() is None or finish.utcoffset() is None
+            or not timedelta() < finish - start <= timedelta(days=365)):
+        raise ValueError('dream_source_invalid')
+    rows, complete = _read(runtime, owner, source, grant, start, finish, None, allowed)
+    # Reuse the owner evidence budget. A shorter scope can recover omitted
+    # records. Batch-local IDs handle equal timestamps and identical subjects.
+    remaining = owner_gmail_search.MAX_GMAIL_MODEL_EVIDENCE_BYTES
+    selected = []
+    for row in sorted(rows, key=lambda r: r['date'], reverse=True):
+        text = ' '.join(''.join(c if c.isprintable() else ' ' for c in row['text']).split())
+        if not text:
+            complete = False
+            continue
+        item = dict(row, id=uuid4().hex, text=text)
+        remaining -= len(json.dumps(item, ensure_ascii=False).encode('utf-8'))
+        if remaining < 0:
+            complete = False
+            break
+        selected.append(item)
+    if not allowed():
+        raise ValueError('dream_cancelled')
+    return selected, complete
+
+
+def _read(runtime, owner, source, binding, start, finish, term, allowed):
     def guard():
         if not allowed():
             raise ValueError('dream_cancelled')
@@ -225,6 +273,11 @@ def read(runtime, owner, source, binding, start, finish, query, allowed):
         guard()
         return [], False
     guard()
+    # Gmail already tracks message IDs and Calendar partitions by start.
+    # Equal timestamps and titles can belong to different records. Local
+    # counts need no model budget. Review rows apply one after sanitizing.
+    if source in ('gmail', 'calendar'):
+        return rows, bool(complete)
     # Reuse the owner evidence budget per provider. A partial result cannot
     # establish absence. The owner can narrow the scope on the next review.
     unique = {}

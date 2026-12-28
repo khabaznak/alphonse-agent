@@ -1,0 +1,107 @@
+{
+  "inbox": [
+    {
+      "date": "2027-01-10T13:17:00-06:00",
+      "from": "pedidos@mercadodelrio.example",
+      "subject": "Se entregó tu pedido 3109",
+      "body": "Marina, entregamos dos bolsas en recepción a las 13:10. Se descontaron los champiñones que no estaban disponibles. Total cobrado $736.80 MXN."
+    },
+    {
+      "date": "2027-01-09T09:12:00-06:00",
+      "from": "taller@barroazul.example",
+      "subject": "Piezas del último horno de diciembre",
+      "body": "¡Ya salieron las piezas del grupo de los jueves! Están en el estante junto a la entrada. Abrimos de martes a sábado de 11 a 18 h. Guardamos las piezas hasta el 31 de enero."
+    },
+    {
+      "date": "2027-01-08T16:41:00-06:00",
+      "from": "ines@correduriaolmo.example",
+      "subject": "Propuesta de renovación · Mazda 3",
+      "body": "Hola Marina, te mando la cotización de Seguros Faro para el Mazda 3 2022, uso particular. Referencia de póliza FA-3816. Para la vigencia anual 2027–2028, en un solo pago, son $22,657.20 MXN en total con IVA y derechos. El paquete que me cotizaron es Amplia. La emisión queda pendiente de tu confirmación. Saludos, Inés."
+    },
+    {
+      "date": "2027-01-07T10:08:00-06:00",
+      "from": "recibos@fibraencino.example",
+      "subject": "Tu factura de enero está disponible",
+      "body": "Plan Hogar 200. Mensualidad de $549 MXN con impuestos. Tu pago domiciliado se aplicará el 15 de enero. No es necesario depositar en ventanilla."
+    },
+    {
+      "date": "2027-01-05T18:03:00-06:00",
+      "from": "administracion@torrenogal.example",
+      "subject": "Servicio al elevador B",
+      "body": "El elevador B permanecerá fuera de servicio el jueves 7 de enero de 9 a 13 h. El elevador A operará normalmente."
+    },
+    {
+      "date": "2027-01-03T12:57:00-06:00",
+      "from": "reservas@posadaladera.example",
+      "subject": "Estancia en Bernal confirmada",
+      "body": "Marina, recibimos el anticipo de $1,600 MXN. Habitación doble del viernes 22 al domingo 24 de enero, dos adultos. El estacionamiento está incluido. La recepción cierra a las 21 h."
+    },
+    {
+      "date": "2026-12-28T11:03:00-06:00",
+      "from": "taller@autosemilla.example",
+      "subject": "Factura por servicio de 60,000 km",
+      "body": "Mazda 3 2022. Cambio de aceite y filtros, rotación de llantas y revisión de frenos. Importe pagado $4,390 MXN. La siguiente visita corresponde a los 70,000 km."
+    },
+    {
+      "date": "2026-12-19T15:54:00-06:00",
+      "from": "equipo@clubjacaranda.example",
+      "subject": "Horarios de la alberca en enero",
+      "body": "Desde el lunes 4 las sesiones de nado libre vuelven a su horario habitual. Entre semana habrá carriles disponibles desde las 6:30."
+    },
+    {
+      "date": "2026-12-14T09:05:00-06:00",
+      "from": "pagos@fibraencino.example",
+      "subject": "Recibimos tu pago",
+      "body": "El cargo por tu plan Hogar 200 de diciembre se procesó correctamente. Importe $549 MXN."
+    },
+    {
+      "date": "2026-10-23T14:33:00-06:00",
+      "from": "recibos@segurosfaro.example",
+      "subject": "Comprobante anual · Hogar",
+      "body": "Recibimos $5,890 MXN por la póliza de contenidos de departamento FH-6922. El recibo digital de este año está disponible en tu cuenta."
+    },
+    {
+      "date": "2026-06-02T10:32:00-06:00",
+      "from": "taller@autosemilla.example",
+      "subject": "Mazda 3 · cita de servicio",
+      "body": "Te esperamos el 5 de junio a las 8:30 para el servicio de los 50,000 km. La entrega está prevista para las 16 h."
+    },
+    {
+      "date": "2026-01-24T11:28:00-06:00",
+      "from": "recibos@segurosfaro.example",
+      "subject": "Seguro de auto · recibo de pago FA-3816",
+      "body": "Marina, quedó aplicado el pago de la póliza FA-3816 de Seguros Faro. Mazda 3 2022, uso particular, paquete Amplia. Vigencia del 27 de enero de 2026 al 27 de enero de 2027. Prima anual total pagada en una sola exhibición, con IVA y derechos incluidos, $18,960.00 MXN. Saldo pendiente $0.00."
+    },
+    {
+      "date": "2026-01-18T12:43:00-06:00",
+      "from": "ines@correduriaolmo.example",
+      "subject": "Opciones para el Mazda",
+      "body": "Hola Marina, la alternativa de Río Claro para el Mazda 3 en paquete Limitada sale en $14,780 por el año. La de Faro todavía no me la mandan. Inés."
+    }
+  ],
+  "calendar": [
+    {"start":"2026-12-17T18:30:00-06:00","title":"Barro Azul · esmaltado"},
+    {"start":"2026-12-28T08:30:00-06:00","title":"Dejar Mazda en el taller"},
+    {"start":"2027-01-05T07:00:00-06:00","title":"Nado libre con Eli"},
+    {"start":"2027-01-09T14:30:00-06:00","title":"Comida en casa de Rafa"},
+    {"start":"2027-01-12T07:00:00-06:00","title":"Nado libre con Eli"},
+    {"start":"2027-01-16T12:00:00-06:00","title":"Pasar por las tazas a Barro Azul"},
+    {"start":"2027-01-22T15:30:00-06:00","title":"Salida a Bernal en el Mazda"},
+    {"start":"2027-01-24T17:00:00-06:00","title":"Regreso de Bernal"},
+    {"start":"2027-01-27T12:00:00-06:00","title":"Fin de vigencia · Faro FA-3816"},
+    {"start":"2027-01-30T20:00:00-06:00","title":"Teatro con Eli y Rafa"}
+  ],
+  "messages": [
+    {"date":"2026-12-15T19:12:00-06:00","text":"Este año sí nos gustaría salir más seguido los fines de semana sin subir el gasto fijo de la casa."},
+    {"date":"2026-12-26T13:22:00-06:00","text":"El lunes voy a dejar el coche en el taller y regreso en metro. Ya quedé con Eli para recogerlo."},
+    {"date":"2027-01-02T10:04:00-06:00","text":"Al final sí se armó lo de Bernal. Vamos los dos, sin las bicis esta vez."},
+    {"date":"2027-01-07T18:07:00-06:00","text":"Me funcionó mejor nadar antes de trabajar. Los martes casi nunca tengo juntas temprano."},
+    {"date":"2027-01-09T11:49:00-06:00","text":"Ya dejé en el calendario lo de mis tazas para el sábado que entra."},
+    {"date":"2027-01-10T14:19:00-06:00","text":"Ya subí las bolsas del súper. Al rato paso por champiñones al puesto de la esquina."}
+  ],
+  "memories": [
+    "Marina y Eli viven en Querétaro y comparten un Mazda 3.",
+    "Marina suele decidir las compras de la casa junto con Eli.",
+    "A Marina le gusta preparar la comida de la semana los domingos por la tarde."
+  ]
+}

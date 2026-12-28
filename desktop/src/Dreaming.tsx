@@ -12,18 +12,23 @@ const sources = [
   ["outlook", "Outlook", "Current unread count"],
 ] as const;
 type Bindings = Record<string, string>;
-type Scope = { frequency: string; days: number; integrations?: Bindings };
+type Scope = { frequency: string; days: number; semantic?: true; integrations?: Bindings };
 type Settings = {
   commitments?: boolean; revision: number; enabled: boolean; scopes: Scope[]; start: string; end: string;
   windowed: boolean; idle: boolean; timezone: string; provider: string; status: string; paused: boolean;
   integrations?: Bindings;
   integration_reasons?: Bindings;
   pending_consent?: boolean;
+  semantic_unavailable?: string;
 };
+
+function GoogleDisclosure() {
+  return <>Dreaming’s use and transfer of Google data follows the <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noreferrer">Google API Services User Data Policy</a>, including Limited Use requirements.</>;
+}
 
 function sameSources(a: Scope, b: Scope) {
   const first = a.integrations ?? {}, second = b.integrations ?? {};
-  return Object.keys(first).length === Object.keys(second).length
+  return a.semantic === b.semantic && Object.keys(first).length === Object.keys(second).length
     && Object.keys(first).every(id => first[id] === second[id]);
 }
 
@@ -97,6 +102,7 @@ export function DreamSettings({ active }: { active: boolean }) {
   const invalid = !enabled ? "" : !provider ? "Choose an OpenAI Codex model before enabling dreaming."
     : windowed && (!start || !end || start === end) ? "Choose different start and end times."
     : !scopes.length ? "Add a scope."
+    : value.semantic_unavailable && scopes.some(s => s.semantic) ? "Turn off unavailable on-device analysis before saving."
     : scopes.some(s => Object.entries(s.integrations ?? {}).some(([id, binding]) =>
       !sources.some(([key]) => key === id) || !binding || integrations[id] !== binding))
       ? "Review the changed or unavailable connections before saving."
@@ -104,7 +110,8 @@ export function DreamSettings({ active }: { active: boolean }) {
   async function save() {
     setSaving(true);
     try {
-      const requested = enabled ? scopes : scopes.map(({ frequency, days }) => ({ frequency, days }));
+      const requested: Scope[] = enabled ? scopes.map(({ semantic, ...scope }) =>
+        semantic ? { ...scope, semantic } : scope) : scopes.map(({ frequency, days }) => ({ frequency, days }));
       const result = await daemonRequest<Settings>("set_dream_settings", {
         enabled, scopes: requested, windowed, idle, start, end, revision, provider,
         commitments: Boolean(enabled && commitments),
@@ -138,8 +145,9 @@ export function DreamSettings({ active }: { active: boolean }) {
         <p>Share dates, channels and failure categories with {provider || "the configured provider"} to spot patterns.
           These summaries omit names and message text. Alphonse can suggest a change here. You decide whether to act.
           Local warnings work even with Dreaming off.</p>
-        <p className="dream-disclosure">Choose how often to review and how far back to look. Alphonse uses private Desktop messages and related memories to decide whether to check Home Assistant.</p>
-        <p>Access is read-only. Only the count of matching lights currently on and the observation date go to <strong>{provider || "the configured provider"}</strong> from Home Assistant. Save and approve scheduled access in Conversation.</p>
+        <p className="dream-disclosure">Choose how often to review and how far back to look. Alphonse uses your private Desktop messages and related memories to decide which sources to check. Access is read-only. Save and approve scheduled access in Conversation.</p>
+        {(integrations.gmail || integrations.calendar) && <p><strong>Google</strong> · Alphonse counts matches on this device. For deeper insights, enable on-device analysis below. No Google results go to Codex. <GoogleDisclosure /></p>}
+        {integrations.home_assistant && <p><strong>Home Assistant</strong> · Only the count of matching lights currently on and the observation date go to {provider || "the configured provider"}.</p>}
         {sources.some(([id]) => value.integration_reasons?.[id]) && <div className="dream-paused">
           <strong>Paused for Dreaming</strong>
           {sources.map(([id, label]) => value.integration_reasons?.[id] &&
@@ -161,7 +169,15 @@ export function DreamSettings({ active }: { active: boolean }) {
             </div>
             {scopes.length > 1 && <button aria-label={`Remove scope ${i + 1}`} className="dream-link" onClick={() => change({ scopes: scopes.filter((_, j) => j !== i) })}>Remove</button>}
             <ScopeSources number={i + 1} available={integrations} reasons={value.integration_reasons} selected={scope.integrations}
-              onChange={selected => edit(i, { integrations: selected })} />
+              onChange={selected => edit(i, { integrations: selected,
+                semantic: selected.gmail || selected.calendar ? scope.semantic : undefined })} />
+            {(scope.integrations?.gmail || scope.integrations?.calendar) && <div className="dream-prepare">
+              <label><input type="checkbox" aria-label={`Scope ${i + 1} on-device analysis`} checked={!!scope.semantic} disabled={!!value.semantic_unavailable && !scope.semantic}
+                onChange={event => edit(i, { semantic: event.target.checked ? true : undefined })} />
+                <strong>Analyze Google records on this Mac</strong></label>
+              <p>Apple’s built-in model can connect details across {[scope.integrations.gmail && "Inbox subjects and previews", scope.integrations.calendar && "past event titles and dates"].filter(Boolean).join(" and ")}. Suggestions stay on this Mac.</p>
+              {value.semantic_unavailable && <p>{value.semantic_unavailable}</p>}
+            </div>}
           </div>;
         })}
         {scopes.length < 3 && <button onClick={() => {
@@ -191,21 +207,31 @@ export function DreamSettings({ active }: { active: boolean }) {
   </fieldset>;
 }
 
-type Offer = { id: string; title: string; reason: string; draft: string; sources: { date: string; text: string; source?: string }[] };
+type Offer = { id: string; title: string; reason: string; draft?: string; private_only?: boolean; sources: { date: string; text: string; source?: string }[] };
 type Consent = { revision: number; provider: string; scopes: Scope[] };
 
 function DreamConsent({ consent, onRefresh }: { consent: Consent; onRefresh: (approve?: boolean) => void }) {
-  const [confirmed, setConfirmed] = useState(false);
+  const [homeConfirmed, setHomeConfirmed] = useState(false);
+  const [googleConfirmed, setGoogleConfirmed] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState(false);
   const scopes = consent.scopes.filter(s => Object.keys(s.integrations ?? {}).length);
   const selected = new Set(scopes.flatMap(s => Object.keys(s.integrations!)));
-  const supported = selected.size === 1 && selected.has("home_assistant");
+  const home = selected.has("home_assistant");
+  const google = selected.has("gmail") || selected.has("calendar");
+  const semantic = scopes.some(s => s.semantic);
+  const supported = selected.size > 0 && [...selected].every(id => ["home_assistant", "gmail", "calendar"].includes(id));
+  const confirmed = (!home || homeConfirmed) && (!google || googleConfirmed);
+  const fields = [selected.has("gmail") && (scopes.some(s => s.semantic && s.integrations?.gmail) ? "Gmail Inbox subjects and previews" : "Gmail Inbox subjects"), selected.has("calendar") && "past Google Calendar event titles"].filter(Boolean);
+  const details = [selected.has("gmail") && "message previews", selected.has("calendar") && "event details"].filter(Boolean);
   async function answer(approve: boolean) {
     setSaving(true);
     try {
       const result = await daemonRequest<{ ok: boolean }>("dream_consent", {
-        revision: consent.revision, approve, ...(approve && { household_permission: confirmed }),
+        revision: consent.revision, approve,
+        ...(approve && home && { household_permission: homeConfirmed }),
+        ...(approve && google && { google_local_only: googleConfirmed }),
+        ...(approve && semantic && { semantic_review: true }),
       });
       if (result.ok !== true) throw new Error();
       onRefresh(approve);
@@ -216,17 +242,28 @@ function DreamConsent({ consent, onRefresh }: { consent: Consent; onRefresh: (ap
   }
   return <section className="dream-consent" aria-label="Review Dreaming access">
     <h2>Allow scheduled reviews of these sources?</h2>
-    <p>Alphonse uses private Desktop messages and related memories to decide which selected sources to check.
+    <p>Alphonse uses <strong>{consent.provider}</strong> to review private Desktop messages and related memories and decide what to check.
       He can suggest help here. He can’t make changes or send messages during a review.</p>
     <ul>{scopes.map(s => <li key={s.frequency + s.days}>
       <strong>{s.frequency[0].toUpperCase() + s.frequency.slice(1)} · {s.days === 1 ? "Past 24 hours" : `Past ${s.days} days`}</strong>
       <br/>{sources.filter(([id]) => s.integrations?.[id]).map(([, label]) => label).join(", ")}
+      {s.semantic && <strong> · On-device analysis</strong>}
     </li>)}</ul>
     {supported && <>
-      <p>Alphonse checks current Home Assistant states on this device. Only the count of matching lights on and the observation date go to <strong>{consent.provider}</strong> for processing outside your home. Device names stay here.</p>
-      <p>Local suggestions and dated counts expire after 24 hours. Alphonse clears them on the next check. Remove access in Settings → Dreaming and save to clear them sooner. Declining clears the selected sources.</p>
-      <label className="dream-rule"><input type="checkbox" checked={confirmed} disabled={saving}
-        onChange={e => setConfirmed(e.target.checked)} />I have household permission to share these counts with {consent.provider} for scheduled reviews ({scopes.map(s => s.frequency).join(", ")}).</label>
+      {google && <p>Alphonse checks {fields.join(" and ")} on this device for keywords the model suggests.
+        Google may also return {details.join(" and ")}. {semantic
+          ? "For scopes marked above, Apple’s built-in language model analyzes the selected Google records on this Mac to suggest useful work."
+          : "Only match counts and review coverage appear in your private suggestions."}
+        {" "}{semantic ? "No Google records or insights go to Codex." : "This schedule sends no Google results to the model."} <br/>Access is limited to {[selected.has("gmail") && "your connected private Inbox", selected.has("calendar") && "your one approved calendar"].filter(Boolean).join(" and ")}. <GoogleDisclosure /></p>}
+      {semantic && <p>On-device insights are unverified. They stay in memory and expire after 24 hours, with cleanup at the next check. Dismiss them to clear them sooner. Restarting Alphonse also clears them.</p>}
+      {home && <p>Alphonse checks current Home Assistant states on this device. Only the count of matching lights on and the observation date go to <strong>{consent.provider}</strong> for processing outside your home. Device names stay here.</p>}
+      <p>Local suggestions expire after 24 hours. Alphonse clears them on the next check.
+        {google && " Google counts stay in memory only and clear on dismissal, loss of access or daemon restart."}
+        {" "}To stop checks, deselect sources in Settings → Dreaming and save. Declining clears the selected sources.</p>
+      {google && <label className="dream-rule"><input type="checkbox" checked={googleConfirmed} disabled={saving}
+        onChange={e => setGoogleConfirmed(e.target.checked)} />I allow scheduled, read-only checks of {fields.join(" and ")} on this device.{semantic && " I also allow on-device analysis for the marked scopes."}</label>}
+      {home && <label className="dream-rule"><input type="checkbox" checked={homeConfirmed} disabled={saving}
+        onChange={e => setHomeConfirmed(e.target.checked)} />I have household permission to share light counts with {consent.provider} for scheduled reviews ({scopes.filter(s => s.integrations?.home_assistant).map(s => s.frequency).join(", ")}).</label>}
     </>}
     {!supported && <p role="alert">Review unsupported sources in Settings → Dreaming.</p>}
     {error && <p role="alert">Couldn’t confirm your choice. Refresh and check the settings before trying again.
@@ -268,10 +305,10 @@ export function DreamSuggestions({ draftId, onDraft, onWithdraw, blocked }: {
       try {
         const result = await daemonRequest<{ items: Offer[]; consent?: Consent }>("list_dream_suggestions");
         if (current !== sequence) return;
-        const list = result.items.filter(item => item.id && item.title && item.reason && item.draft && item.sources?.length);
+        const list = result.items.filter(item => item.id && item.title && item.reason && (item.private_only || item.draft) && item.sources?.length);
         setItems(list);
         setConsent(result.consent);
-        if (latest.current.draftId && !list.some(item => item.id === latest.current.draftId)) latest.current.onWithdraw();
+        if (latest.current.draftId && !list.some(item => !item.private_only && item.id === latest.current.draftId)) latest.current.onWithdraw();
       } catch {
         if (current === sequence) {
           setItems([]);
@@ -296,7 +333,7 @@ export function DreamSuggestions({ draftId, onDraft, onWithdraw, blocked }: {
         else setNotice("Couldn’t open this request. Check your message box and try again.");
       } else {
         setItems(previous => previous.filter(item => item.id !== id));
-        setDismissed(action === "dismiss" ? id : "");
+        setDismissed(action === "dismiss" && !items.some(item => item.id === id && item.private_only) ? id : "");
       }
     } catch {
       setItems([]);
@@ -323,7 +360,10 @@ export function DreamSuggestions({ draftId, onDraft, onWithdraw, blocked }: {
           {item.sources.length > 1 && `Source ${i + 1} · `}{source.source && `${source.source} · `}{source.date}
         </strong><br/>{source.text}</p>)}
       </details>
-      {draftId === item.id ? <p role="status">Review and edit the request in the message box. Nothing has been sent.</p> : <>
+      {item.private_only ? <>
+        <p>On this Mac only. Expires in 24 hours and clears at the next check or restart.</p>
+        <button disabled={busy} onClick={() => void act(item.id, "dismiss")}>Dismiss</button>
+      </> : draftId === item.id ? <p role="status">Review and edit the request in the message box. Nothing has been sent.</p> : <>
         <div className="dream-actions">
           <button className="dream-primary" disabled={busy || blocked} onClick={() => void act(item.id, "draft", item.draft)}>Draft a request</button>
           <button disabled={busy} onClick={() => void act(item.id, "dismiss")}>Dismiss</button>

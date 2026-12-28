@@ -9,22 +9,60 @@ const user = { user_id: "fixture-owner", role: "admin", display_name: "Fixture O
 const changed = location.search.includes("changed");
 const pending = location.search.includes("consent");
 const home = { home_assistant: "fixture-home" };
+const gmail = { gmail: "fixture-inbox" };
+const calendar = { calendar: "fixture-calendar" };
+const mixed = location.search.includes("mixed");
+const semantic = location.search.includes("semantic");
+const google = semantic || mixed || location.search.includes("google");
 const offline = location.search.includes("offline");
 let settings = {
   enabled: !location.search.includes("disabled"), revision: 1, start: "22:00", end: "06:00", idle: true, windowed: true,
-  integrations: offline ? {} : home,
+  integrations: offline ? {} : { ...home, ...gmail, ...calendar },
   integration_reasons: {
-    gmail: "Scheduled email reviews are unavailable pending provider review.",
     outlook: "Scheduled email reviews are unavailable pending provider review.",
-    calendar: "Scheduled calendar reviews are unavailable pending provider review.",
-    ...(offline && { home_assistant: "Home Assistant requires a verified Codex account and permission for scheduled processing." }),
+    ...(offline && {
+      gmail: "Connect Gmail and grant Inbox read access in Settings → Integrations.",
+      calendar: "Connect Google Calendar and grant private read access in Settings → Integrations.",
+      home_assistant: "Home Assistant requires a verified Codex account and permission for scheduled processing.",
+    }),
   },
-  scopes: [{frequency: "daily", days: 1}, {frequency: "weekly", days: 7,
-    ...(pending && { integrations: home }),
-    ...(changed && { integrations: { home_assistant: "fixture-old", outlook: "fixture-inbox" } })}],
+  ...(location.search.includes("unavailable") && { semantic_unavailable: "Enable Apple Intelligence on this Mac to use on-device analysis." }),
+  scopes: [
+    {frequency: "daily", days: 1, ...(google && { integrations: gmail })},
+    {frequency: "weekly", days: 7,
+      ...(pending && { integrations: home }),
+      ...(semantic && { semantic: true }),
+      ...(google && { integrations: { ...calendar, ...(semantic && gmail), ...(mixed && home) } }),
+      ...(changed && { integrations: { home_assistant: "fixture-old", outlook: "fixture-old", gmail: "fixture-old" } })},
+  ],
   pending_consent: pending,
   timezone: "America/Mexico_City", provider: "Example model", status: "Last review completed today."
 };
+function selected(id: string) {
+  return settings.scopes.some(s => s.integrations && id in s.integrations);
+}
+function suggestion() {
+  if (settings.scopes.some(s => "semantic" in s && s.semantic)) return {
+    id: "local", private_only: true, title: "Compare the renewal before it’s due?",
+    reason: "Unverified · The new annual quote is higher than the previous payment. The coverage names match, but the terms may differ. I could help you prepare questions for the insurer.",
+    sources: [
+      { date: "Jan 8", source: "Gmail", text: "Review the original record on this date." },
+      { date: "Jan 9", source: "Google Calendar", text: "Review the original record on this date." },
+    ],
+  };
+  const scope = settings.scopes.find(s => s.integrations && ("gmail" in s.integrations || "calendar" in s.integrations));
+  if (!scope?.integrations) return { ...offer, sources: selected("home_assistant") ? offer.sources : offer.sources.slice(0, 1) };
+  return {
+    id: "demo", title: "Could I keep track of swimming practice?",
+    reason: "You wanted a reminder to pack before practice. I could remind you here the night before.",
+    draft: "Help me set up a packing reminder before swimming practice.",
+    sources: [
+      { date: "Dec 11", source: "Conversation", text: "I keep forgetting to pack before swimming practice." },
+      ...("gmail" in scope.integrations ? [{ date: "Dec 11", source: "Gmail", text: "2 matching Inbox subjects. Partial review." }] : []),
+      ...("calendar" in scope.integrations ? [{ date: "Dec 11", source: "Google Calendar", text: "1 matching past event title. Complete review." }] : []),
+    ],
+  };
+}
 let dismissed = false;
 const offer = {
   id: "demo", title: "Could I remind you to check the lights before bed?",
@@ -47,10 +85,12 @@ mockIPC(async (command, payload) => {
       return settings;
     case "list_dream_suggestions": return settings.pending_consent
       ? { items: [], consent: { revision: settings.revision, provider: settings.provider, scopes: settings.scopes } }
-      : { items: settings.enabled && !dismissed ? [{ ...offer, sources:
-        settings.scopes.some(s => s.integrations && "home_assistant" in s.integrations) ? offer.sources : offer.sources.slice(0, 1) }] : [] };
+      : { items: settings.enabled && !dismissed ? [suggestion()] : [] };
     case "dream_consent":
-      if ((params.approve && params.household_permission !== true) || location.search.includes("revoked") || !settings.pending_consent || settings.revision !== params.revision) return { ok: false };
+      if ((params.approve && (selected("home_assistant") !== (params.household_permission === true)
+        || settings.scopes.some(s => "semantic" in s && s.semantic) !== (params.semantic_review === true)
+        || (selected("gmail") || selected("calendar")) !== (params.google_local_only === true)))
+        || location.search.includes("revoked") || !settings.pending_consent || settings.revision !== params.revision) return { ok: false };
       settings.pending_consent = false;
       if (!params.approve) settings.scopes = settings.scopes.map(({ frequency, days }) => ({ frequency, days }));
       settings.revision++;

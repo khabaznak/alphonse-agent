@@ -36,7 +36,7 @@ def validate(params: dict) -> dict:
         raise ValueError("dream_settings_invalid")
     scopes = []
     for scope in params["scopes"]:
-        if (not isinstance(scope, dict) or set(scope) - {"integrations"} != {"frequency", "days"}
+        if (not isinstance(scope, dict) or set(scope) - {"integrations", "semantic"} != {"frequency", "days"}
                 or scope["frequency"] not in _FREQUENCIES or type(scope["days"]) is not int
                 or scope["days"] not in (1, 7, 30, 90, 365) or any(
                     (old["frequency"], old["days"]) == (scope["frequency"], scope["days"]) for old in scopes)):
@@ -47,6 +47,11 @@ def validate(params: dict) -> dict:
                        for v in bindings.values())):
             raise ValueError("dream_settings_invalid")
         clean = dict(frequency=scope["frequency"], days=scope["days"])
+        if "semantic" in scope:
+            if scope["semantic"] is not True or not bindings.keys() & {"gmail", "calendar"}:
+                raise ValueError("dream_settings_invalid")
+            if params["enabled"]:
+                clean["semantic"] = True
         if params["enabled"] and bindings:
             clean["integrations"] = bindings.copy()
         scopes.append(clean)
