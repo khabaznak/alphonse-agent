@@ -53,6 +53,7 @@ def rehearsal(f, tmp_path):
         assert not policy['enabled']
         for field in ('timezone', 'status', 'paused', 'integrations', 'integration_reasons', 'pending_consent'):
             policy.pop(field)
+        policy.pop('semantic_unavailable', None)
         policy.update(enabled=True, scopes=[dict(frequency='daily', days=1), dict(frequency='weekly', days=7)])
         r.policy = policy
         r.list = lambda: r.call('list_dream_suggestions')['items']

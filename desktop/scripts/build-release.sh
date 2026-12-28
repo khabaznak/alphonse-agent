@@ -41,5 +41,13 @@ cd "$root/desktop"
 "$root/desktop/node_modules/.bin/tauri" build --target "$target" "$@"
 if [[ "$target" == *-apple-darwin ]]; then
   bundle="${CARGO_TARGET_DIR:-$root/desktop/src-tauri/target}/$target/release/bundle/macos/Alphonse Desktop.app"
+  # Apple Intelligence requires Apple silicon and the macOS 26 SDK.
+  # Keep the optional executable separate from the older deployment target.
+  helper="$bundle/Contents/MacOS/alphonse-private-review"
+  rm -f "$helper"
+  if [[ "$target" == aarch64-apple-darwin && -d "$(xcrun --sdk macosx --show-sdk-path)/System/Library/Frameworks/FoundationModels.framework" ]]; then
+    swiftc -parse-as-library -target arm64-apple-macos26.0 \
+      "$root/desktop/scripts/private_review.swift" -o "$helper"
+  fi
   "${signer[@]}" sign "$bundle"
 fi

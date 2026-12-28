@@ -158,8 +158,8 @@ def _infer(runtime, instructions, snapshot, schema, activity, allowed, usage, *,
 
 
 SOURCES = {
-    'gmail': 'Gmail Inbox subject lines in the review window',
-    'calendar': 'Google Calendar event titles in the review window',
+    'gmail': 'Local count of matching Inbox subjects after study, visible only to the owner',
+    'calendar': 'Local count of matching past event titles after study, visible only to the owner',
     'outlook': 'Outlook current Inbox unread count only. Use an empty query.',
     'home_assistant': 'Home Assistant count of matching lights currently on. Match locally by name, area or ID.',
 }
@@ -172,7 +172,10 @@ available source only if it could materially clarify that opportunity. A discove
 justify a different follow-up. Never browse speculatively. Each available source has
 one targeted read, so pick a distinctive literal keyword or short substring likely to
 match locally. No search operators, secrets, URLs or account names. For Outlook use an
-empty query. Cite the exact evidence ID motivating this choice in evidence_id. If no
+empty query. Gmail and Calendar checks run only after the final study for an offer
+citing the same evidence ID. Their results will never be supplied to you. Select
+them only to help the owner verify a suggestion already supported by local evidence.
+Cite the exact evidence ID motivating this choice in evidence_id. If no
 read is warranted return source "finish" with both other fields empty. Do not use tools.
 """
 
@@ -194,4 +197,4 @@ def choose(runtime, evidence, prior, remaining, outcomes, allowed, usage):
     if (source not in remaining or choice['evidence_id'] not in evidence
             or (source != 'outlook' and not query) or (source == 'outlook' and query)):
         raise ValueError('dream_invalid_response')
-    return source, query
+    return source, query, choice["evidence_id"]

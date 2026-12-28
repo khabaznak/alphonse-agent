@@ -10,7 +10,7 @@ The person can inspect the evidence, dismiss the idea, or edit a draft request. 
 
 ## Optional integration access per scope
 
-[Issue 480](https://github.com/khabaznak/alphonse-agent/issues/480) adds read-only exploration. This staged release keeps scheduled mail and calendar reads unavailable, even with existing interactive permissions. See [Suit’s review](../agent-loop/evidence/dream-480-suit.md). All integration rehearsals used fictional data.
+[Issue 480](https://github.com/khabaznak/alphonse-agent/issues/480) adds read-only exploration. Gmail and Google Calendar support optional local checks. Outlook stays unavailable. Interactive access alone never starts scheduled checks. See [Suit’s review](../agent-loop/evidence/dream-480-suit.md). All integration rehearsals used fictional data.
 
 ### Choosing sources
 
@@ -18,7 +18,27 @@ In **Settings → Dreaming**, select a frequency and lookback. Each new scope st
 
 Home Assistant supplies a potentially broad snapshot to the local daemon. Only a count of matching lights currently on and the observation time enter the review from that snapshot. A current reading cannot establish a trend. A count combined with owner conversation can identify a room or person. Unknown states and incomplete coverage withhold the count. No device controls are available.
 
-### Operator readiness
+### On-device analysis
+
+Choose **Settings → Dreaming**, select Gmail or Google Calendar in a scope, then select **Analyze Google records on this Mac**. Save and review the proposed schedule in **Conversation**. No previous interactive or count-only approval enables this processing. The setting requires a supported Apple silicon Mac with an available Apple Intelligence language model. If unavailable, check Apple Intelligence settings or remove the analysis option.
+
+Codex reviews authorized Desktop evidence and can suggest search terms. All hosted calls finish before the scheduled Google reads. With separate approval, Alphonse locally groups matching Inbox subjects, available previews and past calendar titles by shared reference or a term suggested from the owner's context. A shared reference can surface an opportunity without any previous discussion. A single short term can miss synonyms or match unrelated records. The reader checks just the existing private Inbox and the single authorized calendar. No complete message, attachment or future event lookup is requested.
+
+The signed helper uses Apple's on-device language model to assess whether a decision appears outstanding. Where two excerpts with a common reference show unambiguous amounts in the same currency, local decimal arithmetic can display their numerical difference. Those amounts may be for different terms. Verify the cited records before deciding. The model can make mistakes. In particular, a preview may omit a later correction or important condition. Incomplete provider coverage, an unavailable model or a failed classification can leave a review incomplete. Each local classification has a one-minute watchdog to avoid blocking the one background worker indefinitely. Try a shorter scope or a direct owner request for missing detail.
+
+Google evidence, model results and any private insight remain outside Codex prompts, persistent proposals and drafts. Only the owner sees the private insight. It supports dismissal only. It expires after 24 hours and clears on daemon restart, dismissal, a saved settings change or detected lost access. Revocation checks run during work and on subsequent access or worker ticks. Local dismissal does not create a permanent suppression record. The same issue may appear again. No message is sent and no event is edited. The [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including Limited Use, applies. See [verification](../agent-loop/evidence/semantic-release.md).
+
+### Private Google checks without on-device analysis
+
+Choose Gmail, Google Calendar or both independently for each scope. Save the schedule, then approve local checks in **Conversation**. Approval applies only to the displayed scopes and the current private connections. To withdraw approval and clear existing suggestions, deselect the source and save. Approve any remaining selections again. Manage the underlying read grants separately in **Settings → Integrations**. Calendar editing is outside Dreaming.
+
+For example, a weekly scope could check whether there are recent Inbox subjects and event titles related to a rehearsal packing list. The model first proposes a local search term and cites a lead in the approved context. It finishes writing the suggestion before Alphonse checks Google. A missing, unrelated or duplicate suggestion triggers no Google read for that lead. The model cannot draw new conclusions from Google results or use them to initiate another search.
+
+Alphonse uses Google MCP for the existing private Inbox and the single authorized calendar. Google can return message previews and event details for the review interval. Alphonse matches Inbox subjects and past event titles on the device. No message bodies are requested separately. A missing grant, ambiguous account, changed file-backed Codex session or required interactive authorization prevents an unattended read. Review changed permissions and save again. An incomplete check cannot establish absence.
+
+**Why this suggestion?** shows counts and coverage privately. Counts reside only in daemon memory and clear on restart, dismissal, settings reset or the next cleanup after expiry or loss of access. Undoing dismissal restores the suggestion without the counts. Google responses, matches and coverage stay out of model inputs, drafts, stored suggestions and suppression records. The schedule records which sources were checked. Alphonse’s use and transfer of Google information follows the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including Limited Use. See the [Workspace policy](https://developers.google.com/workspace/workspace-api-user-data-developer-policy) and [verification record](../agent-loop/evidence/dream-google-local.md).
+
+### Home Assistant operator readiness
 
 Keep live access disabled until the operator has documented permission for scheduled use of the specific Codex plan and account, training and retention controls, the household’s authority over exposed data and the approved read-only endpoint. Verify the exact file-backed ChatGPT session and the exposed entity list. Minimize exposure at Home Assistant. See [the checklist](../agent-loop/evidence/dream-480-suit.md).
 
@@ -26,11 +46,11 @@ After qualification only, the operator records the lowercase SHA-256 digest of t
 
 ### Decisions and limits
 
-Integrated scopes start from private Desktop messages, directly supported memories and any separately authorized commitment summaries. Telegram messages are excluded from these scopes. With no local evidence there is no read. With evidence, Alphonse can finish immediately or pick one authorized integration, cite a lead and choose a literal local search term. He sees the resulting observations before deciding again. Search terms stay on the device and never select a remote endpoint. No write tools are advertised. The private suggestion still requires a separate user request before any delegation.
+Integrated scopes start from private Desktop messages, directly supported memories and any separately authorized commitment summaries. Telegram messages are excluded from these scopes. With no local evidence there is no read. With evidence, Alphonse can finish immediately or pick one authorized integration, cite a lead and choose a literal local search term. Only the Home Assistant count can inform subsequent model decisions. Search terms stay on the device and never select a remote endpoint. No write tools are advertised. The private suggestion still requires a separate user request before any delegation.
 
 Groups share work only for identical durations and connection permissions. A changed connection withholds dependent offers. Integrated scopes re-evaluate even if local messages are unchanged because external observations can change. Source access, cancellation, time and idle checks run before dispatch and at publication. Interruption after reservation waits for the next scheduled occurrence.
 
-One targeted attempt bounds unattended spending to a planning call and a final study for this pilot. The model cannot repeat a source during that review. A literal can miss synonyms. Incomplete reads appear in scope status. A narrower lookback or an explicit follow-up in Conversation can help resolve a gap. The [earlier four-source rehearsal](../agent-loop/evidence/dream-integrations-runtime.md) describes simulated capabilities beyond the pilot.
+Each selected source allows one targeted attempt. Planning takes at most one model call per available source, followed by a final study. The model cannot repeat a source during that review. A literal can miss synonyms. Incomplete Home Assistant reads appear in scope status. Google coverage appears only alongside the relevant suggestion. A narrower lookback or an explicit follow-up in Conversation can help resolve a gap. The [earlier four-source rehearsal](../agent-loop/evidence/dream-integrations-runtime.md) describes simulated capabilities beyond the pilot.
 
 ### Retention and controls
 

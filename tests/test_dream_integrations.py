@@ -57,7 +57,7 @@ def configure(r, approve=True):
     consent = r.call('list_dream_suggestions')['consent']
     assert consent['scopes'] == saved['scopes']
     assert r.call('dream_consent', revision=consent['revision'], approve=approve,
-                  training_disabled=approve, household_permission=approve)['ok']
+                  google_local_only=approve, household_permission=approve)['ok']
     r.now += timedelta(hours=1)
 
 
@@ -86,10 +86,10 @@ def test_adaptive_chain_and_disconnection(review):
     r.store.record(owner_user_id='owner', role='user', source='telegram',
                    source_message_id='tg', content='telegram-private', created_at=r.now.isoformat())
     configure(r)
-    r.replies = [('gmail', 'rehearsal'), ('calendar', 'Hall B'), ('finish','')]
+    r.replies = [('gmail', 'rehearsal'), ('calendar', 'rehearsal'), ('finish','')]
     r.dream.tick()
-    assert r.reads == [('gmail','rehearsal'), ('calendar','Hall B')]
-    assert 'Hall B' in str(r.steps[1]) and 'gmail' not in r.steps[1]['available']
+    assert r.reads == [('gmail','rehearsal'), ('calendar','rehearsal')]
+    assert 'Hall B' not in str(r.steps) and 'gmail' not in r.steps[1]['available']
     assert 'telegram-private' not in str(r.steps)
     assert '56 tokens' in r.call('get_dream_settings')['status']
     offer, = r.list()
@@ -112,7 +112,8 @@ def test_same_lookback_different_permissions(review):
     r.dream.tick()
     assert [list(x['available']) for x in r.steps if 'available' in x] == [['gmail'],['calendar']]
     assert 'packing list' not in str(r.steps[2:])
-    assert len(r.reads) == 2
+    # Both scopes proposed the same draft. Skip the redundant second read.
+    assert r.reads == [('gmail', 'rehearsal')]
 
 
 def test_out_of_scope_selection_denied(review):
@@ -129,13 +130,13 @@ def test_out_of_scope_selection_denied(review):
 def test_mid_read_revocation(review, monkeypatch):
     r = review
     configure(r)
-    r.replies = [('calendar','hall')]
+    r.replies = [('calendar','hall'), ('finish','')]
     def revoke(*args):
         r.catalog.pop('calendar')
         return [], False
     monkeypatch.setattr(dream_access, 'read', revoke)
     r.dream.tick()
-    assert not r.list() and len(r.steps) == 1
+    assert not r.list() and len(r.steps) == 3
 
 
 def test_expiry_and_purge_suppression(review):
@@ -194,13 +195,14 @@ def test_incomplete_and_independent_local_scope(review, monkeypatch, fallback):
         return original(*args)
     monkeypatch.setattr(dream_access, 'read', partial)
     r.dream.tick()
-    assert r.steps[1]['observations']['gmail'] == dict(matches=0, complete=False)
+    assert all('gmail' not in step.get('observations', {}) for step in r.steps)
+    assert '(incomplete)' in r.list()[0]['sources'][1]['text']
     assert 'gmail' not in r.steps[1]['available']
     assert len(r.reads) == int(fallback)
     r.dream.tick()
     assert 'Hall B' not in str(r.steps[-1])
     status = r.call('get_dream_settings')['status']
-    assert 'Daily' in status and 'Weekly' in status and 'gmail (incomplete)' in status
+    assert 'Daily' in status and 'Weekly' in status and 'gmail' in status
 
 
 def test_no_lead_or_selection_requires_no_provider_read(review):
@@ -233,10 +235,10 @@ def test_release_gate(rehearsal, monkeypatch, tmp_path):
     auth.write_bytes(b'fixture-one')
     monkeypatch.setattr(dream_sources, 'catalog', lambda *a, **kw: BINDINGS.copy())
     settings = lambda: r.call('get_dream_settings')
-    assert not settings()['integrations']
+    assert set(settings()['integrations']) == {'gmail', 'calendar'}
     (tmp_path / 'alphonse-dream-lights.sha256').write_text(sha256(auth.read_bytes()).hexdigest())
     grants = settings()['integrations']
-    assert set(grants) == {'home_assistant'}
+    assert set(grants) == {'home_assistant','gmail','calendar'}
     scope = dict(frequency='daily', days=7, integrations={'gmail': BINDINGS['gmail']})
     r.policy['scopes'] = [scope]
     with pytest.raises(RuntimeError):
@@ -245,11 +247,11 @@ def test_release_gate(rehearsal, monkeypatch, tmp_path):
     saved = r.call('set_dream_settings', **r.policy)
     with pytest.raises(RuntimeError):
         r.call('dream_consent', revision=saved['revision'], approve=True)
-    r.call('dream_consent', revision=saved['revision'], approve=True, household_permission=True)
+    r.call('dream_consent', revision=saved['revision'], approve=True, household_permission=True, google_local_only=True)
     r.now += timedelta(hours=1)
     auth.write_bytes(b'fixture-two')
     r.dream.tick()
-    assert not settings()['integrations'] and not r.model.inputs
+    assert 'home_assistant' not in settings()['integrations'] and not r.model.inputs
     auth.write_bytes(b'fixture-one')
     assert settings()['scopes'][0]['integrations'] != grants
     r.now += timedelta(days=1)
