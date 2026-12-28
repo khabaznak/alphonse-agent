@@ -1,0 +1,125 @@
+{
+  "scenario": "One fresh completed task after 200 or 2000 prior completed tasks",
+  "runs": {
+    "before": {
+      "200": [
+        {
+          "elapsed_ms": 59.5,
+          "process_cpu_ms": 15.2,
+          "compact_data_bytes": 245619
+        },
+        {
+          "elapsed_ms": 58.4,
+          "process_cpu_ms": 15.7,
+          "compact_data_bytes": 245619
+        },
+        {
+          "elapsed_ms": 59.4,
+          "process_cpu_ms": 15.2,
+          "compact_data_bytes": 245619
+        },
+        {
+          "elapsed_ms": 59.4,
+          "process_cpu_ms": 15.3,
+          "compact_data_bytes": 245619
+        },
+        {
+          "elapsed_ms": 59.5,
+          "process_cpu_ms": 15.6,
+          "compact_data_bytes": 245619
+        }
+      ],
+      "2000": [
+        {
+          "elapsed_ms": 134.5,
+          "process_cpu_ms": 135.2,
+          "compact_data_bytes": 2449009
+        },
+        {
+          "elapsed_ms": 137.1,
+          "process_cpu_ms": 137.6,
+          "compact_data_bytes": 2449009
+        },
+        {
+          "elapsed_ms": 137.0,
+          "process_cpu_ms": 137.6,
+          "compact_data_bytes": 2449009
+        },
+        {
+          "elapsed_ms": 143.3,
+          "process_cpu_ms": 143.8,
+          "compact_data_bytes": 2449009
+        },
+        {
+          "elapsed_ms": 135.8,
+          "process_cpu_ms": 136.4,
+          "compact_data_bytes": 2449009
+        }
+      ]
+    },
+    "after": {
+      "200": [
+        {
+          "elapsed_ms": 4.4,
+          "process_cpu_ms": 3.3,
+          "compact_data_bytes": 1896
+        },
+        {
+          "elapsed_ms": 8.4,
+          "process_cpu_ms": 5.6,
+          "compact_data_bytes": 1896
+        },
+        {
+          "elapsed_ms": 4.8,
+          "process_cpu_ms": 4.6,
+          "compact_data_bytes": 1896
+        },
+        {
+          "elapsed_ms": 7.4,
+          "process_cpu_ms": 4.7,
+          "compact_data_bytes": 1896
+        },
+        {
+          "elapsed_ms": 15.3,
+          "process_cpu_ms": 4.9,
+          "compact_data_bytes": 1896
+        }
+      ],
+      "2000": [
+        {
+          "elapsed_ms": 22.4,
+          "process_cpu_ms": 6.0,
+          "compact_data_bytes": 1906
+        },
+        {
+          "elapsed_ms": 11.7,
+          "process_cpu_ms": 11.4,
+          "compact_data_bytes": 1906
+        },
+        {
+          "elapsed_ms": 10.6,
+          "process_cpu_ms": 10.4,
+          "compact_data_bytes": 1906
+        },
+        {
+          "elapsed_ms": 16.9,
+          "process_cpu_ms": 9.6,
+          "compact_data_bytes": 1906
+        },
+        {
+          "elapsed_ms": 8.2,
+          "process_cpu_ms": 7.4,
+          "compact_data_bytes": 1906
+        }
+      ]
+    }
+  },
+  "original_sha256": {
+    "daemon.py": "ef1030bedd5553d0f13831519ca70076bc89c2e0441b301bb380fc86e95f2012",
+    "desktop_activity.py": "9c3ca4756c8db2ceebae34d734751a6ef1847de83daf44d24822db4e16477949",
+    "desktop_views.py": "a67b1bbcaa5e3a1fcaa0114e238d32702d706619e65f7ca5a1380afe49ef6d7c",
+    "ipc.py": "47f84bfa66e8b93098e7908f70d2695e932d434993b23ba869cc8dcf8150294a",
+    "reminder_watch.py": "0c591843967be4d5eee7004c18b975f48d32eae68c8f5ab30ab69dffa1a72599",
+    "test_dojo_conversation_views.py": "a0821df830e57779f8dd140fe0a60289955486a325ccd2bcfc94e2545bf12dca"
+  }
+}

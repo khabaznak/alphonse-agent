@@ -30,7 +30,9 @@ export function projectTaskProgress(
     for (const [id, surface] of Object.entries(next)) {
       if (!id.startsWith(PREFIX)) continue;
       const updated = String(surface.dataModel.updated_at || "");
-      if (!firstActivity[id] && Number.isFinite(Date.parse(updated))) firstActivity[id] = updated;
+      const started = String(surface.dataModel.first_activity_at || "");
+      const first = Number.isFinite(Date.parse(started)) ? started : updated;
+      if (!firstActivity[id] && Number.isFinite(Date.parse(first))) firstActivity[id] = first;
       if (firstActivity[id] && surface.dataModel.first_activity_at !== firstActivity[id]) {
         next = { ...next, [id]: { ...surface, dataModel: { ...surface.dataModel, first_activity_at: firstActivity[id] } } };
       }

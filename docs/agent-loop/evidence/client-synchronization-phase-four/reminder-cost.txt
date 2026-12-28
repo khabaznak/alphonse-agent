@@ -1,0 +1,11 @@
+poll quiet 10.5s, 2 projections, 2.03ms projection CPU, 18.97ms process CPU
+poll burst 2s, 0 projections, 0.00ms projection CPU, 29.89ms process CPU
+poll steady 10.5s, 2 projections, 1.31ms projection CPU, 29.71ms process CPU
+.watch quiet 10.5s, 0 projections, 0.00ms projection CPU, 5.67ms process CPU
+watch burst 2s, 1 projections, 0.94ms projection CPU, 38.49ms process CPU
+watch steady 10.5s, 3 projections, 3.78ms projection CPU, 40.92ms process CPU
+.profile 1 projections, 1.20ms projection CPU, 34.33ms process CPU
+.cursor 1 projections, 0.94ms projection CPU, 31.04ms process CPU
+.conversation 30 projections, 28.53ms projection CPU, 84.66ms process CPU
+.
+5 passed in 58.50s

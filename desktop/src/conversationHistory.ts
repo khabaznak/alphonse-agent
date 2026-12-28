@@ -5,7 +5,7 @@ import { decodeIntegrationDiagnostic } from "./integrationDiagnostic";
 import { decodeScheduleNotice } from "./conversationFailures";
 
 type HistoryMessage = Omit<ChatMessage, "integration_diagnostic"> & { images?: unknown; image_event_id?: unknown; integration_diagnostic?: unknown; private_card?: { provider?: unknown; envelopes?: unknown; draft?: unknown; companion?: unknown } };
-export type HistoryResponse = { messages: HistoryMessage[]; private_cards_checked?: boolean };
+export type HistoryResponse = { expires_at?: string; messages: HistoryMessage[]; private_cards_checked?: boolean };
 
 export function decodePrivateCardCompanion(value: unknown): string | undefined {
   if (typeof value === "string" && value.trim()) return value;

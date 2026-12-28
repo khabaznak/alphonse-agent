@@ -636,7 +636,7 @@ it("distinguishes active work from a visible answer whose acknowledgement failed
   await expect(client.poll(seen)).rejects.toThrow("saving it to conversation history");
   expect(seen).toHaveBeenCalledOnce();
   expect(client.blockingState()).toBe("acknowledgement");
-  await expect(client.send("second")).rejects.toThrow("answer is shown");
+  await expect(client.send("second")).rejects.toThrow("Desktop received the answer");
   expect(request.mock.calls.filter(([method]) => method === "experimental_owner_ingress")).toHaveLength(1);
 });
 
@@ -779,4 +779,30 @@ it("rejects a mixed attachment and reply before contacting the daemon", async ()
   ])).rejects.toThrow("new message");
   expect(request).not.toHaveBeenCalled();
   expect(ownerFailureMessage("media_unavailable")).toMatch(/attachments.+history.+compatible model/);
+});
+
+it("waits for a live audience before starting pickup and stops checking after the receipt", async () => {
+  const request = vi.fn(async (method: string) => {
+    if (method === "experimental_owner_status") return { status: "ready" };
+    if (method === "experimental_owner_take_draft") return {
+      message_id: id, message: "answer", acknowledgement_token: token, delivery_status: "started_unconfirmed",
+    };
+    if (method === "experimental_owner_ack_draft") return { status: "client_acknowledged" };
+    throw new Error(method);
+  });
+  const client = new OwnerConversation(request as OwnerRequest);
+  client.adoptReady(id);
+  const display = vi.fn();
+  let focused = true;
+  const status = client.poll(display, { canPickUp: () => focused });
+  focused = false;
+  await status;
+  expect(client.needsStatusCheck()).toBe(true);
+  expect(request.mock.calls).toHaveLength(1);
+  expect(display).not.toHaveBeenCalled();
+  await client.poll(display, { canPickUp: () => true });
+  expect(display).toHaveBeenCalledTimes(1);
+  expect(client.needsStatusCheck()).toBe(false);
+  expect(request.mock.calls.map(call => call[0])).toEqual(["experimental_owner_status", "experimental_owner_status",
+    "experimental_owner_take_draft", "experimental_owner_ack_draft"]);
 });

@@ -7,6 +7,10 @@ whole product through the entry points people use, including the relevant
 interfaces, agent loop, harness, tools, and integrations. A focused run can
 isolate one part of that journey. Its findings apply to the paths it exercised.
 
+The [client synchronization rehearsals](dojo-client-synchronization.md)
+cover Desktop refreshes, interrupted delivery, device revocation, shared
+commitments and offline reminders under Decision 012.
+
 The [hands-free household exercise](dojo-hands-free-phase-two.md) covers a changing dinner plan, a transfer case, delegated reminders and recovery after a missing acknowledgement. [Phase three](dojo-hands-free-phase-three.md) adds managed changes and latency checks. Its [timed results](dojo-hands-free-phase-three-results.md) identified three failures. [Phase four](dojo-hands-free-phase-four.md) rechecks those cases and measures cancellation and inference time separately.
 
 [Phase five](dojo-hands-free-phase-five.md) checks conditional instructions at the start of a spoken reminder, corrections arriving on another channel and the cost of repeated searches. It separates successful ordinary rehearsals from missed deadlines in overlapping runs.

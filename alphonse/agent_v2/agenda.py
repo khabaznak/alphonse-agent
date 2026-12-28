@@ -7,6 +7,8 @@ from dateutil.rrule import rrulestr
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
+from .owner_reminder_snapshot import schedule_deadline, visible_schedule
+
 from alphonse.agent_v2.core.scheduled_tasks import compute_next_run_at, _parse_datetime
 from alphonse.agent_v2.integrations.oauth import SCOPES
 from alphonse.agent_v2.services.project_check_worker import CheckStopped
@@ -76,6 +78,27 @@ def _calendar_events(runtime, actor, first, end, zone):
     return {'calendar_source_status': status, 'calendar_event_status': 'unavailable'} if status is not None else {}
 
 
+def _calendar_layer(runtime, actor, first, end, zone, include_events):
+    status = _calendar_source_status(runtime, actor)
+    if status == 'connected' and include_events:
+        return _calendar_events(runtime, actor, first, end, zone)
+    return {"calendar_source_status": status} if status is not None else {}
+
+
+def desktop_calendar_overlay(runtime, actor, start_day, end_day, *, enabled):
+    """Keep provider reads on the existing explicit Desktop cadence."""
+    if not _calendar_owner(runtime, actor):
+        raise PermissionError("agenda_actor_required")
+    first, end = date.fromisoformat(start_day), date.fromisoformat(end_day)
+    if not 0 < (end - first).days <= 42:
+        raise ValueError("agenda_range_must_be_1_to_42_days")
+    zone = ZoneInfo(runtime.user_store.timezone(actor))
+    layer = _calendar_layer(runtime, actor, first, end, zone, True) if enabled else {}
+    if not _calendar_owner(runtime, actor) or runtime.user_store.timezone(actor) != str(zone):
+        raise PermissionError("agenda_actor_changed")
+    return dict(layer, owner_scope=[actor], timezone=str(zone), start_day=start_day, end_day=end_day)
+
+
 def agenda(runtime, *, actor, start_day, end_day, include_owner_calendar=False, include_calendar_events=False):
     member = runtime.user_store.get_user(actor)
     if member is None or not member.is_active:
@@ -90,9 +113,12 @@ def agenda(runtime, *, actor, start_day, end_day, include_owner_calendar=False, 
     items = []
     truncated = False
     # Bounded definition scan; report truncation instead of implying completeness.
+    grant_deadlines = {}
     tasks = runtime.schedule_store.list_tasks(owner_user_id=actor, limit=1000)
     for task in tasks:
         if task.owner_user_id != actor or (task.project_id and task.project_id not in visible):
+            continue
+        if not visible_schedule(runtime, actor, task, grant_deadlines):
             continue
         executions = runtime.schedule_store.agenda_executions(scheduled_task_id=task.scheduled_task_id,
                                                               start_at=start_at.isoformat(), end_at=end_at.isoformat())
@@ -173,9 +199,5 @@ def agenda(runtime, *, actor, start_day, end_day, include_owner_calendar=False, 
               "start_day": start_day, "end_day": end_day, "truncated": truncated or len(tasks) == 1000,
               "unavailable_sources": [], "owner_scope": [actor]}
     if include_owner_calendar:
-        status = _calendar_source_status(runtime, actor)
-        if status == 'connected' and include_calendar_events:
-            result.update(_calendar_events(runtime, actor, first, end, zone))
-        elif status is not None:
-            result["calendar_source_status"] = status
-    return result
+        result.update(_calendar_layer(runtime, actor, first, end, zone, include_calendar_events))
+    return schedule_deadline(result, grant_deadlines, "items")

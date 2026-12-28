@@ -1,0 +1,1189 @@
+{
+  "candidate": {
+    "src/App.tsx": "606d50548c811745b9192ede8a50fd78e11cc08ba44a9557fe80cc8f259656f3",
+    "src/clientView.ts": "c025550d5c8fe2b306579fd9f0dc0575228518f228c4505bbc16623143650a3e",
+    "src/desktopSession.ts": "9779c7d231d3926f45c567f4dc220624659b61008a5710e58496006780a6d695",
+    "src/reminderWatch.ts": "55ceb0a19b7442d60e4a34dd60ed1ce3244cd018d2cc332d01d1be7045e10879",
+    "src/ReminderWidget.tsx": "b37ac98f3f3b5c4e98b614e1c41e1708fe37ba774c759a45a7a1aa19791b5eee",
+    "src-tauri/src/main.rs": "ddad6cdf0856a7c1d92fbb5ce1a2f9fc47d4f7887fbd450072fdb64ba03d29b5",
+    "src-tauri/src/reminder_watch.rs": "92df3ffaa3326fa4da5394599b9cc9f04ba24392c129c1d1b2225a426ca0fdb8"
+  },
+  "passed": 24,
+  "tested": 24,
+  "cases": {
+    "deny/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        760,
+        568
+      ],
+      "events": {
+        "done": {
+          "ms": 7433,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 0,
+          "generation": 2,
+          "revision": 2
+        }
+      }
+    },
+    "deny/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "events": {
+        "done": {
+          "ms": 7125,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 0,
+          "generation": 2,
+          "revision": 2
+        }
+      }
+    },
+    "expiry/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        760,
+        568
+      ],
+      "events": {
+        "done": {
+          "ms": 8889,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 0,
+          "generation": 1,
+          "revision": 2
+        }
+      }
+    },
+    "expiry/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "events": {
+        "done": {
+          "ms": 8707,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 0,
+          "generation": 1,
+          "revision": 2
+        }
+      }
+    },
+    "local/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        760,
+        568
+      ],
+      "events": {
+        "settled": {
+          "ms": 3573,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 1,
+          "revision": 2
+        },
+        "done": {
+          "ms": 3574,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 1,
+          "revision": 2
+        }
+      }
+    },
+    "local/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "events": {
+        "settled": {
+          "ms": 3296,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 1,
+          "revision": 2
+        },
+        "done": {
+          "ms": 3297,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 1,
+          "revision": 2
+        }
+      }
+    },
+    "poll/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {},
+      "polls": 38,
+      "dimensions": [
+        760,
+        568
+      ],
+      "events": {
+        "baseline": {
+          "ms": 2220,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 1,
+          "watchReads": 0,
+          "peers": 0,
+          "generation": 1,
+          "revision": 1
+        },
+        "idle": {
+          "ms": 18745,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 4,
+          "watchReads": 0,
+          "peers": 0,
+          "generation": 1,
+          "revision": 1
+        },
+        "cancel": {
+          "ms": 18753,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 4,
+          "watchReads": 0,
+          "peers": 0,
+          "generation": 1,
+          "revision": 1
+        },
+        "cancelled": {
+          "ms": 21646,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 5,
+          "watchReads": 0,
+          "peers": 0,
+          "generation": 1,
+          "revision": 2
+        },
+        "done": {
+          "ms": 40428,
+          "cues": 2,
+          "acks": 2,
+          "oldReads": 7,
+          "watchReads": 0,
+          "peers": 0,
+          "generation": 1,
+          "revision": 2
+        }
+      },
+      "idle": {
+        "calls": {
+          "dojo_observation": 1,
+          "experimental_owner_status": 1,
+          "desktop_poll": 17,
+          "experimental_owner_recovery_list": 1,
+          "owner_commitment_review": 1,
+          "owner_timer_list": 8,
+          "owner_reminder_take": 3,
+          "owner_scheduled_results_list": 3,
+          "optional_management": 4,
+          "owner_reminder_list": 3,
+          "experimental_owner_questions": 1,
+          "owner_reminder_snapshot": 3,
+          "experimental_owner_composer_list": 17,
+          "experimental_owner_steer_list": 17,
+          "experimental_owner_followup_list": 17
+        },
+        "bytes": {
+          "dojo_observation": 474,
+          "experimental_owner_status": 211,
+          "desktop_poll": 12716,
+          "experimental_owner_recovery_list": 184,
+          "owner_commitment_review": 145,
+          "owner_timer_list": 1320,
+          "owner_reminder_take": 426,
+          "owner_scheduled_results_list": 471,
+          "optional_management": 724,
+          "owner_reminder_list": 423,
+          "experimental_owner_questions": 159,
+          "owner_reminder_snapshot": 1923,
+          "experimental_owner_composer_list": 2771,
+          "experimental_owner_steer_list": 2669,
+          "experimental_owner_followup_list": 2771
+        },
+        "ms": 16511
+      }
+    },
+    "poll/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {},
+      "polls": 46,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "events": {
+        "baseline": {
+          "ms": 1942,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 1,
+          "watchReads": 0,
+          "peers": 0,
+          "generation": 1,
+          "revision": 1
+        },
+        "idle": {
+          "ms": 18462,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 4,
+          "watchReads": 0,
+          "peers": 0,
+          "generation": 1,
+          "revision": 1
+        },
+        "cancel": {
+          "ms": 18470,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 4,
+          "watchReads": 0,
+          "peers": 0,
+          "generation": 1,
+          "revision": 1
+        },
+        "cancelled": {
+          "ms": 21161,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 5,
+          "watchReads": 0,
+          "peers": 0,
+          "generation": 1,
+          "revision": 2
+        },
+        "done": {
+          "ms": 36984,
+          "cues": 2,
+          "acks": 2,
+          "oldReads": 7,
+          "watchReads": 0,
+          "peers": 0,
+          "generation": 1,
+          "revision": 2
+        }
+      },
+      "idle": {
+        "calls": {
+          "dojo_observation": 1,
+          "experimental_owner_status": 1,
+          "desktop_poll": 20,
+          "experimental_owner_recovery_list": 1,
+          "owner_commitment_review": 1,
+          "owner_timer_list": 8,
+          "owner_reminder_take": 3,
+          "owner_scheduled_results_list": 3,
+          "optional_management": 4,
+          "owner_reminder_list": 3,
+          "experimental_owner_questions": 1,
+          "owner_reminder_snapshot": 3,
+          "experimental_owner_composer_list": 20,
+          "experimental_owner_steer_list": 20,
+          "experimental_owner_followup_list": 20
+        },
+        "bytes": {
+          "dojo_observation": 474,
+          "experimental_owner_status": 211,
+          "desktop_poll": 14960,
+          "experimental_owner_recovery_list": 184,
+          "owner_commitment_review": 145,
+          "owner_timer_list": 1320,
+          "owner_reminder_take": 426,
+          "owner_scheduled_results_list": 471,
+          "optional_management": 724,
+          "owner_reminder_list": 423,
+          "experimental_owner_questions": 159,
+          "owner_reminder_snapshot": 1923,
+          "experimental_owner_composer_list": 3260,
+          "experimental_owner_steer_list": 3140,
+          "experimental_owner_followup_list": 3260
+        },
+        "ms": 16508
+      }
+    },
+    "privacy/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 2,
+        "conversation": 2,
+        "activity": 2,
+        "questions": 2,
+        "owner_work": 2
+      },
+      "polls": 0,
+      "dimensions": [
+        760,
+        568
+      ],
+      "events": {
+        "done": {
+          "ms": 2383,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 1,
+          "revision": 1
+        }
+      }
+    },
+    "privacy/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 2,
+        "conversation": 2,
+        "activity": 2,
+        "questions": 2,
+        "owner_work": 2
+      },
+      "polls": 0,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "events": {
+        "done": {
+          "ms": 2097,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 1,
+          "revision": 1
+        }
+      }
+    },
+    "race/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        760,
+        568
+      ],
+      "events": {
+        "done": {
+          "ms": 1676,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 1,
+          "revision": 2
+        }
+      }
+    },
+    "race/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "events": {
+        "done": {
+          "ms": 1407,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 1,
+          "revision": 2
+        }
+      }
+    },
+    "receipt/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        760,
+        568
+      ],
+      "events": {
+        "done": {
+          "ms": 5854,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 2,
+          "revision": 2
+        }
+      }
+    },
+    "receipt/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "events": {
+        "done": {
+          "ms": 3930,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 2,
+          "revision": 2
+        }
+      }
+    },
+    "restore/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        760,
+        568
+      ],
+      "events": {
+        "late": {
+          "ms": 4361,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 3,
+          "peers": 1,
+          "generation": 2,
+          "revision": 2
+        },
+        "done": {
+          "ms": 4721,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 3,
+          "peers": 1,
+          "generation": 2,
+          "revision": 2
+        }
+      }
+    },
+    "restore/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "events": {
+        "late": {
+          "ms": 3162,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 3,
+          "peers": 1,
+          "generation": 2,
+          "revision": 2
+        },
+        "done": {
+          "ms": 3523,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 3,
+          "peers": 1,
+          "generation": 2,
+          "revision": 2
+        }
+      }
+    },
+    "retry/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        760,
+        568
+      ],
+      "events": {
+        "done": {
+          "ms": 4109,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 3,
+          "peers": 1,
+          "generation": 1,
+          "revision": 2
+        }
+      }
+    },
+    "retry/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "events": {
+        "done": {
+          "ms": 3982,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 3,
+          "peers": 1,
+          "generation": 1,
+          "revision": 2
+        }
+      }
+    },
+    "rollback/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        760,
+        568
+      ],
+      "events": {
+        "late": {
+          "ms": 3548,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 1,
+          "watchReads": 2,
+          "peers": 0,
+          "generation": 2,
+          "revision": 2
+        },
+        "done": {
+          "ms": 3910,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 1,
+          "watchReads": 2,
+          "peers": 0,
+          "generation": 2,
+          "revision": 2
+        }
+      }
+    },
+    "rollback/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "events": {
+        "late": {
+          "ms": 3213,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 1,
+          "watchReads": 2,
+          "peers": 0,
+          "generation": 2,
+          "revision": 2
+        },
+        "done": {
+          "ms": 3575,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 1,
+          "watchReads": 2,
+          "peers": 0,
+          "generation": 2,
+          "revision": 2
+        }
+      }
+    },
+    "wake/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 2,
+        "conversation": 2,
+        "activity": 2,
+        "questions": 2,
+        "owner_work": 2
+      },
+      "polls": 0,
+      "dimensions": [
+        760,
+        568
+      ],
+      "events": {
+        "cancel": {
+          "ms": 1331,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 1,
+          "peers": 0,
+          "generation": 1,
+          "revision": 1
+        },
+        "suspended": {
+          "ms": 1331,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 1,
+          "peers": 0,
+          "generation": 1,
+          "revision": 1
+        },
+        "restart": {
+          "ms": 1332,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 1,
+          "peers": 0,
+          "generation": 1,
+          "revision": 2
+        },
+        "awake": {
+          "ms": 1366,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 2,
+          "revision": 2
+        },
+        "done": {
+          "ms": 1732,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 2,
+          "revision": 2
+        }
+      }
+    },
+    "wake/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 2,
+        "conversation": 2,
+        "activity": 2,
+        "questions": 2,
+        "owner_work": 2
+      },
+      "polls": 0,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "events": {
+        "cancel": {
+          "ms": 1099,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 1,
+          "peers": 0,
+          "generation": 1,
+          "revision": 1
+        },
+        "suspended": {
+          "ms": 1096,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 1,
+          "peers": 0,
+          "generation": 1,
+          "revision": 1
+        },
+        "restart": {
+          "ms": 1099,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 1,
+          "peers": 0,
+          "generation": 1,
+          "revision": 2
+        },
+        "awake": {
+          "ms": 1115,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 2,
+          "revision": 2
+        },
+        "done": {
+          "ms": 1479,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 2,
+          "revision": 2
+        }
+      }
+    },
+    "watch/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        760,
+        568
+      ],
+      "events": {
+        "baseline": {
+          "ms": 1721,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 1,
+          "peers": 1,
+          "generation": 1,
+          "revision": 1
+        },
+        "idle": {
+          "ms": 18245,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 1,
+          "peers": 1,
+          "generation": 1,
+          "revision": 1
+        },
+        "cancel": {
+          "ms": 18254,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 1,
+          "peers": 1,
+          "generation": 1,
+          "revision": 1
+        },
+        "cancelled": {
+          "ms": 18273,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 1,
+          "revision": 2
+        },
+        "silent": {
+          "ms": 18629,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 1,
+          "revision": 2
+        },
+        "repaired": {
+          "ms": 18710,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 3,
+          "peers": 1,
+          "generation": 1,
+          "revision": 3
+        },
+        "burst": {
+          "ms": 18711,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 3,
+          "peers": 1,
+          "generation": 1,
+          "revision": 3
+        },
+        "done": {
+          "ms": 33237,
+          "cues": 2,
+          "acks": 2,
+          "oldReads": 0,
+          "watchReads": 5,
+          "peers": 0,
+          "generation": 1,
+          "revision": 8
+        }
+      },
+      "idle": {
+        "calls": {
+          "dojo_observation": 1,
+          "experimental_owner_status": 1,
+          "experimental_owner_recovery_list": 1,
+          "owner_commitment_review": 1,
+          "owner_timer_list": 8,
+          "owner_reminder_take": 3,
+          "owner_scheduled_results_list": 3,
+          "optional_management": 4,
+          "owner_reminder_list": 3,
+          "notice.heartbeat": 30
+        },
+        "bytes": {
+          "dojo_observation": 474,
+          "experimental_owner_status": 211,
+          "view_frames": 2175,
+          "experimental_owner_recovery_list": 184,
+          "owner_commitment_review": 145,
+          "owner_timer_list": 1320,
+          "owner_reminder_take": 426,
+          "owner_scheduled_results_list": 471,
+          "optional_management": 724,
+          "owner_reminder_list": 423,
+          "watch": 435
+        },
+        "ms": 16511
+      }
+    },
+    "watch/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "sessionReads": {
+        "session": 1,
+        "conversation": 1,
+        "activity": 1,
+        "questions": 1,
+        "owner_work": 1
+      },
+      "polls": 0,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "events": {
+        "baseline": {
+          "ms": 1414,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 1,
+          "peers": 1,
+          "generation": 1,
+          "revision": 1
+        },
+        "idle": {
+          "ms": 17923,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 1,
+          "peers": 1,
+          "generation": 1,
+          "revision": 1
+        },
+        "cancel": {
+          "ms": 17941,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 1,
+          "peers": 1,
+          "generation": 1,
+          "revision": 1
+        },
+        "cancelled": {
+          "ms": 17962,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 1,
+          "revision": 2
+        },
+        "silent": {
+          "ms": 18318,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 2,
+          "peers": 1,
+          "generation": 1,
+          "revision": 2
+        },
+        "repaired": {
+          "ms": 18752,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 3,
+          "peers": 1,
+          "generation": 1,
+          "revision": 3
+        },
+        "burst": {
+          "ms": 18753,
+          "cues": 0,
+          "acks": 0,
+          "oldReads": 0,
+          "watchReads": 3,
+          "peers": 1,
+          "generation": 1,
+          "revision": 3
+        },
+        "done": {
+          "ms": 31441,
+          "cues": 2,
+          "acks": 2,
+          "oldReads": 0,
+          "watchReads": 5,
+          "peers": 0,
+          "generation": 1,
+          "revision": 8
+        }
+      },
+      "idle": {
+        "calls": {
+          "dojo_observation": 1,
+          "experimental_owner_status": 1,
+          "experimental_owner_recovery_list": 1,
+          "owner_commitment_review": 1,
+          "owner_timer_list": 8,
+          "owner_reminder_take": 3,
+          "owner_scheduled_results_list": 3,
+          "optional_management": 4,
+          "owner_reminder_list": 3,
+          "notice.heartbeat": 30
+        },
+        "bytes": {
+          "dojo_observation": 474,
+          "experimental_owner_status": 211,
+          "view_frames": 2175,
+          "experimental_owner_recovery_list": 184,
+          "owner_commitment_review": 145,
+          "owner_timer_list": 1320,
+          "owner_reminder_take": 426,
+          "owner_scheduled_results_list": 471,
+          "optional_management": 724,
+          "owner_reminder_list": 423,
+          "watch": 435
+        },
+        "ms": 16520
+      }
+    }
+  }
+}

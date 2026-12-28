@@ -300,6 +300,9 @@ class V2Daemon:
         self.runtime.inbound_router.active_task_lookup = self.active_work
         self._activity_status: dict[str, str] = {"state": "idle", "updated_at": datetime.now(timezone.utc).isoformat()}
         self._event_lock = threading.RLock()
+        from .desktop_activity import ChangeSignal
+        self.desktop_session_signal = ChangeSignal()
+        self._desktop_delivery_revisions: dict[str, int] = {}
         self._activity_event_sequence = 0
         self._legacy_activity_cursor = 0
         self._activity_event_journal: list[dict[str, Any]] = []
@@ -794,6 +797,7 @@ class V2Daemon:
                                  project_id=task.project_id or '', metadata=task.metadata)
             with self._owner_checkpoint_lock:
                 self._active_owner_readback = checkpoint
+            self._desktop_delivery_changed(task.user)
             finish_interrupted_mcp_reply(checkpoint, context)
             self.register_owner_checkpoint(checkpoint, context)
             ready = True
@@ -807,6 +811,18 @@ class V2Daemon:
                 self._owner_statuses[message_id] = 'ready' if ready else 'failed'
                 if not ready:
                     self._owner_failure_codes[message_id] = 'needs_attention'
+            self._desktop_delivery_changed(acquired.claim_receipt.user_id)
+
+    def desktop_delivery_revision(self, owner: str) -> int:
+        with self._owner_status_lock:
+            return self._desktop_delivery_revisions.get(owner, 0)
+
+    def _desktop_delivery_changed(self, owner: str) -> None:
+        """Invalidate tracked delivery commands without inspecting or recovering them."""
+        with self._owner_status_lock:
+            revisions = self._desktop_delivery_revisions
+            revisions[owner] = revisions.get(owner, 0) + 1
+        self.desktop_session_signal.changed()
 
     def _live_owner_readback(self, message_id=None):
         if getattr(self, '_owner_mcp_readback_thread', None) is None or self._stop.is_set():
@@ -838,12 +854,14 @@ class V2Daemon:
         with self._owner_read_gap_lock:
             if not is_cancelled():
                 self._owner_read_gap = gap
+                self._desktop_delivery_changed(gap.owner)
         try:
             yield
         finally:
             with self._owner_read_gap_lock:
                 if self._owner_read_gap is gap:
                     self._owner_read_gap = None
+                    self._desktop_delivery_changed(gap.owner)
 
     def _foreground_read_status(self, message_id):
         if not hasattr(self, '_owner_read_gap_lock'):
@@ -900,6 +918,7 @@ class V2Daemon:
                             # Claim one slot at a time. The separate turn's
                             # scope stays fixed if the primary read returns.
                             gap.slot_available = False
+                            self._desktop_delivery_changed(gap.owner)
                         message_id = row['message_id']
                         try:
                             acquired = queue.claim_next(selector=MessageSelector(message_id=message_id),
@@ -911,6 +930,7 @@ class V2Daemon:
                             with self._owner_read_gap_lock:
                                 if self._owner_read_gap is gap:
                                     gap.slot_available = True
+                                    self._desktop_delivery_changed(gap.owner)
                 except Exception:
                     logger.warning('separate owner conversation could not be scheduled')
             self._stop.wait(self.poll_interval_sec)
@@ -1109,6 +1129,7 @@ class V2Daemon:
         task = None
         worker_claim = None
         scheduled_occurrence = False
+        local_origin = False
         try:
             gmail_approval_until = (datetime.fromtimestamp(deferred_resume['work_deadline_ms'] / 1000, tz=timezone.utc)
                                     if deferred_resume is not None and 'work_deadline_ms' in deferred_resume else None)
@@ -1134,6 +1155,8 @@ class V2Daemon:
             if secondary and (not separate or not local_origin or scheduled_occurrence):
                 raise RuntimeError('owner_separate_conversation_unavailable')
             self._activate_kill_switch_task(acquired, task, coordinator=coordinator)
+            if local_origin:
+                self._desktop_delivery_changed(task.user)
             cancelled = threading.Event()
             claim_lost = threading.Event()
             def is_cancelled(current_id=message_id, cancellation=cancelled):
@@ -1339,6 +1362,8 @@ class V2Daemon:
                 active = self._owner_active_conversations.get(message_id)
                 if active is not None and active[0] is worker_claim:
                     self._owner_active_conversations.pop(message_id, None)
+            if local_origin:
+                self._desktop_delivery_changed(acquired.claim_receipt.user_id)
 
     def owner_processing_ready(self) -> bool:
         return self.owner_processing_blocking_reason() is None
@@ -1385,12 +1410,7 @@ class V2Daemon:
         The socket handler authenticates the local peer; every candidate is
         revalidated again during enqueue and under the new task's live claim.
         """
-        import os
-        from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import (
-            owner_question_has_reply, owner_question_is_dismissed, resolve_owner_question,
-        )
-        from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_origin import consumed_schedule_question_locked
-        from alphonse.agent_v2.monitor import list_monitor_questions_locked
+        from .desktop_owner_views import delivered_questions_locked
         if not self.experimental_owner_only:
             raise ValueError('owner_question_context_unavailable')
         try:
@@ -1402,27 +1422,7 @@ class V2Daemon:
                 if admin is None:
                     return []
                 actor = str(admin['user_id'])
-                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='v2_trusted_owner_ingress'").fetchone() is None:
-                    return []
-                rows = conn.execute("""SELECT c.task_id FROM v2_task_checkpoints c
-                    JOIN v2_trusted_owner_ingress o ON o.message_id=c.task_id
-                    JOIN v2_conversation_events e ON e.source_message_id=('outbound:owner:' || c.task_id)
-                    WHERE c.owner_id=? AND o.owner_id=? AND o.peer_uid=? AND e.owner_user_id=?
-                    ORDER BY e.sequence DESC LIMIT 50""", (actor, actor, os.getuid(), actor)).fetchall()
-                result = []
-                for row in rows:
-                    try:
-                        _, question, digest = resolve_owner_question(conn, actor, row['task_id'])
-                    except ValueError:
-                        continue
-                    if (owner_question_is_dismissed(conn, actor, row['task_id'], digest)
-                            or consumed_schedule_question_locked(conn, actor, row['task_id'])):
-                        continue
-                    result.append({'message_id': row['task_id'], 'question': question,
-                                   'waiting_for_reply': not owner_question_has_reply(conn, actor, row['task_id'], digest)})
-                    if len(result) >= 10:
-                        break
-                return list_monitor_questions_locked(conn, actor) + result
+                return delivered_questions_locked(conn, actor)
         except sqlite3.Error as exc:
             raise ValueError('owner_question_context_unavailable') from exc
 
@@ -3411,12 +3411,23 @@ class V2Daemon:
         self._desktop_capabilities[normalized_client] = {
             str(catalog).strip() for catalog in catalogs if str(catalog).strip()
         } if isinstance(catalogs, list) else set()
-        events, next_sequence = self.activity_events_since(
-            after_sequence=activity_cursor,
-            integration_id="desktop",
-            channel_target=normalized_user,
-            limit=limit,
-        )
+        watched = capabilities.get("watchedViews")
+        if not self.experimental_owner_only or not isinstance(watched, list):
+            watched = []
+        if "activity" in watched:
+            events, next_sequence = [], activity_cursor
+        else:
+            events, next_sequence = self.activity_events_since(
+                after_sequence=activity_cursor,
+                integration_id="desktop",
+                channel_target=normalized_user,
+                limit=limit,
+            )
+            if self.experimental_owner_only and events:
+                # A fallback reader can replay the same retained journal.
+                from .desktop_activity import visible_activity
+                with self.runtime.conversation_store._connect() as conn:
+                    events = visible_activity(conn, normalized_user, [e for e in events if e["user"] == normalized_user])
         selector = OutboundSelector(integration_id="desktop", channel_target=normalized_user, status="pending")
         deliveries: list[dict[str, Any]] = []
         for _ in range(0 if self.experimental_owner_only else max(1, min(int(limit or 20), 100))):
@@ -3449,27 +3460,30 @@ class V2Daemon:
                     f"question:{question.question_id}"
                 ),
             })
-        ui_events, next_ui_sequence = self.ui_events_since(
-            after_sequence=ui_cursor,
-            user=normalized_user,
-            limit=limit,
-        )
-        if ALPHONSE_DESKTOP_CATALOG_ID in self._desktop_capabilities[normalized_client]:
-            ui_events = self._a2ui_task_progress_events(
-                events,
-                client_id=normalized_client,
+        if "activity" in watched:
+            ui_events, next_ui_sequence = [], ui_cursor
+        else:
+            ui_events, next_ui_sequence = self.ui_events_since(
+                after_sequence=ui_cursor,
                 user=normalized_user,
-                project_id=normalized_project,
-            ) + ui_events
-            ui_events = self._a2ui_scheduled_task_events(ui_events, project_id=normalized_project)
-            if not self.experimental_owner_only:
-                ui_events.extend(self._sync_question_surfaces(
+                limit=limit,
+            )
+            if ALPHONSE_DESKTOP_CATALOG_ID in self._desktop_capabilities[normalized_client]:
+                ui_events = self._a2ui_task_progress_events(
+                    events,
                     client_id=normalized_client,
                     user=normalized_user,
                     project_id=normalized_project,
-                ))
-        else:
-            ui_events = [item for item in ui_events if _event_name(item) != "scheduled_task_created"]
+                ) + ui_events
+                ui_events = self._a2ui_scheduled_task_events(ui_events, project_id=normalized_project)
+                if not self.experimental_owner_only:
+                    ui_events.extend(self._sync_question_surfaces(
+                        client_id=normalized_client,
+                        user=normalized_user,
+                        project_id=normalized_project,
+                    ))
+            else:
+                ui_events = [item for item in ui_events if _event_name(item) != "scheduled_task_created"]
         # Counts only: legacy TUI notifications may have ambiguous authority
         # or an uncertain delivery. Never expose their content or retry them.
         legacy_notifications = self.runtime.outbox.legacy_tui_unresolved_summary(normalized_user)
@@ -3477,6 +3491,12 @@ class V2Daemon:
             widget_response = {"widget_context_deferred": True}
         else:
             widget_response = {"widget_context": self.desktop_widget_context(normalized_user, capabilities.get("widgetIds"))}
+        status = {}
+        if "activity" not in watched:
+            work = self.active_work()
+            if self.experimental_owner_only and work.get("user") != normalized_user:
+                work = {}
+            status = {"active_work": work, "activity": self.activity_status(), "queue": self._inbound_queue_status()}
         return {
             "daemon_id": self.daemon_id,
             "daemon_changed": daemon_changed,
@@ -3488,8 +3508,8 @@ class V2Daemon:
             "next_ui_sequence": next_ui_sequence,
             "legacy_notification_review": legacy_notifications,
             "server_capabilities": self._a2ui.server_capabilities(),
-            "conversation_has_unseen_messages": self.runtime.conversation_store.user_has_unseen_messages(owner_user_id=normalized_user, local_date=day.isoformat(), start_utc=day_start.isoformat(), end_utc=day_end.isoformat()),
-            "status": {"active_work": self.active_work(), "activity": self.activity_status(), "queue": self._inbound_queue_status()},
+            "conversation_has_unseen_messages": "conversation" not in watched and self.runtime.conversation_store.user_has_unseen_messages(owner_user_id=normalized_user, local_date=day.isoformat(), start_utc=day_start.isoformat(), end_utc=day_end.isoformat()),
+            "status": status,
             "mascot": self.desktop_appearance_context(normalized_user),
             **widget_response,
         }
@@ -4481,7 +4501,7 @@ class V2Daemon:
 
     def _collect_activity_events(self) -> None:
         events = list(self.runtime.activity_events)
-        self.runtime.activity_events.clear()
+        del self.runtime.activity_events[:len(events)]
         for event in events:
             self._activity_event_sequence += 1
             self._activity_event_journal.append(
@@ -4510,6 +4530,7 @@ class V2Daemon:
         client_id: str,
         user: str,
         project_id: str,
+        request_positions: dict[str, tuple[str, int]] | None = None,
     ) -> list[dict[str, Any]]:
         """Emit task-progress cards only for the local admin's Desktop work."""
         admin = self.runtime.user_store.admin_user()
@@ -4526,12 +4547,15 @@ class V2Daemon:
             progress = event.get("progress") if isinstance(event.get("progress"), dict) else {}
             if not task_id or not progress or (project_id and str(progress.get("project_id") or "").strip() != project_id):
                 continue
-            request = self.runtime.conversation_store.event_for_source_message_id(
-                owner_user_id=user, source_message_id=f"inbound:{task_id}"
-            )
+            if request_positions is None:
+                request = self.runtime.conversation_store.event_for_source_message_id(
+                    owner_user_id=user, source_message_id=f"inbound:{task_id}"
+                )
+                created_at, sequence = (request.created_at, request.sequence) if request else ("", 0)
+            else:
+                created_at, sequence = request_positions.get(task_id, ("", 0))
             progress = {**progress, "updated_at": str(event.get("occurred_at") or ""),
-                        "request_created_at": request.created_at if request else "",
-                        "request_sequence": request.sequence if request else 0}
+                        "request_created_at": created_at, "request_sequence": sequence}
             rendered.extend({"event": _a2ui_custom(envelope)} for envelope in self._a2ui.task_progress(task_id, progress))
             known.add(task_id)
             if str(progress.get("status") or "") in {"completed", "done", "failed", "cancelled", "abandoned"}:
@@ -4584,7 +4608,7 @@ class V2Daemon:
 
     def _collect_ui_events(self) -> None:
         events = list(self.runtime.ui_events)
-        self.runtime.ui_events.clear()
+        del self.runtime.ui_events[:len(events)]
         for core_event in events:
             event_type = str(core_event.event_type or "")
             actor = _ui_event_user(core_event)
@@ -5220,7 +5244,10 @@ class V2Daemon:
 
     def _set_activity_status(self, state: str) -> None:
         with self._active_work_lock:
+            changed = self._activity_status.get("state") != state
             self._activity_status = {"state": state, "updated_at": datetime.now(timezone.utc).isoformat()}
+        if changed and hasattr(self.runtime.activity_events, "changed"):
+            self.runtime.activity_events.changed()
 
     def _set_active_work(self, queued: Any | None) -> None:
         with self._active_work_lock:

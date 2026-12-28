@@ -151,21 +151,26 @@ def list_steering(queue, *, owner, peer_uid):
             AND u.is_active=1 AND u.role IN ('admin','owner')''', (owner,)).fetchone() is None:
             raise PermissionError('owner_steer_unavailable')
         ensure_table(conn)
-        rows = conn.execute('''SELECT id,message_id,content,content_digest,status FROM v2_owner_steering
-            WHERE owner_id=? AND peer_uid=? AND status!='removed' ORDER BY sequence''', (owner, peer_uid)).fetchall()
-        result = []
-        for row in rows:
-            active = conn.execute('SELECT 1 FROM v2_inbound_messages WHERE message_id=?', (row['message_id'],)).fetchone() is not None
-            dependent = _has_dependents(conn, owner, row['message_id'])
-            can_remove = not active and not dependent
-            digest = hashlib.sha256((row['id'] + '\0' + row['content']).encode()).hexdigest()
-            valid = hmac.compare_digest(row['content_digest'], digest)
-            result.append({'id': row['id'], 'active_message_id': row['message_id'],
-                           'request_active': active, 'can_remove': can_remove,
-                           'prompt': row['content'] if valid else '',
-                           'status': row['status'] if valid else 'needs_attention',
-                           'remove_blocked_reason': 'dependent_followups' if dependent else ('request_unresolved' if active else None)})
-        return {'items': result}
+        return _list_steering_locked(conn, owner, peer_uid)
+
+
+def _list_steering_locked(conn, owner, peer_uid):
+    """The caller holds an authorized snapshot with the steering table present."""
+    rows = conn.execute('''SELECT id,message_id,content,content_digest,status FROM v2_owner_steering
+        WHERE owner_id=? AND peer_uid=? AND status!='removed' ORDER BY sequence''', (owner, peer_uid)).fetchall()
+    result = []
+    for row in rows:
+        active = conn.execute('SELECT 1 FROM v2_inbound_messages WHERE message_id=?', (row['message_id'],)).fetchone() is not None
+        dependent = _has_dependents(conn, owner, row['message_id'])
+        can_remove = not active and not dependent
+        digest = hashlib.sha256((row['id'] + '\0' + row['content']).encode()).hexdigest()
+        valid = hmac.compare_digest(row['content_digest'], digest)
+        result.append({'id': row['id'], 'active_message_id': row['message_id'],
+                       'request_active': active, 'can_remove': can_remove,
+                       'prompt': row['content'] if valid else '',
+                       'status': row['status'] if valid else 'needs_attention',
+                       'remove_blocked_reason': 'dependent_followups' if dependent else ('request_unresolved' if active else None)})
+    return {'items': result}
 
 
 def remove_steering(queue, *, owner, peer_uid, steering_id):

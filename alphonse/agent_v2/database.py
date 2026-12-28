@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import socket
 import sqlite3
 import threading
 import time
@@ -17,8 +18,91 @@ _LOCK_RETRY_COUNT = 0
 _LOCK_RETRY_GUARD = threading.Lock()
 
 
+# SQLite reports table/column accesses at statement preparation, including
+# triggers. Keep a conservative union for each connection's lifetime so a
+# cached statement never loses its dependencies on a later execution.
+_Accesses = set[tuple[str, str | None]]
+_OBSERVERS: dict[str, dict[socket.socket, _Accesses]] = {}
+_OBSERVER_LOCK = threading.Lock()
+
+
+def _track_writes(connection):
+    writes: _Accesses = set()
+
+    def record(action, table, column, database, source):
+        if action == sqlite3.SQLITE_UPDATE:
+            writes.add((table, column))
+        elif action == sqlite3.SQLITE_INSERT or action == sqlite3.SQLITE_DELETE:
+            writes.add((table, None))
+        return sqlite3.SQLITE_OK
+
+    connection.set_authorizer(record)
+    return writes
+
+
+@contextmanager
+def observe_commits(db_path, monitor):
+    """Wake a dedicated reader for commits touching its query dependencies.
+
+    These are hints only. Keep an independent check for external writers,
+    explicit SQL COMMIT, changes during discovery and lost notifications.
+    """
+    reads: _Accesses = set()
+
+    def record(action, table, column, database, source):
+        if action == sqlite3.SQLITE_READ:
+            reads.add((table, None))  # Insert or delete can change membership.
+            reads.add((table, column))
+        return sqlite3.SQLITE_OK
+
+    key = os.path.abspath(db_path)
+    reader, writer = socket.socketpair()
+    with reader, writer:
+        writer.setblocking(False)
+        monitor.set_authorizer(record)
+        with _OBSERVER_LOCK:
+            _OBSERVERS.setdefault(key, {})[writer] = reads
+        try:
+            yield reader
+        finally:
+            with _OBSERVER_LOCK:
+                del _OBSERVERS[key][writer]
+                if not _OBSERVERS[key]:
+                    del _OBSERVERS[key]
+            monitor.set_authorizer(None)
+
+
 class AlphonseSQLiteConnection(sqlite3.Connection):
     """Connection with bounded telemetry-producing retries after SQLite's busy wait."""
+
+    _path = ''
+    _writes: _Accesses | None = None
+
+    def _notify(self):
+        with _OBSERVER_LOCK:
+            targets = tuple(_OBSERVERS.get(self._path, {}).items())
+        for writer, reads in targets:
+            # Older connections have no write metadata. Always wake for them.
+            if self._writes and reads and self._writes.isdisjoint(reads):
+                continue
+            try:
+                writer.send(b'1')
+            except OSError:
+                pass  # Closed or a wake is already pending. Never block a writer.
+
+    def commit(self):
+        notify = bool(_OBSERVERS and self.in_transaction and self.total_changes)
+        super().commit()
+        if notify:
+            self._notify()
+
+    def __exit__(self, exc_type, exc, traceback):
+        # sqlite3's context manager commits internally, bypassing commit().
+        notify = bool(_OBSERVERS and exc_type is None and self.in_transaction and self.total_changes)
+        result = super().__exit__(exc_type, exc, traceback)
+        if notify:
+            self._notify()
+        return result
 
     def execute(self, sql: str, parameters=(), /):  # type: ignore[override]
         for attempt in range(3):
@@ -45,7 +129,11 @@ def connect_database(db_path: str | Path) -> sqlite3.Connection:
         timeout=DEFAULT_BUSY_TIMEOUT_MS / 1000,
         factory=AlphonseSQLiteConnection,
     )
-    return configure_connection(connection, persistent=True)
+    connection._path = os.path.abspath(path)
+    configure_connection(connection, persistent=True)
+    if connection._path in _OBSERVERS:
+        connection._writes = _track_writes(connection)
+    return connection
 
 
 def configure_connection(connection: sqlite3.Connection, *, persistent: bool) -> sqlite3.Connection:

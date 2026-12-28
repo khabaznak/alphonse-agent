@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const service = vi.hoisted(() => ({ dreamList: vi.fn(), dreamAction: vi.fn(), pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopParked: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), questions: vi.fn(), timezone: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), reconcile: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn(), diagnosticAction: vi.fn() }));
+const service = vi.hoisted(() => ({ dreamList: vi.fn(), dreamAction: vi.fn(), pollState: vi.fn(), workLog: vi.fn(), activeReadback: vi.fn(), activeWaiting: vi.fn(), ackDraft: vi.fn(), stopReadback: vi.fn(), stopParked: vi.fn(), stopConversation: vi.fn(), ingress: vi.fn(), followup: vi.fn(), steer: vi.fn(), followupList: vi.fn(), history: vi.fn(), markSeen: vi.fn(), questions: vi.fn(), timezone: vi.fn(), recoveryList: vi.fn(), drafts: vi.fn(), reconcile: vi.fn(), ownerStatus: vi.fn(), takeDraft: vi.fn(), optionalManagement: vi.fn(), diagnosticAction: vi.fn() }));
 vi.mock("./api", () => ({
   ensureDaemon: async () => {}, playAlertSound: async () => {}, showInFinder: async () => {}, stopDaemon: async () => {},
   optionalManagement: service.optionalManagement,
@@ -11,7 +11,7 @@ vi.mock("./api", () => ({
     if (method === "list_dream_suggestions") return service.dreamList();
     if (method === "dream_suggestion") return service.dreamAction(params);
     if (method === "current_user") return { onboarded: true, workspace_configured: true, user: { user_id: "fixture", display_name: "Fixture", role: "admin", is_active: true } };
-    if (method === "desktop_poll") return { next_sequence: 0, next_ui_sequence: 0, daemon_id: "fixture", active_owner_readback_message_id: params.include_owner_readback === true ? service.activeReadback() : undefined, active_owner_waiting_message_id: params.include_owner_waiting === true ? service.activeWaiting() : undefined, questions: [], events: [], deliveries: [], ui_events: [], status: { queue: { ready: 0, processing: 0 }, activity: { state: "idle" }, active_work: {} }, ...service.pollState() };
+    if (method === "desktop_poll") return { next_sequence: 0, next_ui_sequence: 0, daemon_id: "fixture", active_owner_readback_message_id: params.include_owner_readback === true ? service.activeReadback() : undefined, active_owner_waiting_message_id: params.include_owner_waiting === true ? service.activeWaiting() : undefined, questions: [], events: [], deliveries: [], ui_events: [], status: { queue: { ready: 0, processing: 0 }, activity: { state: "idle" }, active_work: {} }, ...service.pollState(params) };
     if (method === "experimental_owner_status") return params.message_id ? service.ownerStatus(params.message_id) : { processing_ready: true, owner_only: true, paused_legacy_requests: 0 };
     if (method === "experimental_owner_ingress") return service.ingress(params);
     if (method === "experimental_owner_take_draft") return service.takeDraft(params.message_id);
@@ -29,6 +29,7 @@ vi.mock("./api", () => ({
     if (method === "experimental_owner_steer_add") return service.steer(params);
     if (method === "desktop_integration_diagnostic_action" || method === "desktop_integration_diagnostic_cancel") return service.diagnosticAction(method, params);
     if (method === "desktop_conversation_history") return service.history();
+    if (method === "desktop_mark_conversation_seen") return service.markSeen(params);
     if (method === "experimental_owner_work_log") return service.workLog(params.message_id);
     if (method === "owner_scheduled_results_list") return { results: [] };
     if (method === "owner_reminder_list") return { reminders: [] };
@@ -69,7 +70,7 @@ describe("confirmed conversation sends", () => {
     service.pollState.mockReset(); service.workLog.mockReset();
     service.questions.mockReset(); service.questions.mockResolvedValue({ questions: [] });
     service.timezone.mockReset(); service.timezone.mockResolvedValue({ timezone: "UTC" });
-    service.followupList.mockResolvedValue({ items: [] }); service.history.mockReset(); service.history.mockResolvedValue({ messages: [] }); service.recoveryList.mockReset(); service.recoveryList.mockResolvedValue({ items: [] }); service.drafts.mockReset(); service.drafts.mockResolvedValue({ items: [] });
+    service.followupList.mockResolvedValue({ items: [] }); service.markSeen.mockReset(); service.history.mockReset(); service.history.mockResolvedValue({ messages: [] }); service.recoveryList.mockReset(); service.recoveryList.mockResolvedValue({ items: [] }); service.drafts.mockReset(); service.drafts.mockResolvedValue({ items: [] });
     service.reconcile.mockReset();
     service.followup.mockImplementation(async ({request_id}) => ({id: request_id, status: "queued"}));
     service.steer.mockImplementation(async ({request_id}) => ({id: request_id, status: "accepted"}));
@@ -364,6 +365,68 @@ describe("confirmed conversation sends", () => {
     }
   });
 
+  it("does not mark a concurrent arrival seen when a fallback read completes", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let seen = 0;
+    let committed = 0;
+    service.history.mockImplementation(async () => {
+      const messages = Array.from({ length: committed }, (_, i) => ({
+        id: String(i + 1), role: "assistant", content: "Garden update " + (i + 1),
+        created_at: new Date().toISOString(), sequence: i + 1,
+      }));
+      committed = Math.min(2, committed + 1); // Each of the first two reads loses a race.
+      return { messages, private_cards_checked: true };
+    });
+    service.markSeen.mockImplementation(params => { seen = params.through_sequence ?? committed; });
+    service.pollState.mockImplementation(() => ({ conversation_has_unseen_messages: seen < committed }));
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      for (let i = 0; i < 3; i++) await act(async () => { await vi.advanceTimersByTimeAsync(1000); await flush(); });
+      expect(service.markSeen.mock.calls.map(([params]) => params.through_sequence).slice(0, 3)).toEqual([0, 1, 2]);
+      expect(element.textContent).toContain("Garden update 2");
+    } finally {
+      await act(async () => root.unmount());
+      vi.useRealTimers();
+      element.remove();
+    }
+  });
+
+  it.each(["same", "replaced", "removed"])("binds a selected live question to its revision (%s)", async (change) => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const question = { message_id: "b".repeat(32), question: "Track picnic supplies?",
+      waiting_for_reply: true, question_revision: "a".repeat(64) };
+    service.questions.mockResolvedValue({ questions: [question] });
+    service.ingress.mockResolvedValue({ message_id: "5".repeat(32) });
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await flush(); });
+      const selector = element.querySelector('section[aria-label="Reply to a question"]')!;
+      await act(async () => selector.querySelector("summary")!.click());
+      await act(async () => selector.querySelector("button")!.click());
+      const editor = element.querySelector<HTMLTextAreaElement>('textarea[aria-label="Message Alphonse"]')!;
+      await act(async () => typeValue(editor, "Yes, please."));
+      if (change !== "same") service.questions.mockResolvedValue({ questions: change === "removed" ? []
+        : [{ ...question, question_revision: "c".repeat(64) }] });
+      await act(async () => { await vi.advanceTimersByTimeAsync(11000); await flush(); });
+      await act(async () => { editor.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })); await flush(); });
+      if (change === "same") {
+        expect(service.ingress).toHaveBeenCalledExactlyOnceWith({ prompt: "Yes, please.", reply_to_message_id: question.message_id,
+          require_pending_question: true, pending_question_text: question.question, pending_question_revision: question.question_revision });
+      } else {
+        expect(service.ingress).not.toHaveBeenCalled();
+        expect(editor.value).toBe("Yes, please.");
+        expect(element.textContent).toContain("This question changed or is no longer available.");
+      }
+    } finally {
+      await act(async () => root.unmount());
+      vi.useRealTimers();
+      element.remove();
+    }
+  });
+
   it.each(["en-US", "es-MX"])("refreshes the eligible questions immediately after Gmail ACK in %s", async (locale) => {
     vi.spyOn(navigator, "language", "get").mockReturnValue(locale);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
@@ -392,7 +455,11 @@ describe("confirmed conversation sends", () => {
       expect(hasOption(older.question)).toBe(true);
       expect(service.questions.mock.calls.length).toBe(originalReads);
       service.questions.mockResolvedValue({ questions: [unrelated] });
+      const historyReads = service.history.mock.calls.length;
+      service.history.mockResolvedValue({ private_cards_checked: true, messages: [] });
       await act(async () => { finish({ status: "client_acknowledged" }); await flush(); });
+      expect(service.history.mock.calls.length).toBeGreaterThan(historyReads);
+      expect(element.textContent).not.toContain("The newer refund email supplies the address.");
       expect(service.questions.mock.calls.length).toBe(originalReads + 1);
       expect(hasOption(older.question)).toBe(false);
       expect(hasOption(unrelated.question)).toBe(true);
@@ -1443,6 +1510,39 @@ describe("confirmed conversation sends", () => {
     expect(context.contains(textarea)).toBe(false);
     expect([...context.querySelectorAll("button")].filter((button) => button.textContent === "Restore draft")).toHaveLength(6);
     await act(async () => root.unmount()); element.remove();
+  });
+
+  it("replays retained progress from zero when deletion invalidates the legacy journal", async () => {
+    vi.useFakeTimers();
+    const now = new Date().toISOString();
+    const card = (id: string) => {
+      const surfaceId = "task-progress:" + id;
+      return [
+        { createSurface: { surfaceId, catalogId: "alphonse.desktop.catalog.v2" } },
+        { updateComponents: { surfaceId, components: [{ id: "summary", component: "Text", text: id }] } },
+        { updateDataModel: { surfaceId, path: "/", value: { task_id: id, status: "completed", updated_at: now } } },
+        { deleteSurface: { surfaceId } },
+      ].map(op => ({ event: { type: "CUSTOM", name: "a2ui.envelope", value: { version: "v0.9.1", ...op } } }));
+    };
+    let revision = "";
+    service.pollState.mockImplementation(({ after_sequence }) => ({
+      conversation_deletion_revision: revision, next_sequence: 8,
+      ui_events: after_sequence ? [] : revision ? card("retained") : [...card("retained"), ...card("deleted")],
+    }));
+    const element = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(element);
+    try {
+      await act(async () => { root.render(<App />); await vi.advanceTimersByTimeAsync(850); });
+      expect(element.querySelector('[data-task-id="deleted"]')).toBeTruthy();
+      revision = now;
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(element.querySelector('[data-task-id="deleted"]')).toBeNull();
+      expect(element.querySelector('[data-task-id="retained"]')).toBeTruthy();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      vi.useRealTimers();
+    }
   });
 
   it("refreshes checked history when deletion is the only Conversation change", async () => {

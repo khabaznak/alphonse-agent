@@ -8,6 +8,11 @@ know whether a call is still needed. This is the smallest useful example of
 federation here. Independent installations cooperate by exchanging the few
 records their people have authorized.
 
+The [client synchronization design](client-synchronization.md) applies
+Decision 012 to personal devices, household commitments and requests across
+homes. It describes how a client recovers after missing an update and what
+it can show while the record owner is offline.
+
 **Today** the [conversation processor](../../alphonse/agent_v2/core/intelligence/simple_loop/owner_read_processor.py)
 checks owner claims. [Desktop IPC](../../alphonse/agent_v2/ipc.py) relies on
 the local OS account. The [household overview](../../alphonse/agent_v2/household.py)

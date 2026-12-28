@@ -299,3 +299,49 @@ The [federation design](design/household-federation.md) describes open
 implementation choices and the [Dojo scenarios](agent-loop/dojo-independent-living.md)
 describe the evidence needed. These decisions establish intent. They do
 not certify multi-person operation, remote access or assistance delivery.
+
+## Decision 012 — Event-driven clients and authoritative state synchronization
+
+**Status** Accepted design direction · December 27, 2026
+
+### Decision
+
+Give each record one authority. A personal daemon owns the person's private
+records. An optional household service owns shared commitments. A person
+can share a particular record across homes while retaining control of its
+source. Follow [Decision 010](#decision-010--personal-alphonse-and-optional-household-membership)
+and [Decision 011](#decision-011--household-coordination-and-delegated-judgment).
+
+Clients subscribe to authorized views, read a consistent snapshot and
+reconcile changes after interruption. Keep one versioned protocol across
+transports. Each service verifies the person, device and current permission
+for the operation and audience. Clients own local interaction state, including
+where a person is reading. Refresh only the affected view and withdraw
+protected content when access ends.
+
+Keep commands, observations and receipts distinct. A change notice tells
+a client to check the record. Only the responsible service can confirm a
+change to that record. Claims about delivery, human agreement or an external
+effect each require their own evidence. A reconnect must never silently
+repeat an uncertain action.
+
+### Rationale
+
+A phone can miss updates while asleep. A reader on Desktop can lose their
+place when a background refresh clears the screen. Both clients need a way
+to recover the current authorized state without replaying every intermediate
+event. The same approach lets two people see who accepted a pickup while
+keeping their calendars private.
+
+### Consequences
+
+Keep Tauri and the Python daemon. Move routine view refreshes from repeated
+client polling to change notifications in stages. Preserve delivery,
+recovery and cancellation throughout the migration. Keep the existing
+owner interface local. Remote access needs independent enrollment and
+authorization.
+
+The [synchronization design and phases](design/client-synchronization.md)
+propose how to implement this direction. The [Dojo plan](agent-loop/dojo-client-synchronization.md)
+defines the evidence needed at each phase. Transport choices for remote
+clients and release readiness remain open.

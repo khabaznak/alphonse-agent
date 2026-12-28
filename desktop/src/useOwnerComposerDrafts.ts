@@ -1,11 +1,12 @@
-import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { daemonRequest } from "./api";
 import type { OwnerConversation } from "./ownerConversation";
 import type { OwnerSavedDraft } from "./OwnerSavedDrafts";
 
 type Attempt = { draft: OwnerSavedDraft; text: string; conversation: OwnerConversation };
 
-export function useOwnerComposerDrafts(conversation: OwnerConversation | null, setPrompt: Dispatch<SetStateAction<string>>) {
+export function useOwnerComposerDrafts(conversation: OwnerConversation | null, setPrompt: Dispatch<SetStateAction<string>>,
+    watch?: { data?: { drafts: OwnerSavedDraft[] }; legacy: boolean }) {
   const current = useRef(conversation);
   current.current = conversation;
   const [snapshot, setSnapshot] = useState<{ conversation: OwnerConversation; items: OwnerSavedDraft[] }>();
@@ -14,8 +15,10 @@ export function useOwnerComposerDrafts(conversation: OwnerConversation | null, s
   const inFlight = useRef(false);
   const uncertain = useRef<Attempt | null>(null);
   const generation = useRef(0);
-  const loaded = !!conversation && snapshot?.conversation === conversation;
-  const drafts = loaded ? snapshot.items.filter(item => item.id !== sending) : [];
+  const legacy = watch?.legacy ?? true;
+  const receipts = legacy ? (snapshot?.conversation === conversation ? snapshot?.items : undefined) : watch?.data?.drafts;
+  const loaded = !!conversation && !!receipts;
+  const drafts = receipts?.filter(item => item.id !== sending) ?? [];
 
   const observe = useCallback((items: OwnerSavedDraft[]) => {
     const attempt = uncertain.current;
@@ -30,6 +33,16 @@ export function useOwnerComposerDrafts(conversation: OwnerConversation | null, s
     setNotice(previous => previous?.id && items.some(item => item.id === previous.id && item.resolution !== "unresolved")
       ? undefined : previous);
   }, [conversation, setPrompt]);
+
+  // A notification can beat a lost submit response. Recheck the immutable
+  // receipt after the attempt settles as well as when a new list arrives.
+  useEffect(() => {
+    if (!legacy && receipts && !sending) observe(receipts);
+  }, [legacy, receipts, sending, observe]);
+  useEffect(() => {
+    ++generation.current;
+    setSnapshot(undefined);
+  }, [conversation, legacy]);
 
   const refreshDrafts = useCallback(async () => {
     const request = generation.current;

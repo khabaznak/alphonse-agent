@@ -1,0 +1,19 @@
+.venv/bin/python -m pytest -qs tests/test_dojo_conversation_views.py tests/test_dojo_conversation_delivery.py tests/test_desktop_owner_views.py tests/test_owner_steering.py tests/test_owner_followups.py tests/test_owner_composer_drafts.py tests/test_dojo_held_followups.py tests/test_agent_v2_ipc.py tests/test_desktop_questions.py tests/test_dojo_desktop_views.py tests/test_dojo_reminder_watch.py tests/test_owner_conversation_deletion.py tests/test_agent_v2_conversations.py tests/test_conversation_read_projection.py tests/test_dojo_desktop_session.py tests/test_dojo_desktop_poll_retirement.py tests/test_dojo_owner_conversation_yield.py
+
+history commit to read 53.4 ms
+activity event to read 53.6 ms
+3.2s idle: 0 projections, 16.59 ms process CPU
+200 prior tasks: 46.8 ms wall, 2.8 ms process CPU, 1896 B
+2000 prior tasks: 4.2 ms wall, 4.3 ms process CPU, 1906 B
+lost notice recovery 3.063s
+external commit recovery 3.005s
+cancel during backpressure 0.005s
+30 unrelated writes plus one creation, 1 monitor projections
+cancel 190.7 ms, 8 cursor writes, one monitor read
+expire 8.2 ms, 20 cursor writes, one monitor read
+revoke 8.5 ms, 7 cursor writes, one monitor read
+lost_wake 2754.6 ms, 62 cursor writes, one monitor read
+calendar release to observed completion 305.3 ms
+S5b cancellation with four stalled reads: 1.6 ms
+
+224 passed in 116.49s (0:01:56)

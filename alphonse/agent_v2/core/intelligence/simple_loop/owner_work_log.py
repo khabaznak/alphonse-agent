@@ -600,6 +600,12 @@ def owner_work_log(queue, message_id: str, *, mcp_service=None) -> dict:
             status = state.get('status')
             if status not in {'running', 'blocked', 'completed', 'waiting_user', 'cancelled'}:
                 raise ValueError('owner_work_log_unavailable')
+            if status == 'cancelled':
+                from .owner_failure_recovery import confirmed_owner_cancellation
+                if not confirmed_owner_cancellation(conn, raw):
+                    # Retain the recorded observations without claiming a
+                    # settled outcome for an interrupted action or delivery.
+                    status = 'interrupted'
             failure = public_failure_code(state.get('blocker')) if status == 'blocked' else None
             reservations = checkpoint.get('budget', {}).get('reservations', {})
             parse_stages = sorted({stage for row in reservations.values()

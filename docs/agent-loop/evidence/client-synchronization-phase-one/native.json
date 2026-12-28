@@ -1,0 +1,832 @@
+{
+  "sha256": {
+    "alphonse/agent_v2/database.py": "ee7362cb9f39b4a888ddf88835337fbb34009a09c64342f844af561086faf5ce",
+    "alphonse/agent_v2/ipc.py": "24f01ad8b366cba4840044aa16b216b8eb49046ff8440c3d883420e8bd1643c9",
+    "alphonse/agent_v2/owner_reminder_snapshot.py": "2e4c41af70132294e184c7d5c8045d5b47f4bea8d6ab34a197aad31ef00c5300",
+    "alphonse/agent_v2/reminder_watch.py": "55d0b9ae069938caa15d194a3592b105d07da60cce38671894a9ccee5174e008",
+    "desktop/src/reminderWatch.ts": "8979d233a66ca40864a82eed19cc976637c80d15a1734632f3b5cd58f7fc668e",
+    "desktop/src/ReminderWidget.tsx": "b37ac98f3f3b5c4e98b614e1c41e1708fe37ba774c759a45a7a1aa19791b5eee",
+    "desktop/src-tauri/src/main.rs": "e699128dec644a5f0bae5cddadea4be3181bfe2d4be5f7e3c56fc5f0c9398e9f",
+    "desktop/src-tauri/src/reminder_watch.rs": "8562684e03cf10e4d0ba95415b7b571ae9d29c3872b8ceb33b091098cacd46e8",
+    "desktop/src/OwnerReminderGrants.tsx": "d841ff0ea22c35eb7afc860bd9721cdbb433b40e0b60b7f38acd1248f9efa694",
+    "desktop/src/reminderWidget.css": "4af07a72dc991ed9d31b877a6f561f8ac9e715a121356366f8846ac3cc516cc1"
+  },
+  "cases": {
+    "deny": {
+      "compact": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 2,
+          "watch_reminders": 2,
+          "notice.ready": 1,
+          "owner_reminder_list": 2,
+          "owner_reminder_watch_snapshot": 2,
+          "notice.changed": 1,
+          "notice.denied": 1
+        },
+        "events": [
+          {"ms": 457, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 586, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1360, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 568, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 760},
+          {"ms": 1719, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "interrupt"},
+          {"ms": 2722, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 0, "denied": true, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 1, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 7292, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 0, "denied": true, "generation": 2, "revision": 2, "op": "withheld", "rows": []},
+          {"ms": 7293, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 0, "denied": true, "generation": 2, "revision": 2, "history": ["", "Water the seedlings | Check the oven", ""], "navigationCount": 1, "op": "done"}
+        ]
+      },
+      "desktop": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 2,
+          "watch_reminders": 2,
+          "notice.ready": 1,
+          "owner_reminder_list": 2,
+          "owner_reminder_watch_snapshot": 2,
+          "notice.changed": 1,
+          "notice.denied": 1
+        },
+        "events": [
+          {"ms": 444, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 579, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1048, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 728, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 1120},
+          {"ms": 1415, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "interrupt"},
+          {"ms": 2417, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 0, "denied": true, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 1, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 6989, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 0, "denied": true, "generation": 2, "revision": 2, "op": "withheld", "rows": []},
+          {"ms": 6990, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 0, "denied": true, "generation": 2, "revision": 2, "history": ["", "Water the seedlings | Check the oven", ""], "navigationCount": 1, "op": "done"}
+        ]
+      }
+    },
+    "expiry": {
+      "compact": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 2,
+          "watch_reminders": 2,
+          "notice.ready": 1,
+          "owner_reminder_list": 2,
+          "owner_reminder_watch_snapshot": 2,
+          "notice.changed": 1,
+          "notice.denied": 1
+        },
+        "events": [
+          {"ms": 433, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 550, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1295, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 568, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 760},
+          {"ms": 1651, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "interrupt"},
+          {"ms": 1652, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 9778, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 0, "denied": true, "generation": 1, "revision": 2, "op": "withheld", "rows": []},
+          {"ms": 9779, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 0, "denied": true, "generation": 1, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "Water the seedlings", ""], "navigationCount": 1, "op": "done"}
+        ]
+      },
+      "desktop": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 2,
+          "watch_reminders": 2,
+          "notice.ready": 1,
+          "owner_reminder_list": 2,
+          "owner_reminder_watch_snapshot": 2,
+          "notice.changed": 1,
+          "notice.denied": 1
+        },
+        "events": [
+          {"ms": 429, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 527, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1021, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 728, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 1120},
+          {"ms": 1392, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "interrupt"},
+          {"ms": 1393, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 7973, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 0, "denied": true, "generation": 1, "revision": 2, "op": "withheld", "rows": []},
+          {"ms": 7973, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 0, "denied": true, "generation": 1, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "Water the seedlings", ""], "navigationCount": 1, "op": "done"}
+        ]
+      }
+    },
+    "local": {
+      "compact": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 2,
+          "watch_reminders": 1,
+          "notice.ready": 1,
+          "owner_reminder_list": 2,
+          "owner_reminder_watch_snapshot": 2,
+          "experimental_owner_cancel_schedule": 1,
+          "notice.changed": 1,
+          "notice.heartbeat": 1
+        },
+        "events": [
+          {"ms": 496, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 623, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1367, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 568, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 760},
+          {"ms": 1727, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "kept", "rows": ["Water the seedlings", "Check the oven"]},
+          {"ms": 1729, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "experimental_owner_cancel_schedule", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 3438, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0.9, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 3655, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "settled", "rows": ["Water the seedlings"], "violations": []},
+          {"ms": 3656, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "Water the seedlings"], "navigationCount": 1, "op": "done"}
+        ]
+      },
+      "desktop": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 2,
+          "owner_reminder_list": 2,
+          "watch_reminders": 1,
+          "notice.ready": 1,
+          "owner_reminder_watch_snapshot": 2,
+          "experimental_owner_cancel_schedule": 1,
+          "notice.changed": 1
+        },
+        "events": [
+          {"ms": 496, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 622, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1112, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 728, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 1120},
+          {"ms": 1472, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "kept", "rows": ["Water the seedlings", "Check the oven"]},
+          {"ms": 1474, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "experimental_owner_cancel_schedule", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 3177, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0.9, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 3401, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "settled", "rows": ["Water the seedlings"], "violations": []},
+          {"ms": 3402, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "Water the seedlings"], "navigationCount": 1, "op": "done"}
+        ]
+      }
+    },
+    "poll": {
+      "compact": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 10,
+          "owner_reminder_list": 10,
+          "owner_reminder_snapshot": 7,
+          "owner_reminder_ack": 2
+        },
+        "events": [
+          {"ms": 427, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 553, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 1303, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "height": 568, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 760},
+          {"ms": 1659, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 527, "op": "baseline", "rows": ["Water the seedlings", "Check the oven"], "timer": "29:59", "top": 180.203125, "windowScroll": 0},
+          {"ms": 5558, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 2, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 10559, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 3, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 15561, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 4, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 18168, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 4, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 527, "op": "idle", "rows": ["Water the seedlings", "Check the oven"], "timer": "29:43", "top": 180.203125, "windowScroll": 0},
+          {"ms": 18181, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 4, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "cancel"},
+          {"ms": 20563, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 5, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 21537, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 5, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 527, "op": "cancelled", "rows": ["Water the seedlings"], "timer": "29:41", "top": 180.203125, "violations": [], "windowScroll": 0},
+          {"ms": 21893, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 5, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "cue", "phase": "open-cue"},
+          {"ms": 25564, "cancellations": 0, "cues": 1, "acks": 0, "oldReads": 6, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 27791, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 27806, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "dismissed", "phase": "open-cue"},
+          {"ms": 28323, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "closed"},
+          {"ms": 28324, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "cue", "phase": "closed-cue"},
+          {"ms": 34104, "cancellations": 0, "cues": 2, "acks": 2, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "dismissed", "phase": "closed-cue"},
+          {"ms": 39631, "cancellations": 0, "cues": 2, "acks": 2, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "closedIdle"},
+          {"ms": 39631, "cancellations": 0, "cues": 2, "acks": 2, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "Water the seedlings", "", "Water the seedlings", ""], "navigationCount": 1, "op": "done"}
+        ],
+        "idle": {
+          "elapsed_ms": 16515,
+          "host": {
+            "cpu_s": 0.1,
+            "initial_KiB": 138592,
+            "end_KiB": 131648
+          },
+          "renderer": {
+            "cpu_s": 0.49,
+            "initial_KiB": 107968,
+            "end_KiB": 120832
+          },
+          "calls": {
+            "experimental_owner_status": 1,
+            "experimental_owner_questions": 1,
+            "desktop_poll": 17,
+            "experimental_owner_recovery_list": 1,
+            "experimental_owner_composer_list": 17,
+            "owner_commitment_review": 1,
+            "owner_timer_list": 8,
+            "owner_reminder_take": 3,
+            "owner_scheduled_results_list": 3,
+            "optional_management": 4,
+            "experimental_owner_steer_list": 17,
+            "owner_reminder_list": 3,
+            "owner_reminder_snapshot": 3,
+            "experimental_owner_followup_list": 17
+          },
+          "bytes": {
+            "experimental_owner_status": 211,
+            "experimental_owner_questions": 159,
+            "desktop_poll": 12410,
+            "experimental_owner_recovery_list": 184,
+            "experimental_owner_composer_list": 2771,
+            "owner_commitment_review": 145,
+            "owner_timer_list": 1320,
+            "owner_reminder_take": 426,
+            "owner_scheduled_results_list": 471,
+            "optional_management": 724,
+            "experimental_owner_steer_list": 2669,
+            "owner_reminder_list": 423,
+            "owner_reminder_snapshot": 1923,
+            "experimental_owner_followup_list": 2771
+          },
+          "cancellation_ms": 3356
+        }
+      },
+      "desktop": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 10,
+          "owner_reminder_list": 10,
+          "owner_reminder_snapshot": 7,
+          "owner_reminder_ack": 2
+        },
+        "events": [
+          {"ms": 427, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 543, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 1028, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "height": 728, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 1120},
+          {"ms": 1395, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 873, "op": "baseline", "rows": ["Water the seedlings", "Check the oven"], "timer": "30:00", "top": 180.203125, "windowScroll": 0},
+          {"ms": 5546, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 2, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 10547, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 3, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 15549, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 4, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 17908, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 4, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 873, "op": "idle", "rows": ["Water the seedlings", "Check the oven"], "timer": "29:43", "top": 180.203125, "windowScroll": 0},
+          {"ms": 17916, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 4, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "cancel"},
+          {"ms": 20551, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 5, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 20563, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 5, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 873, "op": "cancelled", "rows": ["Water the seedlings"], "timer": "29:41", "top": 180.203125, "violations": [], "windowScroll": 0},
+          {"ms": 20926, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 5, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "cue", "phase": "open-cue"},
+          {"ms": 25551, "cancellations": 0, "cues": 1, "acks": 0, "oldReads": 6, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 25908, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 25919, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "dismissed", "phase": "open-cue"},
+          {"ms": 26436, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "closed"},
+          {"ms": 26437, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "cue", "phase": "closed-cue"},
+          {"ms": 30918, "cancellations": 0, "cues": 2, "acks": 2, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "dismissed", "phase": "closed-cue"},
+          {"ms": 36420, "cancellations": 0, "cues": 2, "acks": 2, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "closedIdle"},
+          {"ms": 36420, "cancellations": 0, "cues": 2, "acks": 2, "oldReads": 7, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "Water the seedlings", "", "Water the seedlings", ""], "navigationCount": 1, "op": "done"}
+        ],
+        "idle": {
+          "elapsed_ms": 16509,
+          "host": {
+            "cpu_s": 0.13,
+            "initial_KiB": 136880,
+            "end_KiB": 130096
+          },
+          "renderer": {
+            "cpu_s": 0.68,
+            "initial_KiB": 118992,
+            "end_KiB": 129408
+          },
+          "calls": {
+            "experimental_owner_questions": 1,
+            "experimental_owner_status": 1,
+            "desktop_poll": 20,
+            "experimental_owner_recovery_list": 1,
+            "experimental_owner_composer_list": 20,
+            "owner_commitment_review": 1,
+            "owner_reminder_take": 3,
+            "owner_scheduled_results_list": 3,
+            "owner_timer_list": 8,
+            "optional_management": 4,
+            "experimental_owner_steer_list": 20,
+            "owner_reminder_list": 3,
+            "owner_reminder_snapshot": 3,
+            "experimental_owner_followup_list": 20
+          },
+          "bytes": {
+            "experimental_owner_questions": 159,
+            "experimental_owner_status": 211,
+            "desktop_poll": 14600,
+            "experimental_owner_recovery_list": 184,
+            "experimental_owner_composer_list": 3260,
+            "owner_commitment_review": 145,
+            "owner_reminder_take": 426,
+            "owner_scheduled_results_list": 471,
+            "owner_timer_list": 1320,
+            "optional_management": 724,
+            "experimental_owner_steer_list": 3140,
+            "owner_reminder_list": 423,
+            "owner_reminder_snapshot": 1923,
+            "experimental_owner_followup_list": 3260
+          },
+          "cancellation_ms": 2647
+        }
+      }
+    },
+    "privacy": {
+      "compact": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 1,
+          "owner_reminder_list": 1,
+          "watch_reminders": 2,
+          "notice.ready": 2,
+          "owner_reminder_watch_snapshot": 2
+        },
+        "events": [
+          {"ms": 445, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 544, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1302, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 568, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 760},
+          {"ms": 1319, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "blurred"},
+          {"ms": 1929, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "covered", "rows": []},
+          {"ms": 1932, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 2317, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 1, "history": ["", "Water the seedlings | Check the oven", "", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "done"}
+        ]
+      },
+      "desktop": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 1,
+          "watch_reminders": 2,
+          "notice.ready": 2,
+          "owner_reminder_list": 1,
+          "owner_reminder_watch_snapshot": 2
+        },
+        "events": [
+          {"ms": 442, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 545, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1038, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 728, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 1120},
+          {"ms": 1054, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "blurred"},
+          {"ms": 1663, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "covered", "rows": []},
+          {"ms": 1665, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 2037, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 1, "history": ["", "Water the seedlings | Check the oven", "", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "done"}
+        ]
+      }
+    },
+    "race": {
+      "compact": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 1,
+          "owner_reminder_list": 1,
+          "watch_reminders": 1,
+          "notice.ready": 1,
+          "owner_reminder_watch_snapshot": 2,
+          "notice.changed": 1
+        },
+        "events": [
+          {"ms": 457, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 572, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "race"},
+          {"ms": 927, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0.35, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 928, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1323, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "height": 568, "history": ["", "Water the seedlings"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings"], "width": 760},
+          {"ms": 1682, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "history": ["", "Water the seedlings"], "navigationCount": 1, "op": "done"}
+        ]
+      },
+      "desktop": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 1,
+          "watch_reminders": 1,
+          "notice.ready": 1,
+          "owner_reminder_list": 1,
+          "owner_reminder_watch_snapshot": 2,
+          "notice.changed": 1
+        },
+        "events": [
+          {"ms": 457, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 561, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "race"},
+          {"ms": 916, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0.35, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 917, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1045, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "height": 728, "history": ["", "Water the seedlings"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings"], "width": 1120},
+          {"ms": 1406, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "history": ["", "Water the seedlings"], "navigationCount": 1, "op": "done"}
+        ]
+      }
+    },
+    "receipt": {
+      "compact": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 2,
+          "owner_reminder_list": 2,
+          "watch_reminders": 2,
+          "notice.ready": 2,
+          "owner_reminder_watch_snapshot": 2,
+          "experimental_owner_cancel_schedule": 1
+        },
+        "events": [
+          {"ms": 848, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 982, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1725, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 568, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 760},
+          {"ms": 2085, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "kept", "rows": ["Water the seedlings", "Check the oven"]},
+          {"ms": 2340, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000002"},
+          {"ms": 3292, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "experimental_owner_cancel_schedule", "delayed": 1.2, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 4561, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "afterReceipt", "rows": ["Water the seedlings", "Restored plan"]},
+          {"ms": 4561, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "", "Water the seedlings | Restored plan"], "navigationCount": 1, "op": "done"}
+        ]
+      },
+      "desktop": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 2,
+          "watch_reminders": 2,
+          "notice.ready": 2,
+          "owner_reminder_list": 2,
+          "owner_reminder_watch_snapshot": 2,
+          "experimental_owner_cancel_schedule": 1
+        },
+        "events": [
+          {"ms": 847, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 987, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1483, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 728, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 1120},
+          {"ms": 1843, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "kept", "rows": ["Water the seedlings", "Check the oven"]},
+          {"ms": 2098, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000002"},
+          {"ms": 3046, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "experimental_owner_cancel_schedule", "delayed": 1.2, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 4322, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "afterReceipt", "rows": ["Water the seedlings", "Restored plan"]},
+          {"ms": 4323, "cancellations": 1, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "", "Water the seedlings | Restored plan"], "navigationCount": 1, "op": "done"}
+        ]
+      }
+    },
+    "restore": {
+      "compact": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 1,
+          "watch_reminders": 2,
+          "notice.ready": 2,
+          "owner_reminder_list": 1,
+          "owner_reminder_watch_snapshot": 3,
+          "notice.changed": 1
+        },
+        "events": [
+          {"ms": 409, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 670, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1330, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 568, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 760},
+          {"ms": 1685, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "interrupt"},
+          {"ms": 1938, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000002"},
+          {"ms": 2188, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "replacement", "rows": ["Water the seedlings", "Restored plan"]},
+          {"ms": 2690, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 1, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 3591, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "late", "rows": ["Water the seedlings", "Restored plan"]},
+          {"ms": 3949, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 2, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "", "Water the seedlings | Restored plan"], "navigationCount": 1, "op": "done"}
+        ]
+      },
+      "desktop": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 1,
+          "watch_reminders": 3,
+          "notice.ready": 3,
+          "owner_reminder_list": 1,
+          "owner_reminder_watch_snapshot": 4,
+          "notice.changed": 1
+        },
+        "events": [
+          {"ms": 407, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 664, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 680, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1150, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 728, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 1120},
+          {"ms": 1511, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "interrupt"},
+          {"ms": 1766, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 4, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000002"},
+          {"ms": 1781, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 4, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "replacement", "rows": ["Water the seedlings", "Restored plan"]},
+          {"ms": 2516, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 4, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 1, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 3183, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 4, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "late", "rows": ["Water the seedlings", "Restored plan"]},
+          {"ms": 3543, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 4, "peers": 1, "denied": false, "generation": 2, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "", "Water the seedlings | Restored plan"], "navigationCount": 1, "op": "done"}
+        ]
+      }
+    },
+    "retry": {
+      "compact": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 1,
+          "watch_reminders": 1,
+          "notice.ready": 1,
+          "owner_reminder_list": 1,
+          "owner_reminder_watch_snapshot": 3,
+          "notice.changed": 1,
+          "notice.heartbeat": 1
+        },
+        "events": [
+          {"ms": 455, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 577, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1366, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 568, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 760},
+          {"ms": 1369, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "interrupt"},
+          {"ms": 3577, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 3642, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "retried", "rows": ["Water the seedlings"]},
+          {"ms": 3999, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 1, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "", "Water the seedlings"], "navigationCount": 1, "op": "done"}
+        ]
+      },
+      "desktop": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 1,
+          "watch_reminders": 1,
+          "notice.ready": 1,
+          "owner_reminder_list": 1,
+          "owner_reminder_watch_snapshot": 3,
+          "notice.changed": 1,
+          "notice.heartbeat": 1
+        },
+        "events": [
+          {"ms": 448, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 580, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1074, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 728, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 1120},
+          {"ms": 1075, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "interrupt"},
+          {"ms": 3584, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 3600, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "retried", "rows": ["Water the seedlings"]},
+          {"ms": 3959, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 1, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "", "Water the seedlings"], "navigationCount": 1, "op": "done"}
+        ]
+      }
+    },
+    "rollback": {
+      "compact": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 1,
+          "watch_reminders": 1,
+          "notice.ready": 1,
+          "owner_reminder_list": 1,
+          "owner_reminder_watch_snapshot": 2,
+          "notice.changed": 1,
+          "owner_reminder_snapshot": 1
+        },
+        "events": [
+          {"ms": 444, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 561, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1312, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 568, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 760},
+          {"ms": 1673, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "interrupt"},
+          {"ms": 1927, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 2, "peers": 0, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 2678, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 2, "peers": 0, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 1, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 2854, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 2, "peers": 0, "denied": false, "generation": 2, "revision": 2, "op": "replacement", "rows": ["Water the seedlings", "Restored plan"]},
+          {"ms": 4257, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 2, "peers": 0, "denied": false, "generation": 2, "revision": 2, "op": "late", "rows": ["Water the seedlings", "Restored plan"]},
+          {"ms": 4613, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 2, "peers": 0, "denied": false, "generation": 2, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "", "Water the seedlings | Restored plan"], "navigationCount": 1, "op": "done"}
+        ]
+      },
+      "desktop": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 1,
+          "watch_reminders": 1,
+          "notice.ready": 1,
+          "owner_reminder_list": 1,
+          "owner_reminder_watch_snapshot": 2,
+          "notice.changed": 1,
+          "owner_reminder_snapshot": 1
+        },
+        "events": [
+          {"ms": 421, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 527, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1029, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 728, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 1120},
+          {"ms": 1392, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "interrupt"},
+          {"ms": 1647, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 2, "peers": 0, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_snapshot", "delayed": 0, "sourceRevision": null, "sourceGeneration": null},
+          {"ms": 1665, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 2, "peers": 0, "denied": false, "generation": 2, "revision": 2, "op": "replacement", "rows": ["Water the seedlings", "Restored plan"]},
+          {"ms": 2398, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 2, "peers": 0, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 1, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 3068, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 2, "peers": 0, "denied": false, "generation": 2, "revision": 2, "op": "late", "rows": ["Water the seedlings", "Restored plan"]},
+          {"ms": 3427, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 1, "watchReads": 2, "peers": 0, "denied": false, "generation": 2, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "", "Water the seedlings | Restored plan"], "navigationCount": 1, "op": "done"}
+        ]
+      }
+    },
+    "wake": {
+      "compact": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 1,
+          "watch_reminders": 2,
+          "notice.ready": 2,
+          "owner_reminder_list": 1,
+          "owner_reminder_watch_snapshot": 2
+        },
+        "events": [
+          {"ms": 554, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 761, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1443, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 568, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 760},
+          {"ms": 1459, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "suspended"},
+          {"ms": 1460, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "cancel"},
+          {"ms": 1460, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "restart"},
+          {"ms": 1462, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000002"},
+          {"ms": 1476, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "awake", "rows": ["Water the seedlings"]},
+          {"ms": 1832, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "", "Water the seedlings"], "navigationCount": 1, "op": "done"}
+        ]
+      },
+      "desktop": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 1,
+          "watch_reminders": 2,
+          "notice.ready": 2,
+          "owner_reminder_list": 1,
+          "owner_reminder_watch_snapshot": 2
+        },
+        "events": [
+          {"ms": 583, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 762, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1250, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 728, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 1120},
+          {"ms": 1267, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "suspended"},
+          {"ms": 1270, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "cancel"},
+          {"ms": 1271, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 0, "denied": false, "generation": 1, "revision": 2, "op": "restart"},
+          {"ms": 1274, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000002"},
+          {"ms": 1288, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "op": "awake", "rows": ["Water the seedlings"]},
+          {"ms": 1645, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 2, "revision": 2, "history": ["", "Water the seedlings | Check the oven", "", "Water the seedlings"], "navigationCount": 1, "op": "done"}
+        ]
+      }
+    },
+    "watch": {
+      "compact": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 10,
+          "owner_reminder_list": 10,
+          "watch_reminders": 1,
+          "notice.ready": 1,
+          "owner_reminder_watch_snapshot": 5,
+          "notice.heartbeat": 8,
+          "notice.changed": 10,
+          "owner_reminder_ack": 2
+        },
+        "events": [
+          {"ms": 430, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 535, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1317, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 568, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 760},
+          {"ms": 1680, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 527, "op": "baseline", "rows": ["Water the seedlings", "Check the oven"], "timer": "29:59", "top": 180.203125, "windowScroll": 0},
+          {"ms": 18196, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 527, "op": "idle", "rows": ["Water the seedlings", "Check the oven"], "timer": "29:43", "top": 180.203125, "windowScroll": 0},
+          {"ms": 18204, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "cancel"},
+          {"ms": 18204, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 18220, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 527, "op": "cancelled", "rows": ["Water the seedlings"], "timer": "29:43", "top": 180.203125, "violations": [], "windowScroll": 0},
+          {"ms": 18574, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "silent"},
+          {"ms": 21558, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 1, "revision": 3, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 3, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 21566, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 1, "revision": 3, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 527, "op": "repaired", "rows": ["Water the seedlings", "Put out bread"], "timer": "29:40", "top": 180.203125, "windowScroll": 0},
+          {"ms": 21567, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 1, "revision": 3, "op": "burst"},
+          {"ms": 21918, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 4, "peers": 1, "denied": false, "generation": 1, "revision": 8, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0.35, "sourceRevision": 4, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 21920, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 5, "peers": 1, "denied": false, "generation": 1, "revision": 8, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 8, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 22226, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 5, "peers": 1, "denied": false, "generation": 1, "revision": 8, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 527, "op": "coalesced", "rows": ["Water the seedlings", "Wash dishes"], "timer": "29:39", "top": 180.203125, "windowScroll": 0},
+          {"ms": 22227, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 5, "peers": 1, "denied": false, "generation": 1, "revision": 8, "op": "cue", "phase": "open-cue"},
+          {"ms": 27508, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 0, "watchReads": 5, "peers": 1, "denied": false, "generation": 1, "revision": 8, "op": "dismissed", "phase": "open-cue"},
+          {"ms": 28026, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 0, "watchReads": 5, "peers": 0, "denied": false, "generation": 1, "revision": 8, "op": "closed"},
+          {"ms": 28026, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 0, "watchReads": 5, "peers": 0, "denied": false, "generation": 1, "revision": 8, "op": "cue", "phase": "closed-cue"},
+          {"ms": 33795, "cancellations": 0, "cues": 2, "acks": 2, "oldReads": 0, "watchReads": 5, "peers": 0, "denied": false, "generation": 1, "revision": 8, "op": "dismissed", "phase": "closed-cue"},
+          {"ms": 39334, "cancellations": 0, "cues": 2, "acks": 2, "oldReads": 0, "watchReads": 5, "peers": 0, "denied": false, "generation": 1, "revision": 8, "op": "closedIdle"},
+          {"ms": 39335, "cancellations": 0, "cues": 2, "acks": 2, "oldReads": 0, "watchReads": 5, "peers": 0, "denied": false, "generation": 1, "revision": 8, "history": ["", "Water the seedlings | Check the oven", "Water the seedlings", "Water the seedlings | Put out bread", "Water the seedlings | Wash dishes", ""], "navigationCount": 1, "op": "done"}
+        ],
+        "idle": {
+          "elapsed_ms": 16509,
+          "host": {
+            "cpu_s": 0.12,
+            "initial_KiB": 137488,
+            "end_KiB": 110976
+          },
+          "renderer": {
+            "cpu_s": 0.67,
+            "initial_KiB": 119120,
+            "end_KiB": 120256
+          },
+          "calls": {
+            "experimental_owner_status": 1,
+            "experimental_owner_questions": 1,
+            "desktop_poll": 21,
+            "experimental_owner_recovery_list": 1,
+            "experimental_owner_composer_list": 21,
+            "owner_commitment_review": 1,
+            "owner_timer_list": 8,
+            "owner_reminder_take": 3,
+            "owner_scheduled_results_list": 3,
+            "optional_management": 4,
+            "experimental_owner_steer_list": 21,
+            "owner_reminder_list": 3,
+            "experimental_owner_followup_list": 21,
+            "notice.heartbeat": 5
+          },
+          "bytes": {
+            "experimental_owner_status": 211,
+            "experimental_owner_questions": 159,
+            "desktop_poll": 15330,
+            "experimental_owner_recovery_list": 184,
+            "experimental_owner_composer_list": 3423,
+            "owner_commitment_review": 145,
+            "owner_timer_list": 1320,
+            "owner_reminder_take": 426,
+            "owner_scheduled_results_list": 471,
+            "optional_management": 724,
+            "experimental_owner_steer_list": 3297,
+            "owner_reminder_list": 423,
+            "experimental_owner_followup_list": 3423,
+            "watch": 435
+          },
+          "cancellation_ms": 16,
+          "repair_ms": 2992
+        }
+      },
+      "desktop": {
+        "passed": true,
+        "page_starts": 1,
+        "renderers": 1,
+        "calls": {
+          "owner_reminder_take": 9,
+          "owner_reminder_list": 9,
+          "watch_reminders": 1,
+          "notice.ready": 1,
+          "owner_reminder_watch_snapshot": 5,
+          "notice.heartbeat": 6,
+          "notice.changed": 10,
+          "owner_reminder_ack": 2
+        },
+        "events": [
+          {"ms": 426, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 0, "peers": 0, "denied": false, "generation": 1, "revision": 1, "op": "boot"},
+          {"ms": 534, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 1, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 1029, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "height": 728, "history": ["", "Water the seedlings | Check the oven"], "navigationCount": 1, "op": "visible", "rows": ["Water the seedlings", "Check the oven"], "width": 1120},
+          {"ms": 1387, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 873, "op": "baseline", "rows": ["Water the seedlings", "Check the oven"], "timer": "30:00", "top": 180.203125, "windowScroll": 0},
+          {"ms": 17900, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 873, "op": "idle", "rows": ["Water the seedlings", "Check the oven"], "timer": "29:43", "top": 180.203125, "windowScroll": 0},
+          {"ms": 17908, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 1, "peers": 1, "denied": false, "generation": 1, "revision": 1, "op": "cancel"},
+          {"ms": 17909, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 2, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 17924, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 873, "op": "cancelled", "rows": ["Water the seedlings"], "timer": "29:43", "top": 180.203125, "violations": [], "windowScroll": 0},
+          {"ms": 18279, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 2, "peers": 1, "denied": false, "generation": 1, "revision": 2, "op": "silent"},
+          {"ms": 18555, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 1, "revision": 3, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 3, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 18558, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 1, "revision": 3, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 873, "op": "repaired", "rows": ["Water the seedlings", "Put out bread"], "timer": "29:43", "top": 180.203125, "windowScroll": 0},
+          {"ms": 18559, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 3, "peers": 1, "denied": false, "generation": 1, "revision": 3, "op": "burst"},
+          {"ms": 18914, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 4, "peers": 1, "denied": false, "generation": 1, "revision": 8, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0.35, "sourceRevision": 4, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 18915, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 5, "peers": 1, "denied": false, "generation": 1, "revision": 8, "op": "reply", "method": "owner_reminder_watch_snapshot", "delayed": 0, "sourceRevision": 8, "sourceGeneration": "00000000000000000000000000000001"},
+          {"ms": 19228, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 5, "peers": 1, "denied": false, "generation": 1, "revision": 8, "cardScroll": 0, "connected": true, "control": "Conversation", "drawerScroll": 0, "focused": true, "left": 873, "op": "coalesced", "rows": ["Water the seedlings", "Wash dishes"], "timer": "29:42", "top": 180.203125, "windowScroll": 0},
+          {"ms": 19228, "cancellations": 0, "cues": 0, "acks": 0, "oldReads": 0, "watchReads": 5, "peers": 1, "denied": false, "generation": 1, "revision": 8, "op": "cue", "phase": "open-cue"},
+          {"ms": 20897, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 0, "watchReads": 5, "peers": 1, "denied": false, "generation": 1, "revision": 8, "op": "dismissed", "phase": "open-cue"},
+          {"ms": 21416, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 0, "watchReads": 5, "peers": 0, "denied": false, "generation": 1, "revision": 8, "op": "closed"},
+          {"ms": 21419, "cancellations": 0, "cues": 1, "acks": 1, "oldReads": 0, "watchReads": 5, "peers": 0, "denied": false, "generation": 1, "revision": 8, "op": "cue", "phase": "closed-cue"},
+          {"ms": 25908, "cancellations": 0, "cues": 2, "acks": 2, "oldReads": 0, "watchReads": 5, "peers": 0, "denied": false, "generation": 1, "revision": 8, "op": "dismissed", "phase": "closed-cue"},
+          {"ms": 31409, "cancellations": 0, "cues": 2, "acks": 2, "oldReads": 0, "watchReads": 5, "peers": 0, "denied": false, "generation": 1, "revision": 8, "op": "closedIdle"},
+          {"ms": 31409, "cancellations": 0, "cues": 2, "acks": 2, "oldReads": 0, "watchReads": 5, "peers": 0, "denied": false, "generation": 1, "revision": 8, "history": ["", "Water the seedlings | Check the oven", "Water the seedlings", "Water the seedlings | Put out bread", "Water the seedlings | Wash dishes", ""], "navigationCount": 1, "op": "done"}
+        ],
+        "idle": {
+          "elapsed_ms": 16509,
+          "host": {
+            "cpu_s": 0.13,
+            "initial_KiB": 138864,
+            "end_KiB": 109216
+          },
+          "renderer": {
+            "cpu_s": 0.63,
+            "initial_KiB": 118496,
+            "end_KiB": 122096
+          },
+          "calls": {
+            "experimental_owner_questions": 1,
+            "experimental_owner_status": 1,
+            "desktop_poll": 20,
+            "experimental_owner_recovery_list": 1,
+            "experimental_owner_composer_list": 20,
+            "owner_commitment_review": 1,
+            "owner_timer_list": 8,
+            "owner_scheduled_results_list": 3,
+            "owner_reminder_take": 3,
+            "optional_management": 4,
+            "experimental_owner_steer_list": 20,
+            "owner_reminder_list": 3,
+            "experimental_owner_followup_list": 20,
+            "notice.heartbeat": 5
+          },
+          "bytes": {
+            "experimental_owner_questions": 159,
+            "experimental_owner_status": 211,
+            "desktop_poll": 14600,
+            "experimental_owner_recovery_list": 184,
+            "experimental_owner_composer_list": 3260,
+            "owner_commitment_review": 145,
+            "owner_timer_list": 1320,
+            "owner_scheduled_results_list": 471,
+            "owner_reminder_take": 426,
+            "optional_management": 724,
+            "experimental_owner_steer_list": 3140,
+            "owner_reminder_list": 423,
+            "watch": 435,
+            "experimental_owner_followup_list": 3260
+          },
+          "cancellation_ms": 16,
+          "repair_ms": 279
+        }
+      }
+    }
+  }
+}

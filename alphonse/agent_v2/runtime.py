@@ -431,8 +431,9 @@ def build_runtime_host(
             respondent_user_id=respondent_user_id,
         ),
     )
-    ui_events: list[CoreUiEvent] = []
-    activity_events: list[CoreActivityEvent] = []
+    from .desktop_activity import EventBuffer
+    ui_events: list[CoreUiEvent] = EventBuffer()
+    activity_events: list[CoreActivityEvent] = EventBuffer()
     telemetry_events: list[dict[str, Any]] = []
     telemetry_sink = lambda event: _record_runtime_telemetry(telemetry_events, event)
     _append_router_telemetry_sink(inference, telemetry_sink)

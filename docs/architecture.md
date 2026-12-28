@@ -5,6 +5,11 @@ and mobile clients, see [Household federation](design/household-federation.md)
 and [Decisions 010 and 011](decisions.md#decision-010--personal-alphonse-and-optional-household-membership).
 The current conversation loop serves the authenticated owner.
 
+[Decision 012](decisions.md#decision-012--event-driven-clients-and-authoritative-state-synchronization)
+sets the direction for event-driven clients. The [synchronization design](design/client-synchronization.md)
+describes today's Desktop polling, the proposed protocol and the phased
+migration to subscriptions.
+
 ## Overview
 
 Alphonse is the agent runtime. It interprets messages, transitions state, and produces

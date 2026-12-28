@@ -91,41 +91,45 @@ class OwnerFollowups:
         with self.queue._connect() as conn:
             conn.execute('BEGIN IMMEDIATE')
             self._authorize(conn)
-            rows = conn.execute('''SELECT f.id,f.active_message_id,
-                CASE WHEN f.status='released' THEN COALESCE(e.content,'') ELSE f.prompt END AS prompt,
-                f.created_at,f.status FROM v2_owner_held_followups f
-                LEFT JOIN v2_conversation_events e ON e.owner_user_id=f.owner_id
-                  AND e.source_message_id=('inbound:' || f.id)
-                WHERE f.owner_id=? AND f.peer_uid=? AND f.status IN ('queued','released')
-                ORDER BY f.sequence''', (self.owner, self.peer_uid)).fetchall()
-            items = [dict(row) for row in rows]
-            from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import bind_owner_followup
-            for item in items:
-                item['can_remove'] = item['status'] == 'queued'
-                if item['status'] == 'queued':
-                    prior = conn.execute('''SELECT id FROM v2_owner_held_followups
-                        WHERE owner_id=? AND peer_uid=? AND active_message_id=? AND status='released'
-                          AND sequence < (SELECT sequence FROM v2_owner_held_followups WHERE id=?)
-                        ORDER BY sequence DESC LIMIT 1''',
-                        (self.owner, self.peer_uid, item['active_message_id'], item['id'])).fetchone()
-                    prior_id = prior['id'] if prior else item['active_message_id']
-                    item['predecessor_message_id'] = prior_id
-                    item['predecessor_active'] = conn.execute('SELECT 1 FROM v2_inbound_messages WHERE message_id=?', (prior_id,)).fetchone() is not None
-                    if not item['predecessor_active']:
-                        try:
-                            bind_owner_followup(conn, self.owner, prior_id)
-                        except ValueError:
-                            item['status'] = 'needs_attention'
-                    continue
-                pending = conn.execute('SELECT 1 FROM v2_inbound_messages WHERE message_id=?', (item['id'],)).fetchone()
-                if pending is not None:
-                    continue
-                try:
-                    bind_owner_followup(conn, self.owner, item['id'])
-                    item['status'] = 'completed'
-                except ValueError:
-                    item['status'] = 'needs_attention'
-            return {'items': items}
+            return self._list_locked(conn)
+
+    def _list_locked(self, conn):
+        """The caller holds an authorized snapshot with the holding table present."""
+        rows = conn.execute('''SELECT f.id,f.active_message_id,
+            CASE WHEN f.status='released' THEN COALESCE(e.content,'') ELSE f.prompt END AS prompt,
+            f.created_at,f.status FROM v2_owner_held_followups f
+            LEFT JOIN v2_conversation_events e ON e.owner_user_id=f.owner_id
+              AND e.source_message_id=('inbound:' || f.id)
+            WHERE f.owner_id=? AND f.peer_uid=? AND f.status IN ('queued','released')
+            ORDER BY f.sequence''', (self.owner, self.peer_uid)).fetchall()
+        items = [dict(row) for row in rows]
+        from alphonse.agent_v2.core.intelligence.simple_loop.owner_clarification import bind_owner_followup
+        for item in items:
+            item['can_remove'] = item['status'] == 'queued'
+            if item['status'] == 'queued':
+                prior = conn.execute('''SELECT id FROM v2_owner_held_followups
+                    WHERE owner_id=? AND peer_uid=? AND active_message_id=? AND status='released'
+                      AND sequence < (SELECT sequence FROM v2_owner_held_followups WHERE id=?)
+                    ORDER BY sequence DESC LIMIT 1''',
+                    (self.owner, self.peer_uid, item['active_message_id'], item['id'])).fetchone()
+                prior_id = prior['id'] if prior else item['active_message_id']
+                item['predecessor_message_id'] = prior_id
+                item['predecessor_active'] = conn.execute('SELECT 1 FROM v2_inbound_messages WHERE message_id=?', (prior_id,)).fetchone() is not None
+                if not item['predecessor_active']:
+                    try:
+                        bind_owner_followup(conn, self.owner, prior_id)
+                    except ValueError:
+                        item['status'] = 'needs_attention'
+                continue
+            pending = conn.execute('SELECT 1 FROM v2_inbound_messages WHERE message_id=?', (item['id'],)).fetchone()
+            if pending is not None:
+                continue
+            try:
+                bind_owner_followup(conn, self.owner, item['id'])
+                item['status'] = 'completed'
+            except ValueError:
+                item['status'] = 'needs_attention'
+        return {'items': items}
 
     def remove(self, followup_id):
         followup_id = _id(followup_id)

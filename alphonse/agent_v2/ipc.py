@@ -329,6 +329,8 @@ class V2DaemonServer:
         self._accepting_handlers = False
         self._listener_running = False
         self._handlers: set[threading.Thread] = set()
+        from .reminder_watch import DesktopWatches
+        self._desktop_watches = DesktopWatches(daemon, self._watch_owner, self._watch_source)
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -362,6 +364,7 @@ class V2DaemonServer:
         with self._quiescence:
             self._accepting_handlers = False
             self._quiescence.notify_all()
+        self._desktop_watches.stop()
         if hasattr(self, '_oauth_loopback'):
             self._oauth_loopback.stop()
         mcp = getattr(getattr(self.daemon, 'runtime', None), 'mcp_management', None)
@@ -399,7 +402,7 @@ class V2DaemonServer:
         if not done:
             return False
         mcp = getattr(getattr(self.daemon, 'runtime', None), 'mcp_management', None)
-        for service in (oauth, mcp):
+        for service in (oauth, mcp, self._desktop_watches):
             if service is not None and (not callable(getattr(service, 'wait_quiescent', None))
                     or not service.wait_quiescent(None if deadline is None else max(0, deadline - time.monotonic()))):
                 return False
@@ -526,13 +529,16 @@ class V2DaemonServer:
                 elif isinstance(request, dict) and request.get('method') in {
                         'owner_reminder_create', 'owner_reminder_take', 'owner_reminder_ack',
                         'owner_reminder_series_create', 'owner_reminder_control', 'owner_reminder_monthly_preview',
-                        'owner_reminder_list', 'owner_reminder_snapshot', 'owner_reminder_cancel', 'owner_reminder_resolve', 'owner_reminder_lookup'}:
+                        'owner_reminder_list', 'owner_reminder_snapshot', 'owner_reminder_watch_snapshot',
+                        'owner_reminder_cancel', 'owner_reminder_resolve', 'owner_reminder_lookup'}:
                     result = self._owner_reminders(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
                         'owner_scheduled_results_list', 'owner_scheduled_result_ack'}:
                     result = self._owner_scheduled_delivery(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {'legacy_notification_list', 'legacy_notification_archive'}:
                     result = self._legacy_notification_review(connection, request)
+                elif isinstance(request, dict) and request.get('method') in {'desktop_view_snapshot', 'desktop_calendar_overlay'}:
+                    result = self._desktop_view_read(connection, request)
                 elif isinstance(request, dict) and request.get('method') == 'agenda':
                     self._local_peer_uid(connection)
                     result = self._dispatch(request, agenda_peer_verified=True)
@@ -547,7 +553,14 @@ class V2DaemonServer:
                     actor = self.daemon.runtime.user_store.admin_user()
                     if actor is None or actor.user_id != request['params'].get('user'):
                         raise PermissionError('desktop_private_history_unavailable')
+                    # A compatibility read can still contain protected cards.
+                    # Capture the next authority change before building history.
+                    from .desktop_views import history_deadline
+                    with self.daemon.runtime.queue._connect() as conn:
+                        deadline = history_deadline(conn, actor.user_id)
                     result = self._dispatch(request, desktop_private_verified=True)
+                    if deadline is not None:
+                        result['expires_at'] = deadline.isoformat()
                 elif (self.experimental_owner_ingress and getattr(self.daemon, 'experimental_owner_only', False) is True
                       and isinstance(request, dict) and request.get('method') == 'desktop_poll'
                       and isinstance(request.get('params'), dict)
@@ -562,13 +575,21 @@ class V2DaemonServer:
                                   if request['params'].get('include_owner_readback') is True
                                   else 'owner_waiting_status_unavailable')
                         raise PermissionError(reason)
+                    # Sample before reading the legacy journals. A deletion
+                    # racing the read must still invalidate the next poll.
+                    capabilities = request['params'].get('client_capabilities')
+                    watched = capabilities.get('watchedViews') if isinstance(capabilities, dict) else None
+                    deletion = None
+                    if request['params'].get('include_owner_waiting') is True and (
+                            not isinstance(watched, list) or 'conversation' not in watched or 'activity' not in watched):
+                        deletion = self.daemon.runtime.conversation_store.latest_deletion(owner_user_id=actor.user_id)
                     result = self._dispatch(request)
+                    if deletion is not None:
+                        result['conversation_deletion_revision'] = deletion
                     if request['params'].get('include_owner_readback') is True:
                         result['active_owner_readback_message_id'] = self.daemon.active_owner_readback_id(actor.user_id)
                     if request['params'].get('include_owner_waiting') is True:
                         result['active_owner_waiting_message_id'] = self.daemon.active_owner_waiting_id(actor.user_id)
-                        result['conversation_deletion_revision'] = self.daemon.runtime.conversation_store.latest_deletion(
-                            owner_user_id=actor.user_id)
                 else:
                     result = self._dispatch(request)
                 response = {"version": PROTOCOL_VERSION, "request_id": _request_id(request), "ok": True, "result": result}
@@ -712,6 +733,72 @@ class V2DaemonServer:
             raise PermissionError('owner_timer_unavailable')
         return timers.request(owner.user_id, request['method'], request.get('params'))
 
+    def _reminder_queue(self):
+        if not self.experimental_owner_ingress or getattr(self.daemon, 'experimental_owner_only', False) is not True:
+            raise PermissionError('owner_reminder_unavailable')
+        users = self.daemon.runtime.user_store
+        from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
+        queue = self.daemon.runtime.queue
+        if (type(queue) is not SQLiteMessageQueue or queue.experimental_claim_fencing is not True
+                or not users.db_path or users.db_path == ':memory:'
+                or os.path.realpath(str(users.db_path)) != os.path.realpath(str(queue.db_path))):
+            raise PermissionError('owner_reminder_unavailable')
+        return queue
+
+    def _owner_views_enabled(self):
+        return self.experimental_owner_ingress and getattr(self.daemon, 'experimental_owner_only', False) is True
+
+    def _watch_source(self, name):
+        from .desktop_views import OWNER_VIEWS
+        if name in OWNER_VIEWS:
+            if not self._owner_views_enabled():
+                raise PermissionError('desktop_view_denied')
+            return self._reminder_queue()
+        if name == 'reminders':
+            return self._reminder_queue()
+        users = self.daemon.runtime.user_store
+        if not users.db_path or users.db_path == ':memory:':
+            raise PermissionError('desktop_view_unavailable')
+        return users
+
+    def _watch_owner(self, connection, name):
+        source = self._watch_source(name)
+        self._local_peer_uid(connection)
+        users = self.daemon.runtime.user_store
+        owner = users.admin_user()
+        if owner is None or owner.is_active is not True or owner.role not in ('admin', 'owner') or not users.is_admin(owner.user_id):
+            raise PermissionError('owner_reminder_unavailable' if name == 'reminders' else 'desktop_view_denied')
+        return owner, source
+
+    def _desktop_view_read(self, connection, request):
+        from .desktop_views import validate_scope
+        params = request.get('params')
+        if type(request.get('version')) is not int or request['version'] != PROTOCOL_VERSION or not isinstance(params, dict):
+            raise ValueError('desktop_view_payload_denied')
+        if request['method'] == 'desktop_calendar_overlay':
+            from .agenda import desktop_calendar_overlay
+            owner, _ = self._watch_owner(connection, 'agenda')
+            if set(params) != {'actor_user_id', 'start_day', 'end_day'} or params['actor_user_id'] != owner.user_id:
+                raise PermissionError('desktop_view_denied')
+            scope = dict(start_day=params['start_day'], end_day=params['end_day'])
+            validate_scope('agenda', scope)
+            return desktop_calendar_overlay(self.daemon.runtime, owner.user_id, **scope,
+                                            enabled=getattr(self.daemon, 'experimental_owner_only', False) is True)
+        expected = {'user', 'view', 'scope', 'generation'}
+        if params.get('view') == 'activity' and 'base_revision' in params:
+            expected.add('base_revision')
+            if type(params['base_revision']) is not int or not 0 < params['base_revision'] < 2**53:
+                raise ValueError('desktop_view_payload_denied')
+        if set(params) != expected:
+            raise ValueError('desktop_view_payload_denied')
+        name, scope = params['view'], params['scope']
+        validate_scope(name, scope)
+        owner, source = self._watch_owner(connection, name)
+        if params['user'] != owner.user_id:
+            raise PermissionError('desktop_view_denied')
+        return self._desktop_watches.snapshot(source, owner.user_id, params['generation'], name, scope,
+                                              base_revision=params.get('base_revision'))
+
     def _owner_reminders(self, connection, request):
         """Restrict reminder mutation and pickup to the trusted local owner."""
         if not self.experimental_owner_ingress or getattr(self.daemon, 'experimental_owner_only', False) is not True:
@@ -725,6 +812,7 @@ class V2DaemonServer:
                     'owner_reminder_control': {'id', 'action', 'values', 'request_id'},
                     'owner_reminder_take': set(), 'owner_reminder_ack': {'id', 'token'},
                     'owner_reminder_list': set(), 'owner_reminder_snapshot': {'user'},
+                    'owner_reminder_watch_snapshot': {'user', 'generation'},
                     'owner_reminder_cancel': {'id'}, 'owner_reminder_resolve': {'id'},
                     'owner_reminder_lookup': {'request_id'}}[method]
         if isinstance(params, dict):
@@ -739,24 +827,18 @@ class V2DaemonServer:
                     expected.update({'month_day', 'preview'})
         if not isinstance(params, dict) or set(params) != expected:
             raise ValueError('owner_reminder_payload_denied')
-        self._local_peer_uid(connection)
-        users = self.daemon.runtime.user_store
-        owner = users.admin_user()
-        if owner is None or owner.is_active is not True or owner.role not in ('admin', 'owner') or not users.is_admin(owner.user_id):
-            raise PermissionError('owner_reminder_unavailable')
-        from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
-        queue = self.daemon.runtime.queue
-        if (type(queue) is not SQLiteMessageQueue or queue.experimental_claim_fencing is not True
-                or not users.db_path or users.db_path == ':memory:'
-                or os.path.realpath(str(users.db_path)) != os.path.realpath(str(queue.db_path))):
-            raise PermissionError('owner_reminder_unavailable')
+        owner, queue = self._watch_owner(connection, 'reminders')
+        if method == 'owner_reminder_watch_snapshot':
+            if params['user'] != owner.user_id:
+                raise PermissionError('owner_reminder_unavailable')
+            return self._desktop_watches.snapshot(queue, owner.user_id, params['generation'])
         if method == 'owner_reminder_snapshot':
             if params['user'] != owner.user_id:
                 raise PermissionError('owner_reminder_unavailable')
             from alphonse.agent_v2.owner_reminder_snapshot import reminder_snapshot
             return reminder_snapshot(queue, owner.user_id)
         from alphonse.agent_v2.owner_desktop_reminders import OwnerDesktopReminders
-        reminders = OwnerDesktopReminders(str(users.db_path))
+        reminders = OwnerDesktopReminders(str(queue.db_path))
         if method == 'owner_reminder_monthly_preview':
             return reminders.preview_monthly(owner.user_id, params['id'], params['local_time'], params['month_day'])
         if method == 'owner_reminder_series_create':
@@ -1580,7 +1662,15 @@ class V2DaemonServer:
                                'save_telegram_integration', 'save_discord_integration'}):
             raise RuntimeError('owner_only_operation_unavailable')
         if method == "ping":
-            return {"service": "alphonse-v2-daemon", "status": "ready"}
+            ready = {"service": "alphonse-v2-daemon", "status": "ready"}
+            from .desktop_views import OWNER_VIEWS, watch_enabled
+            if (set(params) == {"watch"} and watch_enabled(params["watch"])
+                    and (params["watch"] not in OWNER_VIEWS or self._owner_views_enabled())):
+                with self._quiescence:
+                    if self._accepting_handlers:
+                        self._desktop_watches.start(self.socket_path)
+                        ready["reminder_watch" if params["watch"] == "reminders" else "view_watch"] = 1
+            return ready
         if method == "runtime_identity":
             if params:
                 raise ValueError('runtime_identity_payload_denied')

@@ -6,6 +6,8 @@ from typing import Any
 from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER, ScheduledTaskRecord
 from alphonse.agent_v2.work_items import project_work_items
 
+from .owner_reminder_snapshot import schedule_deadline, visible_schedule
+
 
 _MEMBER_LIMIT = 100
 _PROJECT_LIMIT = 100
@@ -47,6 +49,7 @@ def work_dashboard(runtime: Any, event_store: Any, *, actor: str) -> dict[str, A
         return (owner == actor and not project_id) or project_id in owner_projects[owner]
 
     work = []
+    grant_deadlines = {}
     schedules = []
     summaries = {project_id: {"total": 0, "completed": 0} for project_id in projects}
     for owner in sorted(owner_projects, key=lambda owner: (owner != actor, owner)):
@@ -78,6 +81,8 @@ def work_dashboard(runtime: Any, event_store: Any, *, actor: str) -> dict[str, A
             for definition in definitions:
                 if not allowed(owner, definition.project_id):
                     continue
+                if not visible_schedule(runtime, actor, definition, grant_deadlines):
+                    continue
                 if len(schedules) < _RESULT_LIMIT:
                     schedules.append(_schedule(definition))
                 else:
@@ -101,7 +106,7 @@ def work_dashboard(runtime: Any, event_store: Any, *, actor: str) -> dict[str, A
     except Exception:
         unavailable.add("events")
 
-    return {
+    result = {
         "members": [{"user_id": user.user_id, "display_name": user.display_name} for user in members],
         "projects": [{"project_id": project.project_id, "owner_user_id": project.owner_user_id,
                       "name": project.name, "description": project.description, "visibility": project.visibility,
@@ -115,6 +120,7 @@ def work_dashboard(runtime: Any, event_store: Any, *, actor: str) -> dict[str, A
         "truncated": truncated or open_work_truncated,
         "unavailable": sorted(unavailable),
     }
+    return schedule_deadline(result, grant_deadlines, "schedules")
 
 
 def _schedule(task: ScheduledTaskRecord) -> dict[str, Any]:

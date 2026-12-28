@@ -45,6 +45,10 @@ const EVIDENCE_ROWS = {
     en: ["Earlier evidence", "Withheld", "Earlier evidence is unavailable for this request."],
     es: ["Evidencia anterior", "Retenida", "La evidencia anterior no está disponible para esta solicitud."],
   },
+  interrupted: {
+    en: ["Request", "Interrupted", "Work stopped before the outcome could be confirmed."],
+    es: ["Solicitud", "Interrumpida", "El trabajo se detuvo antes de que se pudiera confirmar el resultado."],
+  },
   cancelled: {
     en: ["Request", "Cancelled", "This request was cancelled."],
     es: ["Solicitud", "Cancelada", "Se canceló esta solicitud."],
@@ -60,13 +64,14 @@ const LABELS = {
 } as const;
 
 const STATUS_TONES: Partial<Record<EvidenceRow, "verified" | "uncertain" | "restricted">> = {
-  settings: "verified", connection_checked: "verified", settings_unverified: "uncertain",
+  interrupted: "uncertain", settings: "verified", connection_checked: "verified", settings_unverified: "uncertain",
   connection_failed: "uncertain", source_failed: "uncertain", source_pending: "uncertain",
   pending_tool: "uncertain", effect_unconfirmed: "uncertain", not_dispatched: "restricted", source_withheld: "restricted",
 };
 
 const SUMMARY = {
   cancelled: { en: "Cancelled", es: "Cancelada" },
+  interrupted: { en: "Outcome unconfirmed", es: "Resultado sin confirmar" },
   source_withheld: { en: "Evidence withheld", es: "Evidencia retenida" },
   effect_unconfirmed: { en: "Effect unconfirmed", es: "Efecto sin confirmar" },
   pending_tool: { en: "Tool request unconfirmed", es: "Solicitud de herramienta sin confirmar" },
@@ -132,6 +137,7 @@ export function conversationEvidence(log: {
   if (latest?.outcome === "effect_unconfirmed" || (log.activity?.unconfirmed_effect_count ?? 0) > 0) rows.add("effect_unconfirmed");
   if (log.status === "running" && log.activity?.pending_tool) rows.add("pending_tool");
   if (log.status === "cancelled") rows.add("cancelled");
+  if (log.status === "interrupted") rows.add("interrupted");
 
   const summaryRow = SUMMARY_ORDER.find((row) => rows.has(row));
   return { rows: [...rows], summary: summaryRow && SUMMARY[summaryRow][language] };

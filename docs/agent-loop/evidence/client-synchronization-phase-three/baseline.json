@@ -1,0 +1,264 @@
+{
+  "candidate": {
+    "src/App.tsx": "99cd95f30ef47609c3a700bb4aa71c946a6f06f995e7f9e25c495ab47c164473",
+    "src/useConversationScroll.ts": "d1a4915f8dbb9db33dfa2cf45c62575dcac749f58bac0fa65897a74339deb223",
+    "src/clientView.ts": "fe12c23f4cae8d6f22aab77dbeeb7e2e8aed33c253430198f138d6a954672ea2",
+    "src/ownerConversation.ts": "b818072a7f239c52a63f9789f7b34f83d5a1ba6aca9cdd1ee94159c6b648dc85",
+    "src/useOwnerComposerDrafts.ts": "18f35c61e0858a05de3d50844a63a1d2329d6091acfc9e43ba8a3066eb7a83c3",
+    "src/styles.css": "9efc1d8fb8c9485a33976e596b446a5577032fe6c915731748a41a6c897ab878",
+    "src-tauri/src/main.rs": "ddad6cdf0856a7c1d92fbb5ce1a2f9fc47d4f7887fbd450072fdb64ba03d29b5",
+    "src-tauri/src/reminder_watch.rs": "da0d65bf5ff015750d4851896ff77f9a25ca0d3c0169c17e28dfb6fd698adf9b"
+  },
+  "changedFiles": [
+    "src/useConversationScroll.ts",
+    "src/clientView.ts"
+  ],
+  "tested": 2,
+  "passed": 0,
+  "cases": {
+    "all/poll/compact": {
+      "passed": false,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "error": "Error: Interrupted reading or writing: anchor, scroll, top",
+      "arrivalMs": 8173,
+      "idle": {
+        "ms": 11211,
+        "calls": {
+          "experimental_owner_status": 1,
+          "experimental_owner_questions": 1,
+          "desktop_poll": 12,
+          "experimental_owner_recovery_list": 1,
+          "experimental_owner_composer_list": 12,
+          "owner_commitment_review": 1,
+          "owner_reminder_take": 2,
+          "owner_scheduled_results_list": 2,
+          "optional_management": 3,
+          "experimental_owner_steer_list": 12,
+          "owner_timer_list": 6,
+          "owner_reminder_list": 2,
+          "experimental_owner_followup_list": 12
+        },
+        "bytes": {
+          "experimental_owner_status": 211,
+          "experimental_owner_questions": 159,
+          "desktop_poll": 9276,
+          "experimental_owner_recovery_list": 184,
+          "experimental_owner_composer_list": 1956,
+          "owner_commitment_review": 240,
+          "owner_reminder_take": 284,
+          "owner_scheduled_results_list": 314,
+          "optional_management": 543,
+          "experimental_owner_steer_list": 1884,
+          "owner_timer_list": 990,
+          "owner_reminder_list": 282,
+          "experimental_owner_followup_list": 1956
+        },
+        "cpuSeconds": {
+          "renderer": 0.31,
+          "host": 0.05
+        },
+        "rssKiB": {
+          "renderer": [
+            84928,
+            85456
+          ],
+          "host": [
+            126816,
+            101616
+          ]
+        }
+      },
+      "baseline": {
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0
+        },
+        "anchor": 5.71875,
+        "connected": true,
+        "count": "",
+        "focused": true,
+        "left": 106,
+        "messages": 12,
+        "sameComposer": true,
+        "scroll": 400,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 465
+      },
+      "reading": {
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0
+        },
+        "anchor": -1091.28125,
+        "connected": true,
+        "count": "1",
+        "focused": true,
+        "left": 106,
+        "messages": 13,
+        "sameComposer": true,
+        "scroll": 1497,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 442,
+        "violations": [
+          "anchor",
+          "scroll",
+          "top"
+        ]
+      }
+    },
+    "all/poll/desktop": {
+      "passed": false,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "error": "Error: Interrupted reading or writing: anchor, scroll, top",
+      "arrivalMs": 7512,
+      "idle": {
+        "ms": 11214,
+        "calls": {
+          "experimental_owner_status": 1,
+          "experimental_owner_questions": 1,
+          "desktop_poll": 14,
+          "experimental_owner_recovery_list": 1,
+          "experimental_owner_composer_list": 14,
+          "owner_commitment_review": 1,
+          "owner_timer_list": 6,
+          "owner_reminder_take": 2,
+          "owner_scheduled_results_list": 2,
+          "optional_management": 3,
+          "experimental_owner_steer_list": 14,
+          "owner_reminder_list": 2,
+          "experimental_owner_followup_list": 14
+        },
+        "bytes": {
+          "experimental_owner_status": 211,
+          "experimental_owner_questions": 159,
+          "desktop_poll": 10822,
+          "experimental_owner_recovery_list": 184,
+          "experimental_owner_composer_list": 2282,
+          "owner_commitment_review": 240,
+          "owner_timer_list": 990,
+          "owner_reminder_take": 284,
+          "owner_scheduled_results_list": 314,
+          "optional_management": 543,
+          "experimental_owner_steer_list": 2198,
+          "owner_reminder_list": 282,
+          "experimental_owner_followup_list": 2282
+        },
+        "cpuSeconds": {
+          "renderer": 0.4,
+          "host": 0.07
+        },
+        "rssKiB": {
+          "renderer": [
+            82688,
+            83424
+          ],
+          "host": [
+            125568,
+            102544
+          ]
+        }
+      },
+      "baseline": {
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0
+        },
+        "anchor": 5.71875,
+        "connected": true,
+        "count": "",
+        "focused": true,
+        "left": 264,
+        "messages": 12,
+        "sameComposer": true,
+        "scroll": 400,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 625
+      },
+      "reading": {
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0
+        },
+        "anchor": -1091.28125,
+        "connected": true,
+        "count": "1",
+        "focused": true,
+        "left": 264,
+        "messages": 13,
+        "sameComposer": true,
+        "scroll": 1497,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 602,
+        "violations": [
+          "anchor",
+          "scroll",
+          "top"
+        ]
+      }
+    }
+  }
+}

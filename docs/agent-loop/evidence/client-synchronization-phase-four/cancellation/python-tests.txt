@@ -1,0 +1,13 @@
+tests/test_dojo_desktop_cancellation.py
+tests/test_dojo_desktop_session.py
+tests/test_dojo_conversation_delivery.py
+tests/test_dojo_desktop_poll_retirement.py
+tests/test_owner_failure_recovery.py
+tests/test_owner_failure_diagnostics.py
+tests/test_owner_work_log.py
+tests/test_owner_bash_recovery_visibility.py
+tests/test_owner_daemon_end_to_end.py
+tests/test_dojo_conversation_views.py
+tests/test_owner_conversational_reminder.py
+tests/test_owner_telegram_recovery_visibility.py
+tests/test_owner_conversational_schedule_cancel.py

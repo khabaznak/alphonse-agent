@@ -112,7 +112,7 @@ export function OwnerReminderGrants() {
       setError(params.action === "list" ? "Permissions unavailable." : "Change unconfirmed. Check the current permission before trying again.");
     } finally {
       setBusy(false);
-      if (params.action !== "list") window.dispatchEvent(new Event("owner-reminders-changed"));
+      if (params.action !== "list") window.dispatchEvent(new CustomEvent("owner-reminders-changed", { detail: "authority" }));
     }
   }
   return <details onToggle={event => {

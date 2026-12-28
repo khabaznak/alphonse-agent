@@ -289,6 +289,8 @@ export function ownerBusyFor(snapshot: { conversation: OwnerConversation | null;
 }
 
 type OwnerPollEvents = {
+  canPickUp?: () => boolean;
+  onPrivateHistory?: () => void;
   onDeferral?: (messageId: string, work: OwnerDeferral | undefined, changed: boolean) => void;
   onAcknowledged?: () => void;
 };
@@ -301,6 +303,12 @@ export class OwnerConversation {
 
   /** Background work stays in the polling set without blocking an independent request. */
   hasPending(): boolean { return this.blockingState() !== "idle"; }
+  // A lost status transition can delay a background or deferred answer too.
+  // Uncertain pickups and exhausted retries require explicit recovery.
+  needsStatusCheck(): boolean {
+    return [...this.pending.values()].some(item => !item.pickupStarted ||
+      (!!item.acknowledgementToken && !item.acknowledgementRetryAttempted && !item.acknowledgementInFlight));
+  }
   /** Identify work the user can address through the active composer. */
   isWorking(): boolean { return this.submitting || this.activeMessageId() !== undefined; }
   hasUncertainSubmission(): boolean { return this.submissionUncertain; }
@@ -318,7 +326,7 @@ export class OwnerConversation {
       && this.pending.get(messageId)?.foregroundYielded === true;
   }
 
-  /** Restore only a still-waiting message identified by the authenticated Desktop poll. */
+  /** Restore only a still-waiting message identified by the authenticated Desktop session. */
   async adoptWaiting(messageId: string): Promise<void> {
     if (!/^[0-9a-f]{32}$/.test(messageId) || this.hasPending() || this.pending.has(messageId)) return;
     const status = await this.request<StatusReply>("experimental_owner_status", { message_id: messageId });
@@ -385,7 +393,7 @@ export class OwnerConversation {
     } else if (blocked === "working") {
       throw new Error("Wait for the current conversation to finish.");
     }
-    if (blocked === "acknowledgement") throw new Error("The answer is shown. To finish saving it to conversation history, choose Retry saving answer.");
+    if (blocked === "acknowledgement") throw new Error("Desktop received the answer. To finish saving it to conversation history, choose Retry saving answer.");
     if (blocked === "uncertain") throw new Error("The previous message or answer could not be confirmed. Check the request in Conversation before trying again.");
     if ((pendingQuestion && !replyToMessageId)
         || (replyToMessageId !== undefined && !/^[0-9a-f]{32}$/.test(replyToMessageId))) {
@@ -534,6 +542,9 @@ export class OwnerConversation {
         ? "The answer could not be confirmed. It will not be fetched again automatically."
         : "This conversation needs attention; its result may be unavailable or unconfirmed.");
     }
+    // A status read can span a blur, authority change or reconnect.
+    // Leave a ready answer untouched until the live audience resumes.
+    if (events?.canPickUp && !events.canPickUp()) return false;
     // Mark locally before making the one-shot call, including if the network
     // fails after the server has durably started the response.
     pending.pickupStarted = true;
@@ -582,6 +593,10 @@ export class OwnerConversation {
     // The daemon checks these sources again during acknowledgement. Hold the
     // private contents until it confirms the history write.
     if (pending.privateDraftPending) await this.acknowledge(pending, events?.onAcknowledged);
+    if (events?.onPrivateHistory && (provider || pickup.private_history_read || pickup.private_gmail_count)) {
+      events.onPrivateHistory();
+      return false;
+    }
     if (provider) {
       const surface = decodePrivateProviderSurface(pickup.private_a2ui, pending.messageId, provider);
       const companion = surface ? decodePrivateCardCompanion(pickup.private_card_companion) : undefined;
@@ -626,7 +641,7 @@ export class OwnerConversation {
         ? "No se pudo confirmar la respuesta privada. Su contenido sigue oculto."
         : "The private reply could not be confirmed. Its contents are still hidden.");
     }
-    return new Error("The answer is shown, but saving it to conversation history could not be confirmed.");
+    return new Error("Desktop received the answer, but saving it to conversation history could not be confirmed.");
   }
 
   /** Retry only a previously received exact token; never repeat pickup or execution. */

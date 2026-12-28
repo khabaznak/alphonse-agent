@@ -41,7 +41,15 @@ class OwnerComposerDrafts(OwnerFollowups):
             count = conn.execute("""SELECT count(*) FROM v2_owner_composer_drafts
                 WHERE owner_id=? AND resolution!='submitted'""", (self.owner,)).fetchone()[0]
             if count >= 100:
-                raise ValueError('owner_draft_limit')
+                # A watch never persists receipts. Recover capacity at the
+                # writing boundary before refusing to save a new draft.
+                unresolved = conn.execute("""SELECT * FROM v2_owner_composer_drafts WHERE
+                    owner_id=? AND peer_uid=? AND resolution='unresolved'""", (self.owner, self.peer_uid)).fetchall()
+                for item in unresolved:
+                    if self._resolve(conn, item, explicit=False) == 'submitted':
+                        count -= 1
+                if count >= 100:
+                    raise ValueError('owner_draft_limit')
             conn.execute('INSERT INTO v2_owner_composer_drafts (id,owner_id,peer_uid,active_message_id,prompt) VALUES (?,?,?,?,?)',
                          (draft_id, self.owner, self.peer_uid, active_message_id, prompt))
             return {'id': draft_id, 'status': 'saved'}
@@ -50,15 +58,19 @@ class OwnerComposerDrafts(OwnerFollowups):
         with self.queue._connect() as conn:
             conn.execute('BEGIN IMMEDIATE')
             self._authorize(conn)
-            rows = conn.execute('''SELECT id,active_message_id,prompt,resolution FROM v2_owner_composer_drafts
-                WHERE owner_id=? AND peer_uid=? ORDER BY rowid''', (self.owner, self.peer_uid)).fetchall()
-            items = [dict(row) for row in rows]
-            for item in items:
-                if item['resolution'] == 'unresolved':
-                    item['resolution'] = self._resolve(conn, item, explicit=False)
-            return {'items': items}
+            return self._list_drafts_locked(conn, persist=True)
 
-    def _resolve(self, conn, draft, *, explicit):
+    def _list_drafts_locked(self, conn, *, persist=False):
+        """Watched reads derive submitted status without resolving the stored draft."""
+        rows = conn.execute('''SELECT id,active_message_id,prompt,resolution FROM v2_owner_composer_drafts
+            WHERE owner_id=? AND peer_uid=? ORDER BY rowid''', (self.owner, self.peer_uid)).fetchall()
+        items = [dict(row) for row in rows]
+        for item in items:
+            if item['resolution'] == 'unresolved':
+                item['resolution'] = self._resolve(conn, item, explicit=False, persist=persist)
+        return {'items': items}
+
+    def _resolve(self, conn, draft, *, explicit, persist=True):
         """A poll between save and acceptance must never close the request ID.
 
         The immutable content digest survives release and removal. Match it as
@@ -84,7 +96,8 @@ class OwnerComposerDrafts(OwnerFollowups):
             resolution = 'not_submitted'
         else:
             return 'unresolved'
-        conn.execute('UPDATE v2_owner_composer_drafts SET resolution=? WHERE id=?', (resolution, draft_id))
+        if persist:
+            conn.execute('UPDATE v2_owner_composer_drafts SET resolution=? WHERE id=?', (resolution, draft_id))
         return resolution
 
     def reconcile(self, draft_id):
@@ -106,9 +119,10 @@ class OwnerComposerDrafts(OwnerFollowups):
         with self.queue._connect() as conn:
             conn.execute('BEGIN IMMEDIATE')
             self._authorize(conn)
-            row = conn.execute('SELECT resolution FROM v2_owner_composer_drafts WHERE id=? AND owner_id=? AND peer_uid=?',
+            row = conn.execute('SELECT * FROM v2_owner_composer_drafts WHERE id=? AND owner_id=? AND peer_uid=?',
                                (draft_id, self.owner, self.peer_uid)).fetchone()
-            if row is None or row['resolution'] == 'unresolved':
+            if row is None or (row['resolution'] == 'unresolved'
+                               and self._resolve(conn, row, explicit=False) != 'submitted'):
                 raise ValueError('owner_draft_unresolved')
             conn.execute('INSERT OR IGNORE INTO v2_owner_composer_tombstones VALUES (?,?,?)',
                          (draft_id, self.owner, self.peer_uid))

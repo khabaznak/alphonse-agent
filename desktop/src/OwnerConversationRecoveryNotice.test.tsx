@@ -9,7 +9,7 @@ describe("conversation acknowledgement recovery", () => {
       <OwnerConversationRecoveryNotice state="acknowledgement" retrying={false} onRetry={() => {}} />
     </section>);
     expect(html).toContain("Please add apples");
-    expect(html).toContain("The answer is shown");
+    expect(html).toContain("Desktop received the answer");
     expect(html).toContain("Retry saving answer");
     expect(html).toContain('type="button"');
     expect(html).not.toContain("disabled");

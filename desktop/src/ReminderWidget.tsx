@@ -1,78 +1,10 @@
 import { useEffect, useState } from "react";
 import { ArrowUpRight, Bell, Send, Timer } from "lucide-react";
 import { daemonRequest } from "./api";
-import { INTEGRATION_AUTHORITY_CHANGED } from "./integrationDiagnostic";
+import { useReminders } from "./reminderWatch";
 import { duration } from "./ownerReminderTime";
 import type { TimerSession } from "./OwnerTimers";
 import "./reminderWidget.css";
-
-type Reminder = {
-  id: string; channel: "desktop" | "telegram"; message: string; due_at: string;
-  state: "pending" | "paused" | "offered" | "unconfirmed" | "accepted";
-  origin_at?: string; delegated?: boolean; activity?: string | null;
-};
-type Snapshot = { owner_id: string; items: Reminder[] };
-
-function checked(snapshot: Snapshot, owner: string) {
-  if (!snapshot || snapshot.owner_id !== owner || !Array.isArray(snapshot.items)
-      || new Set(snapshot.items.map(item => item.id)).size !== snapshot.items.length
-      || !snapshot.items.every(item => typeof item?.message === "string" && !!item.message.trim()
-        && Number.isFinite(Date.parse(item.due_at))
-        && (!item.origin_at || Number.isFinite(Date.parse(item.origin_at)))
-        && (item.channel === "desktop" ? /^[0-9a-f]{32}$/.test(item.id) && ["pending", "paused", "offered"].includes(item.state)
-          : item.channel === "telegram" && /^scheduled_task_[0-9a-f]{16}$/.test(item.id)
-            && ["pending", "accepted", "unconfirmed"].includes(item.state) && typeof item.delegated === "boolean"
-            && (item.activity == null || typeof item.activity === "string")))) throw new Error();
-  return snapshot;
-}
-
-// Read only while this view is visible. Timer cues stay with OwnerTimers and
-// the existing delivery workers remain the only consumers of reminder events.
-function useReminders(owner: string) {
-  const [snapshot, setSnapshot] = useState<Snapshot>();
-  const [failed, setFailed] = useState(false);
-  const [revision, reload] = useState(0);
-  useEffect(() => {
-    let generation = 0;
-    let timer: number;
-    async function read() {
-      const token = ++generation;
-      clearTimeout(timer);
-      if (document.hidden) return;
-      try {
-        const response = checked(await daemonRequest<Snapshot>("owner_reminder_snapshot", { user: owner }), owner);
-        if (generation !== token) return;
-        setSnapshot(response);
-        setFailed(false);
-      } catch {
-        if (generation !== token) return;
-        setSnapshot(undefined);
-        setFailed(true);
-      } finally {
-        if (generation === token) timer = window.setTimeout(read, 5000);
-      }
-    }
-    function invalidate() {
-      setSnapshot(undefined);
-      setFailed(false);
-      void read();
-    }
-    invalidate();
-    window.addEventListener(INTEGRATION_AUTHORITY_CHANGED, invalidate);
-    window.addEventListener("owner-reminders-changed", invalidate);
-    window.addEventListener("focus", invalidate);
-    document.addEventListener("visibilitychange", invalidate);
-    return () => {
-      ++generation;
-      clearTimeout(timer);
-      window.removeEventListener(INTEGRATION_AUTHORITY_CHANGED, invalidate);
-      window.removeEventListener("owner-reminders-changed", invalidate);
-      window.removeEventListener("focus", invalidate);
-      document.removeEventListener("visibilitychange", invalidate);
-    };
-  }, [owner, revision]);
-  return { items: snapshot?.owner_id === owner ? snapshot.items : undefined, failed, retry: () => reload(n => n + 1) };
-}
 
 function clock(at: number, timezone: string, now: number) {
   const date = new Date(at);
@@ -101,19 +33,38 @@ function TimerRow({ timer, now, timezone }: { timer: TimerSession; now: number; 
   </li>;
 }
 
-/** The Reminders tab already has editable Desktop rows. Show just the
- * private Telegram checks there, and all sources together in At hand. */
-export function ReminderWidget({ owner, timezone, sessions, manage, onConversation }: {
+type Props = {
   owner: string; timezone: string; sessions?: TimerSession[];
   manage?: (tab: "timers" | "reminders") => void; onConversation?: (originAt: string) => void;
+};
+
+/** Bind confirmations and late receipts to the original owner and session.
+ * A restored database can reuse the same reminder ID for another plan. */
+export function ReminderWidget(props: Props) {
+  const view = useReminders(props.owner);
+  return <ReminderView key={JSON.stringify([props.owner, view.generation])} {...props} view={view} />;
+}
+
+/** The Reminders tab already has editable Desktop rows. Show just the
+ * private Telegram checks there, and all sources together in At hand. */
+function ReminderView({ timezone, sessions, manage, onConversation, view }: Props & {
+  view: ReturnType<typeof useReminders>;
 }) {
-  const { items, failed, retry } = useReminders(owner);
+  const { items, failed, retry, refreshing } = view;
   const [now, setNow] = useState(Date.now);
   const [confirming, setConfirming] = useState("");
   const [busy, setBusy] = useState(false);
+  // A verified cancellation can precede its notice. Keep that action
+  // unavailable through delayed reads, until reconciliation or disconnect.
+  const [cancelled, setCancelled] = useState<string[]>([]);
+  useEffect(() => {
+    if (cancelled.some(id => !items?.some(item => item.id === id))) {
+      setCancelled(ids => ids.filter(id => items?.some(item => item.id === id)));
+    }
+  }, [items, cancelled]);
   const [notice, setNotice] = useState("");
   const inDrawer = !!manage;
-  const upcoming = items?.filter(item => inDrawer || item.channel === "telegram");
+  const upcoming = items?.filter(item => !cancelled.includes(item.id) && (inDrawer || item.channel === "telegram"));
   const counting = upcoming?.some(item => item.state === "pending");
   useEffect(() => {
     if (!counting) return;
@@ -126,12 +77,13 @@ export function ReminderWidget({ owner, timezone, sessions, manage, onConversati
     if (confirming && !items?.some(item => item.id === confirming && item.state === "pending")) setConfirming("");
   }, [items, confirming]);
   async function cancel(id: string) {
-    if (busy || confirming !== id) return;
+    if (busy || refreshing || confirming !== id) return;
     setBusy(true);
     try {
       const result = await daemonRequest<{scheduled_task_id: string; status: string; execution_may_have_started: boolean}>(
         "experimental_owner_cancel_schedule", { scheduled_task_id: id });
       if (result?.scheduled_task_id !== id || result.status !== "cancelled") throw new Error();
+      setCancelled(ids => [...ids, id]);
       setNotice(result.execution_may_have_started ? "Cancelled. A send already in progress may still arrive." : "Telegram reminder cancelled.");
     } catch {
       setNotice("Cancellation unconfirmed. Check the chat and current reminders before trying again.");
@@ -169,12 +121,12 @@ export function ReminderWidget({ owner, timezone, sessions, manage, onConversati
           {item.id === confirming ? <div className="reminder-widget-actions">
             <span>Cancel this Telegram alert?</span>
             <button disabled={busy} onClick={() => setConfirming("")}>Keep</button>
-            <button disabled={busy} onClick={() => void cancel(item.id)}>Yes, cancel</button>
+            <button disabled={busy} aria-disabled={refreshing || busy} onClick={() => void cancel(item.id)}>Yes, cancel</button>
           </div> : <div className="reminder-widget-actions">
-            {item.origin_at && onConversation && <button type="button" onClick={() => onConversation(item.origin_at!)}>
+            {item.origin_at && onConversation && <button type="button" aria-disabled={refreshing} onClick={() => { if (!refreshing) onConversation(item.origin_at!); }}>
               Conversation <ArrowUpRight aria-hidden="true" /></button>}
-            {telegram && item.state === "pending" && <button type="button" disabled={busy}
-              onClick={() => { setNotice(""); setConfirming(item.id); }}>Cancel alert</button>}
+            {telegram && item.state === "pending" && <button type="button" disabled={busy} aria-disabled={refreshing || busy}
+              onClick={() => { if (!refreshing) { setNotice(""); setConfirming(item.id); } }}>Cancel alert</button>}
           </div>}
         </li>;
       })}

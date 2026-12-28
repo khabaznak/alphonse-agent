@@ -567,6 +567,8 @@ class SQLiteConversationStore:
             conn.execute("""CREATE TABLE IF NOT EXISTS v2_conversation_tombstones (
                 event_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, deleted_at TEXT NOT NULL, source_digest TEXT NOT NULL
             ) STRICT""")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_v2_conversation_tombstones_owner_source "
+                         "ON v2_conversation_tombstones(owner_user_id, source_digest)")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_v2_conversation_events_scope ON v2_conversation_events(owner_user_id, project_id, sequence)")
             try:
                 conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS v2_conversation_fts USING fts5(event_id UNINDEXED, owner_user_id UNINDEXED, content, tokenize='unicode61')")

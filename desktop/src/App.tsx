@@ -34,7 +34,7 @@ import { ProjectActivityDialog } from "./ProjectActivityDialog";
 import { TaskProgressBubble } from "./TaskProgressBubble";
 import { AtHandDrawer, useAtHand } from "./AtHandDrawer";
 import { WIDGET_CATALOG, type DrawerState, type DrawerAction } from "./atHandState";
-import { FormEvent, KeyboardEvent, memo, ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, KeyboardEvent, memo, ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { ArrowUp, Plus, Search, X, CalendarClock, Bell, ChevronLeft, ChevronRight, FolderKanban, FolderOpen, Settings, UsersRound, Sparkles, MessageCircle, House, BriefcaseBusiness, PanelRightClose, PanelRightOpen, Palette, Wrench, Plug, Brain, Gauge, FileText, SlidersHorizontal } from "lucide-react";
 import { open as openFileDialog } from "@tauri-apps/plugin-dialog";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -76,6 +76,9 @@ import { desktopDiagnosticBehavior, type DesktopDiagnosticMode } from "./diagnos
 import { createDesktopNotifier, DESKTOP_NOTIFICATION_PREFERENCES_KEY, notificationForCompletion, notificationForQuestion, readDesktopNotificationPreferences, type DesktopNotificationPreferences } from "./desktopNotifications";
 import { readDismissedScheduledSurfaces, rememberDismissedScheduledSurface, withoutDismissedSurfaces, withoutSurface } from "./dismissedSurfaces";
 import { avatarState, avatarStateLabel, capdActivityLabel, canOpenSettingsSection, isCurrentDesktopAdmin, type Workspace, SETTINGS_SECTIONS } from "./layoutState";
+import { useDesktopSession } from "./desktopSession";
+import { useConversationViews } from "./conversationViews";
+import { activityStopped, type ActivitySnapshot } from "./activitySnapshot";
 import { DesktopPollCycle, pollForKnownUser, reconcileQuestionSurfaces, reuseQuestions, withoutTaskProgressSurfaces } from "./pollState";
 import { appendQueueSample, type QueueSample } from "./queueHistory";
 import type { ActivityEvent, ChatMessage, CodeModeSettings, MemorySettings, Project, Question, SystemOneSettings, WebToolsSettings } from "./types";
@@ -122,11 +125,15 @@ const killSwitchMessages = new Map([
   ["no_active_task", "Kill switch checked: no conversation task is running."],
 ]);
 
+// Never advance past a reply committed between this read and the cursor write.
+function markVisibleHistory(user: string, day: string, history: HistoryResponse) {
+  const through = history.messages.reduce((highest, item) => Math.max(highest, item.sequence || 0), 0);
+  return daemonRequest("desktop_mark_conversation_seen", { user, local_date: day, through_sequence: through });
+}
+
 export default function App({ diagnosticMode = "normal", diagnosticProjectId = "" }: { diagnosticMode?: DesktopDiagnosticMode; diagnosticProjectId?: string }) {
   const diagnosticBehavior = useMemo(() => desktopDiagnosticBehavior(diagnosticMode), [diagnosticMode]);
   const clientId = useRef(crypto.randomUUID()).current;
-  const sequence = useRef(0);
-  const uiSequence = useRef(0);
   const daemonId = useRef("");
   const delivered = useRef(new Set<string>());
   const conversationHistoryRequestRef = useRef(0);
@@ -335,9 +342,30 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const commitments = useCommitments(connected && user && isAdmin && ownerOnly ? JSON.stringify([user, reminderDaemon]) : "");
   const refreshCommitments = commitments.refresh;
   const [ownerRecoveryNotice, setOwnerRecoveryNotice] = useState<{ conversation: OwnerConversation | null; messageId: string; text: string }>();
+  const sessionEnabled = isAdmin && diagnosticMode === "normal";
+  const session = useDesktopSession(user, sessionEnabled);
+  const views = useConversationViews(user, conversationDay, connected && isAdmin && diagnosticBehavior.commitsPollResponses);
+  const viewsRef = useRef(views);
+  viewsRef.current = views;
+  const historyLegacy = !isAdmin || views.history.legacy;
+  const activityLegacy = !isAdmin || views.activity.legacy;
+  // Only an explicit unsupported result enables compatibility polling.
+  // Activity and history used fields of desktop_poll. Questions and saved
+  // work have their own list commands and can fall back independently.
+  const legacyCycle = !sessionEnabled || session.legacy || (!!session.data && (activityLegacy || historyLegacy));
+  const transport = useRef({ session, legacyCycle });
+  transport.current = { session, legacyCycle };
+  // A fallback reader has no surviving cards. Replay from the start of
+  // the retained journal and isolate polls already in flight on retirement.
+  const pollCursors = useMemo(() => ({ activity: 0, ui: 0, deletion: undefined as string | undefined }), [activityLegacy, user]);
+  const currentCursors = useRef(pollCursors);
+  currentCursors.current = pollCursors;
   const [ownerSteering, setOwnerSteering] = useState<{user: string; items: OwnerSteer[]}>({user: "", items: []});
   const [ownerFollowupSnapshot, setOwnerFollowupSnapshot] = useState<{ user: string; items: OwnerFollowup[] }>({ user: "", items: [] });
-  const ownerFollowups = ownerFollowupSnapshot.user === user ? ownerFollowupSnapshot.items : [];
+  const ownerFollowups = views.work.legacy
+    ? (ownerFollowupSnapshot.user === user ? ownerFollowupSnapshot.items : []) : views.work.data?.followups ?? [];
+  const steering = views.work.legacy
+    ? (ownerSteering.user === user ? ownerSteering.items : []) : views.work.data?.steering ?? [];
   const [conversationSendMode, setConversationSendMode] = useState<ConversationSendMode>("queue");
   useEffect(() => { setConversationSendMode(readConversationSendMode(window.localStorage, user)); }, [user]);
   const changeConversationSendMode = (mode: ConversationSendMode) => {
@@ -346,10 +374,23 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   };
   const [ownerAcknowledgementRetrying, setOwnerAcknowledgementRetrying] = useState(false);
   const [ownerClarificationNotice, setOwnerClarificationNotice] = useState("");
-  const [ownerQuestions, setOwnerQuestions] = useState<OwnerQuestion[]>([]);
-  const [ownerQuestionScope, setOwnerQuestionScope] = useState("");
+  const [legacyQuestions, setOwnerQuestions] = useState<OwnerQuestion[]>([]);
+  const [legacyQuestionScope, setOwnerQuestionScope] = useState("");
+  const ownerQuestions = views.questions.legacy ? legacyQuestions : views.questions.data ?? [];
+  const ownerQuestionScope = views.questions.legacy ? legacyQuestionScope : views.questions.data ? user : "";
   const [ownerReplyTarget, setOwnerReplyTarget] = useState("");
   const liveWorkReply = useRef<DashboardQuestion | undefined>(undefined);
+  const selectOwnerReply = useCallback((id: string) => {
+    const selected = ownerQuestions.find(item => item.message_id === id);
+    // Historical questions remain usable as context. Bind live decisions
+    // to the exact version selected, even when the replacement looks identical.
+    liveWorkReply.current = selected?.waiting_for_reply && selected.question_revision
+      ? { id, kind: "owner", message: selected.question, revision: selected.question_revision }
+      : undefined;
+    setOwnerReplyTarget(id);
+    setOwnerClarificationNotice("");
+    if (id) setFailedReference(null);
+  }, [ownerQuestions]);
   const [selectedQuestionContext, setSelectedQuestionContext] = useState<{ owner: string; id: string; title?: string }>();
   const [failedReferenceError, setFailedReferenceError] = useState("");
   const failedReferenceRemoveRef = useRef<HTMLButtonElement>(null);
@@ -365,7 +406,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   }>({ conversation: null, items: {} });
   const ownerConversationRef = useRef(ownerConversation);
   ownerConversationRef.current = ownerConversation;
-  const composerDrafts = useOwnerComposerDrafts(ownerConversation, setPrompt);
+  const composerDrafts = useOwnerComposerDrafts(ownerConversation, setPrompt, views.work);
   const {refreshDrafts} = composerDrafts;
   const ownerConversationBusy = ownerBusyFor(ownerBusySnapshot, ownerConversation);
   const setOwnerConversationBusy = useCallback((busy: boolean) => {
@@ -385,10 +426,13 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const showOwnerRequestFailure = (cause: OwnerRequestFailed) => {
     updateOwnerFailures((current) => {
       const other = current.filter((item) => item.messageId !== cause.messageId);
-      return cause.scheduleNotice ? other : [...other, { messageId: cause.messageId,
+      // A restored daemon may have an earlier checkpoint for the same ID.
+      // Cancellation belongs to authorized history, never local notice storage.
+      return cause.scheduleNotice || cause.failureCode === "cancelled" ? other : [...other, { messageId: cause.messageId,
         failureCode: cause.failureCode || "", dismissed: false, recovery: cause.recovery }];
     });
     if (cause.scheduleNotice) void refreshOwnerQuestions();
+    if (cause.failureCode === "cancelled") setConversationHasUnseenMessages(true);
     if (cause.partialReport || cause.scheduleNotice) {
       setMessages((current) => current.map((message) => message.id === cause.messageId
         ? { ...message, failure_code: cause.failureCode, failure_recovery: cause.partialReport,
@@ -410,6 +454,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         ownerConversationNotice.current = "";
         setError("");
         setConversationHasUnseenMessages(true);
+        void refreshOwnerRecovery();
         void refreshOwnerQuestions();
       }
     } catch (cause) {
@@ -466,6 +511,10 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     }
   }, [activeOwnerReadbackMessageId, connected, isAdmin, refreshOwnerRecovery]);
   const refreshOwnerQuestions = useCallback(async () => {
+    if (!viewsRef.current.questions.legacy) {
+      await viewsRef.current.questions.refresh();
+      return;
+    }
     const generation = ++ownerQuestionGeneration.current;
     try {
       const items = await listOwnerQuestions(daemonRequest);
@@ -490,10 +539,25 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       return;
     }
     void refreshOwnerRecovery();
-    void refreshOwnerQuestions();
-    const interval = window.setInterval(() => { void refreshOwnerRecovery(); void refreshOwnerQuestions(); void refreshCommitments(); }, 10000);
+    const interval = window.setInterval(() => { void refreshOwnerRecovery(); void refreshCommitments(); }, 10000);
     return () => { ++ownerRecoveryGeneration.current; ++ownerQuestionGeneration.current; window.clearInterval(interval); };
   }, [isAdmin, refreshOwnerRecovery, refreshOwnerQuestions, refreshCommitments, user]);
+  useEffect(() => {
+    if (!isAdmin || !views.questions.legacy) return;
+    void refreshOwnerQuestions();
+    const timer = window.setInterval(() => void refreshOwnerQuestions(), 10000);
+    return () => {
+      ++ownerQuestionGeneration.current;
+      setOwnerQuestionScope("");
+      window.clearInterval(timer);
+    };
+  }, [views.questions.legacy, refreshOwnerQuestions, isAdmin]);
+  useEffect(() => {
+    if (!views.work.legacy) {
+      setOwnerFollowupSnapshot({ user, items: [] });
+      setOwnerSteering({ user, items: [] });
+    }
+  }, [user, views.work.legacy]);
   const stopOwnerRequest = useCallback(async (messageId: string) => {
     if (ownerRecoveryStopping) return;
     const setNotice = (text: string) => {
@@ -578,8 +642,10 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   useEffect(() => { window.localStorage.setItem("alphonse.desktop.mascotMotion", String(mascotMotion)); }, [mascotMotion]);
   const [desktopNotifications, setDesktopNotifications] = useState<DesktopNotificationPreferences>(() => readDesktopNotificationPreferences(window.localStorage));
   const [diagnosticRenderTick, forceDiagnosticRender] = useState(0);
-  const currentAvatarState = avatarState(connected, error, ownerOnly ? "idle" : activity, ownerConversationBusy);
-  const currentAvatarStateLabel = avatarStateLabel(currentAvatarState);
+  const [ownerWorking, setOwnerWorking] = useState(false);
+  const currentAvatarState = avatarState(connected, error, ownerOnly ? (ownerWorking ? activity : "idle") : activity, ownerConversationBusy);
+  const currentAvatarStateLabel = views.activity.failed && currentAvatarState === "idle" ? "Activity unavailable"
+    : currentAvatarState === "doing" && ownerWorking ? "Working" : avatarStateLabel(currentAvatarState);
   conversationDayRef.current = conversationDay;
   timezoneRef.current = timezone;
 
@@ -621,26 +687,34 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   const pollScopeRef = useRef(pollScope);
   pollScopeRef.current = pollScope;
   const pollRunner = useRef(new DesktopPollCycle());
-  const polledMember = useRef("");
-  const widgetRequestPending = useRef(false);
+  const widgetReads = useRef(new DesktopPollCycle());
   const widgetSession = useRef(0);
-  const refreshWidgets = useCallback((expectedDaemon: string) => {
-    if (!expectedDaemon || widgetRequestPending.current) return;
-    widgetRequestPending.current = true;
-    const session = widgetSession.current;
-    const isCurrent = () => pollScopeRef.current === pollScope && widgetSession.current === session
+  useLayoutEffect(() => {
+    conversationDeletionRevision.current = "";
+    daemonId.current = "";
+    ++widgetSession.current;
+    setWidgetContext(undefined);
+  }, [user]);
+  const refreshWidgets = useCallback((expectedDaemon: string, catchUp = false) => {
+    if (!expectedDaemon) return;
+    const epoch = widgetSession.current;
+    const isCurrent = () => pollScopeRef.current === pollScope && widgetSession.current === epoch
       && daemonId.current === expectedDaemon && connectedRef.current;
-    void daemonRequest<{daemon_id: string; widget_context: WidgetContext | null}>("desktop_widget_context", {
-      user, widget_ids: drawerIdsRef.current,
-    }).then((reply) => {
-      if (!isCurrent() || reply?.daemon_id !== expectedDaemon
-          || (reply.widget_context && reply.widget_context.member !== user)) return;
-      const context = reply.widget_context ?? undefined;
-      setWidgetContext(context);
-      reconcileWidgets(context);
-    }, () => {
-      if (isCurrent()) setWidgetContext(undefined);
-    }).finally(() => { widgetRequestPending.current = false; });
+    void widgetReads.current.run(async () => {
+      if (!isCurrent()) return;
+      try {
+        const reply = await daemonRequest<{daemon_id: string; widget_context: WidgetContext | null}>("desktop_widget_context", {
+          user, widget_ids: drawerIdsRef.current,
+        });
+        if (!isCurrent() || reply?.daemon_id !== expectedDaemon
+            || (reply.widget_context && reply.widget_context.member !== user)) return;
+        const context = reply.widget_context ?? undefined;
+        setWidgetContext(context);
+        reconcileWidgets(context);
+      } catch {
+        if (isCurrent()) setWidgetContext(undefined);
+      }
+    }, catchUp);
   }, [pollScope, reconcileWidgets, user]);
 
   const invalidateConversationHistory = useCallback(() => {
@@ -667,17 +741,296 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     return () => window.removeEventListener(INTEGRATION_AUTHORITY_CHANGED, authorityChanged);
   }, [hasPrivateDiagnostic, hasImages, waitingForMaintenance, invalidateConversationHistory, refreshDiagnosticHistory]);
 
-  const pollOnce = useCallback(async () => {
-    const isCurrent = () => pollScopeRef.current === pollScope;
-    if (!isCurrent()) return;
-    if (polledMember.current !== user) {
-      polledMember.current = user;
-      conversationDeletionRevision.current = "";
-      sequence.current = 0;
-      uiSequence.current = 0;
-      daemonId.current = "";
+  const applyActivity = useCallback((response: ActivitySnapshot, daemonChanged: boolean, pendingQuestions: Question[], snapshot = false) => {
+    const polledAt = Date.now();
+    const historyMemberChanged = historyMemberRef.current !== user;
+    historyMemberRef.current = user;
+    setActivityMember(user);
+    setQueueHistory((current) => appendQueueSample(daemonChanged || historyMemberChanged ? [] : current, {
+      ready: response.status.queue?.ready || 0,
+      processing: response.status.queue?.processing || 0,
+    }, polledAt));
+    const cards = snapshot ? response.cards : undefined;
+    const newProgressTaskIds = cards?.ids ?? taskProgressIds(response.ui_events || []);
+    if (snapshot) setProgressTaskIds(newProgressTaskIds);
+    else if (newProgressTaskIds.length) {
+      setProgressTaskIds((current) => [...current, ...newProgressTaskIds.filter((taskId) => !current.includes(taskId))]);
+    }
+    const progressProjection = cards ?? projectTaskProgress(
+      snapshot ? {} : surfacesRef.current,
+      snapshot ? {} : archivedProgressRef.current,
+      response.ui_events || [],
+      activityStopped(response),
+    );
+    const previousProblems = problemStatesRef.current?.user === user ? problemStatesRef.current.statuses : null;
+    const currentProblems: Record<string, string> = {};
+    for (const [rawId, surface] of Object.entries({ ...progressProjection.surfaces, ...progressProjection.archived })) {
+      const taskId = rawId.replace(/^task-progress:/, "");
+      const status = String(surface.dataModel.status || "").toLowerCase();
+      currentProblems[taskId] = status;
+      if (!desktopNotifications.workProblems || !previousProblems || previousProblems[taskId] === status || (status !== "failed" && status !== "blocked")) continue;
+      const updated = String(surface.dataModel.updated_at || "");
+      void desktopNotifierRef.current.notify({ id: `problem:${taskId}:${status}:${updated}`, title: status === "failed" ? "Work failed" : "Work needs attention", body: String(surface.dataModel.title || surface.dataModel.goal || "Open Alphonse to review the work.") }, desktopNotifications);
+    }
+    problemStatesRef.current = { user, statuses: currentProblems };
+    archivedProgressRef.current = progressProjection.archived;
+    setArchivedProgress(progressProjection.archived);
+    const projectedSurfaces = withoutDismissedSurfaces(
+      reconcileQuestionSurfaces(progressProjection.surfaces, pendingQuestions),
+      dismissedScheduledSurfacesRef.current,
+    );
+    surfacesRef.current = projectedSurfaces;
+    setSurfaces(projectedSurfaces);
+    setOwnerWorking(response.status.activity.state === "working" || !!response.status.queue?.processing);
+    const latest = response.events.at(-1);
+    setActivity(capdActivityLabel(latest, response.status.queue?.processing ? "working" : response.status.activity.state || "idle"));
+  }, [user, desktopNotifications]);
+  const clearActivity = useCallback(() => {
+    surfacesRef.current = {};
+    archivedProgressRef.current = {};
+    setSurfaces({});
+    setArchivedProgress({});
+    setProgressTaskIds([]);
+    setActivity("idle");
+    setOwnerWorking(false);
+    setQueueHistory([]);
+  }, []);
+  useLayoutEffect(() => {
+    // An unsupported response can retire a live watch directly. A replay
+    // may omit previously visible tasks, so it starts from an empty view.
+    if (activityLegacy) clearActivity();
+  }, [activityLegacy, clearActivity, user]);
+  useLayoutEffect(() => {
+    if (activityLegacy) return;
+    const data = views.activity.data;
+    if (!data || data.daemon_id !== daemonId.current) clearActivity();
+    else applyActivity(data, false, [], true);
+  }, [views.activity.data, activityLegacy, applyActivity, clearActivity, reminderDaemon]);
+
+  type Connection = Pick<PollResponse, "daemon_id" | "daemon_changed" | "active_owner_readback_message_id" | "mascot">;
+  function changedDaemon(response: Connection) {
+    return Boolean(response.daemon_changed || (daemonId.current && response.daemon_id && daemonId.current !== response.daemon_id));
+  }
+  const acceptConnection = useCallback((response: Connection, replayActivity = false) => {
+    const daemonChanged = changedDaemon(response);
+    if (response.daemon_id) daemonId.current = response.daemon_id;
+    const readbackId = response.active_owner_readback_message_id;
+    setOwnerReadback((previous) => isAdmin && typeof readbackId === "string" && /^[0-9a-f]{32}$/.test(readbackId)
+      ? (previous?.user === user && previous.messageId === readbackId ? previous : { user, messageId: readbackId })
+      : undefined);
+    if (daemonChanged) {
+      invalidateConversationHistory();
       ++widgetSession.current;
       setWidgetContext(undefined);
+    }
+    if (daemonChanged || replayActivity) {
+      archivedProgressRef.current = {};
+      setArchivedProgress({});
+      setProgressTaskIds([]);
+      const retainedSurfaces = withoutTaskProgressSurfaces(surfacesRef.current);
+      surfacesRef.current = retainedSurfaces;
+      setSurfaces(retainedSurfaces);
+    }
+    const mustRefreshRecovery = !connectedRef.current || daemonChanged;
+    if (mustRefreshRecovery) {
+      setOwnerLiveDeferrals({ conversation: null, items: {} });
+      ++ownerRecoveryGeneration.current;
+      ++ownerQuestionGeneration.current;
+      setOwnerRecoveryCheck({user, state: "loading"});
+      setOwnerQuestionScope("");
+    }
+    connectedRef.current = true;
+    setConnected(true);
+    if (mustRefreshRecovery && isAdmin) {
+      void refreshOwnerRecovery();
+      if (viewsRef.current.questions.legacy) void refreshOwnerQuestions();
+    }
+    if (mustRefreshRecovery) setError(ownerConversationNotice.current);
+    setQuestionsMember(user);
+    setMascotContext(response.mascot || BASE_CONTEXT);
+    return mustRefreshRecovery;
+  }, [invalidateConversationHistory, isAdmin, refreshOwnerQuestions, refreshOwnerRecovery, user]);
+
+  const loseConnection = useCallback((cause: unknown) => {
+    if (connectedRef.current || conversationHistoryLoadingRef.current || messagesDuringHistoryRefresh.current) {
+      invalidateConversationHistory();
+    }
+    connectedRef.current = false;
+    ++widgetSession.current;
+    setWidgetContext(undefined);
+    ++ownerRecoveryGeneration.current;
+    ++ownerQuestionGeneration.current;
+    setOwnerRecoveryCheck({user, state: "loading"});
+    setOwnerQuestionScope("");
+    setOwnerReadback(undefined);
+    setConnected(false);
+    setMascotContext(BASE_CONTEXT);
+    setError(cause instanceof Error ? cause.message : "Daemon connection lost");
+    setActivity("idle");
+  }, [invalidateConversationHistory, user]);
+
+  useLayoutEffect(() => {
+    if (!sessionEnabled || !user || session.legacy) return;
+    if (session.data) {
+      acceptConnection(session.data);
+      setQuestions(current => current.length ? [] : current);
+    } else {
+      ++widgetSession.current;
+      setWidgetContext(undefined);
+      setOwnerReadback(undefined);
+      setMascotContext(BASE_CONTEXT);
+      if (session.failed) loseConnection(new Error(session.denied
+        ? "Desktop session access is unavailable." : "Daemon connection lost"));
+    }
+  }, [sessionEnabled, user, session.legacy, session.data, session.failed, session.denied, acceptConnection, loseConnection]);
+
+  // Widget bindings can include files and account permissions that do not
+  // emit journal events. Revalidate while a bound widget is in use.
+  const requestedWidgets = JSON.stringify(drawerIdsRef.current);
+  const liveWidgets = (atHandOpen || !!widgetItem) && drawerIdsRef.current.length > 0;
+  useEffect(() => {
+    const current = session.data;
+    if (legacyCycle || !current) return;
+    ++widgetSession.current;
+    refreshWidgets(current.daemon_id, true);
+    const timer = liveWidgets ? window.setInterval(() => refreshWidgets(current.daemon_id), 3000) : undefined;
+    return () => { ++widgetSession.current; window.clearInterval(timer); };
+  }, [legacyCycle, session.data, requestedWidgets, atHandOpen, liveWidgets, refreshWidgets]);
+
+  const checkOwner = useCallback(async (waiting: unknown, isCurrent: () => boolean) => {
+    if (ownerConversation && isCurrent()) {
+      try {
+        // Legacy polling owns these reads only after explicit negotiation.
+        if (viewsRef.current.work.legacy) {
+          try {
+            await refreshDrafts();
+            if (!isCurrent()) return;
+          } catch { /* Existing work can still be polled. */ }
+          try {
+            const steering = await daemonRequest<{items: OwnerSteer[]}>("experimental_owner_steer_list", {});
+            if (!isCurrent()) return;
+            if (ownerConversationRef.current === ownerConversation) setOwnerSteering({user, items: steering.items});
+          } catch { /* Existing work can still be polled. */ }
+        }
+        const waitingId = waiting;
+        if (isAdmin && typeof waitingId === "string" && ownerConversationRef.current === ownerConversation) {
+          try {
+            await ownerConversation.adoptWaiting(waitingId);
+          } catch { /* Existing work can still be polled. */ }
+        }
+        if (!isCurrent()) return;
+        // Follow-up discovery is independent of the original answer and its acknowledgement.
+        try {
+          const legacy = viewsRef.current.work.legacy;
+          const followupResult = legacy
+            ? await daemonRequest<{items: OwnerFollowup[]}>("experimental_owner_followup_list", {})
+            : { items: viewsRef.current.work.data?.followups ?? [] };
+          if (!isCurrent() || ownerConversationRef.current !== ownerConversation) return;
+          if (legacy !== viewsRef.current.work.legacy) return;
+          if (legacy) setOwnerFollowupSnapshot({ user, items: followupResult.items });
+          const released = followupResult.items.find((item) => item.status === "released");
+          if (released && !ownerConversation.hasPending()) await ownerConversation.adoptReleased(released.id);
+        } catch {
+          // Preserve the last list and continue pickup/acknowledgement of existing work.
+        }
+        if (!isCurrent()) return;
+        // A receipt can finish independently of rendering. Never append a
+        // delayed pickup to a retired audience or over a verified private
+        // history entry (for example after access was withdrawn during ACK).
+        const atPickup = viewsRef.current.history;
+        const acknowledgementRecovered = await ownerConversation.poll((messageId, answer, kind, committedEffect, privateReply, privateSurface, outlookInbox, mcpDraft, actionRecovery, privateCardCompanion, replyLanguage) => {
+          // Pickup belongs to the conversation owner. appendMessage checks
+          // the currently displayed day if the view changed during pickup.
+          const live = viewsRef.current.history;
+          if (!isCurrent() || ownerConversationRef.current !== ownerConversation ||
+              atPickup.legacy !== live.legacy || (!live.legacy &&
+                (!live.data || !atPickup.generation || atPickup.generation !== live.generation))) return;
+          if (actionRecovery) {
+            setMessages((current) => current.map((message) => message.id === messageId && message.role === "user"
+              ? { ...message, action_recovery: actionRecovery } : message));
+          }
+          appendMessage({
+            // Match the daemon's durable outbound:owner:<message_id> source
+            // identity so a later history refresh does not duplicate it.
+            id: `owner:${messageId}`, role: "assistant", content: answer,
+            created_at: new Date().toISOString(), project_id: "", committed_effect: committedEffect,
+            private_reply_owner: privateReply ? user : undefined,
+            private_reply_plain_text: privateReply === "gmail" || privateReply === "outlook" || privateReply === "mcp" || undefined,
+            private_reply_surface: privateSurface,
+            private_card_companion: privateCardCompanion, reply_language: replyLanguage,
+            private_outlook_inbox: outlookInbox,
+            private_mcp_setup_draft: mcpDraft,
+          });
+          setOwnerClarificationNotice(kind === "question"
+            ? "After the question is confirmed, select it below to include it in a new reply request."
+            : "");
+        }, {
+          canPickUp: () => {
+            const live = viewsRef.current.history;
+            return isCurrent() && ownerConversationRef.current === ownerConversation &&
+              (atPickup.legacy ? live.legacy : !!live.data && live.generation === atPickup.generation);
+          },
+          onPrivateHistory: () => {
+            // A delayed receipt can outlive a grant. Render only the
+            // checked history, including when running with an older peer.
+            if (!isCurrent() || ownerConversationRef.current !== ownerConversation) return;
+            if (viewsRef.current.history.legacy) {
+              invalidateConversationHistory();
+              setConversationHasUnseenMessages(true);
+            }
+          },
+          onDeferral: (messageId, work, changed) => {
+            if (!isCurrent() || ownerConversationRef.current !== ownerConversation) return;
+            setOwnerLiveDeferrals((current) => {
+              const items = current.conversation === ownerConversation ? current.items : {};
+              if (sameOwnerDeferral(items[messageId], work)) return current;
+              const updated = { ...items };
+              if (work) updated[messageId] = work;
+              else delete updated[messageId];
+              return { conversation: ownerConversation, items: updated };
+            });
+            if (!work) {
+              setOwnerRecoverySnapshot((current) => current.user === user ? { ...current,
+                items: current.items.filter((item) => item.message_id !== messageId || item.status !== "deferred") } : current);
+            }
+            if (changed) void refreshOwnerRecovery();
+          },
+          onAcknowledged: () => {
+            if (!isCurrent() || !connectedRef.current || ownerConversationRef.current !== ownerConversation) return;
+            // A reconnect can discover a ready answer just before this ACK.
+            // Supersede that read so it cannot leave a stale Show answer action.
+            void refreshOwnerRecovery();
+            void refreshOwnerQuestions();
+          },
+        });
+        if (!isCurrent() || ownerConversationRef.current !== ownerConversation) return;
+        setOwnerConversationBusy(ownerConversation.hasPending());
+        if (acknowledgementRecovered) {
+          ownerConversationNotice.current = "";
+          setError("");
+          setConversationHasUnseenMessages(true);
+        }
+      } catch (cause) {
+        if (!isCurrent() || ownerConversationRef.current !== ownerConversation) return;
+        setOwnerConversationBusy(ownerConversation.hasPending());
+        if (cause instanceof OwnerRequestFailed) {
+          showOwnerRequestFailure(cause);
+        } else {
+          ownerConversationNotice.current = cause instanceof Error ? cause.message : "Owner conversation needs attention.";
+          setError(ownerConversationNotice.current);
+        }
+      }
+    }
+  }, [appendMessage, invalidateConversationHistory, isAdmin, ownerConversation, refreshDrafts, refreshOwnerQuestions, refreshOwnerRecovery, setOwnerConversationBusy, user]);
+
+  const pollOnce = useCallback(async () => {
+    const { session: current, legacyCycle: compatibility } = transport.current;
+    const isCurrent = () => pollScopeRef.current === pollScope && transport.current.legacyCycle === compatibility
+      && transport.current.session.generation === current.generation;
+    if (!isCurrent()) return;
+    if (!compatibility) {
+      if (current.data && connectedRef.current && viewsRef.current.history.data) await checkOwner(current.data.active_owner_waiting_message_id, isCurrent);
+      return;
     }
     // Startup resolves the real owner asynchronously. Avoid polling with an
     // empty actor, which the daemon refuses for an onboarded household.
@@ -687,53 +1040,27 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         user,
         project_id: "",
         local_date: conversationDay,
-        after_sequence: sequence.current,
-        after_ui_sequence: uiSequence.current,
+        after_sequence: pollCursors.activity,
+        after_ui_sequence: pollCursors.ui,
         daemon_id: daemonId.current,
         include_owner_readback: isAdmin,
         include_owner_waiting: isAdmin,
-        client_capabilities: { supportedCatalogIds: [DESKTOP_CATALOG_ID], widgetIds: drawerIdsRef.current, deferredWidgetContext: true },
+        client_capabilities: { supportedCatalogIds: [DESKTOP_CATALOG_ID], widgetIds: drawerIdsRef.current, deferredWidgetContext: true,
+          watchedViews: [...(activityLegacy ? [] : ["activity"]), ...(historyLegacy ? [] : ["conversation"])] },
         limit: 50,
       }));
       if (!response || !isCurrent()) return;
-      const previousDaemonId = daemonId.current;
-      const daemonChanged = Boolean(response.daemon_changed || (previousDaemonId && response.daemon_id && previousDaemonId !== response.daemon_id));
-      if (response.daemon_id) daemonId.current = response.daemon_id;
-      sequence.current = response.next_sequence;
-      uiSequence.current = response.next_ui_sequence ?? uiSequence.current;
+      const daemonChanged = changedDaemon(response);
+      const legacyActivity = activityLegacy && currentCursors.current === pollCursors;
+      const replayActivity = legacyActivity && !daemonChanged && pollCursors.deletion !== undefined
+        && response.conversation_deletion_revision !== pollCursors.deletion;
+      if (legacyActivity) {
+        pollCursors.deletion = response.conversation_deletion_revision;
+        pollCursors.activity = replayActivity ? 0 : response.next_sequence;
+        pollCursors.ui = replayActivity ? 0 : response.next_ui_sequence ?? pollCursors.ui;
+      }
       if (!diagnosticBehavior.commitsPollResponses) return;
-      const readbackId = response.active_owner_readback_message_id;
-      setOwnerReadback((previous) => isAdmin && typeof readbackId === "string" && /^[0-9a-f]{32}$/.test(readbackId)
-        ? (previous?.user === user && previous.messageId === readbackId ? previous : { user, messageId: readbackId })
-        : undefined);
-      if (daemonChanged) {
-        invalidateConversationHistory();
-        ++widgetSession.current;
-        setWidgetContext(undefined);
-        archivedProgressRef.current = {};
-        setArchivedProgress({});
-        setProgressTaskIds([]);
-        const retainedSurfaces = withoutTaskProgressSurfaces(surfacesRef.current);
-        surfacesRef.current = retainedSurfaces;
-        setSurfaces(retainedSurfaces);
-      }
-      const mustRefreshRecovery = !connectedRef.current || daemonChanged;
-      if (mustRefreshRecovery) {
-        setOwnerLiveDeferrals({ conversation: null, items: {} });
-        ++ownerRecoveryGeneration.current;
-        ++ownerQuestionGeneration.current;
-        setOwnerRecoveryCheck({user, state: "loading"});
-        setOwnerQuestionScope("");
-      }
-      connectedRef.current = true;
-      setConnected(true);
-      if (mustRefreshRecovery && isAdmin) {
-        void refreshOwnerRecovery();
-        void refreshOwnerQuestions();
-      }
-      setError(ownerConversationNotice.current);
-      setQuestionsMember(user);
-      setMascotContext(response.mascot || BASE_CONTEXT);
+      const mustRefreshRecovery = acceptConnection(response, replayActivity);
       if (response.widget_context_deferred === true) {
         refreshWidgets(response.daemon_id ?? "");
       } else {
@@ -755,52 +1082,16 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         const projectName = contextProjects.find((item) => item.project_id === question.project_id)?.name || "";
         if (desktopNotifications.questions) void desktopNotifierRef.current.notify(notificationForQuestion(question, projectName), desktopNotifications);
       });
-      const revision = response.conversation_deletion_revision;
-      const conversationDeleted = typeof revision === "string" && revision !== conversationDeletionRevision.current;
-      if (conversationDeleted) conversationDeletionRevision.current = revision;
-      setConversationHasUnseenMessages((current) => current || conversationDeleted
-        || (mustRefreshRecovery && isAdmin) || Boolean(response.conversation_has_unseen_messages));
-      const polledAt = Date.now();
-      const historyMemberChanged = historyMemberRef.current !== user;
-      historyMemberRef.current = user;
-      setActivityMember(user);
-      setQueueHistory((current) => appendQueueSample(daemonChanged || historyMemberChanged ? [] : current, {
-        ready: response.status.queue?.ready || 0,
-        processing: response.status.queue?.processing || 0,
-      }, polledAt));
-      const newProgressTaskIds = taskProgressIds(response.ui_events || []);
-      if (newProgressTaskIds.length) {
-        setProgressTaskIds((current) => [...current, ...newProgressTaskIds.filter((taskId) => !current.includes(taskId))]);
+      if (historyLegacy && (!isAdmin || viewsRef.current.history.legacy)) {
+        const revision = response.conversation_deletion_revision;
+        const conversationDeleted = typeof revision === "string" && revision !== conversationDeletionRevision.current;
+        if (conversationDeleted) conversationDeletionRevision.current = revision;
+        setConversationHasUnseenMessages((current) => current || conversationDeleted
+          || (mustRefreshRecovery && isAdmin) || Boolean(response.conversation_has_unseen_messages));
       }
-      const progressProjection = projectTaskProgress(
-        surfacesRef.current,
-        archivedProgressRef.current,
-        response.ui_events || [],
-        ["idle", "error"].includes(response.status.activity.state || "idle")
-          && !Object.keys(response.status.active_work).length
-          && !response.status.queue?.processing && !response.status.queue?.ready && !response.status.queue?.retry_wait,
-      );
-      const previousProblems = problemStatesRef.current?.user === user ? problemStatesRef.current.statuses : null;
-      const currentProblems: Record<string, string> = {};
-      for (const [rawId, surface] of Object.entries({ ...progressProjection.surfaces, ...progressProjection.archived })) {
-        const taskId = rawId.replace(/^task-progress:/, "");
-        const status = String(surface.dataModel.status || "").toLowerCase();
-        currentProblems[taskId] = status;
-        if (!desktopNotifications.workProblems || !previousProblems || previousProblems[taskId] === status || (status !== "failed" && status !== "blocked")) continue;
-        const updated = String(surface.dataModel.updated_at || "");
-        void desktopNotifierRef.current.notify({ id: `problem:${taskId}:${status}:${updated}`, title: status === "failed" ? "Work failed" : "Work needs attention", body: String(surface.dataModel.title || surface.dataModel.goal || "Open Alphonse to review the work.") }, desktopNotifications);
+      if (legacyActivity && !replayActivity) {
+        applyActivity(response, daemonChanged, response.questions);
       }
-      problemStatesRef.current = { user, statuses: currentProblems };
-      archivedProgressRef.current = progressProjection.archived;
-      setArchivedProgress(progressProjection.archived);
-      const projectedSurfaces = withoutDismissedSurfaces(
-        reconcileQuestionSurfaces(progressProjection.surfaces, response.questions),
-        dismissedScheduledSurfacesRef.current,
-      );
-      surfacesRef.current = projectedSurfaces;
-      setSurfaces(projectedSurfaces);
-      const latest = response.events.at(-1);
-      setActivity(capdActivityLabel(latest, response.status.activity.state || "idle"));
       for (const delivery of response.deliveries) {
         if (!isCurrent()) return;
         if (delivered.current.has(delivery.outbox_message_id)) {
@@ -826,118 +1117,39 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         await daemonRequest("desktop_ack_delivery", { client_id: clientId, outbox_message_id: delivery.outbox_message_id, attempt_count: delivery.attempt_count });
       }
       if (!isCurrent()) return;
-      if (ownerConversation) {
-        try {
-          // Saved drafts are never automatically submitted after recovery.
-          try {
-            await refreshDrafts();
-            if (!isCurrent()) return;
-          } catch { /* Existing work can still be polled. */ }
-          try {
-            const steering = await daemonRequest<{items: OwnerSteer[]}>("experimental_owner_steer_list", {});
-            if (!isCurrent()) return;
-            if (ownerConversationRef.current === ownerConversation) setOwnerSteering({user, items: steering.items});
-          } catch { /* Existing work can still be polled. */ }
-          const waitingId = response.active_owner_waiting_message_id;
-          if (isAdmin && typeof waitingId === "string" && ownerConversationRef.current === ownerConversation) {
-            try {
-              await ownerConversation.adoptWaiting(waitingId);
-            } catch { /* Existing work can still be polled. */ }
-          }
-          if (!isCurrent()) return;
-          // Follow-up discovery is independent of the original answer and its acknowledgement.
-          try {
-            const followupResult = await daemonRequest<{items: OwnerFollowup[]}>("experimental_owner_followup_list", {});
-            if (!isCurrent() || ownerConversationRef.current !== ownerConversation) return;
-            setOwnerFollowupSnapshot({ user, items: followupResult.items });
-            const released = followupResult.items.find((item) => item.status === "released");
-            if (released && !ownerConversation.hasPending()) await ownerConversation.adoptReleased(released.id);
-          } catch {
-            // Preserve the last list and continue pickup/acknowledgement of existing work.
-          }
-          if (!isCurrent()) return;
-          const acknowledgementRecovered = await ownerConversation.poll((messageId, answer, kind, committedEffect, privateReply, privateSurface, outlookInbox, mcpDraft, actionRecovery, privateCardCompanion, replyLanguage) => {
-            // Pickup belongs to the conversation owner. appendMessage checks
-            // the currently displayed day if the view changed during pickup.
-            if (ownerConversationRef.current !== ownerConversation) return;
-            if (actionRecovery) {
-              setMessages((current) => current.map((message) => message.id === messageId && message.role === "user"
-                ? { ...message, action_recovery: actionRecovery } : message));
-            }
-            appendMessage({
-              // Match the daemon's durable outbound:owner:<message_id> source
-              // identity so a later history refresh does not duplicate it.
-              id: `owner:${messageId}`, role: "assistant", content: answer,
-              created_at: new Date().toISOString(), project_id: "", committed_effect: committedEffect,
-              private_reply_owner: privateReply ? user : undefined,
-              private_reply_plain_text: privateReply === "gmail" || privateReply === "outlook" || privateReply === "mcp" || undefined,
-              private_reply_surface: privateSurface,
-              private_card_companion: privateCardCompanion, reply_language: replyLanguage,
-              private_outlook_inbox: outlookInbox,
-              private_mcp_setup_draft: mcpDraft,
-            });
-            setOwnerClarificationNotice(kind === "question"
-              ? "After the question is confirmed, select it below to include it in a new reply request."
-              : "");
-          }, {
-            onDeferral: (messageId, work, changed) => {
-              if (!isCurrent() || ownerConversationRef.current !== ownerConversation) return;
-              setOwnerLiveDeferrals((current) => {
-                const items = current.conversation === ownerConversation ? current.items : {};
-                if (sameOwnerDeferral(items[messageId], work)) return current;
-                const updated = { ...items };
-                if (work) updated[messageId] = work;
-                else delete updated[messageId];
-                return { conversation: ownerConversation, items: updated };
-              });
-              if (!work) {
-                setOwnerRecoverySnapshot((current) => current.user === user ? { ...current,
-                  items: current.items.filter((item) => item.message_id !== messageId || item.status !== "deferred") } : current);
-              }
-              if (changed) void refreshOwnerRecovery();
-            },
-            onAcknowledged: () => {
-              if (connectedRef.current && ownerConversationRef.current === ownerConversation) void refreshOwnerQuestions();
-            },
-          });
-          if (ownerConversationRef.current !== ownerConversation) return;
-          setOwnerConversationBusy(ownerConversation.hasPending());
-          if (acknowledgementRecovered) {
-            ownerConversationNotice.current = "";
-            setError("");
-            setConversationHasUnseenMessages(true);
-          }
-        } catch (cause) {
-          if (ownerConversationRef.current !== ownerConversation) return;
-          setOwnerConversationBusy(ownerConversation.hasPending());
-          if (cause instanceof OwnerRequestFailed) {
-            showOwnerRequestFailure(cause);
-          } else {
-            ownerConversationNotice.current = cause instanceof Error ? cause.message : "Owner conversation needs attention.";
-            setError(ownerConversationNotice.current);
-          }
-        }
+      // A replacement daemon may now offer watches. Finish any acquired
+      // deliveries first, then re-negotiate without a second consumer.
+      if (daemonChanged && current.legacy) {
+        current.retry();
+        for (const view of Object.values(viewsRef.current)) if (view.legacy) view.retry();
       }
+      await checkOwner(response.active_owner_waiting_message_id, isCurrent);
     } catch (cause) {
-      if (!isCurrent() || !diagnosticBehavior.commitsPollResponses) return;
-      if (connectedRef.current || conversationHistoryLoadingRef.current || messagesDuringHistoryRefresh.current) {
-        invalidateConversationHistory();
+      if (isCurrent() && diagnosticBehavior.commitsPollResponses) {
+        loseConnection(cause);
+        // In partial rollback, disconnecting retires the sibling views
+        // that requested polling. Re-establish them from a fresh session.
+        if (current.data) current.retry();
       }
-      connectedRef.current = false;
-      ++widgetSession.current;
-      setWidgetContext(undefined);
-      ++ownerRecoveryGeneration.current;
-      ++ownerQuestionGeneration.current;
-      setOwnerRecoveryCheck({user, state: "loading"});
-      setOwnerQuestionScope("");
-      setOwnerReadback(undefined);
-      setConnected(false);
-      setMascotContext(BASE_CONTEXT);
-      setError(cause instanceof Error ? cause.message : "Daemon connection lost");
-      setActivity("idle");
     }
-  }, [appendMessage, clientId, contextProjects, conversationDay, desktopNotifications, diagnosticBehavior.commitsPollResponses, invalidateConversationHistory, isAdmin, ownerConversation, pollScope, reconcileWidgets, refreshDrafts, refreshOwnerQuestions, refreshOwnerRecovery, refreshWidgets, user]);
+  }, [acceptConnection, activityLegacy, pollCursors, applyActivity, historyLegacy, appendMessage, checkOwner, clientId, contextProjects, conversationDay, desktopNotifications, diagnosticBehavior.commitsPollResponses, isAdmin, loseConnection, pollScope, reconcileWidgets, refreshWidgets, user]);
   const poll = useCallback(() => pollRunner.current.run(pollOnce, true), [pollOnce]);
+
+  // Coalesce a command receipt and a simultaneous ready notice. An idle
+  // heartbeat never schedules a command or a snapshot.
+  const historyReady = !!views.history.data;
+  useEffect(() => {
+    if (!legacyCycle && session.data && historyReady) void poll();
+  }, [legacyCycle, session.data, views.work.data, views.work.legacy, historyReady, poll]);
+
+  useEffect(() => {
+    if (legacyCycle || !session.data || !historyReady) return;
+    // A request-scoped safety check covers exceptional worker exits, delayed
+    // acknowledgements and background work. Stop as soon as it settles.
+    if (!views.work.legacy && !ownerConversation?.needsStatusCheck()) return;
+    const timer = window.setTimeout(() => void poll(), 3000);
+    return () => window.clearTimeout(timer);
+  }, [legacyCycle, session.data, historyReady, views.work.legacy, ownerBusySnapshot, ownerConversation, poll]);
 
   const showOwnerAnswer = useCallback(async (messageId: string) => {
     if (!ownerConversation) return;
@@ -1003,6 +1215,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       const timer = window.setInterval(() => forceDiagnosticRender((current) => current + 1), 800);
       return () => window.clearInterval(timer);
     }
+    if (!legacyCycle) return;
     const runCycle = diagnosticBehavior.cycle === "ping"
       ? () => pollRunner.current.run(async () => { await daemonRequest("ping").catch(() => undefined); })
       : diagnosticBehavior.cycle === "poll" ? () => pollRunner.current.run(pollOnce) : null;
@@ -1011,7 +1224,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       const timer = window.setInterval(() => void runCycle(), 800);
       return () => window.clearInterval(timer);
     }
-  }, [diagnosticBehavior, pollOnce]);
+  }, [diagnosticBehavior, legacyCycle, pollOnce]);
 
   useEffect(() => {
     window.localStorage.setItem("alphonse.desktop.enterToSend", String(enterToSend));
@@ -1069,8 +1282,28 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     void daemonRequest<{ projects: Project[] }>("manageable_projects", { user }).then((result) => setContextProjects(result.projects)).catch(() => setContextProjects([]));
   }, [timezone, user]);
 
+  // A watch-disabled current daemon supplies the same access cutoff on
+  // history reads. Invalidate any in-flight reply before asking again.
+  const legacyExpiry = useRef<number | undefined>(undefined);
+  const guardLegacyHistory = useCallback((history: HistoryResponse) => {
+    window.clearTimeout(legacyExpiry.current);
+    if (!history.expires_at) return true;
+    const at = Date.parse(history.expires_at);
+    const expire = () => {
+      const delay = at - Date.now();
+      if (delay > 0) {
+        legacyExpiry.current = window.setTimeout(expire, Math.min(2147483647, delay));
+        return;
+      }
+      invalidateConversationHistory();
+      setMessages([]);
+      setConversationHasUnseenMessages(true);
+    };
+    expire();
+    return at > Date.now();
+  }, [invalidateConversationHistory]);
   useEffect(() => {
-    if (!user) return;
+    if (!user || !historyLegacy) return;
     const request = ++conversationHistoryRequestRef.current;
     const deletionRevision = conversationDeletionRevision.current;
     conversationHistoryLoadingRef.current = request;
@@ -1078,24 +1311,58 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     setMessages([]);
     void daemonRequest<HistoryResponse>("desktop_conversation_history", { user, local_date: conversationDay, limit: 500, include_private_cards: isAdmin })
       .then(async (history) => {
-        if (conversationHistoryRequestRef.current !== request) return;
+        if (conversationHistoryRequestRef.current !== request || !guardLegacyHistory(history)) return;
         const pending = messagesDuringConversationReloadRef.current.get(request) || [];
         const refreshed = mergeFreshConversationHistory(desktopHistoryMessages(history, isAdmin ? user : ""), pending,
           history.private_cards_checked === true);
         setMessages(refreshed);
         conversationHistoryLoadingRef.current = 0;
         messagesDuringConversationReloadRef.current.delete(request);
-        await daemonRequest("desktop_mark_conversation_seen", { user, local_date: conversationDay });
+        await markVisibleHistory(user, conversationDay, history);
         if (conversationHistoryRequestRef.current !== request) return;
         if (history.private_cards_checked === true) setWorkLogHistoryRevision((revision) => revision + 1);
         setConversationHasUnseenMessages(conversationDeletionRevision.current !== deletionRevision);
       })
       .catch((cause: unknown) => { if (conversationHistoryRequestRef.current === request) setError(cause instanceof Error ? cause.message : "Conversation history could not be loaded"); })
       .finally(() => { if (conversationHistoryRequestRef.current === request) { conversationHistoryLoadingRef.current = 0; messagesDuringConversationReloadRef.current.delete(request); } });
-  }, [conversationDay, user, isAdmin]);
+    return () => {
+      window.clearTimeout(legacyExpiry.current);
+      messagesDuringConversationReloadRef.current.delete(request);
+      ++conversationHistoryRequestRef.current;
+      conversationHistoryLoadingRef.current = 0;
+      messagesDuringHistoryRefresh.current = null;
+    };
+  }, [conversationDay, user, isAdmin, historyLegacy, guardLegacyHistory]);
+
+  // Checked history replaces the selected day. Only live arrivals concurrent
+  // with this read can extend it. Reading never takes or acknowledges an answer.
+  useLayoutEffect(() => {
+    if (historyLegacy) return;
+    const history = views.history.data;
+    if (!history) {
+      messagesDuringHistoryRefresh.current = null;
+      setMessages([]);
+    }
+    if (views.history.refreshing) {
+      messagesDuringHistoryRefresh.current ??= [];
+      return;
+    }
+    if (!history) return;
+    const pending = messagesDuringHistoryRefresh.current ?? [];
+    messagesDuringHistoryRefresh.current = null;
+    const fresh = desktopHistoryMessages(history, user);
+    setMessages(current => refreshCheckedConversationHistory(fresh, current, pending));
+    setWorkLogHistoryRevision(revision => revision + 1);
+    if (fresh.length) void markVisibleHistory(user, conversationDay, history).catch(() => { /* A later verified read can advance this display cursor. */ });
+  }, [historyLegacy, views.history.data, views.history.refreshing, user, conversationDay]);
+  useEffect(() => {
+    if (historyLegacy || !conversationHasUnseenMessages) return;
+    setConversationHasUnseenMessages(false);
+    if (viewsRef.current.history.data) void viewsRef.current.history.refresh();
+  }, [historyLegacy, conversationHasUnseenMessages]);
 
   useEffect(() => {
-    if (connected && isAdmin && user) setConversationHasUnseenMessages(true);
+    if (connected && isAdmin && user && historyLegacy) setConversationHasUnseenMessages(true);
     if (!connected) setMessages((current) => {
       const hasProtectedFailure = (message: ChatMessage) =>
         decodePartialReport(message.failure_recovery) || decodeScheduleNotice(message.failure_code, message.schedule_failure);
@@ -1106,7 +1373,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
   }, [connected, isAdmin, user]);
 
   useEffect(() => {
-    if (!connected || !user || !conversationHasUnseenMessages || messagesDuringHistoryRefresh.current
+    if (!historyLegacy || !connected || !user || !conversationHasUnseenMessages || messagesDuringHistoryRefresh.current
         || conversationHistoryLoadingRef.current) return;
     const request = conversationHistoryRequestRef.current;
     const deletionRevision = conversationDeletionRevision.current;
@@ -1114,14 +1381,14 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
     messagesDuringHistoryRefresh.current = pending;
     void daemonRequest<HistoryResponse>("desktop_conversation_history", { user, local_date: conversationDay, limit: 500, include_private_cards: isAdmin })
       .then(async (history) => {
-        if (conversationHistoryRequestRef.current !== request) return;
+        if (conversationHistoryRequestRef.current !== request || !guardLegacyHistory(history)) return;
         setMessages((current) => {
           const messages = desktopHistoryMessages(history, isAdmin ? user : "");
           return history.private_cards_checked === true
             ? refreshCheckedConversationHistory(messages, current, pending)
             : mergeFreshConversationHistory(messages, current);
         });
-        await daemonRequest("desktop_mark_conversation_seen", { user, local_date: conversationDay });
+        await markVisibleHistory(user, conversationDay, history);
         if (conversationHistoryRequestRef.current !== request) return;
         messagesDuringHistoryRefresh.current = null;
         if (history.private_cards_checked === true) setWorkLogHistoryRevision((revision) => revision + 1);
@@ -1131,7 +1398,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       .finally(() => {
         if (messagesDuringHistoryRefresh.current === pending) messagesDuringHistoryRefresh.current = null;
       });
-  }, [connected, conversationDay, conversationHasUnseenMessages, user, isAdmin, workLogHistoryRevision, diagnosticHistoryRevision]);
+  }, [guardLegacyHistory, historyLegacy, connected, conversationDay, conversationHasUnseenMessages, user, isAdmin, workLogHistoryRevision, diagnosticHistoryRevision]);
 
   useEffect(() => {
     const element = textareaRef.current;
@@ -1392,6 +1659,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         if (!isCurrent()) throw new Error("The active daemon changed.");
         ++ownerQuestionGeneration.current;
         setOwnerQuestions(current => current.filter(question => question.message_id !== request.id));
+        if (!viewsRef.current.questions.legacy) void refreshOwnerQuestions();
         if (liveWorkReply.current?.id === request.id) liveWorkReply.current = undefined;
         setOwnerReplyTarget(current => current === request.id ? "" : current);
       } else {
@@ -1476,7 +1744,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         const requestStatus = (recovery || recoveryNotice) && <OwnerRequestRecovery key="request-status" item={recovery}
           actionsEnabled={ownerRecoveryReady} stopping={ownerRecoveryStopping} notice={recoveryNotice} timezone={timezone}
           onStop={stopOwnerRequest} onShow={showOwnerAnswer} />;
-        return <ConversationTimelineEntry workLogPlacement={item.workLogPlacement} requestStatus={requestStatus} parkedWork={parkedWork} checkingAction={checkingAction} waitingForSource={item.message.id === waitingConversationMessageId} key={item.key} message={item.message} questions={questions} user={user} timezone={timezone} onDone={poll} projectName={projectName} memoize={diagnosticBehavior.memoizesMessages} renderMarkdown={!diagnosticBehavior.plainTextMessages} failures={ownerFailures} showFailureRecovery={isAdmin} showPartialReport={isAdmin && connected} availableOwnerQuestions={isAdmin && ownerQuestionScope === user && !ownerConversationBusy ? ownerQuestions : undefined} onReplyToScheduleQuestion={(id) => { liveWorkReply.current = undefined; setOwnerReplyTarget(id); setFailedReference(null); setOwnerClarificationNotice(""); textareaRef.current?.focus(); }} onReviewSchedules={isAdmin ? () => openWork({ kind: "manage-schedules", id: "" }) : undefined} workLogRequest={isAdmin && connected ? daemonRequest : undefined} workLogHistoryRevision={workLogHistoryRevision} active={item.message.id === activeTimelineMessageId} activityStartedAt={activityStartedAt} onDraftQuestion={isAdmin ? (id, content, createdAt) => { liveWorkReply.current = undefined; setOwnerReplyTarget(""); setOwnerClarificationNotice(""); setFailedReferenceError(""); setFailedReference({ owner: user, id, quote: quotedRequestText(content), createdAt }); setPrompt((current) => draftQuestionAboutRequest(current, content)); window.requestAnimationFrame(() => textareaRef.current?.focus()); } : undefined} onReviewRecovery={recovery ? (id) => { focusOwnerRecovery(id); } : undefined} onOpenModelSettings={isAdmin ? () => { setSettingsTab("model"); navigate("settings"); } : undefined} onOpenOutlookSettings={isAdmin ? () => { setOutlookSettingsRequested(true); setSettingsTab("integrations"); navigate("settings", "outlook-settings"); } : undefined} diagnosticPending={diagnosticActivation(item.message.integration_diagnostic?.action)?.pending}
+        return <ConversationTimelineEntry workLogPlacement={item.workLogPlacement} requestStatus={requestStatus} parkedWork={parkedWork} checkingAction={checkingAction} waitingForSource={item.message.id === waitingConversationMessageId} key={item.key} message={item.message} questions={questions} user={user} timezone={timezone} onDone={poll} projectName={projectName} memoize={diagnosticBehavior.memoizesMessages} renderMarkdown={!diagnosticBehavior.plainTextMessages} failures={ownerFailures} showFailureRecovery={isAdmin} showPartialReport={isAdmin && connected} availableOwnerQuestions={isAdmin && ownerQuestionScope === user && !ownerConversationBusy ? ownerQuestions : undefined} onReplyToScheduleQuestion={(id) => { selectOwnerReply(id); textareaRef.current?.focus(); }} onReviewSchedules={isAdmin ? () => openWork({ kind: "manage-schedules", id: "" }) : undefined} workLogRequest={isAdmin && connected ? daemonRequest : undefined} workLogHistoryRevision={workLogHistoryRevision} active={item.message.id === activeTimelineMessageId} activityStartedAt={activityStartedAt} onDraftQuestion={isAdmin ? (id, content, createdAt) => { liveWorkReply.current = undefined; setOwnerReplyTarget(""); setOwnerClarificationNotice(""); setFailedReferenceError(""); setFailedReference({ owner: user, id, quote: quotedRequestText(content), createdAt }); setPrompt((current) => draftQuestionAboutRequest(current, content)); window.requestAnimationFrame(() => textareaRef.current?.focus()); } : undefined} onReviewRecovery={recovery ? (id) => { focusOwnerRecovery(id); } : undefined} onOpenModelSettings={isAdmin ? () => { setSettingsTab("model"); navigate("settings"); } : undefined} onOpenOutlookSettings={isAdmin ? () => { setOutlookSettingsRequested(true); setSettingsTab("integrations"); navigate("settings", "outlook-settings"); } : undefined} diagnosticPending={diagnosticActivation(item.message.integration_diagnostic?.action)?.pending}
           diagnosticUnavailable={diagnosticActivation(item.message.integration_diagnostic?.action)?.unavailable}
           onDiagnosticAction={isAdmin && connected ? (receipt, action) => { void activateDiagnostic(item.message.id, receipt, action); } : undefined}
           onCancelDiagnostic={isAdmin && connected ? action => { void cancelDiagnostic(action).catch(refreshDiagnosticHistory); } : undefined}
@@ -1488,7 +1756,7 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
       const archivedSurface = archivedProgress[item.taskId];
       const surface = archivedSurface || surfaces[`task-progress:${item.taskId}`];
       return surface ? <TaskProgressBubble key={item.key} surface={surface} archived={Boolean(archivedSurface)} connected={connected} timezone={timezone} /> : null;
-    }), [activateDiagnostic, cancelDiagnostic, diagnosticActivation, refreshDiagnosticHistory, archivedProgress, calendarApprovalFocused, calendarHistory.receipts, calendarHistory.latest, clientId, connected, contextProjects, conversationDay, diagnosticBehavior.memoizesMessages, diagnosticBehavior.plainTextMessages, mcpConnectionSnapshot, messages, ownerConversation, ownerConversationBusy, ownerQuestions, ownerQuestionScope, ownerFailures, ownerLiveDeferrals, ownerRecoveryCheck, ownerRecoveryItems, ownerRecoveryNotice, ownerRecoveryReady, ownerRecoveryStopping, stopOwnerRequest, showOwnerAnswer, activeTimelineMessageId, activityStartedAt, waitingConversationMessageId, activeOwnerReadbackMessageId, isAdmin, poll, progressTaskIds, questionTaskIds, questions, selectedQuestionContext, surfaces, timelineRenderVersion, timezone, user, workLogHistoryRevision]);
+    }), [activateDiagnostic, cancelDiagnostic, diagnosticActivation, refreshDiagnosticHistory, selectOwnerReply, archivedProgress, calendarApprovalFocused, calendarHistory.receipts, calendarHistory.latest, clientId, connected, contextProjects, conversationDay, diagnosticBehavior.memoizesMessages, diagnosticBehavior.plainTextMessages, mcpConnectionSnapshot, messages, ownerConversation, ownerConversationBusy, ownerQuestions, ownerQuestionScope, ownerFailures, ownerLiveDeferrals, ownerRecoveryCheck, ownerRecoveryItems, ownerRecoveryNotice, ownerRecoveryReady, ownerRecoveryStopping, stopOwnerRequest, showOwnerAnswer, activeTimelineMessageId, activityStartedAt, waitingConversationMessageId, activeOwnerReadbackMessageId, isAdmin, poll, progressTaskIds, questionTaskIds, questions, selectedQuestionContext, surfaces, timelineRenderVersion, timezone, user, workLogHistoryRevision]);
 
   useEffect(() => {
     if (workspace !== "conversation" || !questionFocusRef.current) return;
@@ -1574,7 +1842,9 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
         </header>
         {error && <div className="error" role="alert">{error}</div>}
         <div id="conversation-timeline" className="timeline" ref={timelineRef} tabIndex={-1} aria-live="polite" onScroll={rememberPosition}>
-          <ReadingOwner.Provider value={user}>{timelineNodes}</ReadingOwner.Provider>
+          {views.history.failed && <p role="status" className="composer-hint">Conversation history is unavailable.{" "}
+            <button type="button" onClick={views.history.retry}>Retry history</button></p>}
+          {(historyLegacy || views.history.data) && <ReadingOwner.Provider value={user}>{timelineNodes}</ReadingOwner.Provider>}
           {isAdmin && ownerRecoveryReady && ownerRecoveryItems.filter(item => item.message_id.startsWith("scheduled_task_")
             && (messageLocalDay(item.reminder_due_at, timezone) === conversationDay
               || (!item.dismissed && conversationDay === localDay(timezone)))).map(item =>
@@ -1604,15 +1874,22 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
             <A2uiSurfaceView surface={activeSurface} clientId={clientId} user={user} onDone={poll} onDismiss={dismissScheduledSurface} onAction={(result) => { if (result.action === "view_scheduled_task" && typeof result.scheduled_task_id === "string") { dismissScheduledSurface(activeSurface.surfaceId); openWork({ kind: "schedule", id: result.scheduled_task_id }); } }} />
           )}
           {activeConversationMessageId && !connected && <p className="conversation-active-task" role="status">Connection lost. The status of this request is unknown until Alphonse reconnects.</p>}
+          {views.questions.failed && <p className="composer-hint" role="status">Questions could not be checked. <button type="button" onClick={views.questions.retry}>Retry questions</button></p>}
+          {views.work.failed && <p className="composer-hint" role="status">Saved drafts and follow-ups are unavailable. <button type="button" onClick={views.work.retry}>Retry saved work</button></p>}
+          {session.failed && <p className="composer-hint" role="status">Desktop session is unavailable. <button type="button" onClick={session.retry}>Retry session</button></p>}
+          {views.activity.failed && <p className="composer-hint" role="status">Task progress is unavailable. <button type="button" onClick={views.activity.retry}>Retry activity</button></p>}
           {isAdmin && composerDrafts.notice && <p className="composer-hint" role="alert">{composerDrafts.notice}</p>}
           {isAdmin && <OwnerComposerMessages user={user} drafts={composerDrafts.drafts} prompt={prompt} mediaPending={media.pending}
-            steering={ownerSteering.user === user ? ownerSteering.items : []} followups={ownerFollowups}
+            steering={steering} followups={ownerFollowups}
             onCheck={draft => { void composerDrafts.check(draft).then(() => poll()); }}
             onRestore={draft => { setPrompt(draft.prompt); textareaRef.current?.focus(); }}
             onDelete={draft => { void daemonRequest("experimental_owner_composer_delete", {id: draft.id}).then(() => poll()).catch(() => setError("The saved draft could not be deleted.")); }}
             onRemoveUpdate={id => { void daemonRequest("experimental_owner_steer_remove", {id}).then(() => poll()).catch(() => setError("This request or a follow-up may still need the update.")); }}
             onRemoveFollowup={id => { void daemonRequest("experimental_owner_followup_remove", {id}).then(() => poll()).catch(() => setError("The follow-up could not be removed. Check its status.")); }} />}
           {selectedFailure && <FailedReferenceNotice id={selectedFailure.id} createdAt={selectedFailure.createdAt} timezone={timezone} unavailable={failedReferenceError === selectedFailure.id} removeRef={failedReferenceRemoveRef} onRemove={() => { setFailedReference(null); setFailedReferenceError(""); textareaRef.current?.focus(); }} />}
+          {isAdmin && ownerQuestionScope === user && !ownerReplyTarget && <OwnerQuestionSelector questions={ownerQuestions} selectedId="" disabled={ownerConversationBusy}
+            onSelect={selectOwnerReply} />}
+          {isAdmin && ownerClarificationNotice && <p className="composer-hint" role="status">{ownerClarificationNotice}</p>}
           {isAdmin && ownerReplyTarget && <OwnerQuestionSelector questions={ownerQuestionScope === user ? ownerQuestions : []} selectedId={ownerReplyTarget}
             pendingQuestion={liveWorkReply.current?.id === ownerReplyTarget ? liveWorkReply.current : undefined} disabled={ownerConversationBusy}
             onSelect={() => { liveWorkReply.current = undefined; setOwnerReplyTarget(""); setOwnerClarificationNotice(""); textareaRef.current?.focus(); }} />}
@@ -1626,11 +1903,8 @@ export default function App({ diagnosticMode = "normal", diagnosticProjectId = "
               && ownerConversation?.canSendSeparateRequest(activeConversationMessageId)}
             mode={conversationSendMode} enterToSend={enterToSend} reviewDraft={reviewDraft} killSwitchRequested={killSwitchRequested} textareaRef={textareaRef} commandMenuRef={commandMenuRef} suggestions={suggestions} commands={DESKTOP_COMMANDS} context={composerProject ? <>Project: {composerProject.name} <button type="button" onClick={() => setComposerProject(null)} aria-label="Remove project from next message">×</button></> : "Everyday assistant"} suggestion={<ConversationSuggestion request={daemonRequest} task={workspace === "conversation" && connected && !reviewDraft ? activeConversationMessageId : undefined} prompt={prompt} user={user} defaultMode={conversationSendMode} onSend={(mode, task) => void submitPrompt(mode, task)} />} onChange={(value) => { if (!prompt.trim() && value.trim()) setDraftTask(activeConversationMessageId ?? null); setPrompt(value); }} onSend={(mode, task) => void submitPrompt(mode, task)} onReview={() => { const current = ownerConversation?.isWorking() ? ownerConversation.activeMessageId() : undefined; setDraftTask(current ?? null); setDraftNeedsReview(false); textareaRef.current?.focus(); }} />
           <div className="composer-support" tabIndex={0} aria-label="Conversation notices">
-          {ownerConversationBusy && ownerConversation && <OwnerConversationRecoveryNotice state={ownerConversation.blockingState()} retrying={ownerAcknowledgementRetrying} onRetry={() => void retryOwnerAcknowledgement()} />}
+          {(historyLegacy || views.history.data) && ownerConversationBusy && ownerConversation && <OwnerConversationRecoveryNotice state={ownerConversation.blockingState()} retrying={ownerAcknowledgementRetrying} onRetry={() => void retryOwnerAcknowledgement()} />}
           {isAdmin && !ownerWorkerReady && <p className="composer-hint" role="status">{ownerUnavailableMessage(ownerBlockingReason)}</p>}
-          {isAdmin && ownerQuestionScope === user && !ownerReplyTarget && <OwnerQuestionSelector questions={ownerQuestions} selectedId="" disabled={ownerConversationBusy}
-            onSelect={(id) => { liveWorkReply.current = undefined; setOwnerReplyTarget(id); setOwnerClarificationNotice(""); if (id) setFailedReference(null); }} />}
-          {isAdmin && ownerClarificationNotice && <p className="composer-hint" role="status">{ownerClarificationNotice}</p>}
           </div>
         </section>
         </section></section>

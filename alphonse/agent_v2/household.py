@@ -5,8 +5,11 @@ from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from .owner_reminder_snapshot import schedule_deadline, visible_schedule
 
-def household_overview(runtime: Any, *, actor: str, include_personal: bool = False) -> dict[str, Any]:
+
+def household_overview(runtime: Any, *, actor: str, include_personal: bool = False,
+                       read_only: bool = False) -> dict[str, Any]:
     member = runtime.user_store.get_user(actor) if actor else None
     if member is None or not member.is_active:
         raise PermissionError("household_actor_required")
@@ -37,6 +40,7 @@ def household_overview(runtime: Any, *, actor: str, include_personal: bool = Fal
     if not include_personal:
         return result
 
+    grant_deadlines = {}
     def allowed(project_id: str) -> bool:
         return not project_id or project_id in accessible
 
@@ -44,6 +48,8 @@ def household_overview(runtime: Any, *, actor: str, include_personal: bool = Fal
         schedules = runtime.schedule_store.list_tasks(owner_user_id=actor, status="active", limit=100)
         for s in schedules:
             if s.owner_user_id != actor or not allowed(s.project_id):
+                continue
+            if not visible_schedule(runtime, actor, s, grant_deadlines):
                 continue
             card = {"scheduled_task_id": s.scheduled_task_id, "name": s.name, "next_run_at": s.next_run_at,
                     "status": s.status, "audience": "personal"}
@@ -75,11 +81,12 @@ def household_overview(runtime: Any, *, actor: str, include_personal: bool = Fal
         result["unavailable"].append("tasks")
     try:
         # Respondent authorization is independent of task ownership/project membership.
-        pending = runtime.question_store.list_pending_for_respondent(actor)
+        pending = (runtime.question_store.peek_pending_for_respondent(actor) if read_only
+                   else runtime.question_store.list_pending_for_respondent(actor))
         result["questions"] = [{"question_id": q.question_id, "message": q.message,
                                  "audience": "personal"} for q in pending[:12] if q.respondent_user_id == actor]
         if len(pending) > 12:
             result["bounded"].append("questions")
     except Exception:
         result["unavailable"].append("questions")
-    return result
+    return schedule_deadline(result, grant_deadlines, "plans", "routines")

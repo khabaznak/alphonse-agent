@@ -18,7 +18,7 @@ from .owner_clock import OWNER_CLOCK_TOOL_ID
 from .owner_web import WEB_TOOL_IDS, is_web_failure_observation
 from .owner_reminder_create import OWNER_REMINDER_CREATE_TOOL_ID, REMINDER_REJECTION
 from .single_loop_candidate import CandidateState
-from .single_loop_checkpoint import STATE_KEY, CheckpointConflict
+from .single_loop_checkpoint import ENGINE, SCHEMA_VERSION, STATE_KEY, CheckpointConflict
 from .task_budget import TaskBudget
 
 _BLOCKER = 'candidate_read_denied'
@@ -342,6 +342,36 @@ def checkpoint_failure_recovery(raw):
         return None
 
 
+def confirmed_owner_cancellation(conn, raw):
+    """The loop can finish before the outer worker lease expires on shutdown.
+
+    Only project a terminal cancellation. An outstanding action, a selected
+    reply or any delivery marker still needs its own recovery path.
+    """
+    from .owner_mcp_effect_fence import unresolved_write_for_turn
+
+    metadata = raw['metadata']
+    envelope = metadata[STATE_KEY]
+    if (envelope['state'].get('status') != 'cancelled' or raw.get('intelligence_engine') != ENGINE
+            or set(envelope) != {'schema_version', 'state', 'budget'}
+            or type(envelope['schema_version']) is not int or envelope['schema_version'] != SCHEMA_VERSION
+            or any(key in metadata for key in (
+                'owner_read_pending_action', 'owner_read_pending_decision', 'owner_read_selected_draft',
+                'owner_read_ready_handoff', 'owner_read_desktop_pickup_started', 'owner_read_abandoned',
+                'owner_bash_dispatch_started', 'owner_bash_return_unreconciled'))):
+        return False
+    state = CandidateState.restore(envelope['state'])
+    observations = metadata.get('owner_read_observations', {})
+    return (state.task_id == raw['task_id'] and state.actor == raw['user']
+            and state.blocker == 'cancelled' and not state.response and not state.inflight
+            and isinstance(observations, dict) and set(observations) == set(state.evidence_sources)
+            and not TaskBudget.from_dict(envelope['budget']).usage()['in_flight']
+            and not unresolved_write_for_turn(conn, state.actor, state.task_id)
+            and not conn.execute('''SELECT 1 FROM v2_conversation_events
+                WHERE owner_user_id=? AND source_message_id=?''',
+                (state.actor, 'outbound:owner:' + state.task_id)).fetchone())
+
+
 def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start=None, end=None,
                                     include_partial=False, include_schedule_refusal=False, mcp_service=None):
     """Read contextual copy only for versioned, matching local-owner history."""
@@ -370,6 +400,7 @@ def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start
                 JOIN v2_conversation_events e ON e.event_id=o.history_event_id AND e.owner_user_id=o.owner_id
                 WHERE o.peer_uid=? AND o.history_version=1 AND e.role='user' AND e.source='desktop'
                 AND (instr(c.task_state_json, '"owner_failure_recovery":')>0
+                    OR instr(c.task_state_json, '"cancelled"')>0
                     OR (? AND (instr(c.task_state_json, '"owner_partial_report":')>0
                         OR instr(c.task_state_json, '"owner_gmail_review_disposition":')>0))
                     OR (? AND instr(c.task_state_json, '"owner_schedule_failure":')>0)
@@ -397,6 +428,9 @@ def stored_owner_failure_recoveries(queue, *, message_id=None, actor=None, start
                         continue
                     if PARTIAL_REPORT_KEY in raw['metadata']:
                         copy = checkpoint_partial_report(conn, raw) if include_partial else None
+                    elif confirmed_owner_cancellation(conn, raw):
+                        replies[request_id] = {'failure_code': 'cancelled'}
+                        continue
                     else:
                         copy = checkpoint_failure_recovery(raw)
                     if copy is not None:

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import { agendaRange, CALENDAR_CONFIGURATION_CHANGED, dayInZone, type AgendaResult } from "./agendaDates";
+import { agendaRange, dayInZone, type AgendaResult } from "./agendaDates";
 import { daemonRequest } from "./api";
-import { readOpenReminders } from "./ownerReminderSubmission";
+import { useClientView } from "./clientView";
+import { useReminders } from "./reminderWatch";
 import { questionPreview } from "./ownerQuestions";
 import { CommitmentBanner, CommitmentPanel, scheduleReviewStatus, type Commitment, type CommitmentReview } from "./CommitmentReview";
 import { WorkDashboardAgenda, type DashboardOccurrence } from "./WorkDashboardAgenda";
@@ -34,7 +35,6 @@ type DialogView =
   | { kind: "occurrence"; occurrence: DashboardSlot };
 
 type Range = { start: string; end: string };
-type Read<T> = { key: string; result?: T; failed?: boolean };
 type DialogOpener = { element: HTMLElement; occurrence?: string; placement?: string };
 const genericQuestionTitle = "Question from Alphonse";
 
@@ -46,44 +46,54 @@ function findOpener(root: HTMLElement | null, source: DialogOpener | null) {
   return visible.find(button => button.dataset.agendaPlacement === source.placement) ?? visible[0] ?? null;
 }
 
-function useDashboardRead<T>(key: string, active: boolean, load: () => Promise<T>, retry: number, watchCalendar = false) {
-  const [record, setRecord] = useState<Read<T>>();
-  useEffect(() => {
-    if (!active) {
-      setRecord(undefined);
-      return;
-    }
-    let live = true;
-    let generation = 0;
-    let pending = false;
-    const refresh = async (invalidate = false) => {
-      if (pending && !invalidate) return;
-      const request = ++generation;
-      pending = true;
-      if (invalidate) setRecord(undefined);
-      try {
-        const result = await load();
-        if (live && request === generation) setRecord({ key, result });
-      } catch {
-        if (live && request === generation) setRecord({ key, failed: true });
-      } finally {
-        if (request === generation) pending = false;
+type CalendarOverlay = Pick<AgendaResult, "calendar_source_status" | "calendar_event_status" | "calendar_events" | "timezone" | "owner_scope"> &
+  { start_day: string; end_day: string };
+
+function useDashboardAgenda(user: string, timezone: string, range: Range, active: boolean) {
+  const scope = { start_day: range.start, end_day: range.end };
+  const params = { actor_user_id: user, ...scope };
+  function belongsToView(data: CalendarOverlay) {
+    return data?.start_day === scope.start_day && data.end_day === scope.end_day
+      && data.timezone === timezone && Array.isArray(data.owner_scope) && data.owner_scope.length === 1 && data.owner_scope[0] === user;
+  }
+  const local = useClientView<AgendaResult>({
+    user, view: "agenda", scope, timezone,
+    readLegacy: () => daemonRequest("agenda", { ...params, include_calendar_events: true }),
+    check: (value, watched) => {
+      const data = value as AgendaResult & CalendarOverlay;
+      if (!Array.isArray(data?.items) || !Array.isArray(data.unavailable_sources)
+        || (watched && (!belongsToView(data) || data.calendar_events !== undefined))) throw new Error("Invalid agenda");
+      return data;
+    },
+  }, active);
+  // A local revision never fetches provider data. Keep its existing cadence
+  // separate and withhold calendar rows until the range and owner match.
+  const calendar = useClientView<CalendarOverlay>({
+    user, view: "calendar", scope, timezone, periodic: true,
+    readLegacy: () => daemonRequest("desktop_calendar_overlay", params),
+    check: value => {
+      const data = value as CalendarOverlay;
+      if (!belongsToView(data) || (data.calendar_events !== undefined &&
+        (!Array.isArray(data.calendar_events) || data.calendar_events.some(item => item.owner_user_id && item.owner_user_id !== user)))) {
+        throw new Error("Calendar audience mismatch");
       }
-    };
-    void refresh(true);
-    const tick = () => void refresh();
-    const changed = () => void refresh(true);
-    const timer = window.setInterval(tick, 30_000);
-    window.addEventListener("focus", tick);
-    if (watchCalendar) window.addEventListener(CALENDAR_CONFIGURATION_CHANGED, changed);
-    return () => {
-      live = false;
-      window.clearInterval(timer);
-      window.removeEventListener("focus", tick);
-      window.removeEventListener(CALENDAR_CONFIGURATION_CHANGED, changed);
-    };
-  }, [active, key, load, retry, watchCalendar]);
-  return active && record?.key === key ? record : undefined;
+      return data;
+    },
+  }, active && !local.legacy && !!local.data);
+  const result: AgendaResult | undefined = !local.data || local.legacy ? local.data : {
+    ...local.data,
+    calendar_source_status: calendar.failed ? "unavailable" : calendar.data?.calendar_source_status,
+    calendar_event_status: calendar.data?.calendar_event_status,
+    calendar_events: calendar.data?.calendar_events,
+  };
+  const pending = !!local.data && !local.legacy && !calendar.data && !calendar.failed;
+  const incomplete = !!(result?.truncated || result?.unavailable_sources.length ||
+    result?.calendar_source_status === "unavailable" || (result?.calendar_source_status === "connected"
+      && result.calendar_event_status !== "complete"));
+  return {
+    record: result || local.failed ? { result, failed: local.failed, pending, incomplete, calendarFailed: calendar.failed } : undefined,
+    retry() { local.retry(); if (calendar.failed) calendar.retry(); },
+  };
 }
 
 function WorkIcon({ kind }: { kind: keyof typeof workDashboardKindIcons }) {
@@ -222,7 +232,7 @@ function agendaSourceNotice(result: AgendaResult | undefined) {
   const notes = [...(result.unavailable_sources || [])];
   if (result.truncated) notes.push("Some agenda entries are outside the returned results.");
   if (result.calendar_source_status === "connected") {
-    if (result.calendar_event_status && result.calendar_event_status !== "complete") {
+    if (result.calendar_event_status !== "complete") {
       notes.push(result.calendar_event_status === "partial" ? "Some Google Calendar events may be missing." : "Google Calendar events could not be loaded.");
     }
   } else if (result.calendar_source_status) {
@@ -262,14 +272,13 @@ export function WorkDashboard({ active, connected, actor, commitments, onOpenInt
   const todayRange = agendaRange(today, "Week");
   const range = requestedRange?.timezone === timezone ? requestedRange : todayRange;
   const showingCurrentWeek = range.start === todayRange.start;
-  const [scope, setScope] = useState("");
+  const [scopeId, setScope] = useState("");
   const [view, setView] = useState<DialogView>();
   const currentView = useRef<DialogView | undefined>(undefined);
   currentView.current = view;
   const dismissalRequests = useRef(new Map<string, Promise<void>>());
   const [dismissalNotice, setDismissalNotice] = useState("");
   const dismissalStatus = useRef<HTMLParagraphElement>(null);
-  const [retry, setRetry] = useState(0);
   const seenDestination = useRef<number | undefined>(undefined);
   const dashboardRoot = useRef<HTMLDivElement>(null);
   const dashboardContent = useRef<HTMLDivElement>(null);
@@ -277,24 +286,35 @@ export function WorkDashboard({ active, connected, actor, commitments, onOpenInt
   const restoreAfterRead = useRef<{ source: DialogOpener; fallback: HTMLElement } | null>(null);
   const attentionButton = useRef<HTMLButtonElement>(null);
   const canRead = active && connected && Boolean(actor);
-  const readWork = useCallback(() => daemonRequest<DashboardResponse>("work_dashboard", { actor_user_id: actor }), [actor]);
-  const readToday = useCallback(() => daemonRequest<AgendaResult>("agenda", { actor_user_id: actor, start_day: todayRange.start, end_day: todayRange.end, include_calendar_events: true }), [actor, todayRange.start, todayRange.end]);
-  const readAgenda = useCallback(() => daemonRequest<AgendaResult>("agenda", { actor_user_id: actor, start_day: range.start, end_day: range.end, include_calendar_events: true }), [actor, range.start, range.end]);
-  const readReminders = useCallback(() => readOpenReminders<DashboardReminder>(daemonRequest), []);
-  const work = useDashboardRead(actor, canRead, readWork, retry);
-  const todayAgenda = useDashboardRead(`${actor}:${timezone}:${todayRange.start}`, canRead, readToday, retry, true);
-  const otherAgenda = useDashboardRead(`${actor}:${timezone}:${range.start}`, canRead && !showingCurrentWeek, readAgenda, retry, true);
-  const agenda = showingCurrentWeek ? todayAgenda : otherAgenda;
-  const reminders = useDashboardRead(actor, canRead && ownerRemindersEnabled, readReminders, retry);
+  const dashboard = useClientView<DashboardResponse>({
+    user: actor, view: "work", scope: {},
+    readLegacy: () => daemonRequest("work_dashboard", { actor_user_id: actor }),
+    check: value => {
+      const data = value as DashboardResponse;
+      if (![data?.members, data?.projects, data?.work_items, data?.schedules, data?.events,
+        data?.unavailable].every(Array.isArray) || !data.project_summaries) throw new Error("Invalid work dashboard");
+      return data;
+    },
+  }, canRead);
+  const work = dashboard.data || dashboard.failed ? { result: dashboard.data, failed: dashboard.failed } : undefined;
+  const authorized = canRead && !!dashboard.data;
+  const todaySource = useDashboardAgenda(actor, timezone, todayRange, authorized);
+  const otherSource = useDashboardAgenda(actor, timezone, range, authorized && !showingCurrentWeek);
+  const todayAgenda = todaySource.record;
+  const agenda = showingCurrentWeek ? todayAgenda : otherSource.record;
+  const reminders = useReminders(actor, authorized && ownerRemindersEnabled, true);
   const checksAvailable = canRead && work?.result?.project_checks_available === true;
-  const scopeMember = work?.result?.members.find(member => member.user_id === scope);
-  const scopeId = scope && (!work?.result || scopeMember) ? scope : "";
-  const review = !scopeId || scopeId === actor ? commitments : undefined;
+  const scopeMember = work?.result?.members.find(member => member.user_id === scopeId);
+  const memberUnavailable = authorized && !!scopeId && !scopeMember;
+  const review = authorized && (!scopeId || scopeId === actor) ? commitments : undefined;
   const reviewItem = (item?: Commitment) => choose({ kind: "commitments", item });
   const recoveryFor = (task: DashboardTask) => task.scheduleId && task.ownerId === actor
     ? review?.data?.items.find(item => item.schedule_id === task.scheduleId) : undefined;
-  const reminderList = reminders?.result?.reminders || [];
-  const pending = connected ? questions : [];
+  const reminderList: DashboardReminder[] = reminders.items?.filter(row => row.channel === "desktop").map(row => ({
+    id: row.id, message: row.message, due_at: row.due_at, series_id: row.series_id ?? undefined,
+    state: row.state === "offered" ? "offered" : "pending", paused: row.state === "paused",
+  })) ?? [];
+  const pending = authorized ? questions : [];
   const scopedPending = !scopeId || scopeId === actor ? pending : [];
   const model = buildDashboard(work?.result, agenda?.result, reminderList, actor, memberName, timezone, range.start, scopeId, scopedPending);
   const todaySlots = showingCurrentWeek ? model.slots : buildDashboard(work?.result, todayAgenda?.result, reminderList, actor, memberName, timezone, todayRange.start, scopeId, scopedPending).slots;
@@ -313,13 +333,13 @@ export function WorkDashboard({ active, connected, actor, commitments, onOpenInt
     setView(destination.view);
   }, [active, destination]);
   useEffect(() => {
-    if (!active) {
+    if (!canRead || dashboard.paused || dashboard.failed || memberUnavailable) {
       setView(undefined);
       setDismissalNotice("");
       opener.current = null;
       restoreAfterRead.current = null;
     }
-  }, [active]);
+  }, [canRead, dashboard.paused, dashboard.failed, memberUnavailable]);
   useEffect(() => {
     const restore = restoreAfterRead.current;
     if (view || !restore || !agenda) return;
@@ -355,7 +375,12 @@ export function WorkDashboard({ active, connected, actor, commitments, onOpenInt
       if (fallback && source?.occurrence && !agenda) restoreAfterRead.current = { source, fallback };
     });
   };
-  const refresh = () => setRetry(count => count + 1);
+  const refresh = () => {
+    dashboard.retry();
+    todaySource.retry();
+    otherSource.retry();
+    if (ownerRemindersEnabled && (reminders.failed || reminders.legacy)) reminders.retry();
+  };
   const ownerName = (id: string) => model.members.get(id) || undefined;
   const initialsFor = (id: string) => work?.result?.members.find(member => member.user_id === id)?.initials;
   const ownerLabel = (id: string) => {
@@ -444,7 +469,7 @@ export function WorkDashboard({ active, connected, actor, commitments, onOpenInt
   }
 
   function renderDialog() {
-    if (!view || !active) return null;
+    if (!view || !authorized) return null;
     if (view.kind === "commitments") return <WorkDialog eyebrow="Only you" title="Commitment review" kind="ongoing" onClose={close}>
       {review ? <CommitmentPanel key={review.scope} review={review} initial={view.item} onChanged={refresh}
         onOpenIntegrations={onOpenIntegrations && (channel => { close(); onOpenIntegrations(channel); })} />
@@ -528,9 +553,16 @@ export function WorkDashboard({ active, connected, actor, commitments, onOpenInt
   const unavailableForMember = Boolean(agenda?.result) && !memberAgendaAvailable(agenda?.result);
   const agendaNotice = agenda?.failed ? "Agenda could not be loaded." : !connected ? "Reconnect to check the agenda."
     : unavailableForMember ? "Agenda entries are unavailable for this member." : agendaSourceNotice(agenda?.result);
-  const agendaKnown = Boolean(todayAgenda?.result) && memberAgendaAvailable(todayAgenda?.result) && (!ownerRemindersEnabled || Boolean(reminders?.result));
+  const waitingForReminders = ownerRemindersEnabled && !reminders.items && !reminders.failed;
+  const agendaKnown = !!todayAgenda?.result && !todayAgenda.pending && !todayAgenda.incomplete &&
+    memberAgendaAvailable(todayAgenda.result) && (!ownerRemindersEnabled || !!reminders.items);
   const workKnown = Boolean(work?.result);
   const hasWorkError = Boolean(work?.failed || reminders?.failed || work?.result?.unavailable.length);
+
+  if (!connected || dashboard.paused || dashboard.failed) return <div className="work-dashboard" aria-label="Alphonse’s work">
+    <p className="wd-source-note" role="status">{!connected ? "Reconnect to check work." :
+      dashboard.paused ? "Return to this window to view work." : <>Work could not be loaded. <button type="button" className="wd-text-button" onClick={dashboard.retry}>Retry</button></>}</p>
+  </div>;
 
   return <div ref={dashboardRoot} className="work-dashboard" aria-label="Alphonse’s work">
     <a className="wd-skip" href="#work-dashboard-content">Skip to Alphonse’s work</a>
@@ -554,6 +586,9 @@ export function WorkDashboard({ active, connected, actor, commitments, onOpenInt
         </button>}
       </div>
     </header>
+    {memberUnavailable ? <p className="wd-source-note" id="work-dashboard-content" role="status" tabIndex={-1}>
+      This member’s work is unavailable. Choose another view from the menu above.
+    </p> : <>
     <div ref={dashboardContent} className="wd-stage" id="work-dashboard-content" tabIndex={-1}>
       <header className="wd-titlebar">
         <div><p className="wd-dateline"><WorkDashboardIcon name="calendar" />{formatDashboardDay(today, true)}</p>
@@ -583,11 +618,12 @@ export function WorkDashboard({ active, connected, actor, commitments, onOpenInt
       </p>}
       {hasWorkError && <p className="wd-source-note" role="status">Some work could not be loaded. <button type="button" className="wd-text-button" onClick={refresh}>Retry</button></p>}
       {work?.result?.truncated && <p className="wd-source-note" role="status">Some work is outside the returned results.</p>}
-      {widgetDetail}
+      {authorized && widgetDetail}
       <div className="wd-layout">
         <WorkDashboardAgenda key={timezone} today={today} timezoneLabel={zoneLabel} items={model.slots} onRangeChange={onRangeChange}
-          loading={canRead && !agenda} unavailable={!connected || Boolean(agenda?.failed) || unavailableForMember}
-          notice={agendaNotice} onRetry={agenda?.failed ? refresh : undefined}
+          loading={canRead && (!agenda || agenda.pending || waitingForReminders)}
+          unavailable={!connected || agenda?.failed || agenda?.incomplete || reminders.failed || unavailableForMember}
+          notice={agendaNotice} onRetry={agenda?.failed || agenda?.calendarFailed ? refresh : undefined}
           onSelect={(occurrence: DashboardOccurrence, row) => {
             const selected = model.slots.find(item => item.id === occurrence.id);
             if (!selected) return;
@@ -622,5 +658,6 @@ export function WorkDashboard({ active, connected, actor, commitments, onOpenInt
       </div>
     </div>
     {renderDialog()}
+    </>}
   </div>;
 }

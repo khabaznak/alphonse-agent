@@ -1,0 +1,11 @@
+{
+  "alphonse/agent_v2/agenda.py": "34a284af61a4d56e9576d024b8994d292e47be829ef3ca06a02dc0d57b1e8fe4",
+  "alphonse/agent_v2/core/questions.py": "ab5fa699649cc62b46d80ff9cba6fbb2ee068dc6400dfa7a8cfffa2e029ad5e0",
+  "alphonse/agent_v2/database.py": "83a67a863e5a57905a75e627d53523eae5b5a4bcbfa81a766ba569d2524a69e0",
+  "alphonse/agent_v2/desktop_views.py": "5040974380b56988f544407f23a7c525fb66684145eeeadca8d942983feeca5d",
+  "alphonse/agent_v2/household.py": "d542b0243980cf5fc5ad991a2c3c1e9e718f810e4e062f61e81c6d8e95c3161d",
+  "alphonse/agent_v2/ipc.py": "84b7746042a286c1f4442ddff787665216cf5687b32a077c7438621eaba72225",
+  "alphonse/agent_v2/owner_reminder_snapshot.py": "fcc0dd6ec14892bfa20551269f53218009c9e696a26eb9665409ef4261d40551",
+  "alphonse/agent_v2/reminder_watch.py": "38937b0bf97009e7cbff5599d219bdd713d2e0c9356ed8b92af8e251a70d500a",
+  "alphonse/agent_v2/work_dashboard.py": "760412a2f89d3df07007e7ddae50c34004bd0056a34716d466777651326df57a"
+}

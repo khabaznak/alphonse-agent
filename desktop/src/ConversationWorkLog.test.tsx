@@ -761,3 +761,40 @@ it("withholds changed or malformed scheduling evidence without inferring a save"
   expect(rootNode.textContent).not.toMatch(/PRIVATE|Saved a daily|Logged completion/);
   await act(async () => root.unmount());
 });
+
+it.each([["en-US", "Request cancelled"], ["es-MX", "Solicitud cancelada"]])(
+  "keeps confirmed cancellation on its own request in %s and preserves conflicting action evidence",
+  async (locale, label) => {
+    const { ConversationTimelineEntry } = await import("./ConversationTimelineEntry");
+    const language = vi.spyOn(navigator, "language", "get").mockReturnValue(locale);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    const id = "d".repeat(32);
+    const render = (failure_code?: string, active = false) => act(async () => {
+      root.render(<ConversationTimelineEntry
+        message={{ id, role: "user", source: "desktop", content: "Check the gate", failure_code }}
+        questions={[]} user="fixture" timezone="UTC" onDone={async () => {}} projectName=""
+        memoize={false} renderMarkdown={false} showFailureRecovery active={active}
+        failures={[{ messageId: id, failureCode: "cancelled", dismissed: false }]}
+        onFailureDismissedChange={() => {}} />);
+    });
+    try {
+      await render("cancelled");
+      expect(container.querySelector('[role="status"]')?.textContent).toBe(label);
+      expect(container.textContent?.split(label)).toHaveLength(2);
+      expect(container.querySelector(".conversation-failure")).toBeNull();
+      // An older restore may have the same ID without a terminal outcome.
+      await render();
+      expect(container.textContent).not.toContain(label);
+      expect(container.querySelector(".conversation-failure")).toBeNull();
+      await render("action_unconfirmed");
+      expect(container.textContent).not.toContain(label);
+      expect(container.querySelector(".conversation-failure")).not.toBeNull();
+      await render("cancelled", true);
+      expect(container.textContent).not.toContain(label);
+    } finally {
+      await act(async () => root.unmount());
+      language.mockRestore();
+    }
+  },
+);

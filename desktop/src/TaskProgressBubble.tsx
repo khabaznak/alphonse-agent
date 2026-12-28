@@ -11,7 +11,7 @@ export function activityStateLabel(status: string, archived: boolean): string {
   return labels[status] || pending[status] || (archived ? "Stopped · outcome unconfirmed" : "Alphonse is working");
 }
 
-export function TaskProgressBubble({ surface, archived = false, connected = true, timezone = "UTC" }: { surface: A2uiSurface; archived?: boolean; connected?: boolean; timezone?: string }) {
+export const TaskProgressBubble = React.memo(function TaskProgressBubble({ surface, archived = false, connected = true, timezone = "UTC" }: { surface: A2uiSurface; archived?: boolean; connected?: boolean; timezone?: string }) {
   const text = (id: string) => String(surface.components[id]?.text || "").trim();
   const steps = Object.values(surface.components).filter((component) => component.id.startsWith("step_") && component.text).sort((left, right) => left.id.localeCompare(right.id, undefined, { numeric: true }));
   if (!connected) archived = true;
@@ -44,7 +44,7 @@ export function TaskProgressBubble({ surface, archived = false, connected = true
     </div>
     </Container>
   </article>;
-}
+});
 
 function acceptanceCriteriaMarkdown(value: string): string {
   return value.split("\n").map((line) => line.replace(/^\s*\d+\s*\.\s*-?\s*(\[[ xX]\])\s*/, "- $1 ")).join("\n");

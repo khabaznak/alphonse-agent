@@ -1,0 +1,1343 @@
+{
+  "candidate": {
+    "src/App.tsx": "99cd95f30ef47609c3a700bb4aa71c946a6f06f995e7f9e25c495ab47c164473",
+    "src/clientView.ts": "fe12c23f4cae8d6f22aab77dbeeb7e2e8aed33c253430198f138d6a954672ea2",
+    "src/HouseholdWorkspace.tsx": "09ad85b3307edfa96de0e18a196cab22e55a055036dd30902a319dfbc3264220",
+    "src/WorkDashboard.tsx": "f4108ce7d6f00b0c465073379ba7b0d7640a76491127ce826b62531bfc8f143a",
+    "src/reminderWatch.ts": "55ceb0a19b7442d60e4a34dd60ed1ce3244cd018d2cc332d01d1be7045e10879",
+    "src/ReminderWidget.tsx": "b37ac98f3f3b5c4e98b614e1c41e1708fe37ba774c759a45a7a1aa19791b5eee",
+    "src-tauri/src/main.rs": "ddad6cdf0856a7c1d92fbb5ce1a2f9fc47d4f7887fbd450072fdb64ba03d29b5",
+    "src-tauri/src/reminder_watch.rs": "719488eef59762bce659584185ffd9da6cfead64f3a1d9f1c6b7a9b27b792ac7"
+  },
+  "tested": 50,
+  "passed": 50,
+  "idle": {
+    "agenda/poll/compact": {
+      "ms": 31614,
+      "targetReads": 1,
+      "targetPayloadBytes": 1164,
+      "heartbeatCount": 0,
+      "heartbeatBytes": 0,
+      "totalBytes": 57550,
+      "calls": {
+        "experimental_owner_status": 3,
+        "experimental_owner_questions": 3,
+        "desktop_poll": 40,
+        "experimental_owner_recovery_list": 3,
+        "experimental_owner_composer_list": 40,
+        "owner_commitment_review": 3,
+        "owner_timer_list": 16,
+        "owner_reminder_take": 6,
+        "owner_scheduled_results_list": 6,
+        "experimental_owner_steer_list": 40,
+        "owner_reminder_list": 7,
+        "experimental_owner_followup_list": 40,
+        "work_dashboard": 1,
+        "agenda": 1
+      },
+      "bytes": {
+        "experimental_owner_status": 633,
+        "experimental_owner_questions": 477,
+        "desktop_poll": 29200,
+        "experimental_owner_recovery_list": 552,
+        "experimental_owner_composer_list": 6520,
+        "owner_commitment_review": 435,
+        "owner_timer_list": 2640,
+        "owner_reminder_take": 852,
+        "owner_scheduled_results_list": 942,
+        "experimental_owner_steer_list": 6280,
+        "owner_reminder_list": 987,
+        "experimental_owner_followup_list": 6520,
+        "work_dashboard": 348,
+        "agenda": 1164
+      },
+      "cpuSeconds": {
+        "host": 0.18,
+        "renderer": 0.97
+      },
+      "rssKiB": {
+        "host": [
+          142048,
+          109472
+        ],
+        "renderer": [
+          109040,
+          98224
+        ]
+      },
+      "scroll": [
+        0,
+        260,
+        0
+      ],
+      "violations": [],
+      "point": [
+        160,
+        244.6875
+      ]
+    },
+    "agenda/poll/desktop": {
+      "ms": 31614,
+      "targetReads": 1,
+      "targetPayloadBytes": 1164,
+      "heartbeatCount": 0,
+      "heartbeatBytes": 0,
+      "totalBytes": 57385,
+      "calls": {
+        "experimental_owner_status": 3,
+        "experimental_owner_questions": 3,
+        "desktop_poll": 40,
+        "experimental_owner_recovery_list": 3,
+        "experimental_owner_composer_list": 40,
+        "owner_commitment_review": 3,
+        "owner_reminder_take": 6,
+        "owner_timer_list": 15,
+        "owner_scheduled_results_list": 6,
+        "experimental_owner_steer_list": 40,
+        "owner_reminder_list": 7,
+        "work_dashboard": 1,
+        "experimental_owner_followup_list": 40,
+        "agenda": 1
+      },
+      "bytes": {
+        "experimental_owner_status": 633,
+        "experimental_owner_questions": 477,
+        "desktop_poll": 29200,
+        "experimental_owner_recovery_list": 552,
+        "experimental_owner_composer_list": 6520,
+        "owner_commitment_review": 435,
+        "owner_reminder_take": 852,
+        "owner_timer_list": 2475,
+        "owner_scheduled_results_list": 942,
+        "experimental_owner_steer_list": 6280,
+        "owner_reminder_list": 987,
+        "work_dashboard": 348,
+        "experimental_owner_followup_list": 6520,
+        "agenda": 1164
+      },
+      "cpuSeconds": {
+        "host": 0.14,
+        "renderer": 0.86
+      },
+      "rssKiB": {
+        "host": [
+          141760,
+          110624
+        ],
+        "renderer": [
+          125664,
+          102368
+        ]
+      },
+      "scroll": [
+        0,
+        44,
+        0
+      ],
+      "violations": [],
+      "point": [
+        287,
+        488.109375
+      ]
+    },
+    "agenda/watch/compact": {
+      "ms": 31609,
+      "targetReads": 0,
+      "targetPayloadBytes": 0,
+      "heartbeatCount": 10,
+      "heartbeatBytes": 870,
+      "totalBytes": 57576,
+      "calls": {
+        "experimental_owner_status": 3,
+        "experimental_owner_questions": 3,
+        "desktop_poll": 40,
+        "experimental_owner_recovery_list": 3,
+        "experimental_owner_composer_list": 40,
+        "owner_commitment_review": 3,
+        "owner_timer_list": 16,
+        "owner_reminder_take": 6,
+        "owner_scheduled_results_list": 6,
+        "experimental_owner_steer_list": 40,
+        "owner_reminder_list": 7,
+        "experimental_owner_followup_list": 40,
+        "work_dashboard": 1,
+        "desktop_calendar_overlay": 1,
+        "notice.heartbeat": 10
+      },
+      "bytes": {
+        "experimental_owner_status": 633,
+        "experimental_owner_questions": 477,
+        "desktop_poll": 29200,
+        "experimental_owner_recovery_list": 552,
+        "experimental_owner_composer_list": 6520,
+        "owner_commitment_review": 435,
+        "owner_timer_list": 2640,
+        "owner_reminder_take": 852,
+        "owner_scheduled_results_list": 942,
+        "experimental_owner_steer_list": 6280,
+        "owner_reminder_list": 987,
+        "experimental_owner_followup_list": 6520,
+        "work_dashboard": 348,
+        "view_frames": 870,
+        "desktop_calendar_overlay": 320
+      },
+      "cpuSeconds": {
+        "host": 0.21,
+        "renderer": 0.92
+      },
+      "rssKiB": {
+        "host": [
+          122112,
+          54560
+        ],
+        "renderer": [
+          114976,
+          54160
+        ]
+      },
+      "scroll": [
+        0,
+        260,
+        0
+      ],
+      "violations": [],
+      "point": [
+        160,
+        244.6875
+      ]
+    },
+    "agenda/watch/desktop": {
+      "ms": 31612,
+      "targetReads": 0,
+      "targetPayloadBytes": 0,
+      "heartbeatCount": 10,
+      "heartbeatBytes": 870,
+      "totalBytes": 57411,
+      "calls": {
+        "experimental_owner_status": 3,
+        "experimental_owner_questions": 3,
+        "desktop_poll": 40,
+        "experimental_owner_recovery_list": 3,
+        "experimental_owner_composer_list": 40,
+        "owner_commitment_review": 3,
+        "owner_reminder_take": 6,
+        "owner_timer_list": 15,
+        "owner_scheduled_results_list": 6,
+        "experimental_owner_steer_list": 40,
+        "owner_reminder_list": 7,
+        "work_dashboard": 1,
+        "experimental_owner_followup_list": 40,
+        "desktop_calendar_overlay": 1,
+        "notice.heartbeat": 10
+      },
+      "bytes": {
+        "experimental_owner_status": 633,
+        "experimental_owner_questions": 477,
+        "desktop_poll": 29200,
+        "experimental_owner_recovery_list": 552,
+        "experimental_owner_composer_list": 6520,
+        "owner_commitment_review": 435,
+        "owner_reminder_take": 852,
+        "owner_timer_list": 2475,
+        "owner_scheduled_results_list": 942,
+        "experimental_owner_steer_list": 6280,
+        "owner_reminder_list": 987,
+        "work_dashboard": 348,
+        "experimental_owner_followup_list": 6520,
+        "view_frames": 870,
+        "desktop_calendar_overlay": 320
+      },
+      "cpuSeconds": {
+        "host": 0.19,
+        "renderer": 0.85
+      },
+      "rssKiB": {
+        "host": [
+          122864,
+          54640
+        ],
+        "renderer": [
+          111184,
+          54704
+        ]
+      },
+      "scroll": [
+        0,
+        44,
+        0
+      ],
+      "violations": [],
+      "point": [
+        287,
+        488.109375
+      ]
+    },
+    "household/poll/compact": {
+      "ms": 31609,
+      "targetReads": 1,
+      "targetPayloadBytes": 921,
+      "heartbeatCount": 0,
+      "heartbeatBytes": 0,
+      "totalBytes": 56818,
+      "calls": {
+        "experimental_owner_status": 3,
+        "experimental_owner_questions": 3,
+        "desktop_poll": 40,
+        "experimental_owner_recovery_list": 3,
+        "experimental_owner_composer_list": 40,
+        "owner_timer_list": 16,
+        "owner_commitment_review": 3,
+        "owner_reminder_take": 6,
+        "owner_scheduled_results_list": 6,
+        "experimental_owner_steer_list": 40,
+        "owner_reminder_list": 6,
+        "experimental_owner_followup_list": 40,
+        "household_overview": 1
+      },
+      "bytes": {
+        "experimental_owner_status": 633,
+        "experimental_owner_questions": 477,
+        "desktop_poll": 29200,
+        "experimental_owner_recovery_list": 552,
+        "experimental_owner_composer_list": 6520,
+        "owner_timer_list": 2640,
+        "owner_commitment_review": 435,
+        "owner_reminder_take": 852,
+        "owner_scheduled_results_list": 942,
+        "experimental_owner_steer_list": 6280,
+        "owner_reminder_list": 846,
+        "experimental_owner_followup_list": 6520,
+        "household_overview": 921
+      },
+      "cpuSeconds": {
+        "host": 0.2,
+        "renderer": 0.94
+      },
+      "rssKiB": {
+        "host": [
+          142016,
+          108304
+        ],
+        "renderer": [
+          97072,
+          91728
+        ]
+      },
+      "scroll": [
+        0,
+        0,
+        337
+      ],
+      "violations": [],
+      "point": [
+        127.390625,
+        299.875
+      ]
+    },
+    "household/poll/desktop": {
+      "ms": 31613,
+      "targetReads": 1,
+      "targetPayloadBytes": 921,
+      "heartbeatCount": 0,
+      "heartbeatBytes": 0,
+      "totalBytes": 56653,
+      "calls": {
+        "experimental_owner_questions": 3,
+        "experimental_owner_status": 3,
+        "desktop_poll": 40,
+        "experimental_owner_recovery_list": 3,
+        "experimental_owner_composer_list": 40,
+        "owner_commitment_review": 3,
+        "owner_timer_list": 15,
+        "owner_scheduled_results_list": 6,
+        "owner_reminder_take": 6,
+        "experimental_owner_steer_list": 40,
+        "owner_reminder_list": 6,
+        "household_overview": 1,
+        "experimental_owner_followup_list": 40
+      },
+      "bytes": {
+        "experimental_owner_questions": 477,
+        "experimental_owner_status": 633,
+        "desktop_poll": 29200,
+        "experimental_owner_recovery_list": 552,
+        "experimental_owner_composer_list": 6520,
+        "owner_commitment_review": 435,
+        "owner_timer_list": 2475,
+        "owner_scheduled_results_list": 942,
+        "owner_reminder_take": 852,
+        "experimental_owner_steer_list": 6280,
+        "owner_reminder_list": 846,
+        "household_overview": 921,
+        "experimental_owner_followup_list": 6520
+      },
+      "cpuSeconds": {
+        "host": 0.17,
+        "renderer": 0.7
+      },
+      "rssKiB": {
+        "host": [
+          138160,
+          113440
+        ],
+        "renderer": [
+          96672,
+          99840
+        ]
+      },
+      "scroll": [
+        0,
+        0,
+        132
+      ],
+      "violations": [],
+      "point": [
+        928.6875,
+        461.09375
+      ]
+    },
+    "household/watch/compact": {
+      "ms": 31608,
+      "targetReads": 0,
+      "targetPayloadBytes": 0,
+      "heartbeatCount": 10,
+      "heartbeatBytes": 870,
+      "totalBytes": 56602,
+      "calls": {
+        "experimental_owner_status": 3,
+        "experimental_owner_questions": 3,
+        "desktop_poll": 40,
+        "experimental_owner_recovery_list": 3,
+        "experimental_owner_composer_list": 40,
+        "owner_commitment_review": 3,
+        "owner_timer_list": 15,
+        "owner_reminder_take": 6,
+        "owner_scheduled_results_list": 6,
+        "experimental_owner_steer_list": 40,
+        "owner_reminder_list": 6,
+        "experimental_owner_followup_list": 40,
+        "notice.heartbeat": 10
+      },
+      "bytes": {
+        "experimental_owner_status": 633,
+        "experimental_owner_questions": 477,
+        "desktop_poll": 29200,
+        "experimental_owner_recovery_list": 552,
+        "experimental_owner_composer_list": 6520,
+        "owner_commitment_review": 435,
+        "owner_timer_list": 2475,
+        "owner_reminder_take": 852,
+        "owner_scheduled_results_list": 942,
+        "experimental_owner_steer_list": 6280,
+        "owner_reminder_list": 846,
+        "experimental_owner_followup_list": 6520,
+        "view_frames": 870
+      },
+      "cpuSeconds": {
+        "host": 0.2,
+        "renderer": 0.74
+      },
+      "rssKiB": {
+        "host": [
+          121440,
+          55552
+        ],
+        "renderer": [
+          106896,
+          54224
+        ]
+      },
+      "scroll": [
+        0,
+        0,
+        337
+      ],
+      "violations": [],
+      "point": [
+        127.390625,
+        299.875
+      ]
+    },
+    "household/watch/desktop": {
+      "ms": 31608,
+      "targetReads": 0,
+      "targetPayloadBytes": 0,
+      "heartbeatCount": 10,
+      "heartbeatBytes": 870,
+      "totalBytes": 56767,
+      "calls": {
+        "experimental_owner_questions": 3,
+        "desktop_poll": 40,
+        "experimental_owner_recovery_list": 3,
+        "experimental_owner_composer_list": 40,
+        "experimental_owner_status": 3,
+        "owner_scheduled_results_list": 6,
+        "experimental_owner_steer_list": 40,
+        "owner_commitment_review": 3,
+        "owner_timer_list": 16,
+        "owner_reminder_take": 6,
+        "experimental_owner_followup_list": 40,
+        "owner_reminder_list": 6,
+        "notice.heartbeat": 10
+      },
+      "bytes": {
+        "experimental_owner_questions": 477,
+        "desktop_poll": 29200,
+        "experimental_owner_recovery_list": 552,
+        "experimental_owner_composer_list": 6520,
+        "experimental_owner_status": 633,
+        "owner_scheduled_results_list": 942,
+        "experimental_owner_steer_list": 6280,
+        "owner_commitment_review": 435,
+        "owner_timer_list": 2640,
+        "owner_reminder_take": 852,
+        "view_frames": 870,
+        "experimental_owner_followup_list": 6520,
+        "owner_reminder_list": 846
+      },
+      "cpuSeconds": {
+        "host": 0.2,
+        "renderer": 0.8
+      },
+      "rssKiB": {
+        "host": [
+          120544,
+          55296
+        ],
+        "renderer": [
+          111584,
+          52400
+        ]
+      },
+      "scroll": [
+        0,
+        0,
+        132
+      ],
+      "violations": [],
+      "point": [
+        928.6875,
+        461.09375
+      ]
+    },
+    "work/poll/compact": {
+      "ms": 31608,
+      "targetReads": 1,
+      "targetPayloadBytes": 961,
+      "heartbeatCount": 0,
+      "heartbeatBytes": 0,
+      "totalBytes": 57310,
+      "calls": {
+        "experimental_owner_status": 3,
+        "experimental_owner_questions": 3,
+        "desktop_poll": 40,
+        "experimental_owner_recovery_list": 3,
+        "experimental_owner_composer_list": 40,
+        "owner_commitment_review": 3,
+        "owner_timer_list": 16,
+        "owner_reminder_take": 6,
+        "owner_scheduled_results_list": 6,
+        "experimental_owner_steer_list": 40,
+        "owner_reminder_list": 7,
+        "experimental_owner_followup_list": 40,
+        "work_dashboard": 1,
+        "agenda": 1
+      },
+      "bytes": {
+        "experimental_owner_status": 633,
+        "experimental_owner_questions": 477,
+        "desktop_poll": 29200,
+        "experimental_owner_recovery_list": 552,
+        "experimental_owner_composer_list": 6520,
+        "owner_commitment_review": 435,
+        "owner_timer_list": 2640,
+        "owner_reminder_take": 852,
+        "owner_scheduled_results_list": 942,
+        "experimental_owner_steer_list": 6280,
+        "owner_reminder_list": 987,
+        "experimental_owner_followup_list": 6520,
+        "work_dashboard": 961,
+        "agenda": 311
+      },
+      "cpuSeconds": {
+        "host": 0.18,
+        "renderer": 0.92
+      },
+      "rssKiB": {
+        "host": [
+          138832,
+          111968
+        ],
+        "renderer": [
+          106976,
+          94560
+        ]
+      },
+      "scroll": [
+        0,
+        98,
+        0
+      ],
+      "violations": [],
+      "point": [
+        469.046875,
+        241.6875
+      ]
+    },
+    "work/poll/desktop": {
+      "ms": 31614,
+      "targetReads": 1,
+      "targetPayloadBytes": 961,
+      "heartbeatCount": 0,
+      "heartbeatBytes": 0,
+      "totalBytes": 57310,
+      "calls": {
+        "experimental_owner_status": 3,
+        "experimental_owner_questions": 3,
+        "desktop_poll": 40,
+        "experimental_owner_composer_list": 40,
+        "experimental_owner_recovery_list": 3,
+        "owner_timer_list": 16,
+        "owner_reminder_take": 6,
+        "owner_scheduled_results_list": 6,
+        "owner_commitment_review": 3,
+        "experimental_owner_steer_list": 40,
+        "owner_reminder_list": 7,
+        "work_dashboard": 1,
+        "experimental_owner_followup_list": 40,
+        "agenda": 1
+      },
+      "bytes": {
+        "experimental_owner_status": 633,
+        "experimental_owner_questions": 477,
+        "desktop_poll": 29200,
+        "experimental_owner_composer_list": 6520,
+        "experimental_owner_recovery_list": 552,
+        "owner_timer_list": 2640,
+        "owner_reminder_take": 852,
+        "owner_scheduled_results_list": 942,
+        "owner_commitment_review": 435,
+        "experimental_owner_steer_list": 6280,
+        "owner_reminder_list": 987,
+        "work_dashboard": 961,
+        "experimental_owner_followup_list": 6520,
+        "agenda": 311
+      },
+      "cpuSeconds": {
+        "host": 0.19,
+        "renderer": 0.95
+      },
+      "rssKiB": {
+        "host": [
+          140480,
+          111888
+        ],
+        "renderer": [
+          113888,
+          108032
+        ]
+      },
+      "scroll": [
+        0,
+        12,
+        0
+      ],
+      "violations": [],
+      "point": [
+        767.296875,
+        355.109375
+      ]
+    },
+    "work/watch/compact": {
+      "ms": 31611,
+      "targetReads": 0,
+      "targetPayloadBytes": 0,
+      "heartbeatCount": 10,
+      "heartbeatBytes": 870,
+      "totalBytes": 57219,
+      "calls": {
+        "experimental_owner_status": 3,
+        "experimental_owner_questions": 3,
+        "desktop_poll": 40,
+        "owner_commitment_review": 3,
+        "experimental_owner_composer_list": 40,
+        "owner_timer_list": 16,
+        "owner_reminder_take": 6,
+        "owner_scheduled_results_list": 6,
+        "experimental_owner_recovery_list": 3,
+        "experimental_owner_steer_list": 40,
+        "owner_reminder_list": 7,
+        "experimental_owner_followup_list": 40,
+        "agenda": 1,
+        "notice.heartbeat": 10
+      },
+      "bytes": {
+        "experimental_owner_status": 633,
+        "experimental_owner_questions": 477,
+        "desktop_poll": 29200,
+        "owner_commitment_review": 435,
+        "experimental_owner_composer_list": 6520,
+        "owner_timer_list": 2640,
+        "owner_reminder_take": 852,
+        "owner_scheduled_results_list": 942,
+        "experimental_owner_recovery_list": 552,
+        "experimental_owner_steer_list": 6280,
+        "owner_reminder_list": 987,
+        "experimental_owner_followup_list": 6520,
+        "view_frames": 870,
+        "agenda": 311
+      },
+      "cpuSeconds": {
+        "host": 0.19,
+        "renderer": 0.82
+      },
+      "rssKiB": {
+        "host": [
+          121024,
+          54848
+        ],
+        "renderer": [
+          120496,
+          56864
+        ]
+      },
+      "scroll": [
+        0,
+        98,
+        0
+      ],
+      "violations": [],
+      "point": [
+        469.046875,
+        241.6875
+      ]
+    },
+    "work/watch/desktop": {
+      "ms": 31608,
+      "targetReads": 0,
+      "targetPayloadBytes": 0,
+      "heartbeatCount": 10,
+      "heartbeatBytes": 870,
+      "totalBytes": 56006,
+      "calls": {
+        "experimental_owner_status": 3,
+        "experimental_owner_questions": 3,
+        "desktop_poll": 39,
+        "experimental_owner_recovery_list": 3,
+        "experimental_owner_composer_list": 39,
+        "owner_commitment_review": 3,
+        "owner_timer_list": 16,
+        "owner_reminder_take": 6,
+        "owner_scheduled_results_list": 6,
+        "experimental_owner_steer_list": 39,
+        "experimental_owner_followup_list": 39,
+        "owner_reminder_list": 7,
+        "agenda": 1,
+        "notice.heartbeat": 10
+      },
+      "bytes": {
+        "experimental_owner_status": 633,
+        "experimental_owner_questions": 477,
+        "desktop_poll": 28470,
+        "experimental_owner_recovery_list": 552,
+        "experimental_owner_composer_list": 6357,
+        "owner_commitment_review": 435,
+        "owner_timer_list": 2640,
+        "owner_reminder_take": 852,
+        "owner_scheduled_results_list": 942,
+        "experimental_owner_steer_list": 6123,
+        "experimental_owner_followup_list": 6357,
+        "owner_reminder_list": 987,
+        "view_frames": 870,
+        "agenda": 311
+      },
+      "cpuSeconds": {
+        "host": 0.18,
+        "renderer": 0.79
+      },
+      "rssKiB": {
+        "host": [
+          122656,
+          54576
+        ],
+        "renderer": [
+          119696,
+          56096
+        ]
+      },
+      "scroll": [
+        0,
+        12,
+        0
+      ],
+      "violations": [],
+      "point": [
+        767.296875,
+        355.109375
+      ]
+    }
+  },
+  "latency": {
+    "agenda/restore/compact": {
+      "interruptMs": 261
+    },
+    "agenda/restore/desktop": {
+      "interruptMs": 261
+    },
+    "agenda/rollback/compact": {
+      "interruptMs": 260
+    },
+    "agenda/rollback/desktop": {
+      "interruptMs": 268
+    },
+    "agenda/watch/compact": {
+      "delayedMs": 1269,
+      "changeMs": 28,
+      "silentMs": 2666,
+      "burstMs": 512
+    },
+    "agenda/watch/desktop": {
+      "delayedMs": 1265,
+      "changeMs": 31,
+      "silentMs": 2638,
+      "burstMs": 512
+    },
+    "household/restore/compact": {
+      "interruptMs": 261
+    },
+    "household/restore/desktop": {
+      "interruptMs": 260
+    },
+    "household/rollback/compact": {
+      "interruptMs": 261
+    },
+    "household/rollback/desktop": {
+      "interruptMs": 261
+    },
+    "household/watch/compact": {
+      "delayedMs": 1259,
+      "changeMs": 27,
+      "silentMs": 2663,
+      "burstMs": 509
+    },
+    "household/watch/desktop": {
+      "delayedMs": 1264,
+      "changeMs": 27,
+      "silentMs": 2695,
+      "burstMs": 512
+    },
+    "work/combined/compact": {
+      "combinedChangeMs": 390
+    },
+    "work/combined/desktop": {
+      "combinedChangeMs": 386
+    },
+    "work/restore/compact": {
+      "interruptMs": 263
+    },
+    "work/restore/desktop": {
+      "interruptMs": 261
+    },
+    "work/rollback/compact": {
+      "interruptMs": 262
+    },
+    "work/rollback/desktop": {
+      "interruptMs": 290
+    },
+    "work/watch/compact": {
+      "delayedMs": 1270,
+      "changeMs": 26,
+      "silentMs": 2723,
+      "burstMs": 510
+    },
+    "work/watch/desktop": {
+      "delayedMs": 1266,
+      "changeMs": 28,
+      "silentMs": 2666,
+      "burstMs": 512
+    }
+  },
+  "cases": {
+    "agenda/blur/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "agenda/blur/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "agenda/deny/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "agenda/deny/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "agenda/poll/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "agenda/poll/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "agenda/restore/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "agenda/restore/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "agenda/rollback/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "agenda/rollback/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "agenda/scope/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "agenda/scope/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "agenda/wake/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "agenda/wake/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "agenda/watch/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "agenda/watch/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "household/blur/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "household/blur/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "household/deny/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "household/deny/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "household/poll/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "household/poll/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "household/restore/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "household/restore/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "household/rollback/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "household/rollback/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "household/scope/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "household/scope/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "household/wake/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "household/wake/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "household/watch/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "household/watch/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "work/blur/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "work/blur/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "work/combined/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "sources": {
+        "combinedChange": {
+          "calendarReads": 1,
+          "agendaReads": 1,
+          "reminderReads": 1,
+          "watchReads": 1
+        },
+        "settled": {
+          "calendarReads": 1,
+          "agendaReads": 2,
+          "reminderReads": 2,
+          "watchReads": 2
+        }
+      }
+    },
+    "work/combined/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "sources": {
+        "combinedChange": {
+          "calendarReads": 1,
+          "agendaReads": 1,
+          "reminderReads": 1,
+          "watchReads": 1
+        },
+        "settled": {
+          "calendarReads": 1,
+          "agendaReads": 2,
+          "reminderReads": 2,
+          "watchReads": 2
+        }
+      }
+    },
+    "work/deny/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "work/deny/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "work/poll/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "work/poll/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "work/restore/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "work/restore/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "work/rollback/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "work/rollback/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "work/scope/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "explicitReturn": true
+    },
+    "work/scope/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "explicitReturn": true
+    },
+    "work/wake/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "work/wake/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    },
+    "work/watch/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        760,
+        568
+      ]
+    },
+    "work/watch/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pages": 1,
+      "dimensions": [
+        1120,
+        728
+      ]
+    }
+  },
+  "changedFiles": []
+}

@@ -215,7 +215,7 @@ export function ConversationWorkLog({ request, messageId, historyRevision = 0, a
               && (event.gmail_label === undefined || validGmailLabel(event.gmail_label)))
             || typeof result.notice !== "string" || result.notice.length > 200
             || (result.action_recovery !== undefined && result.action_recovery !== "check_device_state")
-            || !["running", "blocked", "completed", "waiting_user", "cancelled"].includes(result.status)
+            || !["running", "blocked", "completed", "waiting_user", "cancelled", "interrupted"].includes(result.status)
             || (result.failure_code !== null && typeof result.failure_code !== "string")
             || (result.model_parse_stages !== undefined && (!Array.isArray(result.model_parse_stages)
               || result.model_parse_stages.length > 4 || !result.model_parse_stages.every((stage) =>

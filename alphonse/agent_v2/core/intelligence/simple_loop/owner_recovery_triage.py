@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
+from itertools import islice
 
 from alphonse.agent_v2.core.scheduled_tasks import OWNER_TELEGRAM_REMINDER
 
@@ -39,7 +41,30 @@ def recovery_rows(
     has_triage = 'v2_owner_recovery_triage' in tables
     reviewed_status = 'review.reviewed_status' if has_triage and _has_reviewed_status(conn) else 'NULL'
 
-    def read(source: str, parameters: tuple) -> list[sqlite3.Row]:
+    def unresolved(row):
+        # A terminal loop record can outlive the worker that held the lease.
+        # Check it before counting the row against the recovery page. Never
+        # hide a separate receipt for a committed scheduling effect.
+        if row['status'] != 'processing' or '"cancelled"' not in (row['task_state_json'] or ''):
+            return True
+        from alphonse.agent_v2.core.messages.sqlite_queue import finalized_owner_history_matches
+        from .owner_failure_recovery import confirmed_owner_cancellation
+
+        key = row['message_id']
+        try:
+            raw = json.loads(row['task_state_json'])
+            return not (raw['message_id'] == raw['task_id'] == key
+                        and conn.execute("""SELECT 1 FROM v2_trusted_owner_ingress
+                            WHERE message_id=? AND history_version=1""", (key,)).fetchone()
+                        and finalized_owner_history_matches(conn, key, owner_id, raw)
+                        and confirmed_owner_cancellation(conn, raw)
+                        and not ('v2_owner_schedule_cancellations' in tables and conn.execute(
+                            'SELECT 1 FROM v2_owner_schedule_cancellations WHERE request_id=? AND owner_id=?',
+                            (key, owner_id)).fetchone()))
+        except (AttributeError, KeyError, TypeError, ValueError, sqlite3.Error):
+            return True
+
+    def read(source: str, parameters: tuple, *, desktop=False) -> list[sqlite3.Row]:
         triage = '''LEFT JOIN v2_owner_recovery_triage review
             ON review.owner_id=source.owner_id AND review.message_id=source.message_id''' if has_triage else ''
         dismissed = 'review.dismissed' if has_triage else 'NULL'
@@ -51,9 +76,14 @@ def recovery_rows(
             return conn.execute(f'{query} WHERE source.message_id IN ({placeholders}){order}',
                                 (*parameters, *message_ids)).fetchall()
         unreviewed = f'{query} WHERE review.message_id IS NULL' if has_triage else query
-        rows = conn.execute(f'{unreviewed}{order} LIMIT ?', (*parameters, _UNREVIEWED_SOURCE_LIMIT)).fetchall()
+        if desktop:
+            candidates = conn.execute(f'{unreviewed}{order}', parameters)
+            rows = list(islice(filter(unresolved, candidates), _UNREVIEWED_SOURCE_LIMIT))
+        else:
+            rows = conn.execute(f'{unreviewed}{order} LIMIT ?', (*parameters, _UNREVIEWED_SOURCE_LIMIT)).fetchall()
         if has_triage:
-            rows.extend(conn.execute(f'{query} WHERE review.message_id IS NOT NULL{order}', parameters))
+            reviewed = conn.execute(f'{query} WHERE review.message_id IS NOT NULL{order}', parameters)
+            rows.extend(filter(unresolved, reviewed) if desktop else reviewed)
         return rows
 
     desktop = read("""SELECT q.message_id,q.user_id AS owner_id,q.sequence,q.prompt,q.timestamp AS requested_at,
@@ -62,7 +92,7 @@ def recovery_rows(
         JOIN v2_trusted_owner_ingress o ON o.message_id=q.message_id AND o.owner_id=q.user_id
         LEFT JOIN v2_task_checkpoints c ON c.task_id=q.message_id AND c.owner_id=q.user_id
         WHERE q.user_id=? AND o.peer_uid=? AND q.status IN ('pending','processing')
-        """, (owner_id, peer_uid)) if 'v2_trusted_owner_ingress' in tables else []
+        """, (owner_id, peer_uid), desktop=True) if 'v2_trusted_owner_ingress' in tables else []
     if 'v2_owner_telegram_replies' not in tables:
         return {'desktop': desktop, 'telegram_replies': [], 'telegram_requests': []}
 

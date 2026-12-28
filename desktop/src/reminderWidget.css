@@ -16,5 +16,6 @@
 .reminder-widget .reminder-widget-actions { justify-content: start; font-size: 13px; }
 .reminder-widget .reminder-widget-actions span { width: 100%; }
 .reminder-widget button { display: inline-flex; align-items: center; gap: 3px; min-height: 30px; font-weight: 600; padding: 5px 8px; border-radius: 6px; background: var(--surface-raised); color: var(--accent); border: 1px solid var(--border); }
-.reminder-widget button:hover:not(:disabled) { background: var(--accent-soft); }
+.reminder-widget button[aria-disabled="true"] { cursor: wait; opacity: 0.6; }
+.reminder-widget button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--accent-soft); }
 .reminder-widget svg { width: 14px; height: 14px; }

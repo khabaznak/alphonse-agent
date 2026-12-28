@@ -45,7 +45,7 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
   mcpConnectionStatus?: McpServer["status"];
   onManageMcp?: () => void;
 }) {
-  const failure = failures.find((entry) => entry.messageId === message.id
+  const failure = failures.find((entry) => entry.messageId === message.id && entry.failureCode !== "cancelled"
     && (!active || entry.failureCode !== "action_unconfirmed"));
   const isDesktopRequest = isDesktopConversationRequest(message);
   const partial = showPartialReport && isDesktopRequest ? decodePartialReport(message.failure_recovery) : undefined;
@@ -83,6 +83,14 @@ export function ConversationTimelineEntry({ message, questions, user, timezone, 
       && message.failure_code === "action_unconfirmed") {
     return <>{messageView}<ConversationUnconfirmedAction recoveryTriggerId={`owner-recovery-trigger-${message.id}`}
       onReviewRecovery={onReviewRecovery ? () => onReviewRecovery(message.id) : undefined} />{activity}{requestStatus}</>;
+  }
+  if (showFailureRecovery && isDesktopRequest && !active && message.failure_code === "cancelled") {
+    const spanish = navigator.language?.split("-")[0].toLowerCase() === "es";
+    return <>{messageView}
+      <div className="conversation-readback-status" role="status" lang={spanish ? "es" : "en"}>
+        <strong>{spanish ? "Solicitud cancelada" : "Request cancelled"}</strong>
+      </div>
+      {activity}{requestStatus}</>;
   }
   if (scheduleNotice) return <>{messageView}<ConversationScheduleFailure reason={scheduleNotice.reason}
     onReplyWithTime={canReplyWithTime && onReplyToScheduleQuestion ? () => onReplyToScheduleQuestion(scheduleReply) : undefined}

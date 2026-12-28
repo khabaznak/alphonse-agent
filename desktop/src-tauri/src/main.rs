@@ -4,11 +4,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tauri_plugin_shell::ShellExt;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::UnixStream;
 use tokio::time::{sleep_until, timeout_at, Duration, Instant};
+
+mod reminder_watch;
 
 // A typed authority transport building block. It is deliberately not exposed
 // to the webview or connected to owner submissions until the Desktop origin,
@@ -199,6 +201,8 @@ async fn ipc_request(method: &str, params: Value) -> Result<Value, String> {
         "current_user"
         | "desktop_poll"
         | "desktop_widget_context"
+        | "owner_reminder_watch_snapshot"
+        | "desktop_view_snapshot"
         | "experimental_owner_status"
         | "experimental_owner_composer_list"
         | "experimental_owner_steer_list"
@@ -310,6 +314,17 @@ fn main() {
         }
     }
     tauri::Builder::default()
+        .manage(reminder_watch::Watches::default())
+        .on_page_load(|view, page| {
+            if view.label() == "main" && page.event() == tauri::webview::PageLoadEvent::Started {
+                view.state::<reminder_watch::Watches>().clear();
+            }
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+                window.state::<reminder_watch::Watches>().clear();
+            }
+        })
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
@@ -341,6 +356,10 @@ fn main() {
             desktop_diagnostic_project_id,
             ensure_daemon,
             daemon_request,
+            reminder_watch::watch_reminders,
+            reminder_watch::unwatch_reminders,
+            reminder_watch::watch_view,
+            reminder_watch::unwatch_view,
             open_account_consent,
             stop_daemon,
             show_in_finder,
@@ -358,10 +377,10 @@ mod daemon_transport_tests {
     use tokio::io::{AsyncBufReadExt, BufReader};
     use tokio::net::UnixListener;
 
-    struct TestSocket(PathBuf);
+    pub(super) struct TestSocket(pub(super) PathBuf);
 
     impl TestSocket {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             static NEXT: AtomicUsize = AtomicUsize::new(0);
             let dir = Path::new("/tmp").join(format!(
                 "alphonse-ipc-{}-{}",

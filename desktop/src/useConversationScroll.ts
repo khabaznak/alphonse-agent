@@ -33,14 +33,36 @@ export function useConversationScroll({ scope, visible, messages, working, progr
 }) {
   const timelineRef = useRef<HTMLDivElement>(null);
   const position = useRef<ScrollPosition>({ following: true });
+  const followedTop = useRef<number | undefined>(undefined);
   const previous = useRef({ scope, messages, working, progressIds });
 
   const rememberPosition = useCallback(() => {
     const timeline = timelineRef.current;
-    if (!timeline || !timeline.clientHeight) return;
+    // Clearing a disconnected timeline can itself emit a scroll-to-zero.
+    // Keep only the message ID and offset until the same day is authorized.
+    if (!timeline || !timeline.clientHeight || !timeline.querySelector(MESSAGE_SELECTOR)) return;
+    // A drawer, reminder banner or work card can change the viewport
+    // before WebKit delivers the scroll event for our last bottom jump.
+    if (position.current.following && followedTop.current === timeline.scrollTop) return;
     const following = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight <= BOTTOM_GAP;
+    followedTop.current = following ? timeline.scrollTop : undefined;
     position.current = { following, anchor: following ? undefined : readingAnchor(timeline) };
   }, []);
+
+  useLayoutEffect(() => {
+    const timeline = timelineRef.current;
+    if (!visible || !timeline || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (!timeline.clientHeight || !position.current.following) return;
+      // Do not override a scroll the user made before its event arrived.
+      const bottom = timeline.scrollHeight - timeline.clientHeight;
+      if (timeline.scrollTop !== followedTop.current && timeline.scrollTop < bottom - BOTTOM_GAP) return;
+      timeline.scrollTop = timeline.scrollHeight;
+      followedTop.current = timeline.scrollTop;
+    });
+    observer.observe(timeline);
+    return () => observer.disconnect();
+  }, [visible, scope]);
 
   useLayoutEffect(() => {
     const before = previous.current;
@@ -52,10 +74,14 @@ export function useConversationScroll({ scope, visible, messages, working, progr
     const last = messages.at(-1);
     const priorLast = before.messages.at(-1);
     const newTail = last && last.id !== priorLast?.id;
-    const newActivity = (working && !before.working)
-      || progressIds.some((id) => !before.progressIds.includes(id));
+    // Removing a card can clamp scrollTop before a retry notice reduces
+    // the viewport. Keep following through that layout change too.
+    const progressChanged = progressIds.length !== before.progressIds.length
+      || progressIds.some((id, index) => before.progressIds[index] !== id);
     const { following, anchor } = position.current;
-    if (!newTail && !newActivity && !following) {
+    // An incoming answer, question or progress update never takes the
+    // reader away from an earlier paragraph.
+    if (!following && (anchor || before.messages.length)) {
       const element = anchor && messageElement(timeline, anchor.messageId);
       if (element && anchor) {
         const offset = element.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
@@ -64,17 +90,38 @@ export function useConversationScroll({ scope, visible, messages, working, progr
       return;
     }
 
-    if (!newTail && !newActivity && working === before.working) return;
+    if (!newTail && !progressChanged && working === before.working) return;
 
     const reply = newTail && priorLast && last.role === "assistant" ? messageElement(timeline, last.id) : undefined;
     const bounds = reply?.getBoundingClientRect();
-    if (bounds && bounds.height > timeline.clientHeight - BOTTOM_GAP) {
+    if (last && reply && bounds && bounds.height > timeline.clientHeight - BOTTOM_GAP) {
       timeline.scrollTop += bounds.top - timeline.getBoundingClientRect().top - REPLY_INSET;
-      // A receipt refresh should preserve the start of the reply.
-      position.current = { following: false, anchor: readingAnchor(timeline) };
-      return;
+      const rememberReply = () => {
+        position.current = { following: false, anchor: {
+          messageId: last.id, offset: reply.getBoundingClientRect().top - timeline.getBoundingClientRect().top,
+        } };
+      };
+      rememberReply();
+      // WebKit can settle the scrollbar width after layout, rewrapping
+      // earlier paragraphs. Keep the inset only until the reader moves.
+      if (typeof ResizeObserver === "undefined") return;
+      let pinned = timeline.scrollTop;
+      const observer = new ResizeObserver(() => {
+        if (timeline.scrollTop !== pinned || !timeline.clientHeight) {
+          observer.disconnect();
+          return;
+        }
+        const offset = reply.getBoundingClientRect().top - timeline.getBoundingClientRect().top;
+        if (Math.abs(offset - REPLY_INSET) < 1) return;
+        timeline.scrollTop += offset - REPLY_INSET;
+        pinned = timeline.scrollTop;
+        rememberReply();
+      });
+      observer.observe(reply);
+      return () => observer.disconnect();
     }
     timeline.scrollTop = timeline.scrollHeight;
+    followedTop.current = timeline.scrollTop;
     position.current = { following: true };
   }, [messages, progressIds, scope, visible, working]);
 

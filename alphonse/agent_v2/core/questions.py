@@ -676,12 +676,21 @@ class SQLiteQuestionStore:
     def list_pending_for_respondent(self, respondent_user_id: str, *, project_id: str | None = None) -> list[QuestionInterrupt]:
         return self._pending(respondent_user_id, project_id=project_id, actionable=True)
 
-    def _pending(self, respondent_user_id: str, *, project_id: str | None = None, actionable: bool) -> list[QuestionInterrupt]:
-        self.expire_questions()
+    def peek_pending_for_respondent(self, respondent_user_id: str) -> list[QuestionInterrupt]:
+        """Read the current input requests without expiring or cancelling any work."""
+        return self._pending(respondent_user_id, actionable=True, read_only=True)
+
+    def _pending(self, respondent_user_id: str, *, project_id: str | None = None, actionable: bool,
+                 read_only: bool = False) -> list[QuestionInterrupt]:
+        if not read_only:
+            self.expire_questions()
         project_filter = " AND project_id = ?" if project_id is not None else ""
         values: tuple[str, ...] = (str(respondent_user_id or "").strip(),)
         if project_id is not None:
             values += (str(project_id or "").strip(),)
+        if read_only:
+            project_filter += " AND expires_at > ?"
+            values += (_now().isoformat(),)
         with self._connect() as conn:
             rows = conn.execute(
                 f"""

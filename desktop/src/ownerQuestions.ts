@@ -11,6 +11,11 @@ export function questionPreview(question: string, limit = 160): string {
 
 export async function listOwnerQuestions(request: OwnerRequest): Promise<OwnerQuestion[]> {
   const result = await request<{ questions: OwnerQuestion[] }>("experimental_owner_questions", {});
+  return checkedOwnerQuestions(result);
+}
+
+export function checkedOwnerQuestions(value: unknown): OwnerQuestion[] {
+  const result = value as { questions: OwnerQuestion[] };
   if (!result || !Array.isArray(result.questions) || result.questions.some((item) =>
     !item || !/^[0-9a-f]{32}$/.test(item.message_id) || typeof item.question !== "string" || !item.question.trim()
     || (item.waiting_for_reply !== undefined && typeof item.waiting_for_reply !== "boolean")

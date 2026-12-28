@@ -1,0 +1,3567 @@
+{
+  "candidate": {
+    "src/App.tsx": "ee657b3bfa006eaae861a01058b5637ffc90d2cafec5eac2da759a787c1f9fd9",
+    "src/useConversationScroll.ts": "d5bde67db28ba912cdbc49508fa800134813b62a703457e280be280e7154e913",
+    "src/clientView.ts": "c025550d5c8fe2b306579fd9f0dc0575228518f228c4505bbc16623143650a3e",
+    "src/ownerConversation.ts": "ad585f5fb53fe796b5508354f765e7c7a30d0446a5305aa875276b68e15856d8",
+    "src/ConversationTimelineEntry.tsx": "0b090b4cbb25471ebdb352f55c2b7376f6f64e82ef8a75ed66ae649f3ab39eba",
+    "src/ConversationWorkLog.tsx": "3b6fd1724dad4b911cad38b971f84489524cd4a730b6db037b992110b06576fa",
+    "src/ConversationEvidence.tsx": "42e74bce3421ebb2c8dd77f7439ca4aefb38a9d667edcde357fa23291d0a37f3",
+    "src/ConversationFailure.tsx": "6cf7ef721b8d8fbbe0a4472d966a8e777334b92e5063cf76bd4eb9a21c61271a",
+    "src/OwnerConversationRecoveryNotice.tsx": "3e357ab85af5bfa28f26a8afb3ecae1fd3592749398552952ce910eace5bd4c2",
+    "src/ConversationComposer.tsx": "9759e4888beec0169042879889da5b8a3ecf94e514e95c5dd6c9b8a9ad49de44",
+    "src/ownerQuestions.ts": "c26ab7860f99dfa5ccda56971cd7c9c3daea8adc5ead66b3dc79ae131572e89e",
+    "src/conversationHistory.ts": "8a1fe1b9d598d3e31a0600c0e94d96953e1ff94f1af81f7f5451da4f2a3c36e2",
+    "src/conversationViews.ts": "853a1d9cc5d892652f4713bd797b9e3519ec130dab8c0c28a92938ec65fb81cb",
+    "src/activitySnapshot.ts": "46e85a90e788ff07865c370043b6d70deae1a3ef5a8d595d0e3c0d56d4525858",
+    "src/taskProgress.ts": "b528ec2f63891b58b5d0a5224fcb223df01df7ccca9ef7fbe3e68afb0a5b4e50",
+    "src/TaskProgressBubble.tsx": "5a14c30a8560c97287eafde463d5bbc5c2ccc6e8c34fa40edd37aee926a1b21e",
+    "src/a2ui.tsx": "116bd0f722cf6ea005079e10ab751572b048434f99ae339ce1da267ba98bbfdc",
+    "src/useOwnerComposerDrafts.ts": "034975af52cedac40a7044cd7008eed9a990de1c8e0cad9fdb2ce954afb2497b",
+    "src/styles.css": "9efc1d8fb8c9485a33976e596b446a5577032fe6c915731748a41a6c897ab878",
+    "src-tauri/src/main.rs": "ddad6cdf0856a7c1d92fbb5ce1a2f9fc47d4f7887fbd450072fdb64ba03d29b5",
+    "src-tauri/src/reminder_watch.rs": "92df3ffaa3326fa4da5394599b9cc9f04ba24392c129c1d1b2225a426ca0fdb8",
+    "src/desktopSession.ts": "9779c7d231d3926f45c567f4dc220624659b61008a5710e58496006780a6d695",
+    "src/widgetContext.ts": "35d332a6166e9d6970f4b765766a8aa2d9fa2a7603b10856cabf10e4b6e421ef",
+    "src/AtHandDrawer.tsx": "fcc15c19f03d312569b429e754a09b8e0ae72d224d5ae787e9bbc355532bd6d3"
+  },
+  "changedFiles": [],
+  "tested": 34,
+  "passed": 34,
+  "cases": {
+    "activity/delta/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "updates": [
+        {
+          "ms": 877,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "view": "activity",
+          "op": "activityRead",
+          "revision": 1,
+          "requested": null,
+          "expected": null,
+          "fresh": true,
+          "envelopes": 11,
+          "removed": []
+        },
+        {
+          "ms": 2268,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 2,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "view": "activity",
+          "op": "activityRead",
+          "revision": 2,
+          "requested": 1,
+          "expected": 1,
+          "fresh": false,
+          "envelopes": 3,
+          "removed": []
+        },
+        {
+          "ms": 2448,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 2,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "anchor": 5.71875,
+          "editorTop": 465,
+          "elapsed": 29,
+          "focused": true,
+          "op": "progress",
+          "preserved": true,
+          "revision": 2,
+          "selection": [
+            8,
+            12
+          ],
+          "tasks": [
+            "bench",
+            "cooler",
+            "route"
+          ],
+          "text": true
+        },
+        {
+          "ms": 2449,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 3,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "view": "activity",
+          "op": "activityRead",
+          "revision": 3,
+          "requested": 2,
+          "expected": 2,
+          "fresh": false,
+          "envelopes": 0,
+          "removed": [
+            "cooler"
+          ]
+        },
+        {
+          "ms": 2628,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 3,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "anchor": 5.71875,
+          "editorTop": 465,
+          "elapsed": 28,
+          "focused": true,
+          "op": "progress",
+          "preserved": true,
+          "revision": 3,
+          "selection": [
+            8,
+            12
+          ],
+          "tasks": [
+            "bench",
+            "route"
+          ],
+          "text": true
+        },
+        {
+          "ms": 3013,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 4,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "view": "activity",
+          "op": "activityRead",
+          "revision": 4,
+          "requested": 3,
+          "expected": 3,
+          "fresh": false,
+          "envelopes": 4,
+          "removed": []
+        },
+        {
+          "ms": 3192,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 4,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "anchor": 5.71875,
+          "editorTop": 465,
+          "elapsed": 29,
+          "focused": true,
+          "op": "progress",
+          "preserved": true,
+          "revision": 4,
+          "selection": [
+            8,
+            12
+          ],
+          "tasks": [
+            "bench",
+            "route"
+          ],
+          "text": true
+        },
+        {
+          "ms": 3847,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 5,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "view": "activity",
+          "op": "activityRead",
+          "revision": 4,
+          "requested": null,
+          "expected": null,
+          "fresh": true,
+          "envelopes": 8,
+          "removed": []
+        }
+      ]
+    },
+    "activity/delta/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "updates": [
+        {
+          "ms": 1551,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "view": "activity",
+          "op": "activityRead",
+          "revision": 1,
+          "requested": null,
+          "expected": null,
+          "fresh": true,
+          "envelopes": 11,
+          "removed": []
+        },
+        {
+          "ms": 2721,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 2,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "view": "activity",
+          "op": "activityRead",
+          "revision": 2,
+          "requested": 1,
+          "expected": 1,
+          "fresh": false,
+          "envelopes": 3,
+          "removed": []
+        },
+        {
+          "ms": 2899,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 2,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "anchor": 5.71875,
+          "editorTop": 625,
+          "elapsed": 28,
+          "focused": true,
+          "op": "progress",
+          "preserved": true,
+          "revision": 2,
+          "selection": [
+            8,
+            12
+          ],
+          "tasks": [
+            "bench",
+            "cooler",
+            "route"
+          ],
+          "text": true
+        },
+        {
+          "ms": 2901,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 3,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "view": "activity",
+          "op": "activityRead",
+          "revision": 3,
+          "requested": 2,
+          "expected": 2,
+          "fresh": false,
+          "envelopes": 0,
+          "removed": [
+            "cooler"
+          ]
+        },
+        {
+          "ms": 3079,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 3,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "anchor": 5.71875,
+          "editorTop": 625,
+          "elapsed": 28,
+          "focused": true,
+          "op": "progress",
+          "preserved": true,
+          "revision": 3,
+          "selection": [
+            8,
+            12
+          ],
+          "tasks": [
+            "bench",
+            "route"
+          ],
+          "text": true
+        },
+        {
+          "ms": 3465,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 4,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "view": "activity",
+          "op": "activityRead",
+          "revision": 4,
+          "requested": 3,
+          "expected": 3,
+          "fresh": false,
+          "envelopes": 4,
+          "removed": []
+        },
+        {
+          "ms": 3644,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 4,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "anchor": 5.71875,
+          "editorTop": 625,
+          "elapsed": 28,
+          "focused": true,
+          "op": "progress",
+          "preserved": true,
+          "revision": 4,
+          "selection": [
+            8,
+            12
+          ],
+          "tasks": [
+            "bench",
+            "route"
+          ],
+          "text": true
+        },
+        {
+          "ms": 4284,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 5,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "view": "activity",
+          "op": "activityRead",
+          "revision": 4,
+          "requested": null,
+          "expected": null,
+          "fresh": true,
+          "envelopes": 8,
+          "removed": []
+        }
+      ]
+    },
+    "activity/deny/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "interruptMs": 276,
+      "late": {
+        "ms": 4537,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 2,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 0,
+          "session": 1
+        },
+        "denied": 1,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": false
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "activity/deny/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "interruptMs": 270,
+      "late": {
+        "ms": 4372,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 2,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 0,
+          "session": 1
+        },
+        "denied": 1,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": false
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "activity/rollback/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 4,
+      "widgetReads": 1,
+      "legacyCursors": {
+        "ms": 2312,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 1,
+          "activity": 0
+        },
+        "delegated": [
+          "conversation"
+        ],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 2,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 0,
+          "session": 1
+        },
+        "denied": 0,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "op": "legacyCursors",
+        "activity": 0,
+        "ui": 0
+      },
+      "interruptMs": 265,
+      "late": {
+        "ms": 4321,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 3,
+          "activity": 3
+        },
+        "delegated": [
+          "conversation"
+        ],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 2,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 0,
+          "session": 1
+        },
+        "denied": 0,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": true
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 3,
+        "activity": 3
+      }
+    },
+    "activity/rollback/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 4,
+      "widgetReads": 1,
+      "legacyCursors": {
+        "ms": 2158,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 1,
+          "activity": 0
+        },
+        "delegated": [
+          "conversation"
+        ],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 2,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 0,
+          "session": 1
+        },
+        "denied": 0,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "op": "legacyCursors",
+        "activity": 0,
+        "ui": 0
+      },
+      "interruptMs": 300,
+      "late": {
+        "ms": 4199,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 3,
+          "activity": 3
+        },
+        "delegated": [
+          "conversation"
+        ],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 2,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 0,
+          "session": 1
+        },
+        "denied": 0,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": true
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 3,
+        "activity": 3
+      }
+    },
+    "all/lease/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 8,
+      "widgetReads": 0,
+      "lease": {
+        "ms": 3840,
+        "old": {
+          "conversation": 2,
+          "questions": 2,
+          "owner_work": 4,
+          "session": 7,
+          "activity": 3
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "denied": 0,
+        "widgetReads": 0,
+        "staleAdoptions": 0,
+        "leases": [
+          1,
+          2
+        ],
+        "receipts": [
+          1,
+          2
+        ],
+        "copies": 1,
+        "most": 1,
+        "op": "confirmed"
+      }
+    },
+    "all/lease/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 8,
+      "widgetReads": 0,
+      "lease": {
+        "ms": 3892,
+        "old": {
+          "conversation": 2,
+          "questions": 2,
+          "owner_work": 4,
+          "session": 7,
+          "activity": 3
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "denied": 0,
+        "widgetReads": 0,
+        "staleAdoptions": 0,
+        "leases": [
+          1,
+          2
+        ],
+        "receipts": [
+          1,
+          2
+        ],
+        "copies": 1,
+        "most": 1,
+        "op": "confirmed"
+      }
+    },
+    "all/poll/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 52,
+      "widgetReads": 1,
+      "arrivalMs": 7319,
+      "answerMs": 9290,
+      "repeatMs": 9731,
+      "idle": {
+        "ms": 11223,
+        "calls": {
+          "experimental_owner_status": 1,
+          "desktop_poll": 14,
+          "experimental_owner_recovery_list": 1,
+          "owner_commitment_review": 1,
+          "owner_timer_list": 6,
+          "owner_scheduled_results_list": 2,
+          "owner_reminder_take": 2,
+          "optional_management": 3,
+          "owner_reminder_list": 2,
+          "experimental_owner_questions": 1,
+          "experimental_owner_composer_list": 14,
+          "experimental_owner_steer_list": 14,
+          "experimental_owner_followup_list": 14
+        },
+        "bytes": {
+          "experimental_owner_status": 211,
+          "desktop_poll": 11074,
+          "experimental_owner_recovery_list": 184,
+          "owner_commitment_review": 240,
+          "owner_timer_list": 990,
+          "owner_scheduled_results_list": 314,
+          "owner_reminder_take": 284,
+          "optional_management": 543,
+          "owner_reminder_list": 282,
+          "experimental_owner_questions": 159,
+          "experimental_owner_composer_list": 2282,
+          "experimental_owner_steer_list": 2198,
+          "experimental_owner_followup_list": 2282
+        },
+        "cpuSeconds": {
+          "renderer": 0.46,
+          "host": 0.06
+        },
+        "rssKiB": {
+          "renderer": [
+            91184,
+            67984
+          ],
+          "host": [
+            123728,
+            76224
+          ]
+        }
+      },
+      "baseline": {
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "widgetReads": 0,
+        "staleAdoptions": 0,
+        "anchor": 5.71875,
+        "connected": true,
+        "count": "",
+        "focused": true,
+        "left": 106,
+        "messages": 12,
+        "sameComposer": true,
+        "scroll": 400,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 465
+      },
+      "reading": {
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "widgetReads": 0,
+        "staleAdoptions": 0,
+        "anchor": 5.71875,
+        "connected": true,
+        "count": "1",
+        "focused": true,
+        "left": 106,
+        "messages": 13,
+        "sameComposer": true,
+        "scroll": 400,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 465,
+        "violations": []
+      },
+      "followed": {
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "widgetReads": 0,
+        "staleAdoptions": 0,
+        "anchor": -1564.28125,
+        "connected": true,
+        "count": "",
+        "focused": true,
+        "gap": 0,
+        "left": 106,
+        "messages": 14,
+        "sameComposer": true,
+        "scroll": 1970,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 465
+      },
+      "long": {
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "widgetReads": 0,
+        "staleAdoptions": 0,
+        "anchor": -1809.28125,
+        "connected": true,
+        "count": "1",
+        "focused": true,
+        "left": 106,
+        "longOffset": 12.28125,
+        "messages": 15,
+        "sameComposer": true,
+        "scroll": 2215,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 465
+      },
+      "reconnected": {
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "anchor": -149,
+        "connected": false,
+        "count": "1",
+        "focused": true,
+        "left": 106,
+        "longOffset": 12.28125,
+        "messages": 15,
+        "sameComposer": true,
+        "scroll": 2215,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 465
+      }
+    },
+    "all/poll/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 52,
+      "widgetReads": 1,
+      "arrivalMs": 7511,
+      "answerMs": 9285,
+      "repeatMs": 9749,
+      "idle": {
+        "ms": 11251,
+        "calls": {
+          "experimental_owner_status": 1,
+          "desktop_poll": 14,
+          "experimental_owner_recovery_list": 1,
+          "owner_timer_list": 6,
+          "owner_reminder_take": 2,
+          "owner_scheduled_results_list": 2,
+          "owner_commitment_review": 1,
+          "optional_management": 3,
+          "owner_reminder_list": 2,
+          "experimental_owner_questions": 1,
+          "experimental_owner_composer_list": 14,
+          "experimental_owner_steer_list": 14,
+          "experimental_owner_followup_list": 14
+        },
+        "bytes": {
+          "experimental_owner_status": 211,
+          "desktop_poll": 11074,
+          "experimental_owner_recovery_list": 184,
+          "owner_timer_list": 990,
+          "owner_reminder_take": 284,
+          "owner_scheduled_results_list": 314,
+          "owner_commitment_review": 240,
+          "optional_management": 543,
+          "owner_reminder_list": 282,
+          "experimental_owner_questions": 159,
+          "experimental_owner_composer_list": 2282,
+          "experimental_owner_steer_list": 2198,
+          "experimental_owner_followup_list": 2282
+        },
+        "cpuSeconds": {
+          "renderer": 0.44,
+          "host": 0.07
+        },
+        "rssKiB": {
+          "renderer": [
+            88976,
+            67776
+          ],
+          "host": [
+            123136,
+            75600
+          ]
+        }
+      },
+      "baseline": {
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "widgetReads": 0,
+        "staleAdoptions": 0,
+        "anchor": 5.71875,
+        "connected": true,
+        "count": "",
+        "focused": true,
+        "left": 264,
+        "messages": 12,
+        "sameComposer": true,
+        "scroll": 400,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 625
+      },
+      "reading": {
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "widgetReads": 0,
+        "staleAdoptions": 0,
+        "anchor": 5.71875,
+        "connected": true,
+        "count": "1",
+        "focused": true,
+        "left": 264,
+        "messages": 13,
+        "sameComposer": true,
+        "scroll": 400,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 625,
+        "violations": []
+      },
+      "followed": {
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "widgetReads": 0,
+        "staleAdoptions": 0,
+        "anchor": -1387.28125,
+        "connected": true,
+        "count": "",
+        "focused": true,
+        "gap": 0,
+        "left": 264,
+        "messages": 14,
+        "sameComposer": true,
+        "scroll": 1793,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 625
+      },
+      "long": {
+        "delegated": [],
+        "reads": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "widgetReads": 0,
+        "staleAdoptions": 0,
+        "anchor": -1787.28125,
+        "connected": true,
+        "count": "1",
+        "focused": true,
+        "left": 264,
+        "longOffset": 12.59375,
+        "messages": 15,
+        "sameComposer": true,
+        "scroll": 2193,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 625
+      },
+      "reconnected": {
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "anchor": -153,
+        "connected": false,
+        "count": "1",
+        "focused": true,
+        "left": 264,
+        "longOffset": 12.59375,
+        "messages": 15,
+        "sameComposer": true,
+        "scroll": 2193,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 625
+      }
+    },
+    "all/watch/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 0,
+      "widgetReads": 2,
+      "arrivalMs": 28,
+      "answerMs": 281,
+      "repeatMs": 414,
+      "idle": {
+        "ms": 11210,
+        "calls": {
+          "experimental_owner_status": 1,
+          "experimental_owner_recovery_list": 1,
+          "owner_commitment_review": 1,
+          "owner_timer_list": 6,
+          "owner_reminder_take": 2,
+          "owner_scheduled_results_list": 2,
+          "optional_management": 3,
+          "owner_reminder_list": 2,
+          "notice.heartbeat": 20
+        },
+        "bytes": {
+          "experimental_owner_status": 211,
+          "view_frames": 1740,
+          "experimental_owner_recovery_list": 184,
+          "owner_commitment_review": 240,
+          "owner_timer_list": 990,
+          "owner_reminder_take": 284,
+          "owner_scheduled_results_list": 314,
+          "optional_management": 543,
+          "owner_reminder_list": 282
+        },
+        "cpuSeconds": {
+          "renderer": 0.07,
+          "host": 0.03
+        },
+        "rssKiB": {
+          "renderer": [
+            88944,
+            40368
+          ],
+          "host": [
+            123392,
+            75568
+          ]
+        }
+      },
+      "baseline": {
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "anchor": 5.71875,
+        "connected": true,
+        "count": "",
+        "focused": true,
+        "left": 106,
+        "messages": 12,
+        "sameComposer": true,
+        "scroll": 400,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 465
+      },
+      "reading": {
+        "delegated": [],
+        "reads": {
+          "conversation": 2,
+          "questions": 2,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "anchor": 5.71875,
+        "connected": true,
+        "count": "1",
+        "focused": true,
+        "left": 106,
+        "messages": 13,
+        "sameComposer": true,
+        "scroll": 400,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 465,
+        "violations": []
+      },
+      "followed": {
+        "delegated": [],
+        "reads": {
+          "conversation": 3,
+          "questions": 3,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "anchor": -1564.28125,
+        "connected": true,
+        "count": "",
+        "focused": true,
+        "gap": 0,
+        "left": 106,
+        "messages": 14,
+        "sameComposer": true,
+        "scroll": 1970,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 465
+      },
+      "long": {
+        "delegated": [],
+        "reads": {
+          "conversation": 4,
+          "questions": 4,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "anchor": -1809.28125,
+        "connected": true,
+        "count": "1",
+        "focused": true,
+        "left": 106,
+        "longOffset": 12.28125,
+        "messages": 15,
+        "sameComposer": true,
+        "scroll": 2215,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 465
+      },
+      "reconnected": {
+        "delegated": [],
+        "reads": {
+          "conversation": 5,
+          "questions": 5,
+          "owner_work": 2,
+          "activity": 2,
+          "session": 2
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "widgetReads": 2,
+        "staleAdoptions": 0,
+        "anchor": -149,
+        "connected": false,
+        "count": "1",
+        "focused": true,
+        "left": 106,
+        "longOffset": 12.28125,
+        "messages": 15,
+        "sameComposer": true,
+        "scroll": 2215,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 465
+      }
+    },
+    "all/watch/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 0,
+      "widgetReads": 2,
+      "arrivalMs": 34,
+      "answerMs": 282,
+      "repeatMs": 414,
+      "idle": {
+        "ms": 11240,
+        "calls": {
+          "experimental_owner_status": 1,
+          "experimental_owner_recovery_list": 1,
+          "owner_commitment_review": 1,
+          "owner_timer_list": 6,
+          "owner_reminder_take": 2,
+          "owner_scheduled_results_list": 2,
+          "optional_management": 3,
+          "owner_reminder_list": 2,
+          "notice.heartbeat": 20
+        },
+        "bytes": {
+          "experimental_owner_status": 211,
+          "view_frames": 1740,
+          "experimental_owner_recovery_list": 184,
+          "owner_commitment_review": 240,
+          "owner_timer_list": 990,
+          "owner_reminder_take": 284,
+          "owner_scheduled_results_list": 314,
+          "optional_management": 543,
+          "owner_reminder_list": 282
+        },
+        "cpuSeconds": {
+          "renderer": 0.08,
+          "host": 0.03
+        },
+        "rssKiB": {
+          "renderer": [
+            89120,
+            46160
+          ],
+          "host": [
+            123520,
+            75744
+          ]
+        }
+      },
+      "baseline": {
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "anchor": 5.71875,
+        "connected": true,
+        "count": "",
+        "focused": true,
+        "left": 264,
+        "messages": 12,
+        "sameComposer": true,
+        "scroll": 400,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 625
+      },
+      "reading": {
+        "delegated": [],
+        "reads": {
+          "conversation": 2,
+          "questions": 2,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "anchor": 5.71875,
+        "connected": true,
+        "count": "1",
+        "focused": true,
+        "left": 264,
+        "messages": 13,
+        "sameComposer": true,
+        "scroll": 400,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 625,
+        "violations": []
+      },
+      "followed": {
+        "delegated": [],
+        "reads": {
+          "conversation": 3,
+          "questions": 3,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "anchor": -1387.28125,
+        "connected": true,
+        "count": "",
+        "focused": true,
+        "gap": 0,
+        "left": 264,
+        "messages": 14,
+        "sameComposer": true,
+        "scroll": 1793,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 625
+      },
+      "long": {
+        "delegated": [],
+        "reads": {
+          "conversation": 4,
+          "questions": 4,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "anchor": -1787.28125,
+        "connected": true,
+        "count": "1",
+        "focused": true,
+        "left": 264,
+        "longOffset": 12.59375,
+        "messages": 15,
+        "sameComposer": true,
+        "scroll": 2193,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 625
+      },
+      "reconnected": {
+        "delegated": [],
+        "reads": {
+          "conversation": 5,
+          "questions": 5,
+          "owner_work": 2,
+          "activity": 2,
+          "session": 2
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "widgetReads": 2,
+        "staleAdoptions": 0,
+        "anchor": -153,
+        "connected": false,
+        "count": "1",
+        "focused": true,
+        "left": 264,
+        "longOffset": 12.59375,
+        "messages": 15,
+        "sameComposer": true,
+        "scroll": 2193,
+        "selection": [
+          8,
+          12
+        ],
+        "text": true,
+        "top": 625
+      }
+    },
+    "conversation/deny/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "interruptMs": 276,
+      "late": {
+        "ms": 4500,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 2,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "denied": 1,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": false
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "conversation/deny/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "interruptMs": 278,
+      "late": {
+        "ms": 4475,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 2,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "denied": 1,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": false
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "conversation/rollback/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 4,
+      "widgetReads": 1,
+      "interruptMs": 274,
+      "late": {
+        "ms": 4058,
+        "old": {
+          "conversation": 1,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 3,
+          "activity": 0
+        },
+        "delegated": [
+          "activity"
+        ],
+        "reads": {
+          "conversation": 2,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "denied": 0,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": true
+      },
+      "legacyReadDelta": {
+        "conversation": 1,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 3,
+        "activity": 0
+      }
+    },
+    "conversation/rollback/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 4,
+      "widgetReads": 1,
+      "interruptMs": 277,
+      "late": {
+        "ms": 3845,
+        "old": {
+          "conversation": 1,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 3,
+          "activity": 0
+        },
+        "delegated": [
+          "activity"
+        ],
+        "reads": {
+          "conversation": 2,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "denied": 0,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": true
+      },
+      "legacyReadDelta": {
+        "conversation": 1,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 3,
+        "activity": 0
+      }
+    },
+    "owner_work/deny/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "interruptMs": 270,
+      "late": {
+        "ms": 4310,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 2,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 0,
+          "activity": 1,
+          "session": 1
+        },
+        "denied": 1,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": false
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "owner_work/deny/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "interruptMs": 270,
+      "late": {
+        "ms": 4280,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 2,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 0,
+          "activity": 1,
+          "session": 1
+        },
+        "denied": 1,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": false
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "owner_work/rollback/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "interruptMs": 271,
+      "late": {
+        "ms": 4070,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 1,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 2,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 0,
+          "activity": 1,
+          "session": 1
+        },
+        "denied": 0,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": true
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 1,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "owner_work/rollback/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "interruptMs": 271,
+      "late": {
+        "ms": 3805,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 1,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 2,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 0,
+          "activity": 1,
+          "session": 1
+        },
+        "denied": 0,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": true
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 1,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "questions/deny/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "interruptMs": 275,
+      "late": {
+        "ms": 4573,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 2,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 0,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "denied": 1,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": false
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "questions/deny/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "interruptMs": 273,
+      "late": {
+        "ms": 4474,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 2,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 0,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "denied": 1,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": false
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "questions/rollback/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "interruptMs": 274,
+      "late": {
+        "ms": 4092,
+        "old": {
+          "conversation": 0,
+          "questions": 1,
+          "owner_work": 0,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 2,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 0,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "denied": 0,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": true
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 1,
+        "owner_work": 0,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "questions/rollback/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 0,
+      "widgetReads": 1,
+      "interruptMs": 270,
+      "late": {
+        "ms": 3890,
+        "old": {
+          "conversation": 0,
+          "questions": 1,
+          "owner_work": 0,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 2,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 0,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 1
+        },
+        "denied": 0,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": true
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 1,
+        "owner_work": 0,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "session/cancel/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 0,
+      "widgetReads": 2,
+      "recovery": [
+        {
+          "ms": 1916,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "waitChecks": 3,
+          "stoppedChecks": 0,
+          "submissions": 0,
+          "pickupIds": [],
+          "ackIds": [],
+          "op": "disconnect"
+        },
+        {
+          "ms": 3009,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 3,
+            "questions": 2,
+            "owner_work": 2,
+            "activity": 2,
+            "session": 2
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 2,
+          "staleAdoptions": 0,
+          "waitChecks": 3,
+          "stoppedChecks": 1,
+          "submissions": 0,
+          "pickupIds": [],
+          "ackIds": [],
+          "cancellationVisible": true,
+          "logCancelled": true,
+          "op": "restored"
+        },
+        {
+          "ms": 6367,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 5,
+            "questions": 3,
+            "owner_work": 2,
+            "activity": 2,
+            "session": 2
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 2,
+          "staleAdoptions": 0,
+          "waitChecks": 3,
+          "stoppedChecks": 1,
+          "submissions": 1,
+          "pickupIds": [
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ],
+          "ackIds": [
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ],
+          "answerVisible": true,
+          "count": "1",
+          "op": "recovered"
+        }
+      ]
+    },
+    "session/cancel/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 0,
+      "widgetReads": 2,
+      "recovery": [
+        {
+          "ms": 1764,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "waitChecks": 3,
+          "stoppedChecks": 0,
+          "submissions": 0,
+          "pickupIds": [],
+          "ackIds": [],
+          "op": "disconnect"
+        },
+        {
+          "ms": 2855,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 3,
+            "questions": 2,
+            "owner_work": 2,
+            "activity": 2,
+            "session": 2
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 2,
+          "staleAdoptions": 0,
+          "waitChecks": 3,
+          "stoppedChecks": 1,
+          "submissions": 0,
+          "pickupIds": [],
+          "ackIds": [],
+          "cancellationVisible": true,
+          "logCancelled": true,
+          "op": "restored"
+        },
+        {
+          "ms": 6237,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 5,
+            "questions": 3,
+            "owner_work": 2,
+            "activity": 2,
+            "session": 2
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 2,
+          "staleAdoptions": 0,
+          "waitChecks": 3,
+          "stoppedChecks": 1,
+          "submissions": 1,
+          "pickupIds": [
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ],
+          "ackIds": [
+            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ],
+          "answerVisible": true,
+          "count": "1",
+          "op": "recovered"
+        }
+      ]
+    },
+    "session/deny/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 0,
+      "widgetReads": 2,
+      "interruptMs": 277,
+      "late": {
+        "ms": 4683,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 2
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "denied": 1,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": false
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "session/deny/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 0,
+      "widgetReads": 2,
+      "interruptMs": 276,
+      "late": {
+        "ms": 4757,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 0,
+          "activity": 0
+        },
+        "delegated": [],
+        "reads": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 2
+        },
+        "peers": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "activity": 0,
+          "session": 0
+        },
+        "denied": 1,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": false
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 0,
+        "activity": 0
+      }
+    },
+    "session/restart/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 0,
+      "widgetReads": 6,
+      "recovery": [
+        {
+          "ms": 1967,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 3,
+          "staleAdoptions": 0,
+          "reminderPeers": 1,
+          "reminderReads": 1,
+          "cues": 0,
+          "cueAcks": 0,
+          "waitChecks": 3,
+          "pickups": 0,
+          "acks": 0,
+          "op": "disconnect"
+        },
+        {
+          "ms": 2705,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 2,
+            "questions": 2,
+            "owner_work": 2,
+            "activity": 2,
+            "session": 2
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 4,
+          "staleAdoptions": 0,
+          "reminderPeers": 1,
+          "reminderReads": 2,
+          "cues": 1,
+          "cueAcks": 0,
+          "waitChecks": 5,
+          "pickups": 0,
+          "acks": 0,
+          "count": "1",
+          "op": "restored",
+          "progressVisible": true,
+          "reminder": true,
+          "widget": true,
+          "working": true
+        },
+        {
+          "ms": 2732,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 2,
+            "questions": 2,
+            "owner_work": 2,
+            "activity": 2,
+            "session": 2
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 4,
+          "staleAdoptions": 0,
+          "reminderPeers": 1,
+          "reminderReads": 2,
+          "cues": 1,
+          "cueAcks": 1,
+          "waitChecks": 5,
+          "pickups": 0,
+          "acks": 0,
+          "op": "finish"
+        },
+        {
+          "ms": 4475,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 3,
+            "questions": 3,
+            "owner_work": 2,
+            "activity": 3,
+            "session": 3
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 6,
+          "staleAdoptions": 0,
+          "reminderPeers": 0,
+          "reminderReads": 2,
+          "cues": 1,
+          "cueAcks": 1,
+          "waitChecks": 6,
+          "pickups": 1,
+          "acks": 1,
+          "answerVisible": true,
+          "count": "1",
+          "op": "recovered",
+          "replies": 1
+        }
+      ]
+    },
+    "session/restart/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 0,
+      "widgetReads": 6,
+      "recovery": [
+        {
+          "ms": 1722,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 3,
+          "staleAdoptions": 0,
+          "reminderPeers": 1,
+          "reminderReads": 1,
+          "cues": 0,
+          "cueAcks": 0,
+          "waitChecks": 3,
+          "pickups": 0,
+          "acks": 0,
+          "op": "disconnect"
+        },
+        {
+          "ms": 2436,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 2,
+            "questions": 2,
+            "owner_work": 2,
+            "activity": 2,
+            "session": 2
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 4,
+          "staleAdoptions": 0,
+          "reminderPeers": 1,
+          "reminderReads": 2,
+          "cues": 1,
+          "cueAcks": 0,
+          "waitChecks": 5,
+          "pickups": 0,
+          "acks": 0,
+          "count": "1",
+          "op": "restored",
+          "progressVisible": true,
+          "reminder": true,
+          "widget": true,
+          "working": true
+        },
+        {
+          "ms": 2463,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 2,
+            "questions": 2,
+            "owner_work": 2,
+            "activity": 2,
+            "session": 2
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 4,
+          "staleAdoptions": 0,
+          "reminderPeers": 1,
+          "reminderReads": 2,
+          "cues": 1,
+          "cueAcks": 1,
+          "waitChecks": 5,
+          "pickups": 0,
+          "acks": 0,
+          "op": "finish"
+        },
+        {
+          "ms": 4197,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 3,
+            "questions": 3,
+            "owner_work": 2,
+            "activity": 3,
+            "session": 3
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 6,
+          "staleAdoptions": 0,
+          "reminderPeers": 0,
+          "reminderReads": 2,
+          "cues": 1,
+          "cueAcks": 1,
+          "waitChecks": 6,
+          "pickups": 1,
+          "acks": 1,
+          "answerVisible": true,
+          "count": "1",
+          "op": "recovered",
+          "replies": 1
+        }
+      ]
+    },
+    "session/rollback/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 4,
+      "widgetReads": 1,
+      "interruptMs": 306,
+      "late": {
+        "ms": 4279,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 3,
+          "activity": 0
+        },
+        "delegated": [
+          "activity",
+          "conversation"
+        ],
+        "reads": {
+          "conversation": 2,
+          "questions": 2,
+          "owner_work": 2,
+          "activity": 2,
+          "session": 2
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 0
+        },
+        "denied": 0,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": false
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 3,
+        "activity": 0
+      }
+    },
+    "session/rollback/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 4,
+      "widgetReads": 1,
+      "interruptMs": 341,
+      "late": {
+        "ms": 4035,
+        "old": {
+          "conversation": 0,
+          "questions": 0,
+          "owner_work": 0,
+          "session": 3,
+          "activity": 0
+        },
+        "delegated": [
+          "activity",
+          "conversation"
+        ],
+        "reads": {
+          "conversation": 2,
+          "questions": 2,
+          "owner_work": 2,
+          "activity": 2,
+          "session": 2
+        },
+        "peers": {
+          "conversation": 1,
+          "questions": 1,
+          "owner_work": 1,
+          "activity": 1,
+          "session": 0
+        },
+        "denied": 0,
+        "widgetReads": 1,
+        "staleAdoptions": 0,
+        "history": [],
+        "op": "late",
+        "stale": false,
+        "visible": false
+      },
+      "legacyReadDelta": {
+        "conversation": 0,
+        "questions": 0,
+        "owner_work": 0,
+        "session": 3,
+        "activity": 0
+      }
+    },
+    "session/unknown/compact": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        760,
+        568
+      ],
+      "polls": 0,
+      "widgetReads": 2,
+      "recovery": [
+        {
+          "ms": 1787,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "waitChecks": 3,
+          "stoppedChecks": 0,
+          "submissions": 0,
+          "pickupIds": [],
+          "ackIds": [],
+          "op": "disconnect"
+        },
+        {
+          "ms": 5410,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 2,
+            "questions": 2,
+            "owner_work": 2,
+            "activity": 2,
+            "session": 2
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 2,
+          "staleAdoptions": 0,
+          "waitChecks": 3,
+          "stoppedChecks": 1,
+          "submissions": 0,
+          "pickupIds": [],
+          "ackIds": [],
+          "op": "restored",
+          "uncertain": true
+        }
+      ]
+    },
+    "session/unknown/desktop": {
+      "passed": true,
+      "rendererCount": 1,
+      "pageStarts": 1,
+      "pageFinishes": 1,
+      "dimensions": [
+        1120,
+        728
+      ],
+      "polls": 0,
+      "widgetReads": 2,
+      "recovery": [
+        {
+          "ms": 1725,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 1,
+          "staleAdoptions": 0,
+          "waitChecks": 3,
+          "stoppedChecks": 0,
+          "submissions": 0,
+          "pickupIds": [],
+          "ackIds": [],
+          "op": "disconnect"
+        },
+        {
+          "ms": 5315,
+          "old": {
+            "conversation": 0,
+            "questions": 0,
+            "owner_work": 0,
+            "session": 0,
+            "activity": 0
+          },
+          "delegated": [],
+          "reads": {
+            "conversation": 2,
+            "questions": 2,
+            "owner_work": 2,
+            "activity": 2,
+            "session": 2
+          },
+          "peers": {
+            "conversation": 1,
+            "questions": 1,
+            "owner_work": 1,
+            "activity": 1,
+            "session": 1
+          },
+          "denied": 0,
+          "widgetReads": 2,
+          "staleAdoptions": 0,
+          "waitChecks": 3,
+          "stoppedChecks": 1,
+          "submissions": 0,
+          "pickupIds": [],
+          "ackIds": [],
+          "op": "restored",
+          "uncertain": true
+        }
+      ]
+    }
+  }
+}

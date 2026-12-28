@@ -11,11 +11,12 @@ describe("Household audience boundary", () => {
     expect(currentHousehold(snapshot, "member", true, "member:false")).toBeNull();
     expect(currentHousehold(null, "member", false, "member:false")).toBeNull();
   });
-  it("has a shared default, clear member context and admin-only member management", () => {
+  it("starts shared, withholds identity until authorized and restricts member management", () => {
     const props = { user: "member", active: true, connected: true, isAdmin: false, onProject: () => {}, onAgenda: () => {}, onConversation: () => {}, onQuestions: () => {}, onMembers: () => {} };
     const html = renderToStaticMarkup(<HouseholdWorkspace {...props} />);
     expect(html).toContain('aria-pressed="true">Shared');
-    expect(html).toContain("Current member:");
+    expect(html).not.toContain("Current member:");
+    expect(html).not.toContain("<strong>member</strong>");
     expect(html).not.toContain("Manage members");
     expect(renderToStaticMarkup(<HouseholdWorkspace {...props} isAdmin />)).toContain("Manage members");
     expect(renderToStaticMarkup(<HouseholdWorkspace {...props} connected={false} />)).toContain("unavailable while disconnected");
