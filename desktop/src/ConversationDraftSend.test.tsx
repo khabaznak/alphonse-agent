@@ -222,6 +222,7 @@ describe("confirmed conversation sends", () => {
       } else {
         expect(service.ingress).not.toHaveBeenCalled();
         expect(element.textContent).toContain("Nothing was sent");
+        expect(textarea.value).toBe("");
       }
     } finally { await act(async () => root.unmount()); element.remove(); }
   });

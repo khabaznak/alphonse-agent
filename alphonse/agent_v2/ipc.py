@@ -503,7 +503,7 @@ class V2DaemonServer:
                         'owner_commitment_attention', 'owner_commitment_reminder'}:
                     result = self._owner_commitments(connection, request)
                 elif isinstance(request, dict) and request.get('method') in {
-                        'get_dream_settings', 'set_dream_settings', 'list_dream_suggestions', 'dream_suggestion'}:
+                        'get_dream_settings', 'set_dream_settings', 'list_dream_suggestions', 'dream_suggestion', 'dream_consent'}:
                     if (not self.experimental_owner_ingress or not self.daemon.experimental_owner_only
                             or request.get('version') != PROTOCOL_VERSION or not getattr(self.daemon, 'dreaming', None)):
                         raise PermissionError('dream_unavailable')

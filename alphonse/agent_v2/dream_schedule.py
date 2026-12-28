@@ -18,6 +18,9 @@ _CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]")
 _LOG = logging.getLogger(__name__)
 
 
+INTEGRATIONS = frozenset({'gmail', 'calendar', 'outlook', 'home_assistant'})
+
+
 def validate(params: dict) -> dict:
     """Accept only client-editable policy fields and the expected revision."""
     if (not isinstance(params, dict)
@@ -33,11 +36,20 @@ def validate(params: dict) -> dict:
         raise ValueError("dream_settings_invalid")
     scopes = []
     for scope in params["scopes"]:
-        if (not isinstance(scope, dict) or set(scope) != {"frequency", "days"}
+        if (not isinstance(scope, dict) or set(scope) - {"integrations"} != {"frequency", "days"}
                 or scope["frequency"] not in _FREQUENCIES or type(scope["days"]) is not int
-                or scope["days"] not in (1, 7, 30, 90, 365) or scope in scopes):
+                or scope["days"] not in (1, 7, 30, 90, 365) or any(
+                    (old["frequency"], old["days"]) == (scope["frequency"], scope["days"]) for old in scopes)):
             raise ValueError("dream_settings_invalid")
-        scopes.append(scope.copy())
+        bindings = scope.get("integrations", {})
+        if (not isinstance(bindings, dict) or not bindings.keys() <= INTEGRATIONS
+                or any(not isinstance(v, str) or not re.fullmatch("[0-9a-f]{64}", v)
+                       for v in bindings.values())):
+            raise ValueError("dream_settings_invalid")
+        clean = dict(frequency=scope["frequency"], days=scope["days"])
+        if params["enabled"] and bindings:
+            clean["integrations"] = bindings.copy()
+        scopes.append(clean)
     return {**params, "scopes": scopes}
 
 

@@ -8,6 +8,36 @@ Alphonse looks for work someone keeps doing that they might like to hand over. A
 
 The person can inspect the evidence, dismiss the idea, or edit a draft request. Only a request they send enters the ordinary [conversation and delegation flow](../alphonse-concepts.md). A suggestion is neither an open task nor a question in **Needs your input**. A recurring commitment exists only once Alphonse has verified that it was set up.
 
+## Optional integration access per scope
+
+[Issue 480](https://github.com/khabaznak/alphonse-agent/issues/480) adds read-only exploration. This staged release keeps scheduled mail and calendar reads unavailable, even with existing interactive permissions. See [Suit’s review](../agent-loop/evidence/dream-480-suit.md). All integration rehearsals used fictional data.
+
+### Choosing sources
+
+In **Settings → Dreaming**, select a frequency and lookback. Each new scope starts with no sources. Existing settings retain their previous behavior. Paused sources explain why they cannot be selected. After qualification, select Home Assistant per scope, save and review the schedule in **Conversation**. Confirm household permission for scheduled processing. Reviews wait for approval. Declining clears integration access and keeps the ordinary schedule.
+
+Home Assistant supplies a potentially broad snapshot to the local daemon. Only a count of matching lights currently on and the observation time enter the review from that snapshot. A current reading cannot establish a trend. A count combined with owner conversation can identify a room or person. Unknown states and incomplete coverage withhold the count. No device controls are available.
+
+### Operator readiness
+
+Keep live access disabled until the operator has documented permission for scheduled use of the specific Codex plan and account, training and retention controls, the household’s authority over exposed data and the approved read-only endpoint. Verify the exact file-backed ChatGPT session and the exposed entity list. Minimize exposure at Home Assistant. See [the checklist](../agent-loop/evidence/dream-480-suit.md).
+
+After qualification only, the operator records the lowercase SHA-256 digest of the reviewed auth.json in a private file named `alphonse-dream-lights.sha256` beside it in the daemon’s Codex home (default `~/.codex`). Never share or commit either file. This local release switch attests to the operator review. It cannot establish provider terms independently. The install process leaves it absent. Integrated inference uses the file credential store. The daemon checks the file fingerprint along with the source grant before dispatch, while polling and before publication. It cannot undo a request already transmitted. Credential refresh also pauses access. Remove the approval file to withdraw qualification. After a detected change, review again, reselect the source and approve a new schedule.
+
+### Decisions and limits
+
+Integrated scopes start from private Desktop messages, directly supported memories and any separately authorized commitment summaries. Telegram messages are excluded from these scopes. With no local evidence there is no read. With evidence, Alphonse can finish immediately or pick one authorized integration, cite a lead and choose a literal local search term. He sees the resulting observations before deciding again. Search terms stay on the device and never select a remote endpoint. No write tools are advertised. The private suggestion still requires a separate user request before any delegation.
+
+Groups share work only for identical durations and connection permissions. A changed connection withholds dependent offers. Integrated scopes re-evaluate even if local messages are unchanged because external observations can change. Source access, cancellation, time and idle checks run before dispatch and at publication. Interruption after reservation waits for the next scheduled occurrence.
+
+One targeted attempt bounds unattended spending to a planning call and a final study for this pilot. The model cannot repeat a source during that review. A literal can miss synonyms. Incomplete reads appear in scope status. A narrower lookback or an explicit follow-up in Conversation can help resolve a gap. The [earlier four-source rehearsal](../agent-loop/evidence/dream-integrations-runtime.md) describes simulated capabilities beyond the pilot.
+
+### Retention and controls
+
+Clear optional sources or switch off Dreaming and save to stop access and remove existing offers and dismissals. Integrated suggestions expire after 24 hours. Cleanup runs on the next worker tick or access, so a sleeping or shut-down daemon may retain expired data until it wakes. Only cited external excerpts are stored next to the generated proposal. After dismissal and expiry, opaque suppression references can remain until settings reset or connection removal is observed. The app checks current local grants before showing an offer and before draft validation. It does not re-fetch every historical event or immediately detect upstream deletion. Source changes after a snapshot can make it stale. Copies in previously sent requests, provider systems and backups have separate lifecycles.
+
+See [Desktop verification](../agent-loop/evidence/dream-480-critic.md), [runtime verification](../agent-loop/evidence/dream-480-tester.md) and [behavior review](../agent-loop/evidence/dream-480-sensei.md).
+
 ## First implementation
 
 The first version is off by default. In the owner Desktop, go to **Settings → Dreaming**, check the provider and schedule, turn on **Allow dreaming** and save. The first review waits for the next scheduled opening. Return to Settings to see the latest result. Suggestions appear privately in today's Conversation. Drafting puts editable text in the regular composer. The user must send it to start a request.

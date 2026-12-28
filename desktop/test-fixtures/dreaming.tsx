@@ -6,17 +6,31 @@ import "../src/styles.css";
 Object.defineProperty(navigator, "language", { configurable: true, value: "en-US" });
 
 const user = { user_id: "fixture-owner", role: "admin", display_name: "Fixture Owner", is_active: true };
+const changed = location.search.includes("changed");
+const pending = location.search.includes("consent");
+const home = { home_assistant: "fixture-home" };
+const offline = location.search.includes("offline");
 let settings = {
   enabled: !location.search.includes("disabled"), revision: 1, start: "22:00", end: "06:00", idle: true, windowed: true,
-  scopes: [{frequency: "daily", days: 1}, {frequency: "weekly", days: 7}],
+  integrations: offline ? {} : home,
+  integration_reasons: {
+    gmail: "Scheduled email reviews are unavailable pending provider review.",
+    outlook: "Scheduled email reviews are unavailable pending provider review.",
+    calendar: "Scheduled calendar reviews are unavailable pending provider review.",
+    ...(offline && { home_assistant: "Home Assistant requires a verified Codex account and permission for scheduled processing." }),
+  },
+  scopes: [{frequency: "daily", days: 1}, {frequency: "weekly", days: 7,
+    ...(pending && { integrations: home }),
+    ...(changed && { integrations: { home_assistant: "fixture-old", outlook: "fixture-inbox" } })}],
+  pending_consent: pending,
   timezone: "America/Mexico_City", provider: "Example model", status: "Last review completed today."
 };
 let dismissed = false;
 const offer = {
-  id: "demo", title: "Could I get the grocery list ready each Friday?",
-  reason: "You’ve been putting the list together before Saturday shopping. I could draft it here every Friday at 5 pm from the shared shopping note. You’d review it before the weekend. I wouldn’t order anything or send the list.",
-  draft: "Every Friday at 5 pm Mexico City time, draft a grocery list here from the shared shopping note for my review. Don’t order or send anything.",
-  sources: [{date: "Dec 6", text:"I keep rebuilding the grocery list on Saturday mornings."}, {date: "Dec 11", text:"For Saturday — oats, tortillas, dish soap."}]
+  id: "demo", title: "Could I remind you to check the lights before bed?",
+  reason: "You mentioned forgetting the lights. I could send a bedtime reminder here at 10 pm. I wouldn’t turn anything off.",
+  draft: "Remind me here at 10 pm Mexico City time each night to check the lights. Don’t control any devices.",
+  sources: [{date: "Dec 6", source: "Conversation", text:"I keep forgetting to check the lights before bed."}, {date: "Dec 11", source: "Home Assistant", text:"3 matching lights on at the time of review."}]
 };
 mockWindows("main");
 mockIPC(async (command, payload) => {
@@ -27,8 +41,20 @@ mockIPC(async (command, payload) => {
     case "desktop_conversation_history": return { private_cards_checked: true, messages: [] };
     case "settings": return { workspace_configured: true, workspace_root: "/demo" };
     case "get_dream_settings": return settings;
-    case "set_dream_settings": return settings = { ...settings, ...params, revision: settings.revision + 1 };
-    case "list_dream_suggestions": return { items: settings.enabled && !dismissed ? [offer] : [] };
+    case "set_dream_settings":
+      settings = { ...settings, ...params, revision: settings.revision + 1 };
+      settings.pending_consent = settings.enabled && settings.scopes.some(s => Object.keys(s.integrations ?? {}).length > 0);
+      return settings;
+    case "list_dream_suggestions": return settings.pending_consent
+      ? { items: [], consent: { revision: settings.revision, provider: settings.provider, scopes: settings.scopes } }
+      : { items: settings.enabled && !dismissed ? [{ ...offer, sources:
+        settings.scopes.some(s => s.integrations && "home_assistant" in s.integrations) ? offer.sources : offer.sources.slice(0, 1) }] : [] };
+    case "dream_consent":
+      if ((params.approve && params.household_permission !== true) || location.search.includes("revoked") || !settings.pending_consent || settings.revision !== params.revision) return { ok: false };
+      settings.pending_consent = false;
+      if (!params.approve) settings.scopes = settings.scopes.map(({ frequency, days }) => ({ frequency, days }));
+      settings.revision++;
+      return { ok: true };
     case "dream_suggestion":
       if (params.action === "dismiss" || params.action === "undo") dismissed = params.action === "dismiss";
       return { ok: !location.search.includes("revoked") };

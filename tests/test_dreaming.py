@@ -51,7 +51,7 @@ def rehearsal(f, tmp_path):
         record(store, 'TOO OLD', start - timedelta(days=40))
         policy = r.call('get_dream_settings')
         assert not policy['enabled']
-        for field in ('timezone', 'status', 'paused'):
+        for field in ('timezone', 'status', 'paused', 'integrations', 'integration_reasons', 'pending_consent'):
             policy.pop(field)
         policy.update(enabled=True, scopes=[dict(frequency='daily', days=1), dict(frequency='weekly', days=7)])
         r.policy = policy
