@@ -62,14 +62,9 @@ describe("Google account permissions in Desktop settings", () => {
       expect(details.open).toBe(true);
       expect(details.textContent).toContain("privacy and retention policies");
       expect(details.textContent).toContain("stops future reads");
-      for (const name of ["Cloud analysis of Google data during Dreaming", "Save Google insights as lasting memories"]) {
-        const label = [...details.querySelectorAll("label")].find(item => item.textContent?.includes(name));
-        const choice = label?.control as HTMLInputElement;
-        expect(choice.type).toBe("checkbox");
-        expect(choice.disabled).toBe(true);
-        await act(async () => choice.click());
-        expect(choice.checked).toBe(false);
-      }
+      expect(details.textContent).toContain("Codex analysis requires separate approval");
+      expect(details.textContent).toContain("never saves these insights as lasting memories");
+      expect(details.querySelector("input")).toBeNull();
       expect(invoke.mock.calls.map(([, { params }]) => params.action)).toEqual(["catalog"]);
     } finally {
       await ui.close();

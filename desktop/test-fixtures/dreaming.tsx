@@ -12,11 +12,14 @@ const home = { home_assistant: "fixture-home" };
 const gmail = { gmail: "fixture-inbox" };
 const calendar = { calendar: "fixture-calendar" };
 const mixed = location.search.includes("mixed");
-const google = mixed || location.search.includes("google");
+const cloud = location.search.includes("cloud");
+const split = cloud && location.search.includes("split");
+const google = cloud || mixed || location.search.includes("google");
 const offline = location.search.includes("offline");
 let settings = {
   enabled: !location.search.includes("disabled"), revision: 1, start: "22:00", end: "06:00", idle: true, windowed: true,
   integrations: offline ? {} : { ...home, ...gmail, ...calendar },
+  reasoning_unavailable: location.search.includes("unavailable") ? "Sign in to your ChatGPT account and reload." : undefined,
   integration_reasons: {
     outlook: "Scheduled email reviews are unavailable pending provider review.",
     ...(offline && {
@@ -27,19 +30,26 @@ let settings = {
   },
   paused: location.search.includes("migrated"), semantic_removed: location.search.includes("migrated"),
   scopes: [
-    {frequency: "daily", days: 1, ...(google && { integrations: gmail })},
+    {frequency: "daily", days: 1, ...(google && { integrations: gmail }), ...(cloud && { google_reasoning: true })},
     {frequency: "weekly", days: 7,
+      ...(cloud && !split && { google_reasoning: true }),
       ...(pending && { integrations: home }),
       ...(google && { integrations: { ...calendar, ...(mixed && home) } }),
       ...(changed && { integrations: { home_assistant: "fixture-old", outlook: "fixture-old", gmail: "fixture-old" } })},
   ],
   pending_consent: pending,
-  timezone: "America/Mexico_City", provider: "Example model", status: location.search.includes("migrated") ? "" : "Last review completed today."
+  timezone: "America/Mexico_City", provider: "OpenAI Codex · Example model", status: location.search.includes("migrated") ? "" : "Last review completed today."
 };
 function selected(id: string) {
   return settings.scopes.some(s => s.integrations && id in s.integrations);
 }
 function suggestion() {
+  const review = settings.scopes.find(s => s.google_reasoning);
+  if (review?.integrations) return {
+    id: "private", private_only: true, title: "Check the renewal before Friday",
+    reason: "The new quote is higher than last year’s payment. Check whether the coverage changed.",
+    sources: [{ date: "Dec 11", source: "gmail" in review.integrations ? "Gmail" : "Google Calendar", text: "Check the original entry." }],
+  };
   const scope = settings.scopes.find(s => s.integrations && ("gmail" in s.integrations || "calendar" in s.integrations));
   if (!scope?.integrations) return { ...offer, sources: selected("home_assistant") ? offer.sources : offer.sources.slice(0, 1) };
   return {
@@ -74,11 +84,14 @@ mockIPC(async (command, payload) => {
       settings.pending_consent = settings.enabled && settings.scopes.some(s => Object.keys(s.integrations ?? {}).length > 0);
       return settings;
     case "list_dream_suggestions": return settings.pending_consent
-      ? { items: [], consent: { revision: settings.revision, provider: settings.provider, scopes: settings.scopes } }
+      ? { items: [], consent: { revision: settings.revision, provider: settings.provider, scopes: settings.scopes,
+        start: settings.start, end: settings.end, windowed: settings.windowed, idle: settings.idle, timezone: settings.timezone,
+        google_accounts: { gmail: "owner@example.invalid", calendar: "Personal (owner@example.invalid)" } } }
       : { items: settings.enabled && !dismissed ? [suggestion()] : [] };
     case "dream_consent":
       if ((params.approve && (selected("home_assistant") !== (params.household_permission === true)
-        || (selected("gmail") || selected("calendar")) !== (params.google_local_only === true)))
+        || settings.scopes.some(s => s.google_reasoning) !== (params.google_reasoning === true)
+        || settings.scopes.some(s => !s.google_reasoning && s.integrations && ("gmail" in s.integrations || "calendar" in s.integrations)) !== (params.google_local_only === true)))
         || location.search.includes("revoked") || !settings.pending_consent || settings.revision !== params.revision) return { ok: false };
       settings.pending_consent = false;
       if (!params.approve) settings.scopes = settings.scopes.map(({ frequency, days }) => ({ frequency, days }));

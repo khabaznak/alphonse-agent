@@ -143,7 +143,7 @@ describe("Dreaming source access", () => {
     });
   });
 
-  it("keeps cloud analysis and lasting memories unavailable even with authorized Google sources", async () => {
+  it("shows cloud and memory disclosure without granting access", async () => {
     request.mockReset().mockResolvedValue({ ...settings, enabled: true,
       integrations: { gmail: "private-mail", calendar: "private-calendar" } });
     await render(settingsView, async target => {
@@ -153,13 +153,9 @@ describe("Dreaming source access", () => {
       await act(async () => summary.click());
       expect(details.open).toBe(true);
       expect(details.textContent).toContain("24 hours");
-      for (const name of ["Cloud analysis of Google data during Dreaming", "Save Google insights as lasting memories"]) {
-        const label = [...details.querySelectorAll("label")].find(item => item.textContent?.includes(name));
-        const choice = label?.control as HTMLInputElement;
-        expect(choice.disabled).toBe(true);
-        await act(async () => choice.click());
-        expect(choice.checked).toBe(false);
-      }
+      expect(details.textContent).toContain("Codex analysis requires separate approval");
+      expect(details.textContent).toContain("never saves these insights as lasting memories");
+      expect(details.querySelector("input")).toBeNull();
       expect(request).toHaveBeenCalledExactlyOnceWith("get_dream_settings");
       expect(target.querySelectorAll(".dream-sources input:checked")).toHaveLength(0);
       expect(button(target, "Save changes").disabled).toBe(true);
@@ -218,6 +214,115 @@ describe("Dreaming source access", () => {
         scopes: [{ ...settings.scopes[0], integrations }],
       }));
       expect(target.textContent).toContain("Couldn’t confirm");
+    });
+  });
+
+  it("leaves existing checks local and removes reasoning when the last Google source is removed", async () => {
+    const gmail = { gmail: "mail" }, calendar = { calendar: "events" };
+    let saved = { ...settings, enabled: true, integrations: { ...gmail, ...calendar },
+      scopes: [{ ...settings.scopes[0], integrations: gmail }, { ...settings.scopes[1], integrations: calendar }] };
+    request.mockReset().mockImplementation(async (method, params) => {
+      if (method === "set_dream_settings") saved = { ...saved, ...params, pending_consent: true };
+      return saved;
+    });
+    await render(settingsView, async target => {
+      const analysis = (scope: number) => target.querySelector<HTMLInputElement>(
+        `[aria-label="Scope ${scope} Analyze Google records with Codex"]`)!;
+      expect(analysis(1).checked || analysis(2).checked).toBe(false);
+      await act(async () => analysis(1).click());
+      expect(analysis(2).checked).toBe(false);
+      await act(async () => button(target, "Save changes").click());
+      expect(saved.scopes).toEqual([{ ...settings.scopes[0], integrations: gmail, google_reasoning: true },
+        { ...settings.scopes[1], integrations: calendar }]);
+      expect(target.textContent).toContain("Open Conversation");
+      const source = target.querySelector<HTMLInputElement>('[aria-label="Scope 1 Gmail"]')!;
+      await act(async () => source.click());
+      expect(analysis(1)).toBeNull();
+      await act(async () => source.click());
+      expect(analysis(1).checked).toBe(false);
+      await act(async () => button(target, "Save changes").click());
+      expect(saved.scopes[0]).toEqual({ ...settings.scopes[0], integrations: gmail });
+    });
+  });
+
+  it.each([true, false])("allows withdrawal while Codex is unavailable (previously selected %s)", async selected => {
+    const gmail = { gmail: "mail" };
+    request.mockReset().mockResolvedValue({ ...settings, enabled: true, integrations: gmail,
+      reasoning_unavailable: "Sign in and reload.",
+      scopes: [{ ...settings.scopes[0], integrations: gmail, ...(selected && { google_reasoning: true }) }] });
+    await render(settingsView, async target => {
+      const choice = target.querySelector<HTMLInputElement>('[aria-label*="Analyze Google"]')!;
+      expect(target.textContent).toContain("Sign in and reload.");
+      expect(choice.checked).toBe(selected);
+      expect(choice.disabled).toBe(!selected);
+      if (selected) {
+        await act(async () => choice.click());
+        expect(button(target, "Save changes").disabled).toBe(false);
+        await act(async () => button(target, "Save changes").click());
+        expect(target.textContent).toContain("Couldn’t confirm");
+      }
+    });
+  });
+
+  it.each(["gmail", "calendar", "mixed", "decline"])("requires explicit standing cloud consent (%s)", async mode => {
+    const calendar = mode === "calendar", mixed = mode === "mixed";
+    const scopes = [{ ...settings.scopes[0], google_reasoning: true,
+      integrations: calendar ? { calendar: "events" } : { gmail: "mail" } },
+      ...(mixed ? [{ ...settings.scopes[1], integrations: { ...integrations, calendar: "events" } }] : [])];
+    const consent = { ...settings, scopes, revision: 11,
+      google_accounts: { gmail: "owner@example.invalid", calendar: "Personal calendar" } };
+    request.mockReset().mockResolvedValueOnce({ items: [], consent })
+      .mockResolvedValueOnce({ ok: true }).mockResolvedValue({ items: [] });
+    await render(conversation, async target => {
+      expect(target.textContent).toContain("22:00 to 06:00 (America/Mexico_City), only while idle");
+      expect(target.textContent).toContain("OpenAI’s privacy and retention policies");
+      expect(target.textContent?.includes("owner@example.invalid")).toBe(!calendar);
+      expect(target.textContent?.includes("Personal calendar")).toBe(calendar || mixed);
+      const checks = [...target.querySelectorAll("input")];
+      const cloud = checks.find(item => item.parentElement!.textContent?.includes("until I revoke access"))!;
+      expect(checks).toHaveLength(mixed ? 3 : 1);
+      expect(cloud.parentElement!.textContent).toContain(settings.provider);
+      expect(cloud.parentElement!.textContent).toContain("turned off model training");
+      expect(cloud.parentElement!.textContent?.includes("past Google Calendar event titles and dates")).toBe(calendar);
+      expect(cloud.parentElement!.textContent?.includes("Gmail Inbox subjects and previews")).toBe(!calendar);
+      expect(checks.every(c => !c.checked)).toBe(true);
+      const approve = button(target, "Allow scheduled reviews");
+      for (const item of checks.filter(item => item !== cloud)) await act(async () => item.click());
+      expect(approve.disabled).toBe(true);
+      await act(async () => cloud.click());
+      expect(approve.disabled).toBe(false);
+      await act(async () => (mode === "decline" ? button(target, "Decline") : approve).click());
+      expect(request).toHaveBeenCalledWith("dream_consent", mode === "decline"
+        ? { revision: 11, approve: false }
+        : { revision: 11, approve: true, google_reasoning: true,
+          ...(mixed && { google_local_only: true, household_permission: true }) });
+    });
+  });
+
+  it("clears checked consent after a provider change", async () => {
+    const consent = { ...settings, scopes: [{ ...settings.scopes[0], google_reasoning: true, integrations: { gmail: "inbox" } }] };
+    request.mockReset().mockResolvedValueOnce({ items: [], consent })
+      .mockResolvedValue({ items: [], consent: { ...consent, provider: "Other account" } });
+    await render(conversation, async target => {
+      await act(async () => target.querySelector("input")!.click());
+      expect(button(target, "Allow scheduled reviews").disabled).toBe(false);
+      await act(async () => { window.dispatchEvent(new Event("focus")); });
+      expect(button(target, "Allow scheduled reviews").disabled).toBe(true);
+      expect(target.querySelector("input")!.checked).toBe(false);
+    });
+  });
+
+  it("keeps private insights dismiss-only", async () => {
+    const item = { ...offer, private_only: true, draft: undefined };
+    request.mockReset().mockResolvedValueOnce({ items: [item] })
+      .mockResolvedValueOnce({ ok: true }).mockResolvedValue({ items: [] });
+    await render(conversation, async target => {
+      expect(target.textContent).toContain("Private Google insight");
+      expect(button(target, "Draft a request")).toBeUndefined();
+      await act(async () => button(target, "Dismiss").click());
+      expect(request).toHaveBeenCalledWith("dream_suggestion", { id: item.id, action: "dismiss" });
+      expect(button(target, "Undo")).toBeUndefined();
+      expect(target.textContent).not.toContain(item.title);
     });
   });
 

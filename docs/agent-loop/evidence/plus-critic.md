@@ -1,0 +1,17 @@
+# Desktop review of optional Google analysis with Codex
+
+**Critic PASS · 9/10.** Reviewed 28 December 2026 on base `de017685`. Final SHA-1 prefixes for Desktop were `2d53be10` (Dreaming.tsx), `07ef7cda` (dreaming.css), `47061c11` (GooglePrivacy.tsx), `9cb3c8f0` (googlePrivacy.css) and `52df4681` (dreaming fixture). I reran the full matrix after the warning about unrelated records was added. I compared the rendered experience with the requested per-scope opt-in, separate consent, existing disclosure layout and private result behavior. No separate pixel mockup was supplied.
+
+I used isolated Chromium at 1280 × 860 and 800 × 700 with Vite on loopback port 5289. The [full Desktop fixture](../../../desktop/test-fixtures/dreaming.tsx) and [account fixture](../../../desktop/test-fixtures/integration-management.tsx) use synthetic data and simulated IPC. Local script, log and screenshots are in `/private/tmp/plus-critic/` as `run.js`, `result.log` and width-prefixed captures.
+
+| Dimension | Score | What I verified at both sizes |
+| --- | --- | --- |
+| Usability | 2/2 | In `?google` existing daily Gmail and weekly Calendar both began with Codex analysis off. Space enabled only the weekly option. Clearing and reselecting Calendar reset it. Disclosure details opened with Enter in Dreaming and in each service under `integration-management.html?google&standing`. Text wrapped, focus was visible and scrolling reached all controls. |
+| Settings and Conversation | 2/2 | Saving weekly Calendar analysis requested that transfer separately from daily local Gmail. In `?consent&cloud&split&mixed` daily Gmail went to Codex in the proposed schedule while weekly Calendar remained local. Approval remained blocked until local checks, cloud processing and household light count sharing were individually checked. |
+| Understanding | 2/2 | In `?consent&cloud` the card showed the Inbox and calendar identity, daily and weekly lookbacks, idle-only 22:00–06:00 window and time zone. Text before approval named the fields, warned about unrelated records across the entire period and identified OpenAI, plan use, retention and the limits of withdrawal. One unchecked cloud confirmation covered both marked scopes and the training and feedback declaration. No local-only confirmation appeared for this case. |
+| Response clarity | 2/2 | `?cloud` and approved reviews displayed a private suggestion with a dated source, an instruction to verify it and a 24-hour expiry. Dismiss removed the item. No draft action or undo appeared. The disclosure limited the visibility claim to Alphonse. |
+| Recovery | 1/2 | `?google&unavailable` disabled both analysis controls and advised signing in and reloading. Decline cleared the selected sources in `?consent&cloud&decline`. In `?consent&cloud&revoked` Refresh reset the checkbox after failed approval, but the error did not identify the affected source. |
+
+The [Law of Common Region](https://lawsofux.com/law-of-common-region/) supports grouping each transfer with the schedule authorizing it. The compact mixed flow requires scrolling away from the account summary to approve. Test repeating the affected account next to Refresh when that information is available.
+
+This review establishes rendered behavior. It does not establish actual account authorization, model training preferences, network transfers, retention, provider compliance, the accuracy of the fictional renewal, native shell behavior, multilingual usability or screen reader support. No live household, Google or model calls were used.
