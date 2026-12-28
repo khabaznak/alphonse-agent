@@ -1864,11 +1864,11 @@ button.mockup-member-card:not(:disabled):hover { border-color: var(--accent); }
 .optional-management .integration-connect-form fieldset { margin-bottom: 0; }
 .optional-management .dialog-actions { gap: 8px; }
 .optional-management .dialog-actions button { margin: 0; }
-.calendar-write-grant { display: grid; gap: 6px; margin-block: 12px 8px; }
-.calendar-write-grant input { width: 100%; }
-.calendar-write-grant input[type="datetime-local"] { width: min(100%, 22rem); }
-.calendar-write-grant small { color: var(--muted); line-height: 1.4; margin-bottom: 6px; overflow-wrap: anywhere; }
-.optional-management .calendar-write-grant button { justify-self: start; margin: 4px 0 0; }
+.owner-account-grant { display: grid; gap: 6px; margin-block: 12px 8px; }
+.owner-account-grant input { width: 100%; }
+.owner-account-grant input[type="datetime-local"], .owner-account-grant select { width: min(100%, 22rem); }
+.owner-account-grant small { color: var(--muted); line-height: 1.4; margin-bottom: 6px; overflow-wrap: anywhere; }
+.optional-management .owner-account-grant button { justify-self: start; margin: 4px 0 0; }
 .outlook-inbox-settings > h4, .outlook-connect-form h5, .outlook-account-row h5 { margin: 0; }
 .outlook-inbox-settings h5 { overflow-wrap: anywhere; }
 .outlook-inbox-settings .outlook-status:empty { margin: 0; }

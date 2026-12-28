@@ -9,7 +9,8 @@ import pytest
 from test_account_grants import f, expiry, revise_connection
 from test_project_checks import checks
 from alphonse.agent_v2.accounts import (
-    AccountSession, GMAIL_CONTENT_OPERATION, GMAIL_READ_SCOPE, OUTLOOK_INBOX_OPERATION, OUTLOOK_INBOX_RESOURCE,
+    AccountSession, CALENDAR_READ_SCOPE, GMAIL_CONTENT_OPERATION, GMAIL_READ_SCOPE, OUTLOOK_INBOX_OPERATION,
+    OUTLOOK_INBOX_RESOURCE,
 )
 from alphonse.agent_v2.integration_management import IntegrationManagement
 from alphonse.agent_v2.core.intelligence.task_state import TaskState
@@ -420,7 +421,7 @@ def test_owner_calendar_setup_accepts_only_one_exact_calendar_for_the_owner(mana
                                 provider_subject='fixture', display_name='Fixture')
     f.store.install_credentials('calendar', {'token': 'fixture'}, expected_generation=0)
     f.service.save_connection(owner, connection_id='calendar', expected_revision=1,
-                              provider_subject='fixture', capabilities=['calendar_read'], granted_scopes=['fixture'])
+                              provider_subject='fixture', capabilities=['calendar_read'], granted_scopes=[CALENDAR_READ_SCOPE])
     daemon = SimpleNamespace(runtime=f.runtime, experimental_owner_only=True,
                              optional_accounts=lambda session: SimpleNamespace())
     server = V2DaemonServer(daemon)
@@ -437,6 +438,26 @@ def test_owner_calendar_setup_accepts_only_one_exact_calendar_for_the_owner(mana
             save(changes)
     grant = save({})
     assert grant['resources'] == values['resources'] and grant['recipient_user_ids'] == ['parent']
+    assert grant['expires_at'] == values['expires_at']
+    standing = dict(values, expected_revision=1, expires_at=None)
+    with pytest.raises(PermissionError, match='requires_desktop'):
+        f.management.request(owner, 'save_grant', standing, channel='task:fixture')
+    for changes in [{'resources': ['primary']}, {'resources': ['one', 'two']},
+                    {'beneficiary_user_id': 'child'}, {'recipient_user_ids': ['child']}, {'project_id': 'other'},
+                    {'operations': ['calendar_write']}, {'operations': ['calendar_read', 'calendar_write']}]:
+        with pytest.raises(ValueError, match='account_grant_invalid'):
+            f.service.save_grant(owner, **{**standing, **changes})
+    assert save(standing)['expires_at'] is None
+    auth = dict(connection_id='calendar', grant_id=grant['grant_id'], operation='calendar_read',
+                resources=grant['resources'], recipient_user_ids=['parent'], required_scopes=[CALENDAR_READ_SCOPE])
+    assert f.service.authorize(owner, **auth)[1]['revision'] == 2
+    for changes in [{'resources': ['other']}, {'required_scopes': []}, {'recipient_user_ids': []},
+                    {'expected_grant_revision': 1}]:
+        with pytest.raises(PermissionError, match='account_grant_denied'):
+            f.service.authorize(owner, **{**auth, **changes})
+    with pytest.raises(ValueError, match='identity_immutable'):
+        save(dict(standing, expected_revision=2, resources=['another@calendar.example']))
+    assert save({'expected_revision': 2})['expires_at'] == values['expires_at']
 
 
 def test_owner_gmail_setup_rejects_split_owner_database(management):

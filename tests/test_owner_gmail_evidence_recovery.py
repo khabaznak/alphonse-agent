@@ -129,7 +129,7 @@ class EvidenceModel:
             decision = {'kind': 'tool', 'tool_id': OWNER_GMAIL_SEARCH_TOOL_ID,
                         'arguments': {'query': '', 'lookback_days': 3, 'reply_language': 'fr'}, 'text': None}
         else:
-            assert 'host tools available: []' in prompt
+            assert not request.tools and 'This is private Gmail evidence for an owner reply.' in prompt
             assert 'disposable-access' not in prompt and 'disposable-0' not in prompt
             rows = evidence_rows(prompt)
             selections = []

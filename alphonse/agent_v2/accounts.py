@@ -16,6 +16,8 @@ from alphonse.agent_v2.users import V2UserStore
 
 GMAIL_CONTENT_OPERATION = 'mail_content_read'
 GMAIL_READ_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly'
+CALENDAR_READ_OPERATION = 'calendar_read'
+CALENDAR_READ_SCOPE = 'https://www.googleapis.com/auth/calendar.events.readonly'
 CALENDAR_WRITE_OPERATION = 'calendar_write'
 CALENDAR_WRITE_SCOPE = 'https://www.googleapis.com/auth/calendar.events'
 OUTLOOK_INBOX_OPERATION = 'outlook_inbox_unread'
@@ -79,12 +81,12 @@ def _deadline(value: str) -> datetime:
 
 
 def account_grant_is_live(grant: dict[str, Any], now: datetime) -> bool:
-    """Honor standing Gmail content grants while retaining expiry for other grants."""
+    """Only private Gmail content and Calendar reads support standing grants."""
     if grant['revoked_at']:
         return False
     expires_at = grant['expires_at']
     if expires_at is None:
-        return grant['operations'] == [GMAIL_CONTENT_OPERATION]
+        return grant['operations'] in ([GMAIL_CONTENT_OPERATION], [CALENDAR_READ_OPERATION])
     return _deadline(expires_at) > now
 
 
@@ -135,13 +137,19 @@ class AccountService:
                 and operations == [OUTLOOK_INBOX_OPERATION] and resources == [OUTLOOK_INBOX_RESOURCE]
                 and recipients == [actor] and project_id is None)
 
-    def _calendar_write_scope(self, record, actor, *, beneficiary, operations, resources, recipients, project_id):
+    def _private_calendar_scope(self, record, actor, *, beneficiary, operations, resources, recipients, project_id):
+        if operations == [CALENDAR_READ_OPERATION]:
+            required_scope = CALENDAR_READ_SCOPE
+        elif operations == [CALENDAR_WRITE_OPERATION]:
+            required_scope = CALENDAR_WRITE_SCOPE
+        else:
+            return False
         owner = self.users.admin_user()
         return (owner is not None and owner.user_id == actor == beneficiary == record.connection['owner_user_id']
                 and owner.is_active and owner.role in ('owner', 'admin') and self.users.is_admin(actor)
-                and record.provider_key == 'google' and record.connection['capabilities'] == [CALENDAR_WRITE_OPERATION]
-                and CALENDAR_WRITE_SCOPE in record.connection['granted_scopes'] and not record.revocation_pending
-                and operations == [CALENDAR_WRITE_OPERATION] and len(resources) == 1 and exact_calendar_id(resources[0])
+                and record.provider_key == 'google' and record.connection['capabilities'] == operations
+                and required_scope in record.connection['granted_scopes'] and not record.revocation_pending
+                and len(resources) == 1 and exact_calendar_id(resources[0])
                 and recipients == [actor] and project_id is None)
 
     def create_connection(self, session: AccountSession, *, connection_id: str,
@@ -245,6 +253,7 @@ class AccountService:
         content_grant = GMAIL_CONTENT_OPERATION in operations
         outlook_grant = OUTLOOK_INBOX_OPERATION in operations
         calendar_write_grant = CALENDAR_WRITE_OPERATION in operations
+        standing_calendar = expires_at is None and operations == [CALENDAR_READ_OPERATION]
         compatible_operations = set(operations) <= set(record.connection['capabilities'])
         if content_grant:
             compatible_operations = requested_resource_count == 1 and self._gmail_content_scope(record, session.actor_user_id,
@@ -254,14 +263,14 @@ class AccountService:
             compatible_operations = requested_resource_count == 1 and self._outlook_inbox_scope(
                 record, session.actor_user_id, beneficiary=beneficiary_user_id, operations=operations,
                 resources=resources, recipients=recipients, project_id=project_id)
-        if calendar_write_grant:
-            compatible_operations = requested_resource_count == 1 and self._calendar_write_scope(
+        if calendar_write_grant or standing_calendar:
+            compatible_operations = requested_resource_count == 1 and self._private_calendar_scope(
                 record, session.actor_user_id, beneficiary=beneficiary_user_id, operations=operations,
                 resources=resources, recipients=recipients, project_id=project_id)
         if (not grant_id.strip() or not operations or not resources
                 or not compatible_operations
                 or (not content_grant and gmail_label_name is not None)
-                or (expires_at is None and not content_grant)
+                or (expires_at is None and not (content_grant or standing_calendar))
                 or (expires_at is not None and _deadline(expires_at) <= datetime.now(timezone.utc))
                 or (project_id is not None and not project_id.strip())):
             raise ValueError('account_grant_invalid')
@@ -279,7 +288,8 @@ class AccountService:
                         or (GMAIL_CONTENT_OPERATION in old['operations']) != content_grant
                         or (OUTLOOK_INBOX_OPERATION in old['operations']) != outlook_grant
                         or (CALENDAR_WRITE_OPERATION in old['operations']) != calendar_write_grant
-                        or ((content_grant or calendar_write_grant) and old['resources'] != resources)):
+                        or ((content_grant or calendar_write_grant or standing_calendar or old['expires_at'] is None)
+                            and old['resources'] != resources)):
                 raise ValueError('account_grant_identity_immutable')
             if expected_revision != (row['revision'] if row else 0):
                 raise ValueError('account_revision_conflict')
@@ -427,11 +437,13 @@ class AccountService:
                     beneficiary=grant['beneficiary_user_id'], operations=grant['operations'],
                     resources=grant['resources'], recipients=grant['recipient_user_ids'],
                     project_id=grant['project_id']))
-        if operation == CALENDAR_WRITE_OPERATION:
-            capable = (owner_calendar_write is True and scopes == [CALENDAR_WRITE_SCOPE]
+        if operation == CALENDAR_WRITE_OPERATION or (operation == CALENDAR_READ_OPERATION and grant['expires_at'] is None):
+            authorized = (owner_calendar_write is True and scopes == [CALENDAR_WRITE_SCOPE]
+                          if operation == CALENDAR_WRITE_OPERATION else scopes == [CALENDAR_READ_SCOPE])
+            capable = (authorized
                 and requested_resource_count == 1 and resources == grant['resources']
                 and grant.get('grant_id') == grant_id and grant.get('revision') == row['revision']
-                and recipients == [session.actor_user_id] and self._calendar_write_scope(record, session.actor_user_id,
+                and recipients == [session.actor_user_id] and self._private_calendar_scope(record, session.actor_user_id,
                     beneficiary=grant['beneficiary_user_id'], operations=grant['operations'], resources=grant['resources'],
                     recipients=grant['recipient_user_ids'], project_id=grant['project_id']))
         if (grant['schema_version'] != 1 or grant['connection_id'] != connection_id

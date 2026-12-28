@@ -7,7 +7,7 @@ import os
 import re
 from zoneinfo import ZoneInfo
 
-from alphonse.agent_v2.accounts import AccountHandle, AccountSession, exact_calendar_id
+from alphonse.agent_v2.accounts import AccountHandle, AccountSession, account_grant_is_live, exact_calendar_id
 from alphonse.agent_v2.core.core import ToolDescriptor, ToolKind
 from alphonse.agent_v2.core.messages.sqlite_queue import SQLiteMessageQueue
 from alphonse.agent_v2.core.tools.registry import ToolDefinition
@@ -84,6 +84,7 @@ def calendar_window(arguments, *, at=None, timezone_name=None):
 def _binding(conn, actor):
     """Find exactly one eligible account and calendar using the current snapshot."""
     matches = {}
+    reconnect = False
     now = datetime.now(timezone.utc)
     for row in conn.execute('''SELECT g.grant_id, g.connection_id, g.revision, g.definition,
             i.connection_json, i.credential_generation FROM v2_account_grants g
@@ -99,12 +100,15 @@ def _binding(conn, actor):
                     or grant['recipient_user_ids'] != [actor] or grant['project_id'] is not None
                     or grant['schema_version'] != 1 or grant['grant_id'] != row['grant_id']
                     or grant['connection_id'] != row['connection_id'] or grant['revision'] != row['revision']
-                    or grant['revoked_at'] or datetime.fromisoformat(grant['expires_at'].replace('Z', '+00:00')) <= now
+                    or not account_grant_is_live(grant, now)
                     or grant['operations'] != ['calendar_read'] or not isinstance(grant['resources'], list)
                     or len(grant['resources']) != 1 or not exact_calendar_id(grant['resources'][0])
                     or connection['owner_user_id'] != actor or connection['schema_version'] != 1
-                    or connection['status'] != 'connected' or connection['health_code'] != 'healthy'
                     or 'calendar_read' not in connection['capabilities'] or SCOPE not in connection['granted_scopes']):
+                continue
+            if connection['status'] != 'connected' or connection['health_code'] != 'healthy':
+                if connection['status'] == 'reauth_required' and connection['health_code'] == 'consent_required':
+                    reconnect = True
                 continue
             resource = grant['resources'][0]
             matches.setdefault((row['connection_id'], resource), {
@@ -115,7 +119,7 @@ def _binding(conn, actor):
         except (AttributeError, KeyError, TypeError, ValueError):
             continue
     if not matches:
-        return None, 'calendar_access_required'
+        return None, 'reconnect_required' if reconnect else 'calendar_access_required'
     if len(matches) != 1:
         return None, 'calendar_choice_required'
     return next(iter(matches.values())), None
@@ -165,7 +169,7 @@ class OwnerCalendarService:
     def observe(self, actor, arguments, *, guard, timezone_name=None):
         started = datetime.now(timezone.utc)
         window = calendar_window(arguments, at=started, timezone_name=timezone_name)
-        return self._observe_window(actor, window, started=started, guard=guard, bind_failure=True)
+        return self._managed_window(actor, window, started=started, guard=guard, bind_failure=True)
 
     def observe_agenda(self, actor, start_day, end_day, *, zone, guard):
         """Read one page for the local Agenda's visible range, with managed renewal if needed."""
@@ -175,7 +179,11 @@ class OwnerCalendarService:
                        for day in (start_day, end_day))
         if window[1] <= window[0]:
             raise ValueError('owner_calendar_agenda_range_invalid')
-        started = datetime.now(timezone.utc)
+        return self._managed_window(actor, window, started=datetime.now(timezone.utc),
+                                    guard=guard, limits=_AGENDA_LIMITS)
+
+    def _managed_window(self, actor, window, *, started, guard, limits=None, bind_failure=False):
+        """Renew once on local expiry, before any provider read, under the existing grant."""
         guard()
         binding, failure = self.binding(actor)
         if binding is None:
@@ -188,12 +196,13 @@ class OwnerCalendarService:
                                       if key != 'credential_generation'):
                 raise CheckStopped('blocked', 'owner_calendar_authority_changed')
 
-        result = self._observe_window(actor, window, started=started, guard=check_grant, limits=_AGENDA_LIMITS)
+        result = self._observe_window(actor, window, started=started, guard=check_grant,
+                                      limits=limits, bind_failure=bind_failure)
         if result.get('reason') != 'reconnect_required':
             return result
 
-        # This settings-authorized Desktop fetch can renew credentials using the
-        # existing OAuth lease. The model's read-only Calendar tool cannot do so.
+        # Only the host can renew. The model never receives credentials or
+        # controls the account, resource or permissions used for the exchange.
         check_grant()
         session = AccountSession(actor)
         authorization = dict(connection_id=binding['connection_id'], grant_id=binding['grant_id'],
@@ -209,10 +218,11 @@ class OwnerCalendarService:
             if exc.args == ('oauth_operation_in_progress',):
                 check_grant()
                 return {'status': 'unavailable', 'reason': 'credential_busy'}
+            check_grant()
             return {'status': 'unavailable', 'reason': 'read_unavailable'}
         check_grant()
         return self._observe_window(actor, window, started=datetime.now(timezone.utc), guard=check_grant,
-                                    limits=_AGENDA_LIMITS)
+                                    limits=limits, bind_failure=bind_failure)
 
     def _observe_window(self, actor, window, *, started, guard, limits=None, bind_failure=False):
         time_min, time_max = (value.isoformat() for value in window)

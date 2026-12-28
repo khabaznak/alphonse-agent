@@ -41,13 +41,13 @@ function GmailTelegramDelivery({ grants, target, busy, onChange }: {
   </section>;
 }
 
-function accountStatus(account: Connection, needsCurrentToken: boolean, capability: string): string {
+function accountStatus(account: Connection, capability: string): string {
   if (account.credential_deletion_pending || account.revocation_pending) return "Removal needs attention";
   if (account.status === "connected" && !account.capabilities.includes(capability)) return "Service not enabled";
   if (account.status === "connected" && (account.credential_health === "absent" || account.credential_health === "credential_backend_unavailable" || account.access_token_status === "unavailable")) return "Credentials unavailable";
-  if (needsCurrentToken && account.status === "connected" && account.access_token_status === "refresh_required") return "Reconnect required";
   if (account.status === "connected") return "Connected";
-  if (account.status === "reauth_required") return "Finish connecting";
+  if (account.status === "reauth_required" || account.status === "consent_required")
+    return account.capabilities.length ? "Reconnect required" : "Finish connecting";
   if (account.status === "paused") return "Paused";
   if (account.status === "disconnected") return "Disconnected";
   return "Account needs attention";
@@ -77,7 +77,7 @@ export function AccountServiceDetail(props: AccountServiceDetailProps) {
         const name = account.display_name || "Account";
         const title = repeated ? `${name} · account ${index + 1}` : name;
         const ownerGmail = catalog.owner_gmail_setup_only === true && provider === 'google' && capability === 'mail_read';
-        const status = accountStatus(account, ownerGmail || ownerCalendar, capability);
+        const status = accountStatus(account, capability);
         const readGrant = catalog.grants.find(grant => grant.connection_id === account.connection_id
           && (ownerCalendarEdit ? isOwnerCalendarEditGrant(catalog, grant) : isOwnerReadGrant(catalog, grant, capability))
           && isGrantCurrent(grant));
@@ -90,12 +90,15 @@ export function AccountServiceDetail(props: AccountServiceDetailProps) {
         const supported = desired.length > 0 && desired.every(value => availableScopes.includes(value));
         const reconnectable = configured && supported && !combined && !account.credential_deletion_pending;
         const reconnect = status === "Reconnect required" || status === "Finish connecting" || status === "Paused" || status === "Disconnected";
-        const refreshable = ownerGmail && reconnectable && status === "Reconnect required" && Boolean(props.onRefreshAccess);
+        const refreshable = ownerGmail && reconnectable && status === "Connected"
+          && account.access_token_status === "refresh_required" && Boolean(props.onRefreshAccess);
         const refreshGrant = readGrant || inboxGrant || labelGrants.find(isGrantCurrent);
-        const manageable = status === "Connected" || refreshable;
+        const manageable = status === "Connected";
         return <section className="mockup-settings-row" key={account.connection_id} aria-label={title}>
-          <div><h3>{title}</h3><p>{refreshable ? "Access expired" : status}</p>
-            {status === "Reconnect required" && !refreshable && <p>Consent is needed again before this account can be used.</p>}
+          <div><h3>{title}</h3><p>{status}</p>
+            {status === "Reconnect required" && <p>Sign in again with {provider === "google" ? "Google" : "Microsoft"} to restore access.</p>}
+            {(ownerCalendar || ownerGmail) && manageable && account.access_token_status === "refresh_required" &&
+              <p>Alphonse will try to renew access automatically on the next {ownerCalendar ? "calendar check" : "Gmail search"}.</p>}
             {status === "Credentials unavailable" && <p>Credential storage could not provide access. Check account and credential storage before retrying.</p>}
             {status === "Service not enabled" && <p>This saved connection does not include {service} access.</p>}
             {ownerGmail && manageable && !readGrant && !inboxGrant && <p>Grant INBOX access before asking for the unread count.</p>}
@@ -111,7 +114,6 @@ export function AccountServiceDetail(props: AccountServiceDetailProps) {
           </div>
           <div>
             {reconnect && <button type="button" disabled={busy || !reconnectable} onClick={() => props.onReconnect(account, desired)}>{status === "Finish connecting" ? "Finish connecting" : "Reconnect"}</button>}
-            {refreshable && refreshGrant && <button type="button" disabled={busy} onClick={() => props.onRefreshAccess?.(account, refreshGrant)}>Refresh access</button>}
             {manageable && ownerGmail && catalog.owner_gmail_content_setup && props.onGrantContent &&
               <button type="button" disabled={busy} onClick={() => props.onGrantContent?.(account)}>
                 {inboxGrant ? 'Manage Inbox content access' : 'Grant Inbox content access'}
@@ -122,13 +124,14 @@ export function AccountServiceDetail(props: AccountServiceDetailProps) {
               <button type="button" key={grant.grant_id} disabled={busy} onClick={() => props.onEditGmailLabel?.(account, grant)}>
                 Manage access to {grant.gmail_label_name}
               </button>)}
-            {(manageable || ownerCalendar && status === "Reconnect required") &&
+            {manageable &&
               <button type="button" disabled={busy} onClick={() => props.onGrant(account)}>
                 {ownerGmail && catalog.owner_gmail_content_setup ? 'Manage unread-count access' : 'Manage access'}
               </button>}
             <details><summary>More options</summary><div className="dialog-actions">
+              {refreshable && refreshGrant && <button type="button" disabled={busy} onClick={() => props.onRefreshAccess?.(account, refreshGrant)}>Refresh access</button>}
               {!ownerSetup && availableScopes.length > 1 && <fieldset><legend>Permissions for reconnection</legend>{availableScopes.map(scope => <label key={scope}><input type="checkbox" checked={desired.includes(scope)} onChange={event => setScopeSelections(current => ({ ...current, [account.connection_id]: event.target.checked ? [...desired, scope] : desired.filter(value => value !== scope) }))} /> {scope === 'mail_read' ? 'Read mail' : scope === 'calendar_read' ? 'Read calendar events' : scope}</label>)}</fieldset>}
-              {account.status === "connected" && status !== "Reconnect required" && <button type="button" disabled={busy || !reconnectable || account.credential_health === 'credential_backend_unavailable'} onClick={() => props.onReconnect(account, desired)}>Reconnect</button>}
+              {account.status === "connected" && <button type="button" disabled={busy || !reconnectable || account.credential_health === 'credential_backend_unavailable'} onClick={() => props.onReconnect(account, desired)}>Reconnect</button>}
               {account.status === "connected" && <button type="button" disabled={busy} onClick={() => props.onPause(account)}>Pause</button>}
               {account.credential_deletion_pending && <button type="button" disabled={busy} onClick={() => props.onRetryDeletion(account)}>Retry credential deletion</button>}
             </div></details>

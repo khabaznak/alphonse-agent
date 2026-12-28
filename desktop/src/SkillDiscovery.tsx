@@ -64,7 +64,6 @@ function ownerGrants(catalog: Catalog, capability: CalendarCapability) {
 
 function grantStatus(catalog: Catalog, capability: CalendarCapability) {
   if (!catalog.providers.some(item => item.provider === "google" && item.capabilities.includes(capability))) return "Provider setup needed";
-  const read = capability === "calendar_read";
   const grants = ownerGrants(catalog, capability);
   const current = grants.filter(isGrantCurrent);
   const connections = catalog.connections.filter(account => account.provider === "google" && account.capabilities.includes(capability));
@@ -74,7 +73,7 @@ function grantStatus(catalog: Catalog, capability: CalendarCapability) {
   const account = current.length ? connections.find(item => item.connection_id === current[0].connection_id) : connections[0];
   if (!account || account.status !== "connected" || account.credential_health !== "available"
     || account.credential_deletion_pending || account.revocation_pending
-    || !(account.access_token_status === "current" || (!read && account.access_token_status === "refresh_required"))) return "Check connection";
+    || !(account.access_token_status === "current" || account.access_token_status === "refresh_required")) return "Check connection";
   return current.length ? "Access granted" : "Grant access";
 }
 

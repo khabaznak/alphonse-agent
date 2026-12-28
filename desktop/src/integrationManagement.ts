@@ -27,9 +27,13 @@ export function isOwnerCalendarEditGrant(catalog: Catalog, grant: Grant): boolea
     && grant.resources.length === 1 && grant.recipient_user_ids.length === 1 && grant.recipient_user_ids[0] === owner;
 }
 export function isGrantCurrent(grant: Grant): boolean {
-  return grant.expires_at === null
-    ? grant.operations.length === 1 && grant.operations[0] === 'mail_content_read'
-    : Date.parse(grant.expires_at) > Date.now();
+  if (grant.revoked_at) return false;
+  if (grant.expires_at !== null) return Date.parse(grant.expires_at) > Date.now();
+  if (grant.operations.length !== 1) return false;
+  if (grant.operations[0] === 'mail_content_read') return true;
+  return grant.operations[0] === 'calendar_read' && grant.resources.length === 1
+    && grant.project_id === null && grant.grantor_user_id === grant.beneficiary_user_id
+    && grant.recipient_user_ids.length === 1 && grant.recipient_user_ids[0] === grant.grantor_user_id;
 }
 export type Definition = { project_id: string; source_bindings: Omit<Source, "display_name" | "recipient_user_ids" | "project_id">[]; query: { text: string }; trigger: { kind: "schedule"; weekdays: number[]; local_time: string }; timezone: string; retrieval_window: { weekdays: number[]; start: string; end: string }; duration: { ongoing: boolean; starts_at: string; ends_at: string | null }; budgets: { max_pages: number; max_items: number; max_bytes: number; max_model_calls: number; max_runtime_seconds: number }; initial_lookback_days: number; recipient_user_ids: string[]; skill_hints: string[]; notification_mode: string; missed_run?: { kind: string; max_lateness_seconds?: number } };
 export type Policy = Definition & { policy_id: string; revision: number; status: string };

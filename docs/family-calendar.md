@@ -15,10 +15,23 @@ The owner can ask for event titles and times in a date range of up to 32 days in
 Desktop Conversation. Enable the [Google Calendar MCP](https://developers.google.com/workspace/guides/configure-mcp-servers)
 in the Google Cloud project that owns Alphonse’s OAuth client. In **Settings → Integrations → Google Calendar**, connect
 the Google account, then choose **Manage access**. Copy the exact calendar ID from
-that calendar’s **Integrate calendar** settings in Google Calendar and choose an
-expiry for the owner-only grant. Google’s `primary` alias is unavailable here. If
+that calendar’s **Integrate calendar** settings in Google Calendar and choose **Until revoked** or an end date for the owner-only read grant. Google’s `primary` alias is unavailable here. If
 more than one calendar is authorized, choose which one to keep enabled in access
-settings. An expired access token requires reconnecting the Calendar account.
+settings. Existing dated grants keep their end date until you change them.
+Conversation and Agenda renew short-lived access automatically under the same
+grant. If Google rejects the refresh grant, reconnect the Calendar read account.
+Calendar edits require separate permission and explicit confirmation.
+
+For recurring sign-in prompts, check **Google Auth Platform → Audience** for
+the exact OAuth client. Google [expires refresh tokens after seven days](https://developers.google.com/identity/protocols/oauth2#expiration)
+for External apps in Testing with Gmail or Calendar scopes. This also applies
+when local permission lasts until revoked. For one account, [Personal mode](google-read-readiness.md) avoids that expiry.
+For multiple accounts review [distribution readiness](integrations-readiness.md).
+After the new client is ready, reconnect each affected
+account to obtain a new authorization. Check renewal again beyond seven days.
+Google [MCP approvals](https://developers.google.com/workspace/guides/mcp-elicitation)
+are separate. Personal account reads normally need no extra confirmation.
+Managed accounts can require one, even with a valid refresh token.
 
 Alphonse reads up to 40 event occurrences from one exact calendar and reports
 when there are more results. Ask a separate Calendar question for a shorter

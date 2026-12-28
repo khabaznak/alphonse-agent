@@ -864,3 +864,25 @@ def test_classroom_consent_is_minimal_and_role_discovery_is_required(f, capabili
     with pytest.raises(OAuthError, match='scopes_missing'):
         f.service._validated(dict(access_token='fake', refresh_token='fake-refresh', expires_at=time.time() + 3600,
             token_type='Bearer', scope=[SCOPES['google'][capability]]), provider.scopes)
+
+
+def test_google_read_connect_timeout_keeps_permission_and_recovers(f, monkeypatch):
+    from requests.exceptions import ConnectTimeout
+
+    connect(f)
+    args = authorization(f)
+    expire(f)
+    client = f.service.clients['google']
+    before = f.store.get('one')
+
+    def timeout(*args):
+        raise ConnectTimeout('private details')
+
+    with monkeypatch.context() as local:
+        local.setattr(client, 'refresh', timeout)
+        with pytest.raises(OAuthError, match='^oauth_provider_unavailable$'):
+            f.service.token(f.owner, authorization=args)
+    assert f.store.get('one').connection == before.connection
+    assert f.store.get('one').credential_generation == before.credential_generation
+    assert f.service.token(f.owner, authorization=args)
+    assert client.refresh_count == 1

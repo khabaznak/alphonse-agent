@@ -24,7 +24,7 @@ describe("account service detail", () => {
     const html = renderToStaticMarkup(<AccountServiceDetail {...props({ catalog: value })} />);
     expect(html).toContain("Gmail · account 1");
     expect(html).toContain("Gmail · account 2");
-    expect(html).toContain("Reconnect required");
+    expect(html).toContain("renew access automatically on the next Gmail search");
     expect(html).toContain("Finish connecting");
     expect(html).not.toContain("Capabilities for next consent");
     expect(html).toContain("<details class=\"integration-connect-form\"><summary>Add another account</summary>");
@@ -33,7 +33,21 @@ describe("account service detail", () => {
     const value = { ...catalog, connections: [account({ status: "reauth_required", capabilities: ["mail_read", "calendar_read"] })] };
     const html = renderToStaticMarkup(<AccountServiceDetail {...props({ catalog: value })} />);
     expect(html).toContain("preserve its existing permissions");
-    expect(html).toMatch(/<button type="button" disabled="">Finish connecting/);
+    expect(html).toMatch(/<button type="button" disabled="">Reconnect/);
+  });
+  it("asks for Google sign-in only when Calendar cannot renew access", () => {
+    const render = (status: string) => renderToStaticMarkup(<AccountServiceDetail {...props({
+      capability: "calendar_read",
+      catalog: { ...catalog, owner_google_setup_only: true,
+        providers: [{ provider: "google", capabilities: ["calendar_read"] }],
+        connections: [account({ capabilities: ["calendar_read"], status, access_token_status: "refresh_required" })] },
+    })} />);
+    const renewable = render("connected");
+    expect(renewable).toContain("renew access automatically on the next calendar check");
+    expect(renewable).not.toContain("Reconnect required");
+    const revoked = render("reauth_required");
+    expect(revoked).toContain("Sign in again with Google");
+    expect(revoked).not.toContain("automatically");
   });
   it("uses Outlook-specific wording and reports missing provider configuration", () => {
     const html = renderToStaticMarkup(<AccountServiceDetail {...props({ provider: "microsoft" })} />);
@@ -54,7 +68,7 @@ describe("account service detail", () => {
       expires_at: new Date(Date.now() + 60_000).toISOString(), revision: 1, revoked_at: "" };
     const value = props({ onRefreshAccess: vi.fn(), catalog: { ...catalog, connections: [connected] } });
     const before = renderToStaticMarkup(<AccountServiceDetail {...value} />);
-    expect(before).toContain("Access expired");
+    expect(before).toContain("Connected");
     expect(before).toContain("Manage access");
     expect(before).not.toContain('>Refresh access<');
     const after = renderToStaticMarkup(<AccountServiceDetail {...value} catalog={{ ...value.catalog, grants: [grant] }} />);

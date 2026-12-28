@@ -651,16 +651,31 @@ class OAuthService:
         outlook = record.connection['capabilities'] == [OUTLOOK_INBOX_OPERATION]
         requested = [OUTLOOK_INBOX_SCOPE] if outlook else scopes
         try:
-            token, granted = self._validated(self.clients[record.provider_key].refresh(token, requested),
-                                             requested, old=token, provider=record.provider_key)
+            refreshed = self.clients[record.provider_key].refresh(token, requested)
+        except Exception as exc:
+            if record.provider_key == 'google' and record.connection['capabilities'] in (
+                    ['calendar_read'], ['mail_read']):
+                # No exchange occurred on a connect timeout. A missing local
+                # client credential also cannot invalidate a Google grant.
+                from requests.exceptions import ConnectTimeout
+                if isinstance(exc, ConnectTimeout):
+                    raise OAuthError('oauth_provider_unavailable') from None
+                if isinstance(exc, OAuthError) and exc.args == ('oauth_client_credential_unavailable',):
+                    raise OAuthError('oauth_provider_unconfigured') from None
+                if _exchange_error_code(exc) in ('oauth_exchange_invalid_client', 'oauth_exchange_unauthorized_client'):
+                    raise OAuthError('oauth_provider_unconfigured') from None
+            if getattr(exc, 'error', '') in {'temporarily_unavailable', 'server_error'}:
+                raise OAuthError('oauth_provider_unavailable') from None
+            self._require_reconnect(record)
+            raise OAuthError('oauth_reauth_required') from None
+        try:
+            token, granted = self._validated(refreshed, requested, old=token, provider=record.provider_key)
             if outlook:
                 granted = [OUTLOOK_INBOX_SCOPE]
             if (fixed_scopes or outlook) and granted != scopes:
                 raise OAuthError('oauth_scopes_changed')
-        except Exception as exc:
+        except Exception:
             # Failed validation may have consumed a rotating refresh token.
-            if getattr(exc, 'error', '') in {'temporarily_unavailable', 'server_error'}:
-                raise OAuthError('oauth_provider_unavailable') from None
             self._require_reconnect(record)
             raise OAuthError('oauth_reauth_required') from None
         try:
