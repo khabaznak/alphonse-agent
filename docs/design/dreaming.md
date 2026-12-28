@@ -18,17 +18,12 @@ you want to use. For an interactive Gmail summary, matching excerpts go to
 your configured model. Revoking read access stops new reads under that
 permission. It cannot recall excerpts already sent or erase a saved conversation.
 
-Dreaming has separate controls. Your configured model uses private Desktop
-context to plan reviews. Confirm scheduled reads in **Conversation**.
-Alphonse counts matching Inbox subjects and past calendar titles locally
-after the last model call. These checks need no Apple Intelligence model.
-Existing count-only permissions keep their original limits.
-
-[Cloud analysis of Google results](dreaming-plus.md) and saving Google insights as lasting
-memories are unavailable. The disabled controls record no consent. The
-service rejects extra approval fields. This preserves the distinction between
-[household history](../philosophy.md#information-ownership-and-continuity)
-and temporary evidence from connected accounts.
+Dreaming has separate controls. Google sources start in counts-only mode.
+For [private analysis with Codex](dreaming-plus.md), select **Analyze Google
+records with Codex** on the relevant scope, save and approve the schedule
+in **Conversation**. Changing a setting cannot silently expand an existing
+grant. The owner can approve a mix of counts and analysis across schedules.
+No Apple Intelligence model is required.
 
 [Issue 480](https://github.com/khabaznak/alphonse-agent/issues/480) adds read-only exploration. Gmail and Google Calendar support optional local checks. Outlook stays unavailable. Interactive access alone never starts scheduled checks. See [Suit’s review](../agent-loop/evidence/dream-480-suit.md). All integration rehearsals used fictional data.
 
@@ -49,7 +44,7 @@ Select Google sources again for counts if desired. Saving replaces the old
 policy. Any selected integrations require fresh approval in **Conversation**.
 No old approval authorizes cloud analysis.
 
-### Private Google checks
+### Counts-only Google checks
 
 Choose Gmail, Google Calendar or both independently for each scope. Save the schedule, then approve local checks in **Conversation**. Approval applies only to the displayed scopes and the current private connections. To withdraw approval and clear existing suggestions, deselect the source and save. Approve any remaining selections again. Manage the underlying read grants separately in **Settings → Integrations**. Calendar editing is outside Dreaming.
 
@@ -67,15 +62,15 @@ After qualification only, the operator records the lowercase SHA-256 digest of t
 
 ### Decisions and limits
 
-Integrated scopes start from private Desktop messages, directly supported memories and any separately authorized commitment summaries. Telegram messages are excluded from these scopes. With no local evidence there is no read. With evidence, Alphonse can finish immediately or pick one authorized integration, cite a lead and choose a literal local search term. Only the Home Assistant count can inform subsequent model decisions. Search terms stay on the device and never select a remote endpoint. No write tools are advertised. The private suggestion still requires a separate user request before any delegation.
+Integrated scopes start from private Desktop messages, directly supported memories and any separately authorized commitment summaries. Telegram messages are excluded from these scopes. For counts-only checks, no local evidence means no read. With evidence, Alphonse can finish immediately or pick one authorized integration, cite a lead and choose a literal local search term. Home Assistant counts can inform subsequent planning decisions. Google analysis runs separately after planning and can discover opportunities without an existing conversation lead. Search terms stay on the device and never select a remote endpoint. No write tools are advertised. The private suggestion still requires a separate user request before any delegation.
 
-Groups share work only for identical durations and connection permissions. A changed connection withholds dependent offers. Integrated scopes re-evaluate even if local messages are unchanged because external observations can change. Source access, cancellation, time and idle checks run before dispatch and at publication. Interruption after reservation waits for the next scheduled occurrence.
+Groups share work only for identical durations, analysis modes and connection permissions. A changed connection withholds dependent offers. Integrated scopes re-evaluate even if local messages are unchanged because external observations can change. Source access, cancellation, time and idle checks run before dispatch and at publication. Interruption after reservation waits for the next scheduled occurrence.
 
-Each selected source allows one targeted attempt. Planning takes at most one model call per available source, followed by a final study. The model cannot repeat a source during that review. A literal can miss synonyms. Incomplete Home Assistant reads appear in scope status. Google coverage appears only alongside the relevant suggestion. A narrower lookback or an explicit follow-up in Conversation can help resolve a gap. The [earlier four-source rehearsal](../agent-loop/evidence/dream-integrations-runtime.md) describes simulated capabilities beyond the pilot.
+Each counts-only source allows one targeted attempt. Planning takes at most one model call per available source, followed by a final study. The model cannot repeat a source during that review. A literal can miss synonyms. Incomplete Home Assistant reads appear in scope status. Google counts appear alongside the relevant suggestion. In analysis mode an incomplete Google source appears in schedule status. A narrower lookback or an explicit follow-up in Conversation can help resolve a gap. The [earlier four-source rehearsal](../agent-loop/evidence/dream-integrations-runtime.md) describes simulated capabilities beyond the pilot.
 
 ### Retention and controls
 
-Clear optional sources or switch off Dreaming and save to stop access and remove existing offers and dismissals. Integrated suggestions expire after 24 hours. Cleanup runs on the next worker tick or access, so a sleeping or shut-down daemon may retain expired data until it wakes. Only cited external excerpts are stored next to the generated proposal. After dismissal and expiry, opaque suppression references can remain until settings reset or connection removal is observed. The app checks current local grants before showing an offer and before draft validation. It does not re-fetch every historical event or immediately detect upstream deletion. Source changes after a snapshot can make it stale. Copies in previously sent requests, provider systems and backups have separate lifecycles.
+Clear optional sources or switch off Dreaming and save to stop access and remove existing offers and dismissals. Integrated suggestions expire after 24 hours. Cleanup runs on the next worker tick or access, so a sleeping or shut-down daemon may retain expired data until it wakes. Ordinary proposals can store cited Home Assistant counts. Private Google insights never enter this ledger and have no draft. After dismissal and expiry, opaque suppression references can remain until settings reset or connection removal is observed. The app checks current local grants before showing an offer and before draft validation. It does not re-fetch every historical event or immediately detect upstream deletion. Source changes after a snapshot can make it stale. Copies in previously sent requests, provider systems and backups have separate lifecycles.
 
 See [Desktop verification](../agent-loop/evidence/dream-480-critic.md), [runtime verification](../agent-loop/evidence/dream-480-tester.md) and [behavior review](../agent-loop/evidence/dream-480-sensei.md).
 
