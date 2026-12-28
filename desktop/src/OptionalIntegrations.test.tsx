@@ -165,6 +165,44 @@ describe("Google account permissions in Desktop settings", () => {
     }
   });
 
+  it("preserves dated Calendar reads until the owner explicitly chooses standing access", async () => {
+    const resource = "home@group.calendar.google.com";
+    let grant = { ...inbox, connection_id: "home", operations: ["calendar_read"], resources: [resource],
+      expires_at: new Date(Date.now() + 86400_000).toISOString() } as Grant;
+    const save = vi.fn((values: Grant) => { grant = { ...grant, ...values, revision: grant.revision + 1 }; });
+    invoke.mockImplementation(async (_command, { params }) => {
+      if (params.action === "save_grant") return save(params.values);
+      if (params.action === "catalog") return { ...catalog, owner_google_setup_only: true,
+        connections: [{ ...catalog.connections[0], connection_id: "home", capabilities: ["calendar_read"] }],
+        providers: [{ provider: "google", capabilities: ["calendar_read"] }], grants: [grant] };
+    });
+    const ui = await mountAccounts();
+    try {
+      await ui.click("Manage Google Calendar");
+      await ui.click("Manage access");
+      expect(ui.select("Access duration").value).toBe("date");
+      const date = ui.element.querySelector<HTMLInputElement>("input[type=datetime-local]")!;
+      expect(new Date(date.value).getTime()).toBe(Math.floor(Date.parse(grant.expires_at!) / 60000) * 60000);
+      expect(ui.element.textContent).toContain("Google may still ask you to sign in again");
+      await ui.choose("Access duration", "standing");
+      expect(ui.element.querySelector("input[type=datetime-local]")).toBeNull();
+      expect(save).not.toHaveBeenCalled();
+      await ui.click("Authorize calendar access");
+      expect(save).toHaveBeenCalledWith(expect.objectContaining({ expected_revision: 1, connection_id: "home",
+        beneficiary_user_id: "owner", operations: ["calendar_read"], resources: [resource],
+        recipient_user_ids: ["owner"], expires_at: null, project_id: null }));
+      expect(ui.element.textContent).toContain(resource + " · Until revoked · Granted");
+      await ui.click("← Google Calendar settings");
+      expect(ui.element.textContent).not.toContain("Grant access to one calendar");
+      await ui.click("Manage access");
+      expect(ui.select("Access duration").value).toBe("standing");
+      await ui.choose("Access duration", "date");
+      expect(ui.button("Authorize calendar access").disabled).toBe(true);
+    } finally {
+      await ui.close();
+    }
+  });
+
   it("keeps keyboard focus in Calendar editing settings when entering the exact grant form", async () => {
     const resource = "fixture@group.calendar.google.com";
     const calendarCatalog = {
@@ -184,6 +222,8 @@ describe("Google account permissions in Desktop settings", () => {
       await ui.click("Manage access");
       expect(document.activeElement?.textContent).toBe("Allow approved edits to one Google calendar");
       const input = ui.element.querySelector<HTMLInputElement>("#owner-calendar-id");
+      expect(ui.element.querySelector("input[type=datetime-local]")).not.toBeNull();
+      expect(ui.element.textContent).not.toContain("Until revoked");
       expect(input?.readOnly).toBe(true);
       expect(input?.value).toBe(resource);
       expect(input?.getAttribute("aria-describedby")).toBe("owner-calendar-id-help");

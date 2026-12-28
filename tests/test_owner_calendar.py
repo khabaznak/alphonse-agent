@@ -130,6 +130,21 @@ def worker_status(status, timeout=5):
     return 'timeout'
 
 
+def test_standing_calendar_grant_survives_reopening_and_stops_on_revocation(f):
+    connect_calendar(f, grant=False)
+    f.accounts.save_grant(f.owner, grant_id='standing', connection_id='one', expected_revision=0,
+        beneficiary_user_id='owner', operations=['calendar_read'], resources=[CALENDAR_ID],
+        recipient_user_ids=['owner'], expires_at=None)
+    wire = Wire(PAGE, PAGE)
+    for _ in range(2):
+        service = OwnerCalendarService(f.accounts, lambda _: f.service, transport=wire)
+        result = service.observe('owner', WINDOW, guard=lambda: None)
+        assert result['status'] == 'complete' and result['events'][0]['title'] == TITLE
+    f.accounts.revoke_grant(f.owner, grant_id='standing', expected_revision=1)
+    assert service.observe('owner', WINDOW, guard=lambda: None)['reason'] == 'calendar_access_required'
+    assert len(wire.calls) == 2
+
+
 def test_calendar_titles_are_private_to_verified_desktop_pickup(f, tmp_path):
     connect_calendar(f)
     wire, provider = Wire(PAGE), ScriptedProvider()
@@ -165,7 +180,7 @@ def test_calendar_titles_are_private_to_verified_desktop_pickup(f, tmp_path):
 
 @pytest.mark.parametrize('case, expected', [
     ('no_grant', 'grant access to the exact calendar'),
-    ('expired', 'Reconnect Google Calendar'),
+    ('expired', 'No events were returned'),
     ('ambiguous', 'More than one Google calendar'),
     ('partial', 'returned limited results'),
     ('empty', 'No events were returned'),
@@ -187,7 +202,7 @@ def test_calendar_observation_distinguishes_blockers_and_coverage(f, tmp_path, c
         assert worker_status(lambda: daemon.owner_message_status(message)) == 'ready'
         answer = daemon.take_owner_desktop_draft(message)
         assert expected in answer['message'] and 'private-cursor' not in answer['message']
-        assert len(wire.calls) == (1 if case in {'partial', 'empty', 'api_disabled', 'approval_required'} else 0)
+        assert len(wire.calls) == (1 if case in {'partial', 'empty', 'expired', 'api_disabled', 'approval_required'} else 0)
 
 
 def test_calendar_schema_and_host_agree_on_precision_and_day_limits():
@@ -336,3 +351,37 @@ def test_calendar_revocation_withholds_observed_events(f, tmp_path, monkeypatch,
             with pytest.raises((OwnerRecoveryUnavailable, ValueError, RuntimeError)):
                 daemon.take_owner_desktop_draft(message)
         assert len(wire.calls) == 1
+
+
+def test_calendar_same_grant_survives_renewal_and_restart(f, tmp_path):
+    connect_calendar(f)
+    expire(f)
+    wire = Wire(PAGE, PAGE)
+    for _ in range(2):
+        with calendar_worker(f, tmp_path, wire, ScriptedProvider()) as (daemon, queue, _, _):
+            message = queue.enqueue_trusted_local_owner(prompt=GOAL, peer_uid=os.getuid())
+            assert worker_status(lambda: daemon.owner_message_status(message)) == 'ready'
+            answer = daemon.take_owner_desktop_draft(message)
+            assert answer['private_calendar'] and TITLE in answer['message']
+            daemon.acknowledge_owner_desktop_draft(message, answer['acknowledgement_token'])
+    assert len(wire.calls) == 2
+    assert f.service.clients['google'].refresh_count == 1
+
+
+def test_calendar_refresh_rejected_never_reads_or_repeats_exchange(f):
+    from oauthlib.oauth2 import InvalidGrantError
+
+    connect_calendar(f)
+    expire(f)
+    wire = Wire(PAGE)
+    service = OwnerCalendarService(f.accounts, lambda _: f.service, transport=wire)
+    attempts = []
+
+    def reject(*args):
+        attempts.append(1)
+        raise InvalidGrantError()
+
+    f.service.clients['google'].refresh = reject
+    for _ in range(2):
+        assert service.observe('owner', WINDOW, guard=lambda: None)['reason'] == 'reconnect_required'
+    assert not wire.calls and len(attempts) == 1

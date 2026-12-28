@@ -7,7 +7,7 @@ import time
 from uuid import uuid4
 
 from alphonse.agent_v2.accounts import (
-    AccountSession, CALENDAR_WRITE_OPERATION, GMAIL_CONTENT_OPERATION,
+    AccountSession, CALENDAR_READ_OPERATION, CALENDAR_WRITE_OPERATION, GMAIL_CONTENT_OPERATION,
     OUTLOOK_INBOX_OPERATION, account_grant_is_live,
     exact_gmail_label_id, valid_gmail_label_name,
 )
@@ -288,6 +288,9 @@ class IntegrationManagement:
             return result
         if action == 'save_grant':
             operations = values.get('operations')
+            if (values.get('expires_at') is None and isinstance(operations, (list, tuple))
+                    and CALENDAR_READ_OPERATION in operations and channel != 'owner_desktop'):
+                raise PermissionError('standing_calendar_grant_requires_desktop')
             if (isinstance(operations, (list, tuple)) and CALENDAR_WRITE_OPERATION in operations
                     and channel != 'owner_desktop'):
                 raise PermissionError('calendar_edit_setup_requires_desktop')

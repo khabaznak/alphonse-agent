@@ -23,13 +23,14 @@ describe("email and calendar integrations", () => {
     expect(html).toContain("Account management unavailable");
     expect(html).not.toContain("Available to connect");
   });
-  it("marks Gmail as needing attention when the conversation token has expired", () => {
+  it("keeps a renewable Gmail account connected while flagging revoked sessions", () => {
     const stale = { ...catalog, owner_gmail_setup_only: true, connections: [{ ...catalog.connections[0], access_token_status: "refresh_required" }] };
     const html = renderToStaticMarkup(<AccountServiceCards catalog={stale} onChoose={() => {}} />);
-    expect(html).toContain("Account needs attention");
-    expect(html).not.toContain("1 account connected");
+    expect(html).toContain("1 account connected");
+    const lost = { ...stale, connections: [{ ...stale.connections[0], status: "reauth_required" }] };
+    expect(renderToStaticMarkup(<AccountServiceCards catalog={lost} onChoose={() => {}} />)).toContain("Account needs attention");
   });
-  it("shows Calendar editing as connected when it can renew its expired token", () => {
+  it("shows Calendar reads and edits as connected when tokens can be renewed", () => {
     const stale = { ...catalog.connections[0], access_token_status: "refresh_required" };
     const calendarCatalog = { ...catalog, owner_google_setup_only: true, connections: [
       { ...stale, connection_id: "read", capabilities: ["calendar_read"] },
@@ -38,7 +39,7 @@ describe("email and calendar integrations", () => {
     const html = renderToStaticMarkup(<AccountServiceCards catalog={calendarCatalog} onChoose={() => {}} />);
     const cards = html.match(/<article\b.*?<\/article>/g) ?? [];
     expect(cards.find(card => card.includes(">Google Calendar editing</h3>"))).toContain("1 account connected");
-    expect(cards.find(card => card.includes(">Google Calendar</h3>"))).toContain("Account needs attention");
+    expect(cards.find(card => card.includes(">Google Calendar</h3>"))).toContain("1 account connected");
   });
   it("does not mark an account connected when its credentials are unavailable", () => {
     const unavailable = { ...catalog, connections: [{ ...catalog.connections[0], credential_health: "credential_backend_unavailable", access_token_status: "unavailable" }] };

@@ -49,7 +49,7 @@ export function AccountServiceCards({ catalog, unavailable = false, onChoose, in
     const provider = catalog?.providers.find(item => item.provider === service.provider);
     const configured = Boolean(provider?.capabilities.includes(service.capability));
     const ownerSetup = catalog?.owner_gmail_setup_only || catalog?.owner_google_setup_only;
-    const needsCurrentToken = ownerSetup && service.capability !== "calendar_write";
+    const needsCurrentToken = ownerSetup && service.provider !== "google";
     const unsupported = Boolean(ownerSetup && !outlookInbox && service.name !== "Gmail"
       && !(catalog?.owner_google_setup_only && service.icon === "calendar"));
     const connections = (catalog?.connections || []).filter(item => item.provider === service.provider
@@ -368,6 +368,7 @@ function GrantCard({ grant: g, catalog, busy, run, onEdit }: { grant: Grant; cat
   const isGmailContent = g.operations.length === 1 && g.operations[0] === 'mail_content_read';
   const isOutlookInbox = g.operations.length === 1 && g.operations[0] === OUTLOOK_INBOX_UNREAD;
   const isCalendarEdit = isOwnerCalendarEditGrant(catalog, g);
+  const isCalendarRead = isOwnerReadGrant(catalog, g, 'calendar_read');
   const resource = isOutlookInbox ? "Outlook / Hotmail Inbox" : isGmailContent && g.gmail_label_name ? g.gmail_label_name : g.resources.join(', ');
   const accountName = catalog.connections.find(account => account.connection_id === g.connection_id)?.display_name || g.connection_id;
   const status = g.revoked_at ? 'Revoked' : isGrantCurrent(g) ? 'Granted' : 'Expired';
@@ -375,8 +376,8 @@ function GrantCard({ grant: g, catalog, busy, run, onEdit }: { grant: Grant; cat
     <h5>{catalog.members.find(m => m.user_id === g.beneficiary_user_id)?.display_name} · {accountName}</h5>
     <p>{g.operations.map(o => labels[o] || friendly(o)).join(', ')} in {resource} · {g.expires_at
       ? `Expires ${new Date(g.expires_at).toLocaleString()}`
-      : isGmailContent ? 'Until revoked' : 'No expiry available'} · {status}</p>
-    {isCalendarEdit || (isGmailContent || isOutlookInbox) && isOwnerReadGrant(catalog, g) ? <p>{isGmailContent && g.telegram_delivery_enabled
+      : isGmailContent || isCalendarRead ? 'Until revoked' : 'No expiry available'} · {status}</p>
+    {isCalendarEdit || isCalendarRead || (isGmailContent || isOutlookInbox) && isOwnerReadGrant(catalog, g) ? <p>{isGmailContent && g.telegram_delivery_enabled
         ? "Private Desktop conversation and linked Telegram chat" : "Private Desktop conversation"}</p>
       : <p>Recipients: {g.recipient_user_ids.map(id => catalog.members.find(m => m.user_id === id)?.display_name || id).join(', ')} · Project: {catalog.projects.find(p => p.project_id === g.project_id)?.name || (g.project_id ? 'Restricted project' : 'Any permitted project')}</p>}
     {g.grantor_user_id === catalog.actor_user_id && !g.revoked_at && <>
@@ -419,7 +420,8 @@ function useOwnerGrantExpiry(grant: Grant | undefined, allowStanding: boolean) {
   const id = useId();
   const [untilRevoked, setUntilRevoked] = useState(allowStanding && (!grant || grant.expires_at === null));
   const [date, setDate] = useState(localInput(grant?.expires_at || null));
-  const expiry = new Date(date);
+  const expiry = grant?.expires_at && date === localInput(grant.expires_at)
+    ? new Date(grant.expires_at) : new Date(date);
   const valid = untilRevoked || expiry.getTime() > Date.now();
   return { id, allowStanding, untilRevoked, setUntilRevoked, date, setDate, expiry, valid };
 }
@@ -432,7 +434,8 @@ function OwnerGrantExpiry({ expiry, recovery = false }: { expiry: ReturnType<typ
       <select id={`${id}-mode`} value={untilRevoked ? "standing" : "date"} onChange={e => setUntilRevoked(e.target.value === "standing")}>
         <option value="standing">{recovery ? copy.standing : "Until revoked"}</option>
         <option value="date">{recovery ? copy.timed : "Choose an end date"}</option>
-      </select></>}
+      </select>
+      {!recovery && <small>Alphonse remembers this permission. Google may still ask you to sign in again or approve a specific read.</small>}</>}
     {!untilRevoked && <><label htmlFor={`${id}-date`}>{recovery ? copy.expires : "Access expires (local time)"}</label>
       <input id={`${id}-date`} type="datetime-local" required value={date} onChange={e => setDate(e.target.value)} /></>}
   </>;
@@ -547,7 +550,10 @@ function OwnerReadGrant({ account, catalog, grant, operation, onDone, diagnostic
   const calendar = operation === 'calendar_read' || calendarEdit;
   const gmailContent = operation === 'mail_content_read';
   const [resource, setResource] = useState(calendar ? grant?.resources[0] || '' : 'INBOX');
-  const expiry = useOwnerGrantExpiry(grant, gmailContent && catalog.owner_gmail_label_setup === true);
+  const allowStanding = account.provider === 'google' && (
+    gmailContent && catalog.owner_gmail_label_setup === true
+    || operation === 'calendar_read' && catalog.owner_google_setup_only === true);
+  const expiry = useOwnerGrantExpiry(grant, allowStanding);
   const [busy, setBusy] = useState(false); const [notice, setNotice] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (calendarEdit) heading.current?.focus(); }, [calendarEdit]);
@@ -569,9 +575,9 @@ function OwnerReadGrant({ account, catalog, grant, operation, onDone, diagnostic
     <h4 ref={heading} tabIndex={calendarEdit ? -1 : undefined}>{diagnosticActionId ? (gmailContent ? copy.grantContentTitle : copy.grantTitle) : calendarEdit ? 'Allow approved edits to one Google calendar' : calendar ? 'Allow access to one Google calendar' : gmailContent ? 'Allow access to Gmail Inbox content' : 'Allow access to your Gmail INBOX'}</h4>
     {diagnosticActionId ? <p>{gmailContent ? copy.grantContentDescription : copy.grantDescription}</p>
       : gmailContent ? <p>This lets Alphonse count unread Inbox mail and find matching messages in your private Desktop conversation. For summaries, matching excerpts go to your configured AI model.</p>
-      : <p>{calendarEdit ? 'Each event edit requires your approval in the private Desktop conversation.' : calendar ? 'This lets you ask for event titles and times in your private Desktop conversation until the grant expires.' : 'This lets you ask for the unread INBOX count until the grant expires.'}</p>}
+      : <p>{calendarEdit ? 'Each event edit requires your approval in the private Desktop conversation.' : calendar ? 'Alphonse can read event titles and times for your private Desktop conversation. This does not allow edits.' : 'This lets you ask for the unread INBOX count until the grant expires.'}</p>}
     <StatusText>{notice}</StatusText>
-    <form className={calendarEdit ? "calendar-write-grant" : undefined} onSubmit={e => { e.preventDefault(); if (expiry.valid && resource.trim() && !busy) void save(); }}>
+    <form className="owner-account-grant" onSubmit={e => { e.preventDefault(); if (expiry.valid && resource.trim() && !busy) void save(); }}>
       {calendar && <><label htmlFor="owner-calendar-id">Exact calendar ID</label><input id="owner-calendar-id" aria-describedby="owner-calendar-id-help" type="text" required readOnly={calendarEdit && Boolean(grant)} maxLength={512} value={resource} onChange={e => setResource(e.target.value)} />
         <small id="owner-calendar-id-help">Copy the calendar ID from Google Calendar’s settings for that calendar, under Integrate calendar.</small></>}
       <OwnerGrantExpiry expiry={expiry} recovery={Boolean(diagnosticActionId)} />

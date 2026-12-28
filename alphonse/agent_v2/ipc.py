@@ -1504,7 +1504,7 @@ class V2DaemonServer:
             return self._diagnostic_maintenance(session, action, values, diagnostic_id, oauth)
         if owner_only and (action in {'list_gmail_labels', 'set_gmail_telegram_delivery'}
                 or action == 'begin' and (outlook_begin or calendar_write_begin)
-                or (action == 'save_grant' and (operations in ([GMAIL_CONTENT_OPERATION], [CALENDAR_WRITE_OPERATION]) or outlook_grant))):
+                or (action == 'save_grant' and (calendar or operations == [GMAIL_CONTENT_OPERATION] or outlook_grant))):
             return management.request(session, action, values, channel='owner_desktop')
         if owner_only and action == 'catalog':
             result = management.request(session, action, values, channel='owner_desktop')
