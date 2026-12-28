@@ -8,6 +8,12 @@ management, and authorized digital chores while protecting privacy and
 preserving household history and context. Specialized agents may support that
 assistant as the household's needs grow.
 
+Follow [information ownership and continuity](docs/philosophy.md#information-ownership-and-continuity).
+Keep durable household history accessible independently of inference providers.
+For changes to data flows, identify what leaves the device, under whose
+authority, how long each copy lives and how access ends. Test withdrawal and
+preserve each person's privacy across provider changes, exports and restores.
+
 The five values we seek to cultivate in Alphonse's behavior are resourcefulness
 and improvisation, resilience, accountability, human understanding, and
 trustworthiness.

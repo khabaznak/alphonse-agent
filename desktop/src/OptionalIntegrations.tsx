@@ -1,3 +1,4 @@
+import { GooglePrivacy, GoogleGrantNotice } from "./GooglePrivacy";
 import { diagnosticCopy, type DiagnosticSettingsTarget } from "./integrationDiagnostic";
 import { IntegrationCheckOutcome } from "./IntegrationDiagnosticCard";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
@@ -215,6 +216,7 @@ export function OptionalAccounts({ identity, initialCalendar, messaging, onConve
     {view === "overview" ? <><div className="integration-owner-note"><strong>{data ? `Managing accounts as ${data.members.find(m => m.user_id === data.actor_user_id)?.display_name || data.actor_user_id}` : "Personal accounts"}</strong><p>Each household member connects their own accounts and chooses what Alphonse can access.</p></div><AccountServiceCards catalog={data} unavailable={Boolean(error)} onChoose={chooseService} />{data && <button className="integration-link" onClick={() => { setAccessFromService(false); setView("access"); }}>{data.owner_gmail_setup_only ? "Review access grants →" : "Review access grants and skill accounts →"}</button>}{messaging}<p className="integration-privacy"><strong>Personal by default.</strong> Access to an account requires explicit permission. Connecting an account does not start monitoring.</p></> : <><button className="integration-back" onClick={returnToOverview}>← All integrations</button>{data && <>
       {view === "access" && accessFromService && <button className="integration-back" onClick={() => { setView("service"); finishGrant(); }}>← {service?.name} settings</button>}
       <p>Managing accounts as {data.members.find(m => m.user_id === data.actor_user_id)?.display_name || data.actor_user_id}.</p>
+      {view === "service" && (gmailService || calendarReadService) && <GooglePrivacy />}
       {view === "service" && outlookService && data.owner_outlook_inbox_setup && <OutlookInboxSettings
         key={data.actor_user_id} catalog={data} onRefresh={refresh} onConversation={onConversation} />}
       {view === "service" && !outlookService && <><AccountServiceDetail key={`${provider}:${serviceCapability}`} catalog={data} provider={provider} capability={serviceCapability} busy={busy}
@@ -512,6 +514,7 @@ function OwnerGmailLabelGrant({ account, catalog, grant, onCancel, onSave }: { a
   return <section className="project-detail">
     <h4 ref={heading} tabIndex={-1}>{grant ? 'Manage Gmail label access' : 'Add Gmail label access'}</h4>
     <p>Alphonse can find and summarize messages under one label for your private Desktop conversation. For summaries, matching excerpts go to your configured AI model.</p>
+    <GoogleGrantNotice />
     <StatusText>{loading ? 'Loading Gmail labels…' : notice}</StatusText>
     {!loading && !options && <button type="button" disabled={saving} onClick={() => void loadLabels()}>Load Gmail labels again</button>}
     {choices?.length === 0 && <p>{grant ? 'Gmail no longer lists this label on the account.' : 'All available labels already have access or use the Inbox permission.'}</p>}
@@ -576,6 +579,7 @@ function OwnerReadGrant({ account, catalog, grant, operation, onDone, diagnostic
     {diagnosticActionId ? <p>{gmailContent ? copy.grantContentDescription : copy.grantDescription}</p>
       : gmailContent ? <p>This lets Alphonse count unread Inbox mail and find matching messages in your private Desktop conversation. For summaries, matching excerpts go to your configured AI model.</p>
       : <p>{calendarEdit ? 'Each event edit requires your approval in the private Desktop conversation.' : calendar ? 'Alphonse can read event titles and times for your private Desktop conversation. This does not allow edits.' : 'This lets you ask for the unread INBOX count until the grant expires.'}</p>}
+    {!calendarEdit && <GoogleGrantNotice />}
     <StatusText>{notice}</StatusText>
     <form className="owner-account-grant" onSubmit={e => { e.preventDefault(); if (expiry.valid && resource.trim() && !busy) void save(); }}>
       {calendar && <><label htmlFor="owner-calendar-id">Exact calendar ID</label><input id="owner-calendar-id" aria-describedby="owner-calendar-id-help" type="text" required readOnly={calendarEdit && Boolean(grant)} maxLength={512} value={resource} onChange={e => setResource(e.target.value)} />

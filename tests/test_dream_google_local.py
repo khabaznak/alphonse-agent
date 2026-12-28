@@ -92,7 +92,10 @@ def schedule(r, *groups, approve=True):
 def test_google_requires_separate_scheduled_consent(google):
     r = google
     revision = schedule(r, ['gmail', 'calendar'], approve=False)
-    for extra in ({}, {'training_disabled': True}, {'google_local_only': False}):
+    for extra in ({}, {'training_disabled': True}, {'google_local_only': False},
+                  dict(google_local_only=True, semantic_review=True),
+                  dict(google_local_only=True, cloud_analysis=True),
+                  dict(google_local_only=True, save_memories=True)):
         with pytest.raises(RuntimeError):
             r.call('dream_consent', revision=revision, approve=True, **extra)
     r.dream.tick()
@@ -288,3 +291,31 @@ def test_google_daemon_restart_forgets_counts_without_replaying(local_session, f
         assert reopened['id'] == offer['id']
         assert [s['text'] for s in reopened['sources']] == [LEAD]
         assert len(r.steps) == 3 and len(r.mail.calls) == len(r.calendar.calls) == 1
+
+
+@pytest.mark.parametrize('approved', [True, False])
+def test_retired_analysis_waits_for_owner_review_before_resuming(google, approved):
+    r = google
+    schedule(r, ['gmail'], ['calendar'], approve=approved)
+    with r.queue._connect() as conn:
+        stored = json.loads(conn.execute('SELECT config FROM v2_dream_policy').fetchone()[0])
+        stored['scopes'][0]['semantic'] = True
+        conn.execute('UPDATE v2_dream_policy SET config=?', (json.dumps(stored),))
+
+    r.dream.tick()
+    assert r.call('list_dream_suggestions') == {'items': []}
+    settings = r.call('get_dream_settings')
+    assert settings['semantic_removed'] and settings['paused'] and not settings['pending_consent']
+    assert settings['scopes'] == [dict(frequency='daily', days=7), stored['scopes'][1]]
+    with pytest.raises(RuntimeError):
+        r.call('dream_consent', revision=settings['revision'], approve=True, google_local_only=True)
+    r.policy.update(revision=settings['revision'], scopes=stored['scopes'])
+    with pytest.raises(RuntimeError):
+        r.call('set_dream_settings', **r.policy)
+    r.dream.tick()
+    assert not (r.steps or r.mail.calls or r.calendar.calls)
+    r.policy['scopes'] = settings['scopes']
+    saved = r.call('set_dream_settings', **r.policy)
+    assert not saved['paused'] and saved['pending_consent'] and 'semantic_removed' not in saved
+    assert r.call('list_dream_suggestions')['consent']['scopes'] == settings['scopes']
+    assert not (r.steps or r.mail.calls or r.calendar.calls)

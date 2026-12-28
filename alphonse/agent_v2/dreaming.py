@@ -9,7 +9,7 @@ import sqlite3
 import uuid
 from zoneinfo import ZoneInfo
 
-from . import dream_schedule, dream_study, dream_access, dream_semantic
+from . import dream_schedule, dream_study, dream_access
 from .conversations import _event
 from .core.memory.contracts import conversation_item
 from .core.memory.knowledge import KnowledgeRecord, KnowledgeStore, SOURCE_BINDING_VERSION
@@ -116,6 +116,12 @@ def _evidence(conn, owner, start, finish, now, *, desktop_only=False):
         key = 'memory:' + note.memory_id
         records[key] = dict(id=key, date=note.recorded_at, text=note.content, role='memory')
     return records
+
+
+def _retired_review(policy):
+    # A scope without its Google binding could broaden Desktop-only
+    # evidence. Never reinterpret the old grant or silently resume it.
+    return any('semantic' in scope for scope in policy['scopes'])
 
 
 def _bindings(policy):
@@ -285,19 +291,8 @@ class Dreaming:
     def __init__(self, runtime, clock=lambda: datetime.now(UTC)):
         self.runtime = runtime
         self._local_sources = {}
-        self._private = {}
         self.clock = clock
         self.worker = dream_schedule.DreamWorker(self.tick)
-
-    def _clean_private(self, conn, owner, policy, catalog):
-        for key, (stamp, saved, start, finish, digest, _) in list(self._private.items()):
-            now = self.clock()
-            if (stamp != owner or saved != policy or now >= finish + timedelta(days=1)
-                    or not _current(_bindings(policy), catalog)
-                    or policy.get('provider') != dream_study.provider(self.runtime)
-                    or policy.get('timezone') != _owner(conn)[1]
-                    or _digest(_evidence(conn, owner, start, now.isoformat(), now, desktop_only=True)) != digest):
-                self._private.pop(key, None)
 
     def _clean_sources(self, conn):
         if self._local_sources:
@@ -328,8 +323,8 @@ class Dreaming:
             settings = method in ('get_dream_settings', 'set_dream_settings')
             catalog = (dream_access.catalog(self.runtime, owner, connection=conn)
                        if settings or _bindings(policy) else {})
-            pending = policy.get('pending_consent', False)
-            self._clean_private(conn, owner, policy, catalog)
+            legacy = _retired_review(policy)
+            pending = policy.get('pending_consent', False) and not legacy
             if _bindings(policy):
                 _purge_external(conn, owner, self.clock(), catalog)
                 self._clean_sources(conn)
@@ -337,7 +332,7 @@ class Dreaming:
                     _invalidate(conn, owner, policy, catalog)
                     if not _current(_bindings(policy), catalog):
                         status = 'Connection changed. Review Dreaming settings.'
-            active = policy['enabled'] and policy.get('provider') == provider and policy.get('timezone') == zone
+            active = not legacy and policy['enabled'] and policy.get('provider') == provider and policy.get('timezone') == zone
             if policy['enabled'] and not active:
                 status = 'Paused. The model or time zone changed. Review and save to resume.'
             if method == 'dream_consent':
@@ -345,9 +340,7 @@ class Dreaming:
                 bindings = _bindings(policy)
                 if (not active or not pending or not bindings or type(approve) is not bool
                         or type(params.get('revision')) is not int or params['revision'] != policy['revision']
-                        or set(params) - {'revision', 'approve', 'google_local_only', 'household_permission', 'semantic_review'}
-                        or (approve and any(s.get('semantic') for s in policy['scopes'])
-                            and (params.get('semantic_review') is not True or not dream_semantic.available()))
+                        or set(params) - {'revision', 'approve', 'google_local_only', 'household_permission'}
                         or (approve and 'home_assistant' in bindings and params.get('household_permission') is not True)
                         or (approve and not _current(bindings, catalog))
                         or (approve and bindings.keys() & {'gmail', 'calendar'}
@@ -356,7 +349,6 @@ class Dreaming:
                 if not approve:
                     for scope in policy['scopes']:
                         scope.pop('integrations', None)
-                        scope.pop('semantic', None)
                 policy.update(pending_consent=False, revision=policy['revision'] + 1)
                 conn.execute("""UPDATE v2_dream_policy SET config=?, activated=?, progress='{}',
                     status='Waiting for the next scheduled review.' WHERE owner=?""",
@@ -370,15 +362,13 @@ class Dreaming:
                     raise ValueError('dream_settings_changed')
                 if any(not _current(scope.get('integrations', {}), catalog) for scope in data['scopes']):
                     raise ValueError('dream_connection_changed')
-                if any(s.get('semantic') for s in data['scopes']) and not dream_semantic.available():
-                    raise ValueError('dream_local_unavailable')
+                legacy = False
                 pending = bool(_bindings(data))
                 policy = dict(data, revision=data['revision'] + 1, provider=provider, timezone=zone,
                               pending_consent=pending)
                 status = 'Waiting for the next scheduled review.' if data['enabled'] else 'Off'
                 conn.execute('DELETE FROM v2_dream_offers WHERE owner=?', (owner,))
                 self._local_sources.clear()
-                self._private.clear()
                 conn.execute("""INSERT INTO v2_dream_policy VALUES(?,?,?,'{}',?)
                     ON CONFLICT(owner) DO UPDATE SET config=excluded.config,activated=excluded.activated,
                     progress='{}', status=excluded.status""", (owner, json.dumps(policy), self.clock().isoformat(), status))
@@ -390,7 +380,6 @@ class Dreaming:
                     return dict(items=[], consent=dict(revision=policy['revision'], provider=provider,
                                                        scopes=policy['scopes']))
                 if active:
-                    items.extend(entry[-1] for entry in self._private.values())
                     for offer, proposal, evidence in _offers(conn, owner, self.clock(), catalog=catalog, visible_only=True):
                         if not offer['dismissed']:
                             refs = proposal['source_ids']
@@ -407,8 +396,6 @@ class Dreaming:
                 return {'items': items}
             elif method == 'dream_suggestion' and active and set(params) == {'id','action'}:
                 action = params['action']
-                if action == 'dismiss' and isinstance(params['id'], str) and self._private.pop(params['id'], None):
-                    return {'ok': True}
                 for offer, proposal, evidence in _offers(conn, owner, self.clock(), catalog=catalog, selected=params['id']):
                     if offer['id'] != params['id'] or bool(offer['dismissed']) != (action == 'undo'):
                         continue
@@ -425,9 +412,20 @@ class Dreaming:
             else:
                 raise ValueError('dream_payload_invalid')
             paused = policy['enabled'] and (policy['provider'] != provider or policy['timezone'] != zone)
-            availability = {} if dream_semantic.available() else dict(
-                semantic_unavailable='On-device analysis needs an available Apple Intelligence model on this Mac.')
-            return dict(policy, **availability, provider=provider, timezone=zone, status=status, paused=paused,
+            if legacy:
+                # Present an editable replacement without changing the stored
+                # policy until the owner explicitly saves it.
+                for scope in policy['scopes']:
+                    if 'semantic' in scope:
+                        del scope['semantic']
+                        grants = scope.get('integrations', {})
+                        for source in dream_access.GOOGLE:
+                            grants.pop(source, None)
+                        if not grants:
+                            scope.pop('integrations', None)
+                status = 'Paused. Review the updated scopes and save to resume.'
+            return dict(policy, **({'semantic_removed': True} if legacy else {}),
+                        provider=provider, timezone=zone, status=status, paused=paused or legacy,
                         integrations=catalog, integration_reasons=dream_access.reasons(catalog),
                         pending_consent=pending and not paused and _current(_bindings(policy), catalog))
 
@@ -472,12 +470,13 @@ class Dreaming:
                 return
             owner = row['owner']
             policy = json.loads(row['config'])
+            if _retired_review(policy):
+                return
             catalog = dream_access.catalog(self.runtime, owner, connection=conn) if _bindings(policy) else {}
             if _bindings(policy):
                 _purge_external(conn, owner, now, catalog)
                 self._clean_sources(conn)
                 _invalidate(conn, owner, policy, catalog)
-            self._clean_private(conn, owner, policy, catalog)
             if not policy['enabled'] or policy.get('pending_consent') or not self._allowed(conn, owner, policy):
                 return
             progress = json.loads(row['progress'])
@@ -485,13 +484,13 @@ class Dreaming:
             for i, scope in enumerate(policy['scopes']):
                 due = dream_schedule.due(policy, scope['frequency'], datetime.fromisoformat(row['activated']), now)
                 if due and progress.get(str(i)) != due.isoformat():
-                    group = (scope['days'], tuple(sorted(scope.get('integrations', {}).items())), scope.get('semantic', False))
+                    group = (scope['days'], tuple(sorted(scope.get('integrations', {}).items())))
                     pending.setdefault(group, {})[str(i)] = due.isoformat()
             if not pending:
                 return
             # One complete snapshot per tick. Broader simultaneous reviews go first.
             group = max(pending)
-            days, selected, semantic = group
+            days, selected = group
             bindings = dict(selected)
             if not _current(bindings, catalog):
                 progress.update(pending[group])
@@ -556,7 +555,6 @@ class Dreaming:
                     raise ValueError('dream_cancelled')
 
         usage, outcomes, checks = {}, {}, {}
-        private, incomplete, attempted = [], False, []
         try:
             explored, deferred = _explore(self.runtime, owner, bindings, datetime.fromisoformat(start), now,
                                 evidence, prior, allowed, usage, outcomes, check_dispatch)
@@ -566,31 +564,7 @@ class Dreaming:
                 self.runtime, list(explored.values()), prior, allowed=allowed, usage=usage, outcomes=outcomes if bindings else None)
             candidates = [p for p in proposals if _digest(p['draft'].strip().casefold()) not in existing
                           and not set(p['source_ids']) <= cited]
-            if semantic:
-                # Finish every hosted call first. No Google observation, choice or
-                # resulting suggestion is inserted into a future hosted snapshot.
-                rows = []
-                check_dispatch()
-                incomplete = not dream_semantic.available()
-                attempted = [] if incomplete else sorted(bindings.keys() & dream_access.GOOGLE)
-                for source in attempted:
-                    check_dispatch()
-                    try:
-                        batch, complete = dream_access.review(self.runtime, owner, source, bindings[source],
-                                                              datetime.fromisoformat(start), now, allowed)
-                        rows.extend(batch)
-                        incomplete |= not complete
-                    except Exception:
-                        incomplete = True
-                    check_dispatch()
-                if rows:
-                    try:
-                        private = dream_semantic.analyze(rows, now, [q for q, _ in deferred.values()], allowed)
-                    except (OSError, ValueError):
-                        incomplete = True
-                check_dispatch()
-            else:
-                checks = _local_checks(self.runtime, owner, bindings, datetime.fromisoformat(start), now,
+            checks = _local_checks(self.runtime, owner, bindings, datetime.fromisoformat(start), now,
                                        policy['timezone'], deferred, candidates, allowed, check_dispatch)
         except ValueError as exc:
             if str(exc) == 'dream_cancelled':
@@ -622,9 +596,6 @@ class Dreaming:
             else:
                 if not bindings:
                     progress['snapshot'] = digest
-                if semantic:
-                    for item in private:
-                        self._private[item['id']] = (owner, policy, start, now, digest, item)
                 count = 0
                 for proposal in candidates:
                     if bindings:
@@ -639,16 +610,11 @@ class Dreaming:
                         digest, json.dumps(proposal)))
                     count += 1
                 status = f'Reviewed {len(explored)} records over {days}d. New suggestions: {count}.'
-                if semantic:
-                    status = f'Reviewed {len(explored)} Desktop and related records over {days}d.'
                 if unchanged:
                     status = f'No changes in the {days}d review. Reused the last result.'
             if bindings:
                 sources = [name + (' (incomplete)' if not outcome['complete'] else '')
                            for name, outcome in outcomes.items()]
-                if semantic:
-                    sources.extend(attempted)
-                    status += ' On-device review incomplete. Try a shorter scope.' if incomplete else ' On-device review ran.'
                 status += ' Sources attempted: ' + (', '.join([*sources, *checks]) or 'none') + '.'
             calls = usage.get('calls', 0)
             status += f" {finish[:16]} UTC · {calls} model call{'s' if calls != 1 else ''}"

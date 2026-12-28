@@ -13,7 +13,6 @@ from datetime import datetime, timedelta, timezone
 
 APP_ID = "local.alphonse.desktop"
 DAEMON_ID = APP_ID + ".daemon"
-REVIEW_ID = APP_ID + ".private-review"
 LOCAL_NAME = "Alphonse Local Release"
 SECURITY = "/usr/bin/security"
 CODESIGN = "/usr/bin/codesign"
@@ -120,13 +119,7 @@ def components(bundle, *, require_network_usage=True):
     usage = info.get("NSLocalNetworkUsageDescription")
     if require_network_usage and (not isinstance(usage, str) or not usage.strip()):
         raise SigningError("Missing NSLocalNetworkUsageDescription in the Desktop bundle.")
-    nested = [(daemon, DAEMON_ID)]
-    helper = daemon.parent / "alphonse-private-review"
-    if helper.is_symlink() or (helper.exists() and not helper.is_file()):
-        raise SigningError("Invalid private review helper.")
-    if helper.exists():
-        nested.append((helper, REVIEW_ID))
-    return [*nested, (bundle, APP_ID)]
+    return [(daemon, DAEMON_ID), (bundle, APP_ID)]
 
 
 def requirement(path):
@@ -165,13 +158,7 @@ def check_update(previous, candidate):
     for bundle in (previous, candidate):
         run(CODESIGN, "--verify", "--deep", "--strict", bundle)
     installed = components(previous, require_network_usage=False)
-    # Legacy builds lack the optional helper. Always compare both core
-    # identities and compare the nested helper when both versions have it.
-    updated = {identifier: path for path, identifier in components(candidate)}
-    for before, identifier in installed:
-        if identifier == REVIEW_ID and identifier not in updated:
-            continue
-        after = updated[identifier]
+    for (before, identifier), (after, _) in zip(installed, components(candidate), strict=True):
         for source, target in ((before, after), (after, before)):
             dr = requirement(source)
             if "cdhash" in dr:
@@ -203,7 +190,13 @@ def stage_agent(bundle, source, destination):
 def sign(bundle, mode, fingerprint):
     flags = (["--keychain", login_keychain(), "--timestamp=none"] if mode == "local"
              else ["--options", "runtime", "--timestamp"])
-    for path, identifier in components(bundle):
+    targets = components(bundle)
+    # A reused build directory must not silently ship a retired sidecar.
+    macos = bundle / "Contents/MacOS"
+    for extra in set(macos.iterdir()) - {macos / "alphonse-desktop", macos / "alphonse-daemon"}:
+        if extra.is_symlink() or os.access(extra, os.X_OK):
+            raise SigningError("Unexpected executable in Contents/MacOS. Rebuild the app in a clean directory.")
+    for path, identifier in targets:
         run(CODESIGN, "--force", "--sign", fingerprint, "--identifier", identifier, *flags, path)
     verify(bundle, mode, fingerprint)
 

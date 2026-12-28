@@ -12,8 +12,7 @@ const home = { home_assistant: "fixture-home" };
 const gmail = { gmail: "fixture-inbox" };
 const calendar = { calendar: "fixture-calendar" };
 const mixed = location.search.includes("mixed");
-const semantic = location.search.includes("semantic");
-const google = semantic || mixed || location.search.includes("google");
+const google = mixed || location.search.includes("google");
 const offline = location.search.includes("offline");
 let settings = {
   enabled: !location.search.includes("disabled"), revision: 1, start: "22:00", end: "06:00", idle: true, windowed: true,
@@ -26,30 +25,21 @@ let settings = {
       home_assistant: "Home Assistant requires a verified Codex account and permission for scheduled processing.",
     }),
   },
-  ...(location.search.includes("unavailable") && { semantic_unavailable: "Enable Apple Intelligence on this Mac to use on-device analysis." }),
+  paused: location.search.includes("migrated"), semantic_removed: location.search.includes("migrated"),
   scopes: [
     {frequency: "daily", days: 1, ...(google && { integrations: gmail })},
     {frequency: "weekly", days: 7,
       ...(pending && { integrations: home }),
-      ...(semantic && { semantic: true }),
-      ...(google && { integrations: { ...calendar, ...(semantic && gmail), ...(mixed && home) } }),
+      ...(google && { integrations: { ...calendar, ...(mixed && home) } }),
       ...(changed && { integrations: { home_assistant: "fixture-old", outlook: "fixture-old", gmail: "fixture-old" } })},
   ],
   pending_consent: pending,
-  timezone: "America/Mexico_City", provider: "Example model", status: "Last review completed today."
+  timezone: "America/Mexico_City", provider: "Example model", status: location.search.includes("migrated") ? "" : "Last review completed today."
 };
 function selected(id: string) {
   return settings.scopes.some(s => s.integrations && id in s.integrations);
 }
 function suggestion() {
-  if (settings.scopes.some(s => "semantic" in s && s.semantic)) return {
-    id: "local", private_only: true, title: "Compare the renewal before it’s due?",
-    reason: "Unverified · The new annual quote is higher than the previous payment. The coverage names match, but the terms may differ. I could help you prepare questions for the insurer.",
-    sources: [
-      { date: "Jan 8", source: "Gmail", text: "Review the original record on this date." },
-      { date: "Jan 9", source: "Google Calendar", text: "Review the original record on this date." },
-    ],
-  };
   const scope = settings.scopes.find(s => s.integrations && ("gmail" in s.integrations || "calendar" in s.integrations));
   if (!scope?.integrations) return { ...offer, sources: selected("home_assistant") ? offer.sources : offer.sources.slice(0, 1) };
   return {
@@ -80,7 +70,7 @@ mockIPC(async (command, payload) => {
     case "settings": return { workspace_configured: true, workspace_root: "/demo" };
     case "get_dream_settings": return settings;
     case "set_dream_settings":
-      settings = { ...settings, ...params, revision: settings.revision + 1 };
+      settings = { ...settings, ...params, paused: false, semantic_removed: false, revision: settings.revision + 1 };
       settings.pending_consent = settings.enabled && settings.scopes.some(s => Object.keys(s.integrations ?? {}).length > 0);
       return settings;
     case "list_dream_suggestions": return settings.pending_consent
@@ -88,7 +78,6 @@ mockIPC(async (command, payload) => {
       : { items: settings.enabled && !dismissed ? [suggestion()] : [] };
     case "dream_consent":
       if ((params.approve && (selected("home_assistant") !== (params.household_permission === true)
-        || settings.scopes.some(s => "semantic" in s && s.semantic) !== (params.semantic_review === true)
         || (selected("gmail") || selected("calendar")) !== (params.google_local_only === true)))
         || location.search.includes("revoked") || !settings.pending_consent || settings.revision !== params.revision) return { ok: false };
       settings.pending_consent = false;

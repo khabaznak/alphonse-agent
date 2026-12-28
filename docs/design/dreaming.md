@@ -10,6 +10,26 @@ The person can inspect the evidence, dismiss the idea, or edit a draft request. 
 
 ## Optional integration access per scope
 
+### Your information, your control
+
+In **Settings → Integrations**, open Gmail or Google Calendar and expand
+**Your information, your control**. Grant access to the account resources
+you want to use. For an interactive Gmail summary, matching excerpts go to
+your configured model. Revoking read access stops new reads under that
+permission. It cannot recall excerpts already sent or erase a saved conversation.
+
+Dreaming has separate controls. Your configured model uses private Desktop
+context to plan reviews. Confirm scheduled reads in **Conversation**.
+Alphonse counts matching Inbox subjects and past calendar titles locally
+after the last model call. These checks need no Apple Intelligence model.
+Existing count-only permissions keep their original limits.
+
+[Cloud analysis of Google results](dreaming-plus.md) and saving Google insights as lasting
+memories are unavailable. The disabled controls record no consent. The
+service rejects extra approval fields. This preserves the distinction between
+[household history](../philosophy.md#information-ownership-and-continuity)
+and temporary evidence from connected accounts.
+
 [Issue 480](https://github.com/khabaznak/alphonse-agent/issues/480) adds read-only exploration. Gmail and Google Calendar support optional local checks. Outlook stays unavailable. Interactive access alone never starts scheduled checks. See [Suit’s review](../agent-loop/evidence/dream-480-suit.md). All integration rehearsals used fictional data.
 
 ### Choosing sources
@@ -18,17 +38,18 @@ In **Settings → Dreaming**, select a frequency and lookback. Each new scope st
 
 Home Assistant supplies a potentially broad snapshot to the local daemon. Only a count of matching lights currently on and the observation time enter the review from that snapshot. A current reading cannot establish a trend. A count combined with owner conversation can identify a room or person. Unknown states and incomplete coverage withhold the count. No device controls are available.
 
-### On-device analysis
+### Upgrading an earlier schedule
 
-Choose **Settings → Dreaming**, select Gmail or Google Calendar in a scope, then select **Analyze Google records on this Mac**. Save and review the proposed schedule in **Conversation**. No previous interactive or count-only approval enables this processing. The setting requires a supported Apple silicon Mac with an available Apple Intelligence language model. If unavailable, check Apple Intelligence settings or remove the analysis option.
+If any scope used the retired Apple analysis option, the entire schedule
+pauses before the next review. In **Settings → Dreaming**, Google sources
+are cleared from those scopes in the editable schedule. Other selections
+remain visible. Review the history each scope can use before saving.
+Without integrations, a scope can also include private Telegram messages.
+Select Google sources again for counts if desired. Saving replaces the old
+policy. Any selected integrations require fresh approval in **Conversation**.
+No old approval authorizes cloud analysis.
 
-Codex reviews authorized Desktop evidence and can suggest search terms. All hosted calls finish before the scheduled Google reads. With separate approval, Alphonse locally groups matching Inbox subjects, available previews and past calendar titles by shared reference or a term suggested from the owner's context. A shared reference can surface an opportunity without any previous discussion. A single short term can miss synonyms or match unrelated records. The reader checks just the existing private Inbox and the single authorized calendar. No complete message, attachment or future event lookup is requested.
-
-The signed helper uses Apple's on-device language model to assess whether a decision appears outstanding. Where two excerpts with a common reference show unambiguous amounts in the same currency, local decimal arithmetic can display their numerical difference. Those amounts may be for different terms. Verify the cited records before deciding. The model can make mistakes. In particular, a preview may omit a later correction or important condition. Incomplete provider coverage, an unavailable model or a failed classification can leave a review incomplete. Each local classification has a one-minute watchdog to avoid blocking the one background worker indefinitely. Try a shorter scope or a direct owner request for missing detail.
-
-Google evidence, model results and any private insight remain outside Codex prompts, persistent proposals and drafts. Only the owner sees the private insight. It supports dismissal only. It expires after 24 hours and clears on daemon restart, dismissal, a saved settings change or detected lost access. Revocation checks run during work and on subsequent access or worker ticks. Local dismissal does not create a permanent suppression record. The same issue may appear again. No message is sent and no event is edited. The [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including Limited Use, applies. See [verification](../agent-loop/evidence/semantic-release.md).
-
-### Private Google checks without on-device analysis
+### Private Google checks
 
 Choose Gmail, Google Calendar or both independently for each scope. Save the schedule, then approve local checks in **Conversation**. Approval applies only to the displayed scopes and the current private connections. To withdraw approval and clear existing suggestions, deselect the source and save. Approve any remaining selections again. Manage the underlying read grants separately in **Settings → Integrations**. Calendar editing is outside Dreaming.
 
