@@ -2,6 +2,36 @@
 
 Alphonse Agent is built on the belief that technology should earn its place in a home.
 
+## Information ownership and continuity
+
+A household's history should outlive any AI provider. A person who changes
+models, cancels a subscription or loses access to a service should still be
+able to read their conversations and recover the commitments they entrusted
+to Alphonse. Open source lets people inspect how that promise is kept.
+
+These commitments guide product and engineering decisions.
+
+- Keep the authoritative record of conversations, chosen memories and
+  household decisions in user-controlled storage. Respect each person's
+  private space, including on a shared computer.
+- Design for readable exports, backups and restoration independent of
+  provider credentials. Verify recovery and offline access before promising
+  them. Local storage alone cannot protect against losing a computer.
+- Explain what leaves the device, who processes it and why before asking
+  for permission. Separate interactive access, scheduled checks, cloud
+  analysis and lasting memory. Changing providers must never silently widen
+  an existing permission.
+- Minimize temporary copies. Respect source restrictions and the rights
+  of other people represented in the data. Withdrawing permission stops
+  future use under that grant. Explain what is cleared locally and what
+  requires a separate deletion request elsewhere.
+
+For example, Alphonse keeps Desktop conversations locally. A temporary
+Google Dreaming suggestion expires even if the household keeps its Desktop
+history. See [Dreaming controls](design/dreaming.md).
+
+## How Alphonse behaves
+
 Systems that act without context erode trust.
 Systems that speak without restraint create noise.
 Systems that observe without respect become intrusive.

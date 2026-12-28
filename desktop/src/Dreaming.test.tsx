@@ -143,6 +143,29 @@ describe("Dreaming source access", () => {
     });
   });
 
+  it("keeps cloud analysis and lasting memories unavailable even with authorized Google sources", async () => {
+    request.mockReset().mockResolvedValue({ ...settings, enabled: true,
+      integrations: { gmail: "private-mail", calendar: "private-calendar" } });
+    await render(settingsView, async target => {
+      const summary = [...target.querySelectorAll("summary")].find(node =>
+        node.textContent?.includes("Your information, your control"))!;
+      const details = summary.closest("details")!;
+      await act(async () => summary.click());
+      expect(details.open).toBe(true);
+      expect(details.textContent).toContain("24 hours");
+      for (const name of ["Cloud analysis of Google data during Dreaming", "Save Google insights as lasting memories"]) {
+        const label = [...details.querySelectorAll("label")].find(item => item.textContent?.includes(name));
+        const choice = label?.control as HTMLInputElement;
+        expect(choice.disabled).toBe(true);
+        await act(async () => choice.click());
+        expect(choice.checked).toBe(false);
+      }
+      expect(request).toHaveBeenCalledExactlyOnceWith("get_dream_settings");
+      expect(target.querySelectorAll(".dream-sources input:checked")).toHaveLength(0);
+      expect(button(target, "Save changes").disabled).toBe(true);
+    });
+  });
+
   it("saves Google selections independently and lets the owner withdraw one without changing another", async () => {
     const gmail = { gmail: "private-mail" }, calendar = { calendar: "private-calendar" };
     let stored = { ...settings, enabled: true, integrations: { ...gmail, ...calendar, ...integrations } };
@@ -294,75 +317,39 @@ describe("Dreaming source access", () => {
     });
   });
 
-  it("opts into on-device analysis per scope and clears the flag with the last Google source", async () => {
-    const gmail = { gmail: "mail" }, calendar = { calendar: "events" };
-    let stored = { ...settings, enabled: true, integrations: { ...gmail, ...calendar, ...integrations },
-      scopes: [{ ...settings.scopes[0], integrations: gmail }, { ...settings.scopes[1], integrations: { ...calendar, ...integrations } }] };
+  it("explains cleared Google checks without reselecting them or authorizing a replacement", async () => {
+    let stored = { ...settings, enabled: true, paused: true, semantic_removed: true,
+      integrations: { gmail: "mail", calendar: "events" } };
     request.mockReset().mockImplementation(async (method, params) => {
-      if (method === "set_dream_settings") stored = { ...stored, ...params };
+      if (method === "set_dream_settings") stored = { ...stored, ...params, paused: false, semantic_removed: false };
       return stored;
     });
     await render(settingsView, async target => {
-      const input = (label: string) => target.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`);
-      const toggle = (label: string) => act(async () => input(label)!.click());
-      const save = () => act(async () => button(target, "Save changes").click());
-      expect(input("Scope 2 on-device analysis")?.checked).toBe(false);
-      await toggle("Scope 2 on-device analysis");
-      await save();
-      expect(stored.scopes[0]).not.toHaveProperty("semantic");
-      expect(stored.scopes[1]).toHaveProperty("semantic", true);
-      await toggle("Scope 2 Google Calendar");
-      expect(input("Scope 2 on-device analysis")).toBeNull();
-      await save();
-      expect(stored.scopes[1]).toEqual({ ...settings.scopes[1], integrations });
-      expect(stored.scopes[1]).not.toHaveProperty("semantic");
+      expect(target.textContent).toContain("Dreaming is paused.");
+      expect(target.textContent).toContain("private Telegram messages");
+      expect(target.textContent).toContain("Only counts and review coverage");
+      expect(target.querySelectorAll(".dream-sources input:checked")).toHaveLength(0);
+      expect(target.querySelector('[aria-label*="on-device analysis"]')).toBeNull();
+      const save = button(target, "Save changes");
+      expect(save.disabled).toBe(false);
+      expect(request).toHaveBeenCalledExactlyOnceWith("get_dream_settings");
+      await act(async () => save.click());
+      expect(request.mock.calls[1][1]).not.toHaveProperty("semantic_removed");
+      expect(request.mock.calls[1][1].scopes).toEqual(settings.scopes);
+      expect(target.textContent).not.toContain("Dreaming is paused.");
     });
   });
 
-  it("allows only removal when the on-device model is unavailable", async () => {
-    const gmail = { gmail: "mail" };
-    request.mockReset().mockResolvedValue({ ...settings, enabled: true, integrations: gmail, semantic_unavailable: "Model offline.",
-      scopes: [{ ...settings.scopes[0], integrations: gmail, semantic: true }, { ...settings.scopes[1], integrations: gmail }] });
-    await render(settingsView, async target => {
-      const checks = target.querySelectorAll<HTMLInputElement>(".dream-prepare input");
-      expect(target.textContent).toContain("Model offline.");
-      expect(checks[0].disabled).toBe(false);
-      expect(checks[1].disabled).toBe(true);
-      await act(async () => checks[0].click());
-      expect(checks[0].disabled).toBe(true);
-      expect(button(target, "Save changes").disabled).toBe(false);
-    });
-  });
-
-  it("discloses local preview processing before approving analysis", async () => {
+  it("does not approve stale analysis permissions or offer legacy private results as drafts", async () => {
     const scopes = [{ ...settings.scopes[0], semantic: true, integrations: { gmail: "mail" } }];
-    request.mockReset().mockResolvedValueOnce({ items: [], consent: { revision: 9, provider: settings.provider, scopes } })
-      .mockResolvedValueOnce({ ok: true }).mockResolvedValue({ items: [] });
+    request.mockReset().mockResolvedValueOnce({ items: [{ ...offer, private_only: true }],
+      consent: { revision: 9, provider: settings.provider, scopes } });
     await render(conversation, async target => {
-      expect(target.textContent).toContain("Gmail Inbox subjects and previews");
-      expect(target.textContent).toContain("Apple’s built-in language model");
-      expect(target.textContent).toContain("No Google records or insights go to Codex");
-      const approve = button(target, "Allow scheduled reviews");
-      expect(approve.disabled).toBe(true);
-      await act(async () => target.querySelector("input")!.click());
-      await act(async () => approve.click());
-      expect(request).toHaveBeenCalledWith("dream_consent", {
-        revision: 9, approve: true, google_local_only: true, semantic_review: true,
-      });
-    });
-  });
-
-  it("displays restricted suggestions without drafting, sending, or undoing dismissal", async () => {
-    request.mockReset().mockResolvedValueOnce({ items: [{ ...offer, private_only: true, draft: undefined }] })
-      .mockResolvedValueOnce({ ok: true }).mockResolvedValue({ items: [] });
-    await render(conversation, async target => {
-      expect(target.textContent).toContain(offer.title);
-      expect(target.textContent).toContain("On this Mac only");
-      expect(button(target, "Draft a request")).toBeUndefined();
-      await act(async () => button(target, "Dismiss").click());
-      expect(request).toHaveBeenCalledWith("dream_suggestion", { id: offer.id, action: "dismiss" });
-      expect(button(target, "Undo")).toBeUndefined();
+      expect(target.textContent).toContain("unsupported");
       expect(target.textContent).not.toContain(offer.title);
+      expect(target.querySelector("input")).toBeNull();
+      expect(button(target, "Allow scheduled reviews").disabled).toBe(true);
+      expect(button(target, "Draft a request")).toBeUndefined();
     });
   });
 });

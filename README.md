@@ -3,6 +3,10 @@
 Alphonse is a local-first household assistant. This repository contains the
 Python daemon and Desktop app.
 
+**Your household history should outlive your AI provider.** Alphonse keeps
+Desktop history locally. [Information ownership and continuity](docs/philosophy.md#information-ownership-and-continuity)
+guide how we design storage, permissions and provider changes.
+
 The [vision](docs/vision.md) and [philosophy](docs/philosophy.md) explain
 how Alphonse should help people live independently and care for one another
 across homes. The [household federation proposal](docs/design/household-federation.md)

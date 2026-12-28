@@ -151,6 +151,21 @@ def test_reject_linked_daemon_before_signing(tmp_path):
         signing.components(app)
 
 
+def test_retired_sidecar_allowed_on_installed_app_only(tmp_path, monkeypatch):
+    old, new = tmp_path / "old.app", tmp_path / "new.app"
+    for bundle in (old, new):
+        macos = app_fixture(bundle)
+        (macos / "alphonse-desktop").touch()
+        (macos / "alphonse-daemon").touch()
+    (old / "Contents/MacOS/alphonse-private-review").touch()
+    monkeypatch.setattr(signing, "run", lambda *args: "designated => fixture")
+    signing.check_update(old, new)
+    (new / "Contents/MacOS/alphonse-private-review").touch(mode=0o755)
+    monkeypatch.setattr(signing, "run", lambda *args: pytest.fail("unexpected signing command"))
+    with pytest.raises(signing.SigningError, match="clean directory"):
+        signing.sign(new, "developer-id", FP)
+
+
 def test_local_build_cannot_submit_to_apple(tmp_path, monkeypatch):
     monkeypatch.setattr(signing, "run", lambda *args: pytest.fail("external call"))
     with pytest.raises(signing.SigningError, match="developer-id"):

@@ -75,12 +75,3 @@ def read(runtime, owner, source, binding, start, finish, query, allowed):
     if _key(source, grant) != binding:
         raise ValueError('dream_cancelled')
     return dream_sources.read(runtime, owner, source, grant, start, finish, query, allowed)
-
-
-def review(runtime, owner, source, binding, start, finish, allowed):
-    if source not in GOOGLE or not binding or not allowed():
-        raise ValueError('dream_cancelled')
-    grant = dream_sources.catalog(runtime, owner).get(source)
-    if _key(source, grant) != binding:
-        raise ValueError('dream_cancelled')
-    return dream_sources.review_rows(runtime, owner, source, grant, start, finish, allowed)

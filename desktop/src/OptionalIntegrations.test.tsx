@@ -49,6 +49,33 @@ async function mountAccounts() {
 describe("Google account permissions in Desktop settings", () => {
   afterEach(() => invoke.mockReset());
 
+  it.each(["Gmail", "Google Calendar"])("explains data handling before connecting %s without granting access", async service => {
+    invoke.mockResolvedValue({ ...catalog, owner_google_setup_only: true, connections: [], grants: [],
+      providers: [{ provider: "google", capabilities: ["mail_read", "calendar_read"] }] });
+    const ui = await mountAccounts();
+    try {
+      await ui.click(`Connect ${service}`);
+      const summary = [...ui.element.querySelectorAll("summary")].find(node =>
+        node.textContent?.includes("Your information, your control"))!;
+      const details = summary.closest("details")!;
+      await act(async () => summary.click());
+      expect(details.open).toBe(true);
+      expect(details.textContent).toContain("privacy and retention policies");
+      expect(details.textContent).toContain("stops future reads");
+      for (const name of ["Cloud analysis of Google data during Dreaming", "Save Google insights as lasting memories"]) {
+        const label = [...details.querySelectorAll("label")].find(item => item.textContent?.includes(name));
+        const choice = label?.control as HTMLInputElement;
+        expect(choice.type).toBe("checkbox");
+        expect(choice.disabled).toBe(true);
+        await act(async () => choice.click());
+        expect(choice.checked).toBe(false);
+      }
+      expect(invoke.mock.calls.map(([, { params }]) => params.action)).toEqual(["catalog"]);
+    } finally {
+      await ui.close();
+    }
+  });
+
   it("loads nested labels on request, saves a standing grant, and revises or revokes that label only", async () => {
     let grants = [inbox];
     const listLabels = vi.fn((_values: unknown) => ({ labels: [{ id: "INBOX", name: "INBOX" }, { id: "Label_5", name: "School/Notices" }] }));
@@ -74,6 +101,8 @@ describe("Google account permissions in Desktop settings", () => {
       await ui.click("Add label access");
       expect(listLabels).toHaveBeenCalledWith({ connection_id: "gmail", expected_revision: 4 });
       expect(ui.element.textContent).toContain("matching excerpts go to your configured AI model");
+      expect(ui.element.textContent).toContain("privacy and retention policies");
+      expect(ui.element.textContent).toContain("data already sent can remain");
       expect([...ui.select("Gmail label").options].map(option => option.textContent))
         .toEqual(["Choose a label", "School/Notices"]);
       expect(ui.select("Access duration").value).toBe("standing");
@@ -184,6 +213,8 @@ describe("Google account permissions in Desktop settings", () => {
       const date = ui.element.querySelector<HTMLInputElement>("input[type=datetime-local]")!;
       expect(new Date(date.value).getTime()).toBe(Math.floor(Date.parse(grant.expires_at!) / 60000) * 60000);
       expect(ui.element.textContent).toContain("Google may still ask you to sign in again");
+      expect(ui.element.textContent).toContain("privacy and retention policies");
+      expect(ui.element.textContent).toContain("data already sent can remain");
       await ui.choose("Access duration", "standing");
       expect(ui.element.querySelector("input[type=datetime-local]")).toBeNull();
       expect(save).not.toHaveBeenCalled();
