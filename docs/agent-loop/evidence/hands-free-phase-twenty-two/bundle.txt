@@ -1,0 +1,6 @@
+included alphonse.agent_v2.core.intelligence.simple_loop.owner_decline_direction
+included dateparser.data.date_translation_data.en
+included dateparser.data.date_translation_data.es
+included text_to_num
+native ['text_to_num/_text2num.cpython-312-darwin.so']
+daemon 9c560931719c15cb06e419a6d6f21119af90cc01d1a2adb878277abb52e09ed0

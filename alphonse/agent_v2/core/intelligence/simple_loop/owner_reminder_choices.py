@@ -7,20 +7,10 @@ from .prerequisite import ActionRejected
 
 def changed_question_text(conn, task, selected, now, spanish=False):
     """Never infer which omitted reminders a question might have meant."""
-    choices = selected.get('reminder_choices')
-    if choices and (reply := changed_choice_text(conn, task, choices, now, spanish)):
-        return reply
-    context = selected.get('reminder_context')
-    pending = []
-    if context and changed_choice_text(conn, task, context, now, spanish, pending=pending):
-        reply = ('Los avisos cambiaron. No pude verificar qué opciones siguen disponibles.' if spanish else
-                 'The reminders changed. I couldn’t verify which options still apply.')
-        # IDs explicitly offered above are still actionable. Unlisted
-        # reminders can justify a next step, never exposing their text.
-        if choices or pending:
-            reply += (' Si aún quieres cancelar un aviso pendiente, dime cuál.' if spanish else
-                      ' If you still want to cancel a pending reminder, please name it.')
-        return reply
+    context = selected.get('reminder_context', ())
+    choices = (*selected.get('reminder_choices', ()), *context)
+    if choices:
+        return changed_choice_text(conn, task, choices, now, spanish, unlisted=bool(context))
     return None
 
 
@@ -36,7 +26,7 @@ def cancellation_question(conn, task, choices, now, spanish=False):
     return '\n'.join([question, *labels])
 
 
-def changed_choice_text(conn, task, choices, now, spanish=False, *, pending=None):
+def changed_choice_text(conn, task, choices, now, spanish=False, *, pending=None, unlisted=False):
     """None means every choice is still actionable. Never substitute a cancellation."""
     try:
         newer = subsequent_updates_locked(conn, task)
@@ -86,12 +76,23 @@ def changed_choice_text(conn, task, choices, now, spanish=False, *, pending=None
         else:
             parts.append('One alert may have gone out without confirmation.' if uncertain == 1 else
                          f'{uncertain} alerts may have gone out without confirmation.')
-    if len(pending) == 1:
+    if unlisted:
+        # The reviewed IDs may have been incomplete. Give counts for the
+        # checked set only, without naming a private or misidentified choice.
+        parts.append('No pude verificar si tu solicitud se refiere a uno de esos avisos.' if spanish else
+                     'I couldn’t verify whether your request refers to one of those reminders.')
+    if len(pending) == 1 and not unlisted:
         parts.append(f'Este aviso sigue pendiente\n«{pending[0]}»\nPara cancelarlo, menciónalo en tu respuesta.'
                      if spanish else f'One reminder is still pending\n“{pending[0]}”\nTo cancel it, name it in your reply.')
     elif pending:
-        parts.append('Si aún quieres cancelar un aviso pendiente, dime cuál.' if spanish else
-                     'If you still want to cancel a pending reminder, please name it.')
+        if spanish:
+            parts.append('Queda un aviso pendiente.' if len(pending) == 1 else
+                         f'Quedan {len(pending)} avisos pendientes.')
+            parts.append('Si quieres cancelar uno, dime cuál.')
+        else:
+            parts.append('One reminder is still pending.' if len(pending) == 1 else
+                         f'{len(pending)} reminders are still pending.')
+            parts.append('If you want to cancel one, please name it.')
     else:
         parts.append('Ya no puedo cancelar esos avisos.' if spanish else
                      'I can no longer cancel those reminders.')

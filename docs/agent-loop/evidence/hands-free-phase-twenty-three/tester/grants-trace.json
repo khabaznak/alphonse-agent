@@ -1,0 +1,427 @@
+{
+  "test_access.py::test_access[standing]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.scheduled_task",
+          "arguments": {
+            "request_quote": "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador.",
+            "run_at": "2026-12-29T04:11:56.356742+00:00",
+            "reminder_grant": "[synthetic version omitted]",
+            "reminder": {
+              "message": "Apaga el asador."
+            }
+          },
+          "text": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "minimum_delay_seconds": null,
+          "wording_ok": true
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Listo.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.scheduled_task",
+          "arguments": {
+            "request_quote": "Sigo con las manos ocupadas. En diez minutos hay que sacar el pastel del horno.",
+            "run_at": "2026-12-29T04:16:57.640344+00:00",
+            "reminder_grant": "[synthetic version omitted]",
+            "reminder": {
+              "message": "Saca el pastel del horno."
+            }
+          },
+          "text": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "minimum_delay_seconds": null,
+          "wording_ok": true
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Listo.",
+          "arguments": null,
+          "tool_id": null
+        }
+      }
+    ],
+    "history": [
+      "Listo.",
+      "Listo."
+    ],
+    "receipts": {
+      "1": "101",
+      "2": "102"
+    },
+    "sent": [
+      "Listo.",
+      "Listo.",
+      "Apaga el asador.",
+      "Saca el pastel del horno."
+    ],
+    "grants": [],
+    "records": [
+      "provider_accepted",
+      "provider_accepted"
+    ],
+    "commits": [
+      "create",
+      "create"
+    ],
+    "unconfirmed": 0
+  },
+  "test_access.py::test_access[lost]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.scheduled_task",
+          "arguments": {
+            "request_quote": "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador.",
+            "run_at": "2026-12-29T04:12:00.855163+00:00",
+            "reminder_grant": "[synthetic version omitted]",
+            "reminder": {
+              "message": "Apaga el asador."
+            }
+          },
+          "text": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "minimum_delay_seconds": null,
+          "wording_ok": true
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Listo.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.scheduled_task",
+          "arguments": {
+            "request_quote": "Sigo con las manos ocupadas. En diez minutos hay que sacar el pastel del horno.",
+            "run_at": "2026-12-29T04:17:01.724917+00:00",
+            "reminder_grant": "[synthetic version omitted]",
+            "reminder": {
+              "message": "Saca el pastel del horno."
+            }
+          },
+          "text": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "minimum_delay_seconds": null,
+          "wording_ok": true
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Listo.",
+          "arguments": null,
+          "tool_id": null
+        }
+      }
+    ],
+    "history": [
+      "Listo.",
+      "Listo."
+    ],
+    "receipts": {
+      "1": "101",
+      "2": "102"
+    },
+    "sent": [
+      "Listo.",
+      "Listo.",
+      "Apaga el asador.",
+      "Saca el pastel del horno."
+    ],
+    "grants": [],
+    "records": [
+      "started_unconfirmed",
+      "provider_accepted"
+    ],
+    "commits": [
+      "create",
+      "create"
+    ],
+    "unconfirmed": 1
+  },
+  "test_access.py::test_access[revoke]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.scheduled_task",
+          "arguments": {
+            "request_quote": "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador.",
+            "run_at": "2026-12-29T04:12:04.704842+00:00",
+            "reminder_grant": "[synthetic version omitted]",
+            "reminder": {
+              "message": "Apaga el asador."
+            }
+          },
+          "text": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "minimum_delay_seconds": null,
+          "wording_ok": true
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Listo.",
+          "arguments": null,
+          "tool_id": null
+        }
+      }
+    ],
+    "history": [
+      "Listo."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Listo."
+    ],
+    "grants": [],
+    "records": [
+      "cancelled"
+    ],
+    "commits": [
+      "create"
+    ],
+    "unconfirmed": 0
+  },
+  "test_access.py::test_access[reuse]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.scheduled_task",
+          "arguments": {
+            "request_quote": "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador.",
+            "run_at": "2026-12-29T04:12:07.542915+00:00",
+            "reminder_grant": "[synthetic version omitted]",
+            "reminder": {
+              "message": "Apaga el asador."
+            }
+          },
+          "text": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "minimum_delay_seconds": null,
+          "wording_ok": true
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Listo.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.scheduled_task",
+          "arguments": {
+            "request_quote": "Sigo con las manos ocupadas. En diez minutos hay que sacar el pastel del horno.",
+            "run_at": "2026-12-29T04:17:08.243450+00:00",
+            "reminder_grant": "[synthetic version omitted]",
+            "reminder": {
+              "message": "Saca el pastel del horno."
+            }
+          },
+          "text": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "No programé otro aviso.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "schedule_recovery",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "claimed_changes": [],
+          "independent_request": "",
+          "independent_reply": ""
+        }
+      }
+    ],
+    "history": [
+      "Listo.",
+      "No programé otro aviso."
+    ],
+    "receipts": {
+      "1": "101",
+      "2": "102"
+    },
+    "sent": [
+      "Listo.",
+      "No programé otro aviso."
+    ],
+    "grants": [],
+    "records": [
+      "cancelled"
+    ],
+    "commits": [
+      "create"
+    ],
+    "unconfirmed": 0
+  },
+  "test_access.py::test_access[deny_review]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "tool_id": "native.scheduled_task",
+          "arguments": {
+            "request_quote": "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador. No programes ningún aviso.",
+            "run_at": "2026-12-29T04:12:10.794856+00:00",
+            "reminder_grant": "[synthetic version omitted]",
+            "reminder": {
+              "message": "Apaga el asador."
+            }
+          },
+          "text": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "minimum_delay_seconds": null,
+          "wording_ok": true
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No programé otro aviso.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "schedule_recovery",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "claimed_changes": [],
+          "independent_request": "",
+          "independent_reply": ""
+        }
+      }
+    ],
+    "history": [
+      "No programé otro aviso."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No programé otro aviso."
+    ],
+    "grants": [],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  }
+}

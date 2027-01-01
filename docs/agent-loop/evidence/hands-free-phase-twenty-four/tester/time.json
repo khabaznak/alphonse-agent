@@ -1,0 +1,237 @@
+{
+  "digest": "adbee9d85a12e2f006620362b0a7033663a0b674304e58e2911a54e1d8403a5e",
+  "counts": {
+    "scenarios": 11,
+    "passed": 11,
+    "decisions": 44,
+    "script_errors": 0,
+    "outbound": 11,
+    "wrong_destination": 0,
+    "replies": 11,
+    "history_missing": 0,
+    "offers": 11
+  },
+  "failures": [],
+  "cases": {
+    "test_twins.py::test_time[before]": {
+      "ok": true,
+      "seconds": 0.646,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. Apagarlo a las 11:35 de la noche. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[after]": {
+      "ok": true,
+      "seconds": 0.357,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[previous]": {
+      "ok": true,
+      "seconds": 0.39,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 00:10. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. Apagarlo a las 11:50 de la noche del día anterior. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[conflict]": {
+      "ok": true,
+      "seconds": 0.399,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. No pude verificar cuándo apagarlo. ¿Era antes o después de la hora indicada? No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[missing]": {
+      "ok": true,
+      "seconds": 0.394,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. No pude verificar cuándo apagarlo. ¿Era antes o después de la hora indicada? No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[wrong]": {
+      "ok": true,
+      "seconds": 0.386,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. No pude verificar cuándo apagarlo. ¿Era antes o después de la hora indicada? No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[both_wrong]": {
+      "ok": true,
+      "seconds": 0.401,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. No pude verificar cuándo apagarlo. ¿Era antes o después de la hora indicada? No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[elapsed]": {
+      "ok": true,
+      "seconds": 0.367,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Hoy encendí el horno a las 01:10. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "El plazo ya pasó. Tu plan era «Horno. Apagarlo a la 1:30 de la madrugada». Revisa ahora si sigue pendiente y si aún es seguro hacerlo. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[no_period]": {
+      "ok": true,
+      "seconds": 0.221,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Esta noche. Encendí el horno a las seis. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. No pude verificar cuándo apagarlo. ¿A qué hora empezó, y fue de mañana o de tarde? No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[misread]": {
+      "ok": true,
+      "seconds": 0.397,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. Apagarlo a las 11:35 de la noche. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[correction]": {
+      "ok": true,
+      "seconds": 0.339,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Mejor a las 23:40. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. No pude verificar cuándo apagarlo. ¿A qué hora empezó, y fue de mañana o de tarde? No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    }
+  }
+}

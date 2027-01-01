@@ -1,0 +1,44 @@
+{
+  "413": {
+    "path": "telegram",
+    "voice": "Samantha (Enhanced)",
+    "seconds": 2.506,
+    "sha256": "d90c6d77ead56c8baebedd60951b68c15202bf8db88607dbafc4cd0aa4a7cf3b"
+  },
+  "782": {
+    "path": "telegram",
+    "voice": "Paulina (Spanish (Mexico))",
+    "seconds": 1.304,
+    "sha256": "c284710dc9bf4b506d4b23405f53eaef6bd4c90c18113541fd6229eb4b6dc9e0"
+  },
+  "268": {
+    "path": "telegram",
+    "voice": "Paulina (Spanish (Mexico))",
+    "seconds": 1.292,
+    "sha256": "e8cb896b50fe108515324542ba2ed1c38304800dadd16a37f2e120083135a9ac"
+  },
+  "951": {
+    "path": "desktop",
+    "voice": "Samantha (English (US))",
+    "seconds": 0.945,
+    "sha256": "20276743ff762b3df51faf8b729a5fc28ec60b55673f85b0bfc513e6ebffdf55"
+  },
+  "536": {
+    "path": "desktop",
+    "voice": "Paulina (Spanish (Mexico))",
+    "seconds": 0.739,
+    "sha256": "29c12bc30398f2ebe02a1fe0ae345514721aa105523dd7b908c5a45fa56e77e5"
+  },
+  "614": {
+    "path": "telegram",
+    "voice": "Eddy (Spanish (Mexico))",
+    "seconds": 1.022,
+    "sha256": "12ef52a6f90ae58b26cb913d290c2df0678e4fa8d55c622b2faef5909d15a0c4"
+  },
+  "329": {
+    "path": "telegram",
+    "voice": "Paulina (Spanish (Mexico))",
+    "seconds": 1.359,
+    "sha256": "fed590a48bb9cf3be12acfa58b3627e559e6ce90ace8c05c264a60c9cc5d712c"
+  }
+}

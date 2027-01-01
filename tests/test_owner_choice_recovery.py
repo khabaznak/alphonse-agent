@@ -14,7 +14,8 @@ from alphonse.agent_v2.evaluation.dojo_reminder_clarification import Owner, _led
 from alphonse.agent_v2.evaluation.dojo_reminder_history import _wait
 
 
-@pytest.mark.parametrize('case', ['clear', 'accepted', 'unconfirmed', 'omitted', 'partial', 'expired'])
+@pytest.mark.parametrize('case', ['clear', 'accepted', 'unconfirmed', 'omitted', 'partial', 'expired',
+                                  'both_wrong', 'ordinal', 'missing_receipt'])
 def test_refresh_without_revealing_unlisted_options(monkeypatch, case):
     single = case in ('clear', 'accepted', 'unconfirmed')
     prompts = (['In one minute remind me to check the oven.', 'Cancel the oven reminder.'] if single else
@@ -22,6 +23,9 @@ def test_refresh_without_revealing_unlisted_options(monkeypatch, case):
                 'Quiero cancelar uno de los dos avisos. Pregúntame cuál.'])
     labels = ['Check the oven.'] if single else ['Revisa la entrada.', 'Revisa la terraza.']
     draft = ('I cancelled it. Any other questions?' if single else '¿Cancelo el de la entrada o el de la terraza?')
+    if case == 'ordinal':
+        prompts[-1] = 'Quiero cancelar uno de los avisos. Pregúntame cuál.'
+        draft = '¿Cancelo el primero o el segundo?'
     plans = []
     reviews = []
 
@@ -41,7 +45,10 @@ def test_refresh_without_revealing_unlisted_options(monkeypatch, case):
             elif purpose:
                 reviews.append(purpose)
                 value = dict(supported=True, cancel_choices=[records[1]['id']] if case == 'partial' else [],
-                             unrelated_request='')
+                             unrelated_request=prompts[-1] if case in ('both_wrong', 'ordinal') else '')
+                if purpose == 'unrelated_question':
+                    assert json.loads(request.prompt.split('\n\n', 1)[1]) == {'owner_request': prompts[-1]}
+                    value = dict(question=draft, requested_detail='cuál') if case == 'ordinal' else dict(supported=True)
                 if single:
                     value.update(claimed_changes=[], independent_request='', independent_reply='')
             else:
@@ -72,7 +79,7 @@ def test_refresh_without_revealing_unlisted_options(monkeypatch, case):
     def race(path, mid, **kwargs):
         if len(fake.inbox) == len(prompts) and not advanced and case != 'clear':
             advanced.append(True)
-            if case == 'unconfirmed':
+            if case in ('unconfirmed', 'missing_receipt'):
                 fake.lose_receipt_for = labels[0]
             future = datetime.now(timezone.utc) + timedelta(minutes=4 if case == 'expired' else 2)
             queue._owner_schedule_clock = lambda: future
@@ -99,7 +106,8 @@ def test_refresh_without_revealing_unlisted_options(monkeypatch, case):
             daemon.stop()
 
     reply = fake.sent[int(replies[str(len(prompts))]) - 101]['text']
-    assert reviews == ['schedule_recovery' if single else 'question']
+    assert reviews == (['question', 'unrelated_question'] if case in ('both_wrong', 'ordinal') else
+                       ['schedule_recovery' if single else 'question'])
     assert [r['operation'] for r in fake.commits] == ['create'] * len(labels)
     assert len(fake.sent) == len(prompts) + int(case != 'clear') + int(case == 'expired')
     assert draft not in reply and '?' not in reply
@@ -112,3 +120,8 @@ def test_refresh_without_revealing_unlisted_options(monkeypatch, case):
     else:
         assert 'entrada' not in reply and 'terraza' not in reply
         assert ('dime cuál' in reply) == (case != 'expired')
+        assert ('Queda un aviso pendiente.' in reply) == (case != 'expired')
+        if case == 'missing_receipt':
+            assert 'sin confirmación' in reply and 'aceptó' not in reply
+        else:
+            assert ('Telegram ya aceptó 2 avisos.' if case == 'expired' else 'Telegram ya aceptó un aviso.') in reply

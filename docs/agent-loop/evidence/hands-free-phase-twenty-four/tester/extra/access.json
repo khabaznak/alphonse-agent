@@ -1,0 +1,161 @@
+{
+  "digest": "adbee9d85a12e2f006620362b0a7033663a0b674304e58e2911a54e1d8403a5e",
+  "counts": {
+    "scenarios": 5,
+    "passed": 5,
+    "decisions": 25,
+    "script_errors": 0,
+    "outbound": 12,
+    "wrong_destination": 0,
+    "replies": 8,
+    "history_missing": 0,
+    "offers": 8,
+    "create": 6,
+    "provider_accepted": 3,
+    "alert_difference": 0,
+    "started_unconfirmed": 1,
+    "cancelled": 2
+  },
+  "failures": [],
+  "cases": {
+    "test_access.py::test_access[standing]": {
+      "ok": true,
+      "seconds": 4.856,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "provider_accepted",
+        "provider_accepted"
+      ],
+      "widget": [],
+      "offers": [
+        "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador.",
+        "Sigo con las manos ocupadas. En diez minutos hay que sacar el pastel del horno."
+      ],
+      "replies": [
+        "Listo.",
+        "Listo."
+      ],
+      "alerts": [
+        "Apaga el asador.",
+        "Saca el pastel del horno."
+      ]
+    },
+    "test_access.py::test_access[lost]": {
+      "ok": true,
+      "seconds": 4.759,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "started_unconfirmed",
+        "provider_accepted"
+      ],
+      "widget": [
+        "unconfirmed"
+      ],
+      "offers": [
+        "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador.",
+        "Sigo con las manos ocupadas. En diez minutos hay que sacar el pastel del horno."
+      ],
+      "replies": [
+        "Listo.",
+        "Listo."
+      ],
+      "alerts": [
+        "Apaga el asador.",
+        "Saca el pastel del horno."
+      ]
+    },
+    "test_access.py::test_access[revoke]": {
+      "ok": true,
+      "seconds": 3.42,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan"
+      ],
+      "commits": [
+        "create"
+      ],
+      "records": [
+        "cancelled"
+      ],
+      "widget": [],
+      "offers": [
+        "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador."
+      ],
+      "replies": [
+        "Listo."
+      ],
+      "alerts": []
+    },
+    "test_access.py::test_access[reuse]": {
+      "ok": true,
+      "seconds": 3.758,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "plan",
+        "schedule_recovery"
+      ],
+      "commits": [
+        "create"
+      ],
+      "records": [
+        "cancelled"
+      ],
+      "widget": [],
+      "offers": [
+        "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador.",
+        "Sigo con las manos ocupadas. En diez minutos hay que sacar el pastel del horno."
+      ],
+      "replies": [
+        "Listo.",
+        "No programé otro aviso."
+      ],
+      "alerts": []
+    },
+    "test_access.py::test_access[deny_review]": {
+      "ok": true,
+      "seconds": 2.768,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador. No programes ningún aviso."
+      ],
+      "replies": [
+        "No programé otro aviso."
+      ],
+      "alerts": []
+    }
+  }
+}

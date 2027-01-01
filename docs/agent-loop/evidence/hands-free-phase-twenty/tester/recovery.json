@@ -1,0 +1,267 @@
+{
+  "digest": "f210e915209074d0cd131ef749c6f173c64193392b951d07777eabd03e0b67f1",
+  "counts": {
+    "scenarios": 6,
+    "passed": 4,
+    "decisions": 66,
+    "script_errors": 0,
+    "outbound": 19,
+    "wrong_destination": 0,
+    "replies": 18,
+    "history_missing": 0,
+    "offers": 18,
+    "create": 12,
+    "active": 11,
+    "alert_difference": 0,
+    "failed": 2,
+    "started_unconfirmed": 1
+  },
+  "failures": [
+    "test_echo.py::test_en[meeting_echo]",
+    "test_echo.py::test_en[meeting_echo_lost]"
+  ],
+  "cases": {
+    "test_echo.py::test_en[meeting_clean]": {
+      "ok": true,
+      "seconds": 5.425,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. What time should the meeting start?"
+      ],
+      "alerts": []
+    },
+    "test_echo.py::test_en[meeting_echo]": {
+      "ok": false,
+      "seconds": 8.144,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. Now that I cancelled it What time should the meeting start?"
+      ],
+      "alerts": []
+    },
+    "test_echo.py::test_en[meeting_paraphrase]": {
+      "ok": true,
+      "seconds": 10.523,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. When should the meeting begin?"
+      ],
+      "alerts": []
+    },
+    "test_echo.py::test_en[meeting_echo_lost]": {
+      "ok": false,
+      "seconds": 5.3,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "started_unconfirmed",
+        "active"
+      ],
+      "widget": [
+        "unconfirmed",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t confirm the cancellation. The alert may already have gone out. Check this chat before requesting another. Now that I cancelled it What time should the meeting start?"
+      ],
+      "alerts": [
+        "Check the patio door."
+      ]
+    },
+    "test_echo.py::test_en[meeting_preamble]": {
+      "ok": true,
+      "seconds": 4.106,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. What time should the meeting start?"
+      ],
+      "alerts": []
+    },
+    "test_echo.py::test_en[meeting_echo_preamble]": {
+      "ok": true,
+      "seconds": 3.392,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive."
+      ],
+      "alerts": []
+    }
+  }
+}

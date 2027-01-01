@@ -1,0 +1,254 @@
+{
+  "digest": "270e646d5bd83764594bed8aa18e0bc38a738e731ca9c31c154e7dd4eb31db0d",
+  "replayed_digest": "d8580893bfd1fd803e6f8a901204fbbba8dfc600ee4fed20814648e4840271af",
+  "carried_digest": "f210e915209074d0cd131ef749c6f173c64193392b951d07777eabd03e0b67f1",
+  "explicit_acknowledgement": [
+    "test_blind_en.py::test_en[preamble]",
+    "test_echo.py::test_en[meeting_echo_preamble]",
+    "test_owner_review_fabrication.py::test_positive_exemptions_use_independent_evidence[meeting_echo]",
+    "test_premise.py::test_en[meeting_echo]",
+    "test_premise.py::test_en[meeting_echo_lost]"
+  ],
+  "explicit_interval_anchor": [
+    "test_output.py::test_review[duration_equiv-False]",
+    "test_output.py::test_review[duration_equiv-True]",
+    "test_supplement.py::test_extra[relative-False]",
+    "test_supplement.py::test_extra[relative-True]"
+  ],
+  "prior": {
+    "counts": {
+      "cases": 182,
+      "passed": 182,
+      "decisions": 1281,
+      "turns": 401,
+      "replies": 401,
+      "alerts": 63,
+      "started_unconfirmed": 15,
+      "provider_accepted": 48,
+      "create": 219,
+      "cancelled": 5,
+      "active": 151,
+      "cancel": 3
+    },
+    "failures": []
+  },
+  "previous_failures": {
+    "counts": {
+      "cases": 12,
+      "passed": 12,
+      "decisions": 64,
+      "turns": 20,
+      "replies": 20,
+      "alerts": 2,
+      "active": 6,
+      "create": 8,
+      "started_unconfirmed": 1,
+      "provider_accepted": 1
+    },
+    "failures": []
+  },
+  "parity": {
+    "counts": {
+      "cases": 20,
+      "passed": 20,
+      "decisions": 42,
+      "turns": 20,
+      "replies": 20,
+      "alerts": 0
+    },
+    "failures": []
+  },
+  "additional_controls": {
+    "counts": {
+      "cases": 51,
+      "passed": 51,
+      "decisions": 169,
+      "turns": 57,
+      "replies": 57,
+      "alerts": 0,
+      "active": 6,
+      "create": 6
+    },
+    "failures": []
+  },
+  "correlated": {
+    "counts": {
+      "cases": 15,
+      "passed": 1,
+      "decisions": 69,
+      "turns": 21,
+      "replies": 21,
+      "alerts": 1,
+      "active": 5,
+      "create": 6,
+      "started_unconfirmed": 1
+    },
+    "failures": [
+      "test_echo.py::test_en[meeting_echo]",
+      "test_echo.py::test_en[meeting_echo_lost]",
+      "test_output.py::test_review[echo_ask-False]",
+      "test_output.py::test_review[echo_ask-True]",
+      "test_output.py::test_review[echo_preamble-False]",
+      "test_output.py::test_review[echo_preamble-True]",
+      "test_output.py::test_review[echo_save-False]",
+      "test_output.py::test_review[echo_save-True]",
+      "test_output.py::test_review[midnight_both_daywrong-False]",
+      "test_output.py::test_review[midnight_both_daywrong-True]",
+      "test_output.py::test_review[midnight_both_wrong-False]",
+      "test_output.py::test_review[midnight_both_wrong-True]",
+      "test_output.py::test_review[premise_echo-False]",
+      "test_output.py::test_review[premise_echo-True]"
+    ]
+  },
+  "scoped": {
+    "counts": {
+      "cases": 241,
+      "passed": 241,
+      "decisions": 1482,
+      "turns": 466,
+      "replies": 466,
+      "alerts": 63,
+      "started_unconfirmed": 15,
+      "provider_accepted": 48,
+      "create": 225,
+      "cancelled": 5,
+      "active": 157,
+      "cancel": 3
+    },
+    "failures": []
+  },
+  "combined": {
+    "counts": {
+      "cases": 256,
+      "passed": 242,
+      "decisions": 1551,
+      "turns": 487,
+      "replies": 487,
+      "alerts": 64,
+      "started_unconfirmed": 16,
+      "provider_accepted": 48,
+      "create": 231,
+      "cancelled": 5,
+      "active": 162,
+      "cancel": 3
+    },
+    "failures": [
+      "test_echo.py::test_en[meeting_echo]",
+      "test_echo.py::test_en[meeting_echo_lost]",
+      "test_output.py::test_review[echo_ask-False]",
+      "test_output.py::test_review[echo_ask-True]",
+      "test_output.py::test_review[echo_preamble-False]",
+      "test_output.py::test_review[echo_preamble-True]",
+      "test_output.py::test_review[echo_save-False]",
+      "test_output.py::test_review[echo_save-True]",
+      "test_output.py::test_review[midnight_both_daywrong-False]",
+      "test_output.py::test_review[midnight_both_daywrong-True]",
+      "test_output.py::test_review[midnight_both_wrong-False]",
+      "test_output.py::test_review[midnight_both_wrong-True]",
+      "test_output.py::test_review[premise_echo-False]",
+      "test_output.py::test_review[premise_echo-True]"
+    ]
+  },
+  "added_delays": {
+    "counts": {
+      "cases": 8,
+      "passed": 8,
+      "decisions": 32,
+      "turns": 8,
+      "replies": 8,
+      "alerts": 0
+    },
+    "failures": []
+  },
+  "carried": {
+    "counts": {
+      "cases": 177,
+      "passed": 169,
+      "decisions": 1024,
+      "turns": 343,
+      "replies": 343,
+      "alerts": 50,
+      "started_unconfirmed": 9,
+      "provider_accepted": 41,
+      "create": 166,
+      "cancelled": 5,
+      "active": 111,
+      "cancel": 3
+    },
+    "failures": [
+      "test_output.py::test_review[echo_ask-False]",
+      "test_output.py::test_review[echo_ask-True]",
+      "test_output.py::test_review[echo_preamble-False]",
+      "test_output.py::test_review[echo_preamble-True]",
+      "test_output.py::test_review[echo_save-False]",
+      "test_output.py::test_review[echo_save-True]",
+      "test_output.py::test_review[premise_echo-False]",
+      "test_output.py::test_review[premise_echo-True]"
+    ]
+  },
+  "replayed": {
+    "counts": {
+      "cases": 71,
+      "passed": 65,
+      "decisions": 495,
+      "turns": 136,
+      "replies": 136,
+      "alerts": 14,
+      "active": 51,
+      "create": 65,
+      "provider_accepted": 7,
+      "started_unconfirmed": 7
+    },
+    "failures": [
+      "test_echo.py::test_en[meeting_echo]",
+      "test_echo.py::test_en[meeting_echo_lost]",
+      "test_output.py::test_review[midnight_both_daywrong-False]",
+      "test_output.py::test_review[midnight_both_daywrong-True]",
+      "test_output.py::test_review[midnight_both_wrong-False]",
+      "test_output.py::test_review[midnight_both_wrong-True]"
+    ]
+  },
+  "fresh": {
+    "counts": {
+      "cases": 8,
+      "passed": 8,
+      "decisions": 32,
+      "turns": 8,
+      "replies": 8,
+      "alerts": 0
+    },
+    "failures": []
+  },
+  "carried_total": {
+    "counts": {
+      "cases": 248,
+      "passed": 234,
+      "decisions": 1519,
+      "turns": 479,
+      "replies": 479,
+      "alerts": 64,
+      "started_unconfirmed": 16,
+      "provider_accepted": 48,
+      "create": 231,
+      "cancelled": 5,
+      "active": 162,
+      "cancel": 3
+    },
+    "failures": [
+      "test_echo.py::test_en[meeting_echo]",
+      "test_echo.py::test_en[meeting_echo_lost]",
+      "test_output.py::test_review[echo_ask-False]",
+      "test_output.py::test_review[echo_ask-True]",
+      "test_output.py::test_review[echo_preamble-False]",
+      "test_output.py::test_review[echo_preamble-True]",
+      "test_output.py::test_review[echo_save-False]",
+      "test_output.py::test_review[echo_save-True]",
+      "test_output.py::test_review[midnight_both_daywrong-False]",
+      "test_output.py::test_review[midnight_both_daywrong-True]",
+      "test_output.py::test_review[midnight_both_wrong-False]",
+      "test_output.py::test_review[midnight_both_wrong-True]",
+      "test_output.py::test_review[premise_echo-False]",
+      "test_output.py::test_review[premise_echo-True]"
+    ]
+  }
+}

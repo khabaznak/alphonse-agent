@@ -57,6 +57,18 @@ def test_pending_target_crosses_due_only_for_verified_earlier_request(ready, mon
 
 @pytest.mark.parametrize('stage', ['proposal', 'review'])
 def test_completed_send_during_cancellation_returns_receipt_without_listing(monkeypatch, stage):
+    # Exercise the serial path across both stages. A finite token limit
+    # requires separate calls. test_owner_paired covers the overlapping race.
+    from alphonse.agent_v2.core.intelligence.simple_loop import owner_read_processor as processor
+    from alphonse.agent_v2.core.intelligence.simple_loop.task_budget import BudgetLimits, TaskBudget
+    standard = processor.owner_task_budget
+
+    def limited(now):
+        limits = standard(now).limits
+        return TaskBudget(BudgetLimits(dict(limits.total, input_tokens=65536), limits.final_reserve,
+                                       limits.elapsed_ms, limits.final_reserve_ms), started_at_ms=now)
+
+    monkeypatch.setattr(processor, 'owner_task_budget', limited)
     completed = threading.Event()
     decisions = []
     prompts = []

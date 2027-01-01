@@ -25,7 +25,11 @@ fi
 vocab_dir="$(mktemp -d)"
 trap 'rm -rf "$vocab_dir"' EXIT
 TIKTOKEN_CACHE_DIR="$vocab_dir" "$python_bin" -c 'import tiktoken; tiktoken.get_encoding("o200k_base")'
+# dateparser imports the configured languages dynamically. Check both languages
+# and the native number parser before freezing the daemon.
+"$python_bin" -c 'import dateparser.data.date_translation_data.en, dateparser.data.date_translation_data.es, text_to_num'
 "$python_bin" -m PyInstaller --onefile "${signing[@]}" --collect-submodules tiktoken_ext --add-data "${vocab_dir}:tokenizer" --paths "$root" --collect-data alphonse.agent_v2 \
+  --hidden-import dateparser.data.date_translation_data.en --hidden-import dateparser.data.date_translation_data.es \
   --name "alphonse-daemon-$target" --distpath "$(dirname "$output")" \
   --workpath /tmp/alphonse-desktop-pyinstaller --specpath /tmp \
   desktop/scripts/daemon_sidecar_entry.py

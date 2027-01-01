@@ -85,8 +85,23 @@ def test_one_message_saved_and_delivered_with_one_review_per_attempt(monkeypatch
         supports_image_input = False
         calls = 0
         reviews = 0
+        progress_reviews = 0
 
         def generate_json(self, request):
+            if request.metadata.get('owner_reasoning_review') == 'ordinary_content':
+                evidence = json.loads(request.prompt.split('\n\n', 1)[1])
+                return result(dict(supported=evidence['proposed_reply'] == 'Synthetic response.',
+                                   owner_task=evidence['owner_request'], opening='Synthetic'))
+            if request.metadata.get('owner_reasoning_review') == 'standalone_reply':
+                evidence = json.loads(request.prompt.split('\n\n', 1)[1])
+                assert set(evidence) == {'owner_request'}
+                return result(dict(kind='answer', text='Synthetic response.'))
+            if request.metadata.get('owner_reasoning_review') == 'reminder_declined':
+                self.progress_reviews += 1
+                evidence = json.loads(request.prompt.split('\n\n', 1)[1])
+                return result(dict(supported=False, unrelated=True, claims_change=False,
+                                   independent_request=evidence['owner_request'],
+                                   reply_evidence=evidence['proposed_reply']))
             if request.metadata.get('owner_reasoning_review') == 'schedule_scope':
                 self.reviews += 1
                 evidence = json.loads(request.prompt.split('\n\n', 1)[1])
@@ -127,6 +142,7 @@ def test_one_message_saved_and_delivered_with_one_review_per_attempt(monkeypatch
     assert not observed['timed_out'] and observed['schedule_count'] == 1, events
     assert provider.reviews == attempts and not observed['changes']
     # Each proposal, the receipt-based answer and (for create_only) a separate progress update.
+    assert provider.progress_reviews == int(case == 'create_only')
     assert provider.calls == attempts + (2 if case == 'create_only' else 1)
     assert observed['delivered_saved_text_once']
     alert, = [row['text'] for row in observed['fake_telegram_sends'] if row['text'] != 'Synthetic response.']

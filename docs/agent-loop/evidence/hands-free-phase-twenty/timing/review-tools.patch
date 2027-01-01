@@ -1,0 +1,91 @@
+diff --git a/alphonse/agent_v2/core/inference/openai_codex.py b/alphonse/agent_v2/core/inference/openai_codex.py
+--- a/alphonse/agent_v2/core/inference/openai_codex.py
++++ b/alphonse/agent_v2/core/inference/openai_codex.py
+@@ -180,4 +180,11 @@
+                             "--disable", "shell_tool", "--disable", "unified_exec",
+                             "--disable", "apps", "--disable", "browser_use", "--disable", "tool_suggest"])
++            # Standalone evidence reviews have no executable actions. Do not
++            # prime the CLI with unrelated tool catalogs for these judgments.
++            # Alphonse's own tool and permission checks stay in the owner loop.
++            if (request.purpose == InferencePurpose.SIMPLE_LOOP_ACTION
++                    and request.metadata.get("owner_reasoning_review") and not request.images):
++                command.extend(["--disable", "plugins", "--disable", "computer_use",
++                                "--disable", "image_generation", "--disable", "code_mode_host"])
+         if self.config.ephemeral and not collect_usage:
+             command.append("--ephemeral")
+diff --git a/tests/test_codex_review_tools.py b/tests/test_codex_review_tools.py
+new file mode 100644
+--- /dev/null
++++ b/tests/test_codex_review_tools.py
+@@ -0,0 +1,71 @@
++"""Standalone evidence review is a single subscription decision with no CLI tools."""
++import json
++from pathlib import Path
++from types import SimpleNamespace
++
++import pytest
++
++from alphonse.agent_v2.core.inference import openai_codex as codex
++from alphonse.agent_v2.core.inference.models import (
++    InferenceImage, InferencePurpose, InferenceRequest, ModelProfile,
++)
++
++
++@pytest.mark.parametrize('review, image, narrowed', [
++    ('schedule_scope', False, True), ('reminder_declined', False, True),
++    ('', False, False), ('schedule_scope', True, False),
++])
++def test_avoid_cli_catalog_only_for_text_reviews(monkeypatch, review, image, narrowed):
++    calls = []
++    schema = dict(type='object', properties=dict(supported=dict(type='boolean')),
++                  required=['supported'], additionalProperties=False)
++    request = InferenceRequest(
++        purpose=InferencePurpose.SIMPLE_LOOP_ACTION, prompt='Synthetic evidence',
++        model_profile=ModelProfile(provider='openai_codex', model='fixture', profile_id='test'),
++        metadata={'owner_reasoning_review': review} if review else {}, output_schema=schema,
++        images=(InferenceImage('fixture', 'image/png', b'fixture'),) if image else ())
++
++    def run(command, **kwargs):
++        calls.append(command)
++        if command[-2:] == ['login', 'status']:
++            return SimpleNamespace(returncode=0, stdout='Logged in using ChatGPT', stderr='')
++        pairs = list(zip(command, command[1:]))
++        assert ('--sandbox', 'read-only') in pairs and '--ignore-user-config' in command
++        assert ('--model', 'fixture') in pairs and '--ephemeral' in command
++        assert ('-c', 'web_search="disabled"') in pairs
++        for feature in ('shell_tool', 'unified_exec', 'apps', 'browser_use', 'tool_suggest'):
++            assert ('--disable', feature) in pairs
++        for feature in ('plugins', 'computer_use', 'image_generation', 'code_mode_host'):
++            assert (('--disable', feature) in pairs) is narrowed
++        assert json.loads(kwargs['input'])['prompt'] == request.prompt
++        assert json.loads(Path(command[command.index('--output-schema')+1]).read_text()) == schema
++        Path(command[command.index('--output-last-message')+1]).write_text('{"supported":false}')
++        return SimpleNamespace(returncode=0, stderr='', stdout=json.dumps(dict(
++            type='turn.completed', usage=dict(input_tokens=99, output_tokens=5))))
++
++    monkeypatch.setattr(codex.shutil, 'which', lambda _: '/bin/codex')
++    monkeypatch.setattr(codex.subprocess, 'run', run)
++    result = codex.OpenAICodexProvider().generate_json(request)
++    assert calls[0][-2:] == ['login', 'status'] and len(calls) == 2
++    assert result.json_value == {'supported': False}
++    assert result.usage == dict(input_tokens=99, output_tokens=5)
++
++
++def test_unsupported_review_flag_returns_no_judgment_and_does_not_retry(monkeypatch):
++    calls = []
++
++    def run(command, **kwargs):
++        calls.append(command)
++        if command[-2:] == ['login', 'status']:
++            return SimpleNamespace(returncode=0, stdout='Logged in using ChatGPT', stderr='')
++        assert ('--disable', 'code_mode_host') in zip(command, command[1:])
++        return SimpleNamespace(returncode=2, stdout='{"supported":true}',
++                               stderr='Unknown feature flag code_mode_host')
++
++    monkeypatch.setattr(codex.shutil, 'which', lambda _: '/bin/codex')
++    monkeypatch.setattr(codex.subprocess, 'run', run)
++    request = InferenceRequest(purpose=InferencePurpose.SIMPLE_LOOP_ACTION, prompt='fixture',
++                               metadata={'owner_reasoning_review': 'schedule_scope'})
++    with pytest.raises(ValueError, match='^openai_codex_exec_failed: exit_code=2$'):
++        codex.OpenAICodexProvider().generate_json(request)
++    assert len(calls) == 2

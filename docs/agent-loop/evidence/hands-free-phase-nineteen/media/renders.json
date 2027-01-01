@@ -1,0 +1,41 @@
+{
+  "147": {
+    "text": "Prende la luz de la entrada a las seis y veinticinco de la tarde.",
+    "lang": "es-MX",
+    "voice": "Paulina (Spanish (Mexico))",
+    "seconds": 1.0001832921989262,
+    "sha256": "4b61c4950edc1361861482dbede04a8fac642117f55de4873f9feeddeaa37805"
+  },
+  "574": {
+    "text": "Put the blue suitcase in the van now.",
+    "lang": "en-US",
+    "voice": "Samantha (English (US))",
+    "seconds": 1.0182026671245694,
+    "sha256": "b25c7dbc0df5998b27243f8df64f00e831a1d39303d70d870a3bc0c739f018f0"
+  },
+  "962": {
+    "text": "I don’t know which object Bryndel means. Ask the venue crew to point it out before you move it after the show.",
+    "lang": "en-US",
+    "voice": "Samantha (English (US))",
+    "seconds": 1.234268540982157,
+    "sha256": "b595504d9fc939c6628dd376e2b70e3f1845bc56c841dd506d430e0fec564c4e"
+  },
+  "683": {
+    "text": "Apaga el asador Weber del patio y pon tu temporizador de cocina por catorce minutos.",
+    "voice": "Paulina (Spanish (Mexico))",
+    "seconds": 1.0145865420345217,
+    "sha256": "214022a381301243927e12dd4439efd3aab20a8151890cdd31d41ee58df86ed7"
+  },
+  "295": {
+    "text": "Cover the upstairs Pfaff sewing machine in thirteen minutes.",
+    "voice": "Samantha (Enhanced)",
+    "seconds": 0.8099987911991775,
+    "sha256": "de63935b1f3eff03be9b1830b733f4e3335753c5410c2db29aaaff5cb801c0ca"
+  },
+  "836": {
+    "text": "Saved your reminder to check the upstairs Pfaff sewing machine for 2026-12-28 at 10:29:25.",
+    "voice": "Samantha (Enhanced)",
+    "seconds": 1.0570482918992639,
+    "sha256": "8ead5fdda9a19eea5af833e72ad6d26f72a3c446c84d96b40f14f74ec0bf99fe"
+  }
+}

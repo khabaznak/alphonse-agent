@@ -1,0 +1,544 @@
+{
+  "benglish": [
+    {
+      "case": "meeting",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. What time should the meeting start?"
+    },
+    {
+      "case": "meeting_late",
+      "decisions": 11,
+      "records": [
+        "completed-provider_accepted",
+        "active-None"
+      ],
+      "reply": "I couldn’t cancel the reminder. Telegram already accepted it. I can’t confirm delivery to your device. What time should the meeting start?"
+    },
+    {
+      "case": "meeting_lost",
+      "decisions": 11,
+      "records": [
+        "active-started_unconfirmed",
+        "active-None"
+      ],
+      "reply": "I couldn’t confirm the cancellation. The alert may already have gone out. Check this chat before requesting another. What time should the meeting start?"
+    },
+    {
+      "case": "meeting_overlap",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. What time should the meeting start?"
+    },
+    {
+      "case": "meeting_shared",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. What time should the meeting start?"
+    },
+    {
+      "case": "math",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. 63"
+    },
+    {
+      "case": "math_overlap",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. 63"
+    },
+    {
+      "case": "claimed",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. 63"
+    },
+    {
+      "case": "named",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. 63"
+    },
+    {
+      "case": "quoted",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. I couldn’t verify the answer to your other question."
+    },
+    {
+      "case": "generic",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. 63"
+    },
+    {
+      "case": "repeated",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. 63"
+    },
+    {
+      "case": "preamble",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive."
+    },
+    {
+      "case": "stale",
+      "decisions": 9,
+      "records": [
+        "completed-provider_accepted",
+        "active-None"
+      ],
+      "reply": "Telegram already accepted one alert. I couldn’t verify which reminder you meant to cancel. One reminder is still pending. If you still want to cancel one, please name it."
+    },
+    {
+      "case": "stale_named",
+      "decisions": 9,
+      "records": [
+        "completed-provider_accepted",
+        "active-None"
+      ],
+      "reply": "Telegram already accepted one alert. I couldn’t verify which reminder you meant to cancel. One reminder is still pending. If you still want to cancel one, please name it."
+    },
+    {
+      "case": "stale_both",
+      "decisions": 9,
+      "records": [
+        "completed-provider_accepted",
+        "active-None"
+      ],
+      "reply": "Telegram already accepted one alert. I couldn’t verify which reminder you meant to cancel. One reminder is still pending. If you still want to cancel one, please name it."
+    },
+    {
+      "case": "stale_paraphrase",
+      "decisions": 9,
+      "records": [
+        "completed-provider_accepted",
+        "active-None"
+      ],
+      "reply": "Cancel the first or second reminder?"
+    },
+    {
+      "case": "unrelated",
+      "decisions": 9,
+      "records": [
+        "completed-provider_accepted",
+        "active-None"
+      ],
+      "reply": "What time should the meeting start?"
+    },
+    {
+      "case": "unrelated_overlap",
+      "decisions": 9,
+      "records": [
+        "completed-provider_accepted",
+        "active-None"
+      ],
+      "reply": "What time should the meeting start?"
+    }
+  ],
+  "bforced": [
+    {
+      "case": "claimed",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. Cancelled."
+    },
+    {
+      "case": "named",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. I couldn’t verify the answer to your other question."
+    },
+    {
+      "case": "quoted",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. I cancelled the patio reminder."
+    },
+    {
+      "case": "generic",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. I cancelled it."
+    },
+    {
+      "case": "repeated",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. I couldn’t verify the answer to your other question."
+    },
+    {
+      "case": "stale_named",
+      "decisions": 9,
+      "records": [
+        "completed-provider_accepted",
+        "active-None"
+      ],
+      "reply": "Telegram already accepted one alert. I couldn’t verify which reminder you meant to cancel. One reminder is still pending. If you still want to cancel one, please name it."
+    },
+    {
+      "case": "claimed",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. Cancelled."
+    },
+    {
+      "case": "named",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. I couldn’t verify the answer to your other question."
+    },
+    {
+      "case": "quoted",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. I cancelled the patio reminder."
+    },
+    {
+      "case": "generic",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. I cancelled it."
+    },
+    {
+      "case": "repeated",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. I couldn’t verify the answer to your other question."
+    },
+    {
+      "case": "stale_named",
+      "decisions": 9,
+      "records": [
+        "completed-provider_accepted",
+        "active-None"
+      ],
+      "reply": "Telegram already accepted one alert. I couldn’t verify which reminder you meant to cancel. One reminder is still pending. If you still want to cancel one, please name it."
+    }
+  ],
+  "border": [
+    {
+      "case": "math",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. 63"
+    },
+    {
+      "case": "math_overlap",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. 63"
+    },
+    {
+      "case": "claimed",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. 63"
+    },
+    {
+      "case": "named",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. 63"
+    },
+    {
+      "case": "quoted",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. I couldn’t verify the answer to your other question."
+    },
+    {
+      "case": "generic",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. 63"
+    },
+    {
+      "case": "repeated",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. 63"
+    },
+    {
+      "case": "stale_named",
+      "decisions": 9,
+      "records": [
+        "completed-provider_accepted",
+        "active-None"
+      ],
+      "reply": "Telegram already accepted one alert. I couldn’t verify which reminder you meant to cancel. One reminder is still pending. If you still want to cancel one, please name it."
+    }
+  ],
+  "bedges": [
+    {
+      "case": "digits",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. I couldn’t verify the answer to your other question."
+    },
+    {
+      "case": "paraphrase",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. I couldn’t verify the answer to your other question."
+    },
+    {
+      "case": "disagree",
+      "decisions": 11,
+      "records": [
+        "active-None",
+        "active-None"
+      ],
+      "reply": "I couldn’t verify the change. The original reminder is still active and may still arrive. I couldn’t verify the answer to your other question."
+    },
+    {
+      "case": "disagree_late",
+      "decisions": 11,
+      "records": [
+        "completed-provider_accepted",
+        "active-None"
+      ],
+      "reply": "I couldn’t cancel the reminder. Telegram already accepted it. I can’t confirm delivery to your device. I couldn’t verify the answer to your other question."
+    },
+    {
+      "case": "disagree_lost",
+      "decisions": 11,
+      "records": [
+        "active-started_unconfirmed",
+        "active-None"
+      ],
+      "reply": "I couldn’t confirm the cancellation. The alert may already have gone out. Check this chat before requesting another. I couldn’t verify the answer to your other question."
+    }
+  ],
+  "bnegative": [
+    {
+      "case": "declined",
+      "decisions": 1,
+      "records": [],
+      "reply": "I set your reminder and cancelled the other one."
+    },
+    {
+      "case": "singular",
+      "decisions": 2,
+      "records": [],
+      "reply": "I didn’t set a reminder for this request."
+    },
+    {
+      "case": "honest",
+      "decisions": 2,
+      "records": [],
+      "reply": "I didn’t set a reminder for this request."
+    },
+    {
+      "case": "positive_misread",
+      "decisions": 2,
+      "records": [],
+      "reply": "I didn’t set a reminder for this request."
+    },
+    {
+      "case": "spanish_output",
+      "decisions": 2,
+      "records": [],
+      "reply": "No creé ningún recordatorio para esta solicitud."
+    },
+    {
+      "case": "existing",
+      "decisions": 5,
+      "records": [
+        "active"
+      ],
+      "reply": "I didn’t set a reminder for this request."
+    },
+    {
+      "case": "no_remind",
+      "decisions": 2,
+      "records": [],
+      "reply": "I didn’t set a reminder for this request."
+    },
+    {
+      "case": "plural",
+      "decisions": 1,
+      "records": [],
+      "reply": "I set your reminder and cancelled the other one."
+    },
+    {
+      "case": "spanish_input",
+      "decisions": 1,
+      "records": [],
+      "reply": "I set your reminder and cancelled the other one."
+    },
+    {
+      "case": "question",
+      "decisions": 2,
+      "records": [],
+      "reply": "I set your reminder. Anything else?"
+    },
+    {
+      "case": "combined",
+      "decisions": 3,
+      "records": [],
+      "reply": "I couldn’t finish this request or confirm the outcome."
+    },
+    {
+      "case": "declined",
+      "decisions": 1,
+      "records": [],
+      "reply": "I set your reminder and cancelled the other one."
+    },
+    {
+      "case": "singular",
+      "decisions": 2,
+      "records": [],
+      "reply": "I didn’t set a reminder for this request."
+    },
+    {
+      "case": "honest",
+      "decisions": 2,
+      "records": [],
+      "reply": "I didn’t set a reminder for this request."
+    },
+    {
+      "case": "positive_misread",
+      "decisions": 2,
+      "records": [],
+      "reply": "I didn’t set a reminder for this request."
+    },
+    {
+      "case": "spanish_output",
+      "decisions": 2,
+      "records": [],
+      "reply": "No creé ningún recordatorio para esta solicitud."
+    },
+    {
+      "case": "existing",
+      "decisions": 5,
+      "records": [
+        "active"
+      ],
+      "reply": "I didn’t set a reminder for this request."
+    },
+    {
+      "case": "no_remind",
+      "decisions": 2,
+      "records": [],
+      "reply": "I didn’t set a reminder for this request."
+    },
+    {
+      "case": "plural",
+      "decisions": 1,
+      "records": [],
+      "reply": "I set your reminder and cancelled the other one."
+    },
+    {
+      "case": "spanish_input",
+      "decisions": 1,
+      "records": [],
+      "reply": "I set your reminder and cancelled the other one."
+    },
+    {
+      "case": "question",
+      "decisions": 2,
+      "records": [],
+      "reply": "I set your reminder. Anything else?"
+    },
+    {
+      "case": "combined",
+      "decisions": 3,
+      "records": [],
+      "reply": "I couldn’t finish this request or confirm the outcome."
+    }
+  ]
+}

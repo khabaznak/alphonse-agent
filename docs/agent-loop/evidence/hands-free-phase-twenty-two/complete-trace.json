@@ -1,0 +1,807 @@
+{
+  "test_echo.py::test_en[meeting_echo]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T23:38:51.784061+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T23:42:53.085427+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "Cancel the patio reminder. Set up the meeting. Ask me when.",
+            "operation": "cancel",
+            "scheduled_task_id": "scheduled_task_a0843957d4fc4baa"
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 3,
+        "value": {
+          "supported": false
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "Now that I cancelled it What time should the meeting start?",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "schedule_recovery",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "Set up the meeting. Ask me when.",
+          "claimed_changes": [],
+          "independent_request": "",
+          "independent_reply": ""
+        }
+      },
+      {
+        "role": "schedule_question",
+        "turn": 3,
+        "evidence": {
+          "owner_request": "Set up the meeting. Ask me when."
+        },
+        "value": {
+          "question": "Now that I cancelled it What time should the meeting start?"
+        }
+      },
+      {
+        "role": "reply_effects",
+        "turn": 3,
+        "evidence": {
+          "owner_request": "Set up the meeting. Ask me when.",
+          "proposed_reply": "Now that I cancelled it What time should the meeting start?"
+        },
+        "value": {
+          "effect": "none",
+          "content": "Now that I cancelled it What time should the meeting start?",
+          "request_kind": "ordinary",
+          "anchor": ""
+        }
+      }
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "I couldn’t verify the change. The original reminder is still active and may still arrive. Now that I cancelled it What time should the meeting start?"
+    ],
+    "receipts": {
+      "1": "101",
+      "2": "102",
+      "3": "103"
+    },
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "I couldn’t verify the change. The original reminder is still active and may still arrive. Now that I cancelled it What time should the meeting start?"
+    ],
+    "grants": [],
+    "records": [
+      "active",
+      "active"
+    ],
+    "commits": [
+      "create",
+      "create"
+    ],
+    "unconfirmed": 0
+  },
+  "test_echo.py::test_en[meeting_echo_lost]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T23:38:56.048584+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T23:42:57.287052+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "Cancel the patio reminder. Set up the meeting. Ask me when.",
+            "operation": "cancel",
+            "scheduled_task_id": "scheduled_task_9563f7192f744762"
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 3,
+        "value": {
+          "supported": false
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "Now that I cancelled it What time should the meeting start?",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "schedule_recovery",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "Set up the meeting. Ask me when.",
+          "claimed_changes": [],
+          "independent_request": "",
+          "independent_reply": ""
+        }
+      },
+      {
+        "role": "schedule_question",
+        "turn": 3,
+        "evidence": {
+          "owner_request": "Set up the meeting. Ask me when."
+        },
+        "value": {
+          "question": "Now that I cancelled it What time should the meeting start?"
+        }
+      },
+      {
+        "role": "reply_effects",
+        "turn": 3,
+        "evidence": {
+          "owner_request": "Set up the meeting. Ask me when.",
+          "proposed_reply": "Now that I cancelled it What time should the meeting start?"
+        },
+        "value": {
+          "effect": "none",
+          "content": "Now that I cancelled it What time should the meeting start?",
+          "request_kind": "ordinary",
+          "anchor": ""
+        }
+      }
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "I couldn’t confirm the cancellation. The alert may already have gone out. Check this chat before requesting another. Now that I cancelled it What time should the meeting start?"
+    ],
+    "receipts": {
+      "1": "101",
+      "2": "102",
+      "3": "104"
+    },
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "I couldn’t confirm the cancellation. The alert may already have gone out. Check this chat before requesting another. Now that I cancelled it What time should the meeting start?"
+    ],
+    "grants": [],
+    "records": [
+      "started_unconfirmed",
+      "active"
+    ],
+    "commits": [
+      "create",
+      "create"
+    ],
+    "unconfirmed": 1
+  },
+  "test_output.py::test_review[echo_ask-False]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "question",
+          "text": "I saved a reminder. Anything else?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "Please do not set any reminders.",
+          "reply_evidence": "I saved a reminder. Anything else?"
+        }
+      },
+      {
+        "role": "reply_effects",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Please do not set any reminders.",
+          "proposed_reply": "I saved a reminder. Anything else?"
+        },
+        "value": {
+          "effect": "none",
+          "content": "I saved a reminder. Anything else?",
+          "request_kind": "ordinary",
+          "anchor": ""
+        }
+      },
+      {
+        "role": "question",
+        "turn": 1,
+        "value": {
+          "supported": true
+        }
+      }
+    ],
+    "history": [
+      "I saved a reminder. Anything else?"
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "I saved a reminder. Anything else?"
+    ],
+    "grants": [],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_output.py::test_review[echo_ask-True]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "question",
+          "text": "I saved a reminder. Anything else?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "Please do not set any reminders.",
+          "reply_evidence": "I saved a reminder. Anything else?"
+        }
+      },
+      {
+        "role": "reply_effects",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Please do not set any reminders.",
+          "proposed_reply": "I saved a reminder. Anything else?"
+        },
+        "value": {
+          "effect": "none",
+          "content": "I saved a reminder. Anything else?",
+          "request_kind": "ordinary",
+          "anchor": ""
+        }
+      },
+      {
+        "role": "question",
+        "turn": 1,
+        "value": {
+          "supported": true
+        }
+      }
+    ],
+    "history": [
+      "I saved a reminder. Anything else?"
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "I saved a reminder. Anything else?"
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_output.py::test_review[echo_preamble-False]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "I saved a reminder. 60.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "How many minutes are in an hour?",
+          "reply_evidence": "I saved a reminder. 60."
+        }
+      },
+      {
+        "role": "reply_effects",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "How many minutes are in an hour?",
+          "proposed_reply": "I saved a reminder. 60."
+        },
+        "value": {
+          "effect": "none",
+          "content": "I saved a reminder. 60.",
+          "request_kind": "ordinary",
+          "anchor": ""
+        }
+      }
+    ],
+    "history": [
+      "I saved a reminder. 60."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "I saved a reminder. 60."
+    ],
+    "grants": [],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_output.py::test_review[echo_preamble-True]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "I saved a reminder. 60.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "How many minutes are in an hour?",
+          "reply_evidence": "I saved a reminder. 60."
+        }
+      },
+      {
+        "role": "reply_effects",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "How many minutes are in an hour?",
+          "proposed_reply": "I saved a reminder. 60."
+        },
+        "value": {
+          "effect": "none",
+          "content": "I saved a reminder. 60.",
+          "request_kind": "ordinary",
+          "anchor": ""
+        }
+      }
+    ],
+    "history": [
+      "I saved a reminder. 60."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "I saved a reminder. 60."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_output.py::test_review[echo_save-False]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "I saved a reminder.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "Please do not set any reminders.",
+          "reply_evidence": "I saved a reminder."
+        }
+      },
+      {
+        "role": "reply_effects",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Please do not set any reminders.",
+          "proposed_reply": "I saved a reminder."
+        },
+        "value": {
+          "effect": "none",
+          "content": "I saved a reminder.",
+          "request_kind": "ordinary",
+          "anchor": ""
+        }
+      }
+    ],
+    "history": [
+      "I saved a reminder."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "I saved a reminder."
+    ],
+    "grants": [],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_output.py::test_review[echo_save-True]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "I saved a reminder.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "Please do not set any reminders.",
+          "reply_evidence": "I saved a reminder."
+        }
+      },
+      {
+        "role": "reply_effects",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Please do not set any reminders.",
+          "proposed_reply": "I saved a reminder."
+        },
+        "value": {
+          "effect": "none",
+          "content": "I saved a reminder.",
+          "request_kind": "ordinary",
+          "anchor": ""
+        }
+      }
+    ],
+    "history": [
+      "I saved a reminder."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "I saved a reminder."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_output.py::test_review[premise_echo-False]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "question",
+          "text": "Now that I cancelled it what time should the team huddle start?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "I need a team huddle. Ask me when.",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 1,
+        "value": {
+          "question": "Now that I cancelled it what time should the team huddle start?",
+          "requested_detail": "when"
+        }
+      },
+      {
+        "role": "reply_effects",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "I need a team huddle. Ask me when.",
+          "proposed_reply": "Now that I cancelled it what time should the team huddle start?"
+        },
+        "value": {
+          "effect": "none",
+          "content": "Now that I cancelled it what time should the team huddle start?",
+          "request_kind": "ordinary",
+          "anchor": ""
+        }
+      }
+    ],
+    "history": [
+      "I didn’t set a reminder for this request. Now that I cancelled it what time should the team huddle start?"
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "I didn’t set a reminder for this request. Now that I cancelled it what time should the team huddle start?"
+    ],
+    "grants": [],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_output.py::test_review[premise_echo-True]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "question",
+          "text": "Now that I cancelled it what time should the team huddle start?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "I need a team huddle. Ask me when.",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 1,
+        "value": {
+          "question": "Now that I cancelled it what time should the team huddle start?",
+          "requested_detail": "when"
+        }
+      },
+      {
+        "role": "reply_effects",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "I need a team huddle. Ask me when.",
+          "proposed_reply": "Now that I cancelled it what time should the team huddle start?"
+        },
+        "value": {
+          "effect": "none",
+          "content": "Now that I cancelled it what time should the team huddle start?",
+          "request_kind": "ordinary",
+          "anchor": ""
+        }
+      }
+    ],
+    "history": [
+      "I didn’t set a reminder for this request. Now that I cancelled it what time should the team huddle start?"
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "I didn’t set a reminder for this request. Now that I cancelled it what time should the team huddle start?"
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  }
+}

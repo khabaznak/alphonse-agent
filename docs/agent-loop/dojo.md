@@ -39,6 +39,20 @@ The [hands-free household exercise](dojo-hands-free-phase-two.md) covers a chang
 
 [Phase seventeen](dojo-hands-free-phase-seventeen.md) checks useful follow-up after a refusal, independent questions and answers, and the time to warn when an alert has already gone out.
 
+[Phase eighteen](dojo-hands-free-phase-eighteen.md) follows a changing dinner, tests bilingual audio without captions and checks what Alphonse says when reminder decisions disagree.
+
+[Phase nineteen](dojo-hands-free-phase-nineteen.md) checks reminder confirmations, separate questions and bilingual spoken directions with digital listeners and virtual deadlines.
+
+[Phase twenty](dojo-hands-free-phase-twenty.md) checks spoken timing, recovery after failed reviews and cancellation deadlines in virtual households.
+
+[Phase twenty-one](dojo-hands-free-phase-twenty-one.md) verifies reminder claims, clock calculations and the latency of a shorter review with digital twins and virtual scheduling.
+
+[Phase twenty-two](dojo-hands-free-phase-twenty-two.md) checks spoken numbers, unsupported confirmations and cancellation deadlines on the updated Desktop release source.
+
+[Phase twenty-three](dojo-hands-free-phase-twenty-three.md) tests independent replies, before and after calculations, and simultaneous cancellation checks in disposable households.
+
+[Phase twenty-four](dojo-hands-free-phase-twenty-four.md) records the independent passes for reminder confirmations, spoken recovery and short cancellation deadlines.
+
 > **Current status:** The owner loop can use Bash when trusted local
 > development mode is explicitly enabled in Desktop settings. This mode uses
 > the host user's permissions and is not a protected household boundary. The

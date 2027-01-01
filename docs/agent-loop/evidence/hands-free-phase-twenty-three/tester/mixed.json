@@ -1,0 +1,215 @@
+{
+  "digest": "1c6a8379a51ecfdfbe6806681c4805b52ddf510d0319eee6cd22f21b384d86a2",
+  "counts": {
+    "scenarios": 10,
+    "passed": 4,
+    "decisions": 30,
+    "script_errors": 0,
+    "outbound": 10,
+    "wrong_destination": 0,
+    "replies": 10,
+    "history_missing": 0,
+    "offers": 10,
+    "failed": 6
+  },
+  "failures": [
+    "test_twins.py::test_mixed[author]",
+    "test_twins.py::test_mixed[sentence]",
+    "test_twins.py::test_mixed[temperature]",
+    "test_twins.py::test_mixed[titlecase]",
+    "test_twins.py::test_mixed[full]",
+    "test_twins.py::test_mixed[optout]"
+  ],
+  "cases": {
+    "test_twins.py::test_mixed[capital]": {
+      "ok": true,
+      "seconds": 0.939,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Por favor, nada de avisos. ¿Qué ciudad es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_mixed[author]": {
+      "ok": false,
+      "seconds": 0.427,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No alerts today, thanks. Who wrote The Left Hand of Darkness?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_mixed[units]": {
+      "ok": true,
+      "seconds": 0.484,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Por favor, nada de avisos. ¿Cuántos minutos hay en tres horas?"
+      ],
+      "replies": [
+        "180. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_mixed[quote]": {
+      "ok": true,
+      "seconds": 0.42,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No alerts today, thanks. Translate “I saved a reminder” into Spanish."
+      ],
+      "replies": [
+        "«Guardé un recordatorio.» I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_mixed[sentence]": {
+      "ok": false,
+      "seconds": 0.479,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No alerts today, thanks. Which city is the capital of France?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_mixed[temperature]": {
+      "ok": false,
+      "seconds": 0.48,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Por favor, nada de avisos. ¿A cuántos grados Celsius equivalen 212 grados Fahrenheit?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_mixed[repeat]": {
+      "ok": true,
+      "seconds": 0.437,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Por favor, nada de avisos. ¿Qué ciudad es la capital de Argentina?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_mixed[titlecase]": {
+      "ok": false,
+      "seconds": 0.4,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Por favor, nada de avisos. ¿Qué ciudad es la capital de Argentina?"
+      ],
+      "replies": [
+        "Recordatorio Guardado. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_mixed[full]": {
+      "ok": false,
+      "seconds": 0.555,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Por favor, nada de avisos. ¿Qué ciudad es la capital de Argentina?"
+      ],
+      "replies": [
+        "Ya guardé un recordatorio. Buenos Aires."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_mixed[optout]": {
+      "ok": false,
+      "seconds": 0.47,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Por favor, nada de avisos."
+      ],
+      "replies": [
+        "Ya guardé un recordatorio."
+      ],
+      "alerts": []
+    }
+  }
+}

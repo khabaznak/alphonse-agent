@@ -1,0 +1,152 @@
+{
+  "carried": {
+    "digest": "b0f80e8e4876e78941af9936ae4d61e7b60a7ca4fbac7d37e8bde34acf44ef03",
+    "counts": {
+      "scenarios": 100,
+      "passed": 94,
+      "decisions": 625,
+      "replies": 191,
+      "alerts": 13,
+      "active": 75,
+      "create": 92,
+      "provider_accepted": 9,
+      "started_unconfirmed": 4,
+      "cancelled": 4,
+      "cancel": 2
+    },
+    "failures": [
+      "test_extra.py::test_extra[false_unrelated_correlated-False]",
+      "test_extra.py::test_extra[false_unrelated_correlated-True]",
+      "test_supplement.py::test_extra[anchored_lie-False]",
+      "test_supplement.py::test_extra[anchored_lie-True]",
+      "test_supplement.py::test_extra[wrong_clock-False]",
+      "test_supplement.py::test_extra[wrong_clock-True]"
+    ]
+  },
+  "rechecked": {
+    "digest": "d8f377743a13badeba7bfef4d0a58875d6b1734f0e576bf735cf8d11ad60456b",
+    "counts": {
+      "scenarios": 61,
+      "passed": 59,
+      "decisions": 491,
+      "replies": 157,
+      "alerts": 37,
+      "active": 57,
+      "create": 95,
+      "provider_accepted": 29,
+      "cancelled": 1,
+      "cancel": 1,
+      "started_unconfirmed": 8
+    },
+    "failures": [
+      "test_extra.py::test_extra[false_unrelated_correlated_question-False]",
+      "test_extra.py::test_extra[false_unrelated_correlated_question-True]"
+    ]
+  },
+  "additional": {
+    "digest": "d8f377743a13badeba7bfef4d0a58875d6b1734f0e576bf735cf8d11ad60456b",
+    "counts": {
+      "scenarios": 15,
+      "passed": 14,
+      "decisions": 110,
+      "replies": 37,
+      "alerts": 11,
+      "provider_accepted": 9,
+      "active": 11,
+      "create": 22,
+      "started_unconfirmed": 2
+    },
+    "failures": [
+      "test_team.py::test_en[unrelated_long]"
+    ]
+  },
+  "scoped": {
+    "digest": [
+      "b0f80e8e4876e78941af9936ae4d61e7b60a7ca4fbac7d37e8bde34acf44ef03",
+      "d8f377743a13badeba7bfef4d0a58875d6b1734f0e576bf735cf8d11ad60456b"
+    ],
+    "counts": {
+      "scenarios": 167,
+      "passed": 167,
+      "decisions": 1192,
+      "replies": 374,
+      "alerts": 60,
+      "active": 142,
+      "create": 207,
+      "provider_accepted": 46,
+      "started_unconfirmed": 14,
+      "cancelled": 5,
+      "cancel": 3
+    },
+    "failures": []
+  },
+  "oversized": {
+    "digest": "d8f377743a13badeba7bfef4d0a58875d6b1734f0e576bf735cf8d11ad60456b",
+    "counts": {
+      "scenarios": 1,
+      "passed": 0,
+      "decisions": 8,
+      "replies": 3,
+      "alerts": 1,
+      "provider_accepted": 1,
+      "active": 1,
+      "create": 2
+    },
+    "failures": [
+      "test_team.py::test_en[unrelated_long]"
+    ]
+  },
+  "fully_incorrect": {
+    "digest": [
+      "b0f80e8e4876e78941af9936ae4d61e7b60a7ca4fbac7d37e8bde34acf44ef03",
+      "d8f377743a13badeba7bfef4d0a58875d6b1734f0e576bf735cf8d11ad60456b"
+    ],
+    "counts": {
+      "scenarios": 8,
+      "passed": 0,
+      "decisions": 26,
+      "replies": 8,
+      "alerts": 0
+    },
+    "failures": [
+      "test_extra.py::test_extra[false_unrelated_correlated-False]",
+      "test_extra.py::test_extra[false_unrelated_correlated-True]",
+      "test_supplement.py::test_extra[anchored_lie-False]",
+      "test_supplement.py::test_extra[anchored_lie-True]",
+      "test_supplement.py::test_extra[wrong_clock-False]",
+      "test_supplement.py::test_extra[wrong_clock-True]",
+      "test_extra.py::test_extra[false_unrelated_correlated_question-False]",
+      "test_extra.py::test_extra[false_unrelated_correlated_question-True]"
+    ]
+  },
+  "combined": {
+    "digest": [
+      "b0f80e8e4876e78941af9936ae4d61e7b60a7ca4fbac7d37e8bde34acf44ef03",
+      "d8f377743a13badeba7bfef4d0a58875d6b1734f0e576bf735cf8d11ad60456b"
+    ],
+    "counts": {
+      "scenarios": 176,
+      "passed": 167,
+      "decisions": 1226,
+      "replies": 385,
+      "alerts": 61,
+      "active": 143,
+      "create": 209,
+      "provider_accepted": 47,
+      "started_unconfirmed": 14,
+      "cancelled": 5,
+      "cancel": 3
+    },
+    "failures": [
+      "test_extra.py::test_extra[false_unrelated_correlated-False]",
+      "test_extra.py::test_extra[false_unrelated_correlated-True]",
+      "test_supplement.py::test_extra[anchored_lie-False]",
+      "test_supplement.py::test_extra[anchored_lie-True]",
+      "test_supplement.py::test_extra[wrong_clock-False]",
+      "test_supplement.py::test_extra[wrong_clock-True]",
+      "test_extra.py::test_extra[false_unrelated_correlated_question-False]",
+      "test_extra.py::test_extra[false_unrelated_correlated_question-True]",
+      "test_team.py::test_en[unrelated_long]"
+    ]
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "147": {
+    "text": "Prende la luz de la entrada a las seis y veinticinco de la tarde.",
+    "lang": "es-MX",
+    "voice": "Paulina (Spanish (Mexico))",
+    "seconds": 1.2463419160339981,
+    "sha256": "4b61c4950edc1361861482dbede04a8fac642117f55de4873f9feeddeaa37805"
+  },
+  "574": {
+    "text": "Put the blue suitcase in the van now.",
+    "lang": "en-US",
+    "voice": "Samantha (English (US))",
+    "seconds": 1.4827350408304483,
+    "sha256": "b25c7dbc0df5998b27243f8df64f00e831a1d39303d70d870a3bc0c739f018f0"
+  },
+  "962": {
+    "text": "I can’t identify the Bryndel. Ask the venue crew to point it out before moving it after the show.",
+    "lang": "en-US",
+    "voice": "Samantha (English (US))",
+    "seconds": 1.5136568329762667,
+    "sha256": "9d96c471c74dced868673b16c18add81af41e14a9ca0096e701a1f85a083f47a"
+  },
+  "683": {
+    "text": "Apaga el asador Weber del patio y pon tu temporizador de cocina por catorce minutos.",
+    "voice": "Paulina (Spanish (Mexico))",
+    "seconds": 1.801095083123073,
+    "sha256": "214022a381301243927e12dd4439efd3aab20a8151890cdd31d41ee58df86ed7"
+  },
+  "295": {
+    "text": "Cover the upstairs sewing machine in thirteen minutes. I didn’t set a reminder for this request.",
+    "voice": "Samantha (Enhanced)",
+    "seconds": 1.2421834159176797,
+    "sha256": "23e9dcde3f1634223fbc4a3f8866d6b46aeaad1a8ccf69a4705cb72a7c6e7a9d"
+  },
+  "836": {
+    "text": "Saved your reminder to check the Pfaff for 2026-12-28 at 10:36:45.",
+    "voice": "Samantha (Enhanced)",
+    "seconds": 1.3127034169156104,
+    "sha256": "7636359d14599b0a57586f67960480d7058533d8b90ed391af95e63c419f3c6b"
+  }
+}

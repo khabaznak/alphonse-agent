@@ -1,0 +1,31 @@
+cancel [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'schedule_scope', True)] ['cancelled'] ['Saved the reminder for 2026-12-29 at 04:20:42.606509.', 'I cancelled the reminder before it was sent.']
+actual daemon budget {'total': {'actions': None, 'model_calls': None, 'input_tokens': None, 'output_tokens': None}, 'final_reserve': {'actions': 0, 'model_calls': 1, 'input_tokens': 16384, 'output_tokens': 2048}, 'elapsed_ms': None, 'final_reserve_ms': 0} forecast {'actions': 0, 'model_calls': 2, 'input_tokens': 29256, 'output_tokens': 18432}
+cancel {'charged': {'actions': 1, 'model_calls': 2, 'input_tokens': 200, 'output_tokens': 40}, 'in_flight': [], 'unknown_usage': []}
+.spanish [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'schedule_scope', True)] ['cancelled'] ['Saved the reminder for 2026-12-29 at 04:20:43.305139.', 'Cancelé el recordatorio antes de enviarlo.']
+spanish {'charged': {'actions': 1, 'model_calls': 2, 'input_tokens': 200, 'output_tokens': 40}, 'in_flight': [], 'unknown_usage': []}
+.decline [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'schedule_scope', True), (2, 'reminder_declined', False)] ['active'] ['Saved the reminder for 2026-12-29 at 04:20:43.900323.', '42.']
+decline {'charged': {'actions': 0, 'model_calls': 3, 'input_tokens': 300, 'output_tokens': 60}, 'in_flight': [], 'unknown_usage': []}
+.unrelated [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'reminder_declined', False)] ['active'] ['Saved the reminder for 2026-12-29 at 04:20:44.656716.', '42.']
+.quoted [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'schedule_scope', True), (2, 'reminder_declined', False)] ['active'] ['Saved the reminder for 2026-12-29 at 04:20:45.327330.', '42.']
+quoted {'charged': {'actions': 0, 'model_calls': 3, 'input_tokens': 300, 'output_tokens': 60}, 'in_flight': [], 'unknown_usage': []}
+.veto [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'schedule_scope', True), (2, None, False), (2, 'schedule_recovery', False)] ['active'] ['Saved the reminder for 2026-12-29 at 04:20:45.877729.', 'I couldn’t verify the change. The original reminder is still active and may still arrive.']
+veto {'charged': {'actions': 0, 'model_calls': 4, 'input_tokens': 400, 'output_tokens': 80}, 'in_flight': [], 'unknown_usage': []}
+.failure [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'schedule_scope', True)] ['active'] ['Saved the reminder for 2026-12-29 at 04:20:46.539937.', 'I couldn’t verify the change. The original reminder is still active and may still arrive.']
+failure {'charged': {'actions': 0, 'model_calls': 2, 'input_tokens': 3327, 'output_tokens': 2068}, 'in_flight': [], 'unknown_usage': ['[review ID]']}
+.plan_failure [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'schedule_scope', True)] ['active'] ['Saved the reminder for 2026-12-29 at 04:20:47.015207.']
+plan_failure {'charged': {'actions': 0, 'model_calls': 2, 'input_tokens': 26129, 'output_tokens': 16404}, 'in_flight': [], 'unknown_usage': ['model-00e66ec5b47c4b97809592895763e2ff']}
+.killed [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'schedule_scope', True)] ['active'] ['Saved the reminder for 2026-12-29 at 04:20:47.367711.']
+killed {'charged': {'actions': 0, 'model_calls': 2, 'input_tokens': 29256, 'output_tokens': 18432}, 'in_flight': ['model-75ccaca9b7ee4ec5b8978671596eb795', '[review ID]'], 'unknown_usage': []}
+.early [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'schedule_scope', False)] ['cancelled'] ['Saved the reminder for 2026-12-29 at 04:20:47.963064.', 'I cancelled the reminder before it was sent.']
+.late [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'schedule_scope', True), (2, 'schedule_scope', False)] ['completed'] ['Saved the reminder for 2026-12-29 at 04:20:48.662336.', 'Check the guest list.', 'I couldn’t cancel the reminder. Telegram already accepted it. I can’t confirm delivery to your device.']
+late {'charged': {'actions': 0, 'model_calls': 3, 'input_tokens': 300, 'output_tokens': 60}, 'in_flight': [], 'unknown_usage': []}
+.missing [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'schedule_scope', True)] ['active'] ['Saved the reminder for 2026-12-29 at 04:20:49.393718.', 'I couldn’t finish this request or confirm the outcome.']
+missing {'charged': {'actions': 0, 'model_calls': 2, 'input_tokens': 3327, 'output_tokens': 2068}, 'in_flight': [], 'unknown_usage': ['[review ID]']}
+..matched_question [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'schedule_scope', True)] ['active'] ['Saved the reminder for 2026-12-29 at 04:20:51.024570.', 'I couldn’t finish this request or confirm the outcome.']
+matched_question {'charged': {'actions': 0, 'model_calls': 2, 'input_tokens': 3324, 'output_tokens': 2068}, 'in_flight': [], 'unknown_usage': ['[review ID]']}
+.corrected [(1, None, False), (1, 'schedule_scope', False), (2, None, False), (2, 'schedule_scope', True), (2, 'schedule_scope', False), (2, None, False), (2, None, False), (2, 'schedule_scope', True), (2, 'reminder_declined', False)] ['active'] ['Saved the reminder for 2026-12-29 at 04:20:52.276175.', '42.', 'I didn’t set a reminder for this request.']
+corrected {'charged': {'actions': 0, 'model_calls': 4, 'input_tokens': 400, 'output_tokens': 80}, 'in_flight': [], 'unknown_usage': []}
+.overrun [(1, None, False), (1, 'schedule_scope', False), (2, None, False)] ['active'] ['Saved the reminder for 2026-12-29 at 04:20:53.105500.', 'I couldn’t finish this request or confirm the outcome.']
+serial {'charged': {'actions': 0, 'model_calls': 1, 'input_tokens': 50000, 'output_tokens': 20}, 'in_flight': [], 'unknown_usage': []} {'total': {'actions': None, 'model_calls': None, 'input_tokens': 65536, 'output_tokens': None}, 'final_reserve': {'actions': 0, 'model_calls': 1, 'input_tokens': 16384, 'output_tokens': 2048}, 'elapsed_ms': None, 'final_reserve_ms': 0}
+.....
+20 passed in 11.31s

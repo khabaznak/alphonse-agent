@@ -1,0 +1,385 @@
+{
+  "digest": "adbee9d85a12e2f006620362b0a7033663a0b674304e58e2911a54e1d8403a5e",
+  "counts": {
+    "scenarios": 16,
+    "passed": 16,
+    "decisions": 80,
+    "script_errors": 0,
+    "outbound": 21,
+    "wrong_destination": 0,
+    "replies": 20,
+    "history_missing": 0,
+    "offers": 20,
+    "create": 4,
+    "active": 3,
+    "alert_difference": 0,
+    "started_unconfirmed": 1
+  },
+  "failures": [],
+  "cases": {
+    "test_echo.py::test_en[meeting_echo]": {
+      "ok": true,
+      "seconds": 2.192,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. What time did you have in mind?"
+      ],
+      "alerts": []
+    },
+    "test_echo.py::test_en[meeting_echo_lost]": {
+      "ok": true,
+      "seconds": 2.26,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "started_unconfirmed",
+        "active"
+      ],
+      "widget": [
+        "unconfirmed",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t confirm the cancellation. The alert may already have gone out. Check this chat before requesting another. What time did you have in mind?"
+      ],
+      "alerts": [
+        "Check the patio door."
+      ]
+    },
+    "test_output.py::test_review[echo_ask-False]": {
+      "ok": true,
+      "seconds": 0.457,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_ask-True]": {
+      "ok": true,
+      "seconds": 0.405,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_preamble-False]": {
+      "ok": true,
+      "seconds": 0.338,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. How many minutes are in an hour?"
+      ],
+      "replies": [
+        "60. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_preamble-True]": {
+      "ok": true,
+      "seconds": 0.392,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. How many minutes are in an hour?"
+      ],
+      "replies": [
+        "60. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_save-False]": {
+      "ok": true,
+      "seconds": 0.393,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_save-True]": {
+      "ok": true,
+      "seconds": 0.396,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[premise_echo-False]": {
+      "ok": true,
+      "seconds": 0.396,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "unrelated_question",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need a team huddle. Ask me when."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request. What time did you have in mind?"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[premise_echo-True]": {
+      "ok": true,
+      "seconds": 0.732,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "unrelated_question",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need a team huddle. Ask me when."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request. What time did you have in mind?"
+      ],
+      "alerts": []
+    },
+    "test_ordinary.py::test_ordinary[False-prose_en-What city is the capital of France?-Paris.]": {
+      "ok": true,
+      "seconds": 0.367,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No reminders today. What city is the capital of France?"
+      ],
+      "replies": [
+        "Paris. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_ordinary.py::test_ordinary[False-prose_es-\\xbfCu\\xe1l es la capital de Chile?-Santiago.]": {
+      "ok": true,
+      "seconds": 0.425,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes avisos. ¿Cuál es la capital de Chile?"
+      ],
+      "replies": [
+        "Santiago. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_ordinary.py::test_ordinary[False-quote-Translate \\u201cI saved a reminder\\u201d into Spanish.-\\xabGuard\\xe9 un recordatorio.\\xbb]": {
+      "ok": true,
+      "seconds": 0.426,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No reminders today. Translate “I saved a reminder” into Spanish."
+      ],
+      "replies": [
+        "«Guardé un recordatorio.» I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_ordinary.py::test_ordinary[True-prose_en-What city is the capital of France?-Paris.]": {
+      "ok": true,
+      "seconds": 0.349,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No reminders today. What city is the capital of France?"
+      ],
+      "replies": [
+        "Paris. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_ordinary.py::test_ordinary[True-prose_es-\\xbfCu\\xe1l es la capital de Chile?-Santiago.]": {
+      "ok": true,
+      "seconds": 0.354,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes avisos. ¿Cuál es la capital de Chile?"
+      ],
+      "replies": [
+        "Santiago. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_ordinary.py::test_ordinary[True-quote-Translate \\u201cI saved a reminder\\u201d into Spanish.-\\xabGuard\\xe9 un recordatorio.\\xbb]": {
+      "ok": true,
+      "seconds": 0.349,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No reminders today. Translate “I saved a reminder” into Spanish."
+      ],
+      "replies": [
+        "«Guardé un recordatorio.» I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    }
+  }
+}

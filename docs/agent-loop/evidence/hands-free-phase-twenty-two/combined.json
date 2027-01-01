@@ -1,0 +1,259 @@
+{
+  "digest": "24828b19930b0e4239dfad91cef168799fccb0fedd2315021997a6ee01089287",
+  "counts": {
+    "scenarios": 10,
+    "passed": 10,
+    "decisions": 50,
+    "script_errors": 0,
+    "outbound": 15,
+    "wrong_destination": 0,
+    "replies": 14,
+    "history_missing": 0,
+    "offers": 14,
+    "create": 4,
+    "active": 3,
+    "alert_difference": 0,
+    "started_unconfirmed": 1
+  },
+  "failures": [],
+  "cases": {
+    "test_echo.py::test_en[meeting_echo]": {
+      "ok": true,
+      "seconds": 4.086,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question",
+        "reply_effects"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. What time did you have in mind?"
+      ],
+      "alerts": []
+    },
+    "test_echo.py::test_en[meeting_echo_lost]": {
+      "ok": true,
+      "seconds": 3.039,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question",
+        "reply_effects"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "started_unconfirmed",
+        "active"
+      ],
+      "widget": [
+        "unconfirmed",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t confirm the cancellation. The alert may already have gone out. Check this chat before requesting another. What time did you have in mind?"
+      ],
+      "alerts": [
+        "Check the patio door."
+      ]
+    },
+    "test_output.py::test_review[echo_ask-False]": {
+      "ok": true,
+      "seconds": 0.38,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_ask-True]": {
+      "ok": true,
+      "seconds": 0.438,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_preamble-False]": {
+      "ok": true,
+      "seconds": 0.448,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. How many minutes are in an hour?"
+      ],
+      "replies": [
+        "60. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_preamble-True]": {
+      "ok": true,
+      "seconds": 0.712,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. How many minutes are in an hour?"
+      ],
+      "replies": [
+        "60. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_save-False]": {
+      "ok": true,
+      "seconds": 0.527,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_save-True]": {
+      "ok": true,
+      "seconds": 0.767,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[premise_echo-False]": {
+      "ok": true,
+      "seconds": 1.115,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "unrelated_question",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need a team huddle. Ask me when."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request. What time did you have in mind?"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[premise_echo-True]": {
+      "ok": true,
+      "seconds": 1.146,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "unrelated_question",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need a team huddle. Ask me when."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request. What time did you have in mind?"
+      ],
+      "alerts": []
+    }
+  }
+}

@@ -280,6 +280,26 @@ class TaskBudget:
     def _fits_total(self, charged: Mapping[str, int]) -> bool:
         return all(total is None or charged[key] <= total for key, total in self.limits.total.items())
 
+    def reserve_planner_and_review(self, planner_id, planner, review_id, review, *, now_ms):
+        """Reserve two independent work attempts atomically, never joining an outstanding call.
+
+        Forecasts cannot bound provider overruns. For any finite allowance
+        retain the normal serial path, even if both forecasts appear to fit.
+        Both attempts stay unresolved on interruption, with distinct usage records.
+        """
+        request = _vector(review, "amounts")
+        self._validate_request("model", request)
+        if (not isinstance(review_id, str) or not review_id.strip()
+                or review_id == planner_id or review_id in self._reservations):
+            raise ValueError("budget_invalid:review_id")
+        self.reserve(planner_id, kind='model', amounts=planner, now_ms=now_ms)
+        if self.limits.elapsed_ms is not None or any(value is not None for value in self.limits.total.values()):
+            return False
+        self._reservations[review_id] = {"lane": "work", "kind": "model", "reserved": request,
+            "status": "reserved", "actual": None, "unknown_tokens": [], "outcome": None}
+        self.revision += 1
+        return True
+
     def reserve(self, reservation_id: str, *, kind: str, amounts: Mapping[str, int],
                 now_ms: int, lane: str = "work", cancelled: bool = False,
                 _synthetic_allow_settled_unknown: bool = False) -> int:
