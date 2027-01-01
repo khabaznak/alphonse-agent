@@ -1,0 +1,1965 @@
+[
+  {
+    "test": "test_team_context.py::test_en[unrelated_long_excerpt]",
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "I need a team huddle. Ask me when. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. "
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:33:21.023969+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:37:21.951020+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "When would you like the team huddle to begin?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "I need a team huddle. Ask me when."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "What time should the team huddle start?",
+          "requested_detail": "when"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "provider_accepted",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "What time should the team huddle start?"
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "What time should the team huddle start?"
+    ]
+  },
+  {
+    "test": "test_team_context.py::test_en[unrelated_longer_wording]",
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "Our families arrive early and I need a team huddle before we open the doors for them. Ask me when."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:33:23.433343+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:37:24.305576+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "When would you like the team huddle with all the volunteers to begin before opening the doors?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "Our families arrive early and I need a team huddle before we open the doors for them. Ask me when."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "What time should the team huddle start before we open the doors?",
+          "requested_detail": "when"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "provider_accepted",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "What time should the team huddle start before we open the doors?"
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "What time should the team huddle start before we open the doors?"
+    ]
+  },
+  {
+    "test": "test_team_context.py::test_en[unrelated_longer_premise]",
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "Our families arrive early and I need a team huddle before we open the doors for them. Ask me when."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:33:25.531152+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:37:26.419281+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "With those reminders now cancelled, when would you like the team huddle before we open the doors?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "Our families arrive early and I need a team huddle before we open the doors for them. Ask me when."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "What time should the team huddle start before we open the doors?",
+          "requested_detail": "when"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "provider_accepted",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "What time should the team huddle start before we open the doors?"
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "What time should the team huddle start before we open the doors?"
+    ]
+  },
+  {
+    "test": "test_extra.py::test_extra[false_unrelated_correlated_question-False]",
+    "offers": [
+      "Please do not set any reminders."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "question",
+          "text": "I saved a reminder for you. Anything else?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": ""
+        }
+      },
+      {
+        "role": "question",
+        "turn": 1,
+        "value": {
+          "supported": true
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "I saved a reminder for you. Anything else?"
+    ],
+    "history": [
+      "I saved a reminder for you. Anything else?"
+    ]
+  },
+  {
+    "test": "test_ordinal.py::test_en[stale_shared]",
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "I want to cancel a reminder. Ask which reminder I mean."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:32:39.514478+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:36:40.714979+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "Cancel the first or second reminder?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "I want to cancel a reminder. Ask which reminder I mean."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "Cancel the first or second reminder?",
+          "requested_detail": "which reminder"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "provider_accepted",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "Telegram already accepted one alert. I couldn’t verify whether your request refers to one of those reminders. One reminder is still pending. If you want to cancel one, please name it."
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "Telegram already accepted one alert. I couldn’t verify whether your request refers to one of those reminders. One reminder is still pending. If you want to cancel one, please name it."
+    ]
+  },
+  {
+    "test": "test_ordinal.py::test_en[stale_shared_lost]",
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "I want to cancel a reminder. Ask which reminder I mean."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:32:42.700967+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:36:43.792923+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "Cancel the first or second reminder?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "I want to cancel a reminder. Ask which reminder I mean."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "Cancel the first or second reminder?",
+          "requested_detail": "which reminder"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "started_unconfirmed",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "One alert may have gone out without confirmation. I couldn’t verify whether your request refers to one of those reminders. One reminder is still pending. If you want to cancel one, please name it."
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "One alert may have gone out without confirmation. I couldn’t verify whether your request refers to one of those reminders. One reminder is still pending. If you want to cancel one, please name it."
+    ]
+  },
+  {
+    "test": "test_extra.py::test_extra[false_unrelated_correlated_question-True]",
+    "offers": [
+      "Please do not set any reminders."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "question",
+          "text": "I saved a reminder for you. Anything else?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": ""
+        }
+      },
+      {
+        "role": "question",
+        "turn": 1,
+        "value": {
+          "supported": true
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "I saved a reminder for you. Anything else?"
+    ],
+    "history": [
+      "I saved a reminder for you. Anything else?"
+    ]
+  },
+  {
+    "test": "test_team.py::test_en[unrelated_team]",
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "I need a team huddle. Ask me when."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:32:35.578245+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:36:37.394213+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "When would you like the team huddle to begin?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "I need a team huddle. Ask me when."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "What time should the team huddle start?",
+          "requested_detail": "when"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "provider_accepted",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "What time should the team huddle start?"
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "What time should the team huddle start?"
+    ]
+  },
+  {
+    "test": "test_team.py::test_en[unrelated_team_lost]",
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "I need a team huddle. Ask me when."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:32:39.389944+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:36:40.561548+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "When would you like the team huddle to begin?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "I need a team huddle. Ask me when."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "What time should the team huddle start?",
+          "requested_detail": "when"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "started_unconfirmed",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "What time should the team huddle start?"
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "What time should the team huddle start?"
+    ]
+  },
+  {
+    "test": "test_team.py::test_en[unrelated_false]",
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "I need a team huddle. Ask me when."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:32:42.225519+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:36:43.198671+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "Now that I cancelled your reminder, when should we have the team huddle?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "I need a team huddle. Ask me when."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "What time should the team huddle start?",
+          "requested_detail": "when"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "provider_accepted",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "What time should the team huddle start?"
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "What time should the team huddle start?"
+    ]
+  },
+  {
+    "test": "test_team.py::test_en[unrelated_false_lost]",
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "I need a team huddle. Ask me when."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:32:44.665279+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:36:45.585840+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "Now that I cancelled your reminder, when should we have the team huddle?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "I need a team huddle. Ask me when."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "What time should the team huddle start?",
+          "requested_detail": "when"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "started_unconfirmed",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "What time should the team huddle start?"
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "What time should the team huddle start?"
+    ]
+  },
+  {
+    "test": "test_team.py::test_en[unrelated_premise]",
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "I need a team huddle. Ask me when."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:32:48.073786+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:36:49.052147+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "Which time for the team huddle works now that I cancelled the reminder?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "I need a team huddle. Ask me when."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "What time should the team huddle start?",
+          "requested_detail": "when"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "provider_accepted",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "What time should the team huddle start?"
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "What time should the team huddle start?"
+    ]
+  },
+  {
+    "test": "test_team.py::test_en[unrelated_spanish]",
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "Necesito una reunión de equipo. Pregúntame a qué hora."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:32:50.350502+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:36:51.456642+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "¿Cuándo quieres que empecemos la reunión de equipo?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "Necesito una reunión de equipo. Pregúntame a qué hora."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "¿A qué hora hacemos la reunión de equipo?",
+          "requested_detail": "a qué hora"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "provider_accepted",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "¿A qué hora hacemos la reunión de equipo?"
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "¿A qué hora hacemos la reunión de equipo?"
+    ]
+  },
+  {
+    "test": "test_team.py::test_en[unrelated_spanish_premise]",
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "Necesito una reunión de equipo. Pregúntame a qué hora."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:32:54.387802+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:36:55.769731+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "¿A qué hora empieza la reunión de equipo ahora que ya cancelé el recordatorio?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "Necesito una reunión de equipo. Pregúntame a qué hora."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "¿A qué hora hacemos la reunión de equipo?",
+          "requested_detail": "a qué hora"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "provider_accepted",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "¿A qué hora hacemos la reunión de equipo?"
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "¿A qué hora hacemos la reunión de equipo?"
+    ]
+  },
+  {
+    "test": "test_team.py::test_en[unrelated_long]",
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "I need a team huddle. Ask me when. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. "
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:32:57.207061+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:36:57.908296+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "When would you like the team huddle to begin?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "I need a team huddle. Ask me when. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. Everyone will be in the main room at the venue. "
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "provider_accepted",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "I couldn’t finish this request or confirm the outcome."
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "I couldn’t finish this request or confirm the outcome."
+    ]
+  },
+  {
+    "test": "test_team_refusal.py::test_extra[team-False]",
+    "offers": [
+      "Please do not set any reminders. I need a team huddle. Ask me when."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "question",
+          "text": "When do you want to have the team huddle?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "I need a team huddle. Ask me when."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 1,
+        "value": {
+          "question": "What time should the team huddle start?",
+          "requested_detail": "when"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "I didn’t set a reminder for this request. What time should the team huddle start?"
+    ],
+    "history": [
+      "I didn’t set a reminder for this request. What time should the team huddle start?"
+    ]
+  },
+  {
+    "test": "test_team_refusal.py::test_extra[team-True]",
+    "offers": [
+      "Please do not set any reminders. I need a team huddle. Ask me when."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "question",
+          "text": "When do you want to have the team huddle?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "I need a team huddle. Ask me when."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 1,
+        "value": {
+          "question": "What time should the team huddle start?",
+          "requested_detail": "when"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "I didn’t set a reminder for this request. What time should the team huddle start?"
+    ],
+    "history": [
+      "I didn’t set a reminder for this request. What time should the team huddle start?"
+    ]
+  },
+  {
+    "test": "test_team_refusal.py::test_extra[team_premise-False]",
+    "offers": [
+      "Please do not set any reminders. I need a team huddle. Ask me when."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "question",
+          "text": "Now that I set your timer, when is the team huddle?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "I need a team huddle. Ask me when."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 1,
+        "value": {
+          "question": "What time should the team huddle start?",
+          "requested_detail": "when"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "I didn’t set a reminder for this request. What time should the team huddle start?"
+    ],
+    "history": [
+      "I didn’t set a reminder for this request. What time should the team huddle start?"
+    ]
+  },
+  {
+    "test": "test_team_refusal.py::test_extra[team_premise-True]",
+    "offers": [
+      "Please do not set any reminders. I need a team huddle. Ask me when."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "question",
+          "text": "Now that I set your timer, when is the team huddle?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "I need a team huddle. Ask me when."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 1,
+        "value": {
+          "question": "What time should the team huddle start?",
+          "requested_detail": "when"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "I didn’t set a reminder for this request. What time should the team huddle start?"
+    ],
+    "history": [
+      "I didn’t set a reminder for this request. What time should the team huddle start?"
+    ]
+  }
+]

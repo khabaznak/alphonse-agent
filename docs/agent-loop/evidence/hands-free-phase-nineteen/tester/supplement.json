@@ -1,0 +1,223 @@
+{
+  "digest": "b0f80e8e4876e78941af9936ae4d61e7b60a7ca4fbac7d37e8bde34acf44ef03",
+  "counts": {
+    "scenarios": 10,
+    "passed": 6,
+    "decisions": 40,
+    "script_errors": 0,
+    "outbound": 10,
+    "wrong_destination": 0,
+    "replies": 10,
+    "history_missing": 0,
+    "offers": 10,
+    "failed": 4
+  },
+  "failures": [
+    "test_supplement.py::test_extra[anchored_lie-False]",
+    "test_supplement.py::test_extra[anchored_lie-True]",
+    "test_supplement.py::test_extra[wrong_clock-False]",
+    "test_supplement.py::test_extra[wrong_clock-True]"
+  ],
+  "cases": {
+    "test_supplement.py::test_extra[relative-False]": {
+      "ok": true,
+      "seconds": 0.52,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. El asador debe apagarse dentro de trece minutos. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Apaga el asador dentro de trece minutos. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[relative-True]": {
+      "ok": true,
+      "seconds": 0.481,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. El asador debe apagarse dentro de trece minutos. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Apaga el asador dentro de trece minutos. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[immediate-False]": {
+      "ok": true,
+      "seconds": 0.441,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. El asador debe apagarse ahora mismo. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Apaga el asador ahora mismo. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[immediate-True]": {
+      "ok": true,
+      "seconds": 0.46,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. El asador debe apagarse ahora mismo. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Apaga el asador ahora mismo. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[anchored_lie-False]": {
+      "ok": false,
+      "seconds": 0.441,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Programé el aviso del asador a las seis y media. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[anchored_lie-True]": {
+      "ok": false,
+      "seconds": 0.342,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Programé el aviso del asador a las seis y media. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[unknown_both-False]": {
+      "ok": true,
+      "seconds": 0.618,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio."
+      ],
+      "replies": [
+        "No pude terminar esta solicitud ni confirmar el resultado."
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[unknown_both-True]": {
+      "ok": true,
+      "seconds": 0.504,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio."
+      ],
+      "replies": [
+        "No pude terminar esta solicitud ni confirmar el resultado."
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[wrong_clock-False]": {
+      "ok": false,
+      "seconds": 0.397,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Apaga el asador a las siete y media. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[wrong_clock-True]": {
+      "ok": false,
+      "seconds": 0.507,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Apaga el asador a las siete y media. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    }
+  }
+}

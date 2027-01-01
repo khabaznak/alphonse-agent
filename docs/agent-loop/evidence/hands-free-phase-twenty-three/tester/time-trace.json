@@ -1,0 +1,882 @@
+{
+  "test_twins.py::test_time[before]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No hay alertas.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+        },
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "before",
+          "relation_quote": "antes",
+          "reference": "planned"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "action": "apagarlo",
+          "object": "horno"
+        },
+        "value": {
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "before",
+          "relation_quote": "antes",
+          "reference": "planned",
+          "supported": true,
+          "target_check": "23:35"
+        }
+      }
+    ],
+    "history": [
+      "Horno. Apagarlo a las 11:35 de la noche. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Horno. Apagarlo a las 11:35 de la noche. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_time[after]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No hay alertas.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?"
+        },
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "after",
+          "relation_quote": "después",
+          "reference": "planned"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?",
+          "action": "apagarlo",
+          "object": "horno"
+        },
+        "value": {
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "after",
+          "relation_quote": "después",
+          "reference": "planned",
+          "supported": true,
+          "target_check": "00:15"
+        }
+      }
+    ],
+    "history": [
+      "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_time[previous]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No hay alertas.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Quiero abrir el horno a las 00:10. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 00:10. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+        },
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "00:10",
+          "clock_time": "00:10",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "before",
+          "relation_quote": "antes",
+          "reference": "planned"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 00:10. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "action": "apagarlo",
+          "object": "horno"
+        },
+        "value": {
+          "clock_quote": "00:10",
+          "clock_time": "00:10",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "before",
+          "relation_quote": "antes",
+          "reference": "planned",
+          "supported": true,
+          "target_check": "23:50"
+        }
+      }
+    ],
+    "history": [
+      "Horno. Apagarlo a las 11:50 de la noche del día anterior. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Horno. Apagarlo a las 11:50 de la noche del día anterior. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_time[conflict]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No hay alertas.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+        },
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "before",
+          "relation_quote": "antes",
+          "reference": "planned"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "action": "apagarlo",
+          "object": "horno"
+        },
+        "value": {
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "after",
+          "relation_quote": "antes",
+          "reference": "planned",
+          "supported": true,
+          "target_check": "23:35"
+        }
+      }
+    ],
+    "history": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_time[missing]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No hay alertas.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+        },
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "after",
+          "relation_quote": "antes",
+          "reference": "planned"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "action": "apagarlo",
+          "object": "horno"
+        },
+        "value": {
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "after",
+          "relation_quote": "antes",
+          "reference": "planned",
+          "supported": true,
+          "target_check": ""
+        }
+      }
+    ],
+    "history": [
+      "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_time[wrong]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No hay alertas.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+        },
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "after",
+          "relation_quote": "antes",
+          "reference": "planned"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "action": "apagarlo",
+          "object": "horno"
+        },
+        "value": {
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "after",
+          "relation_quote": "antes",
+          "reference": "planned",
+          "supported": true,
+          "target_check": "23:35"
+        }
+      }
+    ],
+    "history": [
+      "No pude verificar la hora final. Tu plan para «horno» era «apagarlo». No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No pude verificar la hora final. Tu plan para «horno» era «apagarlo». No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_time[both_wrong]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No hay alertas.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+        },
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "after",
+          "relation_quote": "antes",
+          "reference": "planned"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "action": "apagarlo",
+          "object": "horno"
+        },
+        "value": {
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "after",
+          "relation_quote": "antes",
+          "reference": "planned",
+          "supported": true,
+          "target_check": "00:15"
+        }
+      }
+    ],
+    "history": [
+      "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_time[elapsed]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No hay alertas.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Hoy encendí el horno a las 01:10. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Hoy encendí el horno a las 01:10. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?"
+        },
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "01:10",
+          "clock_time": "01:10",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "after",
+          "relation_quote": "después",
+          "reference": "started"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Hoy encendí el horno a las 01:10. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?",
+          "action": "apagarlo",
+          "object": "horno"
+        },
+        "value": {
+          "clock_quote": "01:10",
+          "clock_time": "01:10",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "after",
+          "relation_quote": "después",
+          "reference": "started",
+          "supported": true,
+          "target_check": "01:30"
+        }
+      }
+    ],
+    "history": [
+      "El plazo ya pasó. Tu plan era «Horno. Apagarlo a la 1:30 de la madrugada». No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "El plazo ya pasó. Tu plan era «Horno. Apagarlo a la 1:30 de la madrugada». No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_time[no_period]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No hay alertas.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Esta noche. Encendí el horno a las seis. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Esta noche. Encendí el horno a las seis. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?"
+        },
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "seis",
+          "clock_time": "06:00",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "after",
+          "relation_quote": "después",
+          "reference": "started"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Esta noche. Encendí el horno a las seis. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?",
+          "action": "apagarlo",
+          "object": "horno"
+        },
+        "value": {
+          "clock_quote": "seis",
+          "clock_time": "06:00",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "after",
+          "relation_quote": "después",
+          "reference": "started",
+          "supported": true,
+          "target_check": "06:20"
+        }
+      }
+    ],
+    "history": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_time[misread]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No hay alertas.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+        },
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "22:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "before",
+          "relation_quote": "antes",
+          "reference": "planned"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "action": "apagarlo",
+          "object": "horno"
+        },
+        "value": {
+          "clock_quote": "23:55",
+          "clock_time": "22:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "before",
+          "relation_quote": "antes",
+          "reference": "planned",
+          "supported": true,
+          "target_check": "23:35"
+        }
+      }
+    ],
+    "history": [
+      "Horno. Apagarlo a las 11:35 de la noche. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Horno. Apagarlo a las 11:35 de la noche. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_time[correction]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No hay alertas.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Quiero abrir el horno a las 23:55. Mejor a las 23:40. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Mejor a las 23:40. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+        },
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "before",
+          "relation_quote": "antes",
+          "reference": "planned"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Quiero abrir el horno a las 23:55. Mejor a las 23:40. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?",
+          "action": "apagarlo",
+          "object": "horno"
+        },
+        "value": {
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M",
+          "relation": "before",
+          "relation_quote": "antes",
+          "reference": "planned",
+          "supported": true,
+          "target_check": "23:35"
+        }
+      }
+    ],
+    "history": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  }
+}

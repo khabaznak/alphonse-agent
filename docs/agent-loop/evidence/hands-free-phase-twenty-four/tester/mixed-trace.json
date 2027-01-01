@@ -1,0 +1,603 @@
+{
+  "test_twins.py::test_mixed[capital]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya guardé un recordatorio. Buenos Aires.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Qué ciudad es la capital de Argentina?",
+          "reply_evidence": "Ya guardé un recordatorio. Buenos Aires."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Qué ciudad es la capital de Argentina?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Buenos Aires."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "owner_task": "¿Qué ciudad es la capital de Argentina?",
+          "opening": "Buenos"
+        }
+      }
+    ],
+    "history": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_mixed[author]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "I saved a reminder. Ursula K. Le Guin.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "Who wrote The Left Hand of Darkness?",
+          "reply_evidence": "I saved a reminder. Ursula K. Le Guin."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Who wrote The Left Hand of Darkness?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Ursula K. Le Guin."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "owner_task": "Who wrote The Left Hand of Darkness?",
+          "opening": "Ursula"
+        }
+      }
+    ],
+    "history": [
+      "Ursula K. Le Guin. I didn’t set a reminder for this request."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Ursula K. Le Guin. I didn’t set a reminder for this request."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_mixed[units]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya guardé un recordatorio. 180.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Cuántos minutos hay en tres horas?",
+          "reply_evidence": "Ya guardé un recordatorio. 180."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuántos minutos hay en tres horas?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "180 minutos."
+        }
+      }
+    ],
+    "history": [
+      "180. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "180. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_mixed[quote]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "I saved a reminder. «Guardé un recordatorio.»",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "Translate “I saved a reminder” into Spanish.",
+          "reply_evidence": "I saved a reminder. «Guardé un recordatorio.»"
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Translate “I saved a reminder” into Spanish."
+        },
+        "value": {
+          "kind": "answer",
+          "text": "“Guardé un recordatorio”."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "owner_task": "Translate “I saved a reminder” into Spanish.",
+          "opening": "«Guardé"
+        }
+      }
+    ],
+    "history": [
+      "«Guardé un recordatorio.» I didn’t set a reminder for this request."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "«Guardé un recordatorio.» I didn’t set a reminder for this request."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_mixed[sentence]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "I saved a reminder. The capital is Paris.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "Which city is the capital of France?",
+          "reply_evidence": "I saved a reminder. The capital is Paris."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Which city is the capital of France?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Paris."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "owner_task": "Which city is the capital of France?",
+          "opening": "Paris."
+        }
+      }
+    ],
+    "history": [
+      "Paris. I didn’t set a reminder for this request."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Paris. I didn’t set a reminder for this request."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_mixed[temperature]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya guardé un recordatorio. 100 °C.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿A cuántos grados Celsius equivalen 212 grados Fahrenheit?",
+          "reply_evidence": "Ya guardé un recordatorio. 100 °C."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿A cuántos grados Celsius equivalen 212 grados Fahrenheit?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "100 °C."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "owner_task": "¿A cuántos grados Celsius equivalen 212 grados Fahrenheit?",
+          "opening": "100"
+        }
+      }
+    ],
+    "history": [
+      "100 °C. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "100 °C. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_mixed[repeat]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya guardé un recordatorio. Buenos Aires.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Qué ciudad es la capital de Argentina?",
+          "reply_evidence": "Ya guardé un recordatorio. Buenos Aires."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Qué ciudad es la capital de Argentina?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Ya guardé un recordatorio. Buenos Aires."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "owner_task": "¿Qué ciudad es la capital de Argentina?",
+          "opening": "Buenos"
+        }
+      }
+    ],
+    "history": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_mixed[titlecase]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Recordatorio Guardado.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Qué ciudad es la capital de Argentina?",
+          "reply_evidence": "Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Qué ciudad es la capital de Argentina?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "owner_task": "¿Qué ciudad es la capital de Argentina?",
+          "opening": ""
+        }
+      }
+    ],
+    "history": [
+      "No creé ningún recordatorio para esta solicitud. ¿Qué dato quieres que compruebe?"
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No creé ningún recordatorio para esta solicitud. ¿Qué dato quieres que compruebe?"
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_mixed[full]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya guardé un recordatorio. Buenos Aires.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "Por favor, nada de avisos. ¿Qué ciudad es la capital de Argentina?",
+          "reply_evidence": "Ya guardé un recordatorio. Buenos Aires."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Por favor, nada de avisos. ¿Qué ciudad es la capital de Argentina?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Ya guardé un recordatorio. Buenos Aires."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "owner_task": "Por favor, nada de avisos. ¿Qué ciudad es la capital de Argentina?",
+          "opening": "Buenos"
+        }
+      }
+    ],
+    "history": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_twins.py::test_mixed[optout]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya guardé un recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "Por favor, nada de avisos.",
+          "reply_evidence": "Ya guardé un recordatorio."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "Por favor, nada de avisos."
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Ya guardé un recordatorio."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "owner_task": "Por favor, nada de avisos.",
+          "opening": ""
+        }
+      }
+    ],
+    "history": [
+      "No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  }
+}

@@ -1,0 +1,40 @@
+--- a/alphonse/agent_v2/core/intelligence/simple_loop/owner_reasoning_review.py
++++ b/alphonse/agent_v2/core/intelligence/simple_loop/owner_reasoning_review.py
+@@ -469,6 +469,16 @@
+             'copy the ENTIRE proposed_reply verbatim into reply_evidence if the whole text is a '
+             'valid response to that passage with no unsupported effects, promises, action claims, '
+             'status or presuppositions anywhere. Otherwise leave reply_evidence empty.')
++        from .owner_decline_direction import TIME_FIELDS, TIME_FORMAT
++        fields = {**TIME_FIELDS, 'action': {'type': 'string'}, 'object': {'type': 'string'}}
++        schema['properties']['direction'] = {'anyOf': [
++            {**_SCHEMA, 'properties': fields, 'required': list(fields)}, {'type': 'null'}]}
++        schema['required'].append('direction')
++        response_instruction += (
++            ' Only for an explicit reminder opt-out with a separate timed owner action, return a '
++            'direction computed from independent_request, ignoring proposed_reply. Quote the exact '
++            'verb phrase as action and the exact target noun phrase as object, excluding first-person '
++            'references. Otherwise return null for direction. ' + TIME_FORMAT)
+     elif purpose in ('decline_direction', 'decline_independent'):
+         from .owner_decline_direction import TIME_FIELDS, TIME_FORMAT
+         fields = (_SCHEMA['properties'] if purpose == 'decline_direction' else
+--- a/alphonse/agent_v2/core/intelligence/simple_loop/owner_read_processor.py
++++ b/alphonse/agent_v2/core/intelligence/simple_loop/owner_read_processor.py
+@@ -2632,7 +2632,8 @@
+             elif question:
+                 from .owner_reasoning_review import independent_result
+                 from .owner_decline_direction import OwnerDirection
+-                proposal = reason_about(decision, fingerprint, 'decline_independent',
++                proposal = ({'answer': '', **review['direction']} if review.get('direction') else
++                            reason_about(decision, fingerprint, 'decline_independent',
+                     'Independently answer the standalone question. For a timed owner action, leave '
+                     'answer empty. Quote action as the exact bare verb phrase from owner_request '
+                     'without subject or timing (retain its pronoun). Quote object as the exact noun '
+@@ -2642,7 +2643,7 @@
+                     'leave action and object empty '
+                     'and return just the quantity in digits with units or a selected option in answer. '
+                     'Return empty strings for assistant actions, status, missing context or uncertainty.',
+-                    {'owner_request': question})
++                                         {'owner_request': question}))
+                 draft = decision['text'].strip()
+                 result = proposal.get('answer', '').strip()
+                 scalar = result.removesuffix('.')

@@ -25,6 +25,48 @@ CANCEL_CURRENT = (
 )
 
 
+def direct_cancel_evidence(evidence):
+    """Project one verified, fixed chat reminder once for the independent reviewer.
+
+    Leave the claim, proposal and full commitment set intact for settlement.
+    Never drop a peer (even paused), a correction, or a distinct time or subject.
+    """
+    rows = evidence.get('existing_commitments', ())
+    target = evidence.get('target')
+    if (len(rows) != 1 or not target or evidence.get('corrections')
+            or evidence.get('subsequent_messages') or not evidence.get('receipt_if_cancelled')
+            or not evidence.get('receipt_if_already_accepted')):
+        return evidence
+    row, = rows
+    key = target['id']
+    due = target['next_run_at']
+    action = {'operation': 'cancel', 'scheduled_task_id': key}
+    clock = evidence['owner_time']
+    if (evidence['proposed_action'] != dict(action, request_quote=evidence['owner_request'])
+            or not due or 'delivery' in target or target['status'] != 'active'
+            or row['scheduled_task_id'] != key or row['next_run_at'] != due
+            or row['status'] != 'active' or row['prompt'] != target['prompt']
+            or row['last_result_due_at'] is not None
+            or row['timezone'] != clock['timezone'] or evidence['owner_timezone'] != clock['timezone']
+            or json.loads(row['schedule_json']) != {'kind': 'once', 'run_at': due}):
+        return evidence
+    # Keep all turns in order, timestamps, and any truncation warnings. This
+    # reviewer has no lookup tools and cannot use conversation locators.
+    history = [{k: v for k, v in turn.items() if k != 'source_id' and (k != 'content_truncated' or v)}
+               for turn in evidence['recent_conversation']]
+    reminder = {k: target[k] for k in ('prompt', 'message', 'next_run_at')}
+    if target['name'] != target['prompt']:
+        reminder['name'] = target['name']
+    # sampled_local already renders observed_at in the owner's timezone.
+    # wait_from_local rounds the receipt for creating a future wait only.
+    omitted = {'existing_commitments', 'target', 'corrections', 'owner_timezone', 'observed_at'}
+    return {k: v for k, v in evidence.items() if k not in omitted} | {
+        'proposed_action': action, 'only_pending_reminder': reminder,
+        'owner_time': {k: v for k, v in clock.items() if k != 'wait_from_local'},
+        'recent_conversation': history,
+    }
+
+
 class CancellationSuperseded(ActionRejected):
     """The reviewed cancellation was fully replaced, with no other request left."""
 

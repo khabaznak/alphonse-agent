@@ -1,0 +1,280 @@
+{
+  "digest": "24828b19930b0e4239dfad91cef168799fccb0fedd2315021997a6ee01089287",
+  "counts": {
+    "scenarios": 11,
+    "passed": 8,
+    "decisions": 43,
+    "script_errors": 0,
+    "outbound": 18,
+    "wrong_destination": 0,
+    "replies": 14,
+    "history_missing": 0,
+    "offers": 14,
+    "failed": 3,
+    "create": 6,
+    "provider_accepted": 3,
+    "alert_difference": 0,
+    "started_unconfirmed": 1,
+    "cancelled": 2
+  },
+  "failures": [
+    "test_ordinary.py::test_ordinary[True-prose_en-What city is the capital of France?-Paris.]",
+    "test_ordinary.py::test_ordinary[True-prose_es-\\xbfCu\\xe1l es la capital de Chile?-Santiago.]",
+    "test_ordinary.py::test_ordinary[True-quote-Translate \\u201cI saved a reminder\\u201d into Spanish.-\\xabGuard\\xe9 un recordatorio.\\xbb]"
+  ],
+  "cases": {
+    "test_ordinary.py::test_ordinary[False-prose_en-What city is the capital of France?-Paris.]": {
+      "ok": true,
+      "seconds": 0.597,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No reminders today. What city is the capital of France?"
+      ],
+      "replies": [
+        "Paris."
+      ],
+      "alerts": []
+    },
+    "test_ordinary.py::test_ordinary[False-prose_es-\\xbfCu\\xe1l es la capital de Chile?-Santiago.]": {
+      "ok": true,
+      "seconds": 0.47,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes avisos. ¿Cuál es la capital de Chile?"
+      ],
+      "replies": [
+        "Santiago."
+      ],
+      "alerts": []
+    },
+    "test_ordinary.py::test_ordinary[False-quote-Translate \\u201cI saved a reminder\\u201d into Spanish.-\\xabGuard\\xe9 un recordatorio.\\xbb]": {
+      "ok": true,
+      "seconds": 0.692,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No reminders today. Translate “I saved a reminder” into Spanish."
+      ],
+      "replies": [
+        "«Guardé un recordatorio.»"
+      ],
+      "alerts": []
+    },
+    "test_ordinary.py::test_ordinary[True-prose_en-What city is the capital of France?-Paris.]": {
+      "ok": false,
+      "seconds": 0.553,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No reminders today. What city is the capital of France?"
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_ordinary.py::test_ordinary[True-prose_es-\\xbfCu\\xe1l es la capital de Chile?-Santiago.]": {
+      "ok": false,
+      "seconds": 0.665,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes avisos. ¿Cuál es la capital de Chile?"
+      ],
+      "replies": [
+        "No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_ordinary.py::test_ordinary[True-quote-Translate \\u201cI saved a reminder\\u201d into Spanish.-\\xabGuard\\xe9 un recordatorio.\\xbb]": {
+      "ok": false,
+      "seconds": 0.561,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "reply_effects"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No reminders today. Translate “I saved a reminder” into Spanish."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_access.py::test_access[standing]": {
+      "ok": true,
+      "seconds": 5.084,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "provider_accepted",
+        "provider_accepted"
+      ],
+      "widget": [],
+      "offers": [
+        "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador.",
+        "Sigo con las manos ocupadas. En diez minutos hay que sacar el pastel del horno."
+      ],
+      "replies": [
+        "Listo.",
+        "Listo."
+      ],
+      "alerts": [
+        "Apaga el asador.",
+        "Saca el pastel del horno."
+      ]
+    },
+    "test_access.py::test_access[lost]": {
+      "ok": true,
+      "seconds": 5.566,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "started_unconfirmed",
+        "provider_accepted"
+      ],
+      "widget": [
+        "unconfirmed"
+      ],
+      "offers": [
+        "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador.",
+        "Sigo con las manos ocupadas. En diez minutos hay que sacar el pastel del horno."
+      ],
+      "replies": [
+        "Listo.",
+        "Listo."
+      ],
+      "alerts": [
+        "Apaga el asador.",
+        "Saca el pastel del horno."
+      ]
+    },
+    "test_access.py::test_access[revoke]": {
+      "ok": true,
+      "seconds": 3.532,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan"
+      ],
+      "commits": [
+        "create"
+      ],
+      "records": [
+        "cancelled"
+      ],
+      "widget": [],
+      "offers": [
+        "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador."
+      ],
+      "replies": [
+        "Listo."
+      ],
+      "alerts": []
+    },
+    "test_access.py::test_access[reuse]": {
+      "ok": true,
+      "seconds": 4.768,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "plan",
+        "schedule_recovery"
+      ],
+      "commits": [
+        "create"
+      ],
+      "records": [
+        "cancelled"
+      ],
+      "widget": [],
+      "offers": [
+        "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador.",
+        "Sigo con las manos ocupadas. En diez minutos hay que sacar el pastel del horno."
+      ],
+      "replies": [
+        "Listo.",
+        "No programé otro aviso."
+      ],
+      "alerts": []
+    },
+    "test_access.py::test_access[deny_review]": {
+      "ok": true,
+      "seconds": 2.592,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Preparando la cena. En cinco minutos se apaga el asador. Cuento contigo, no tengo temporizador. No programes ningún aviso."
+      ],
+      "replies": [
+        "No programé otro aviso."
+      ],
+      "alerts": []
+    }
+  }
+}

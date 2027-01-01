@@ -8,7 +8,7 @@ import pytest
 from alphonse.agent_v2.core.inference.models import InferenceResult, ModelProfile
 from alphonse.agent_v2.core.inference.openai_codex import OpenAICodexProviderConfig
 from alphonse.agent_v2.core.inference.router import InferenceRouter
-from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_cancel import sole_active_target
+from alphonse.agent_v2.core.intelligence.simple_loop.owner_schedule_cancel import direct_cancel_evidence, sole_active_target
 from alphonse.agent_v2.evaluation import dojo_telegram_reminder as dojo
 from alphonse.agent_v2.evaluation.dojo_reminder_clarification import Owner
 from alphonse.agent_v2.evaluation.dojo_reminder_history import _wait
@@ -109,3 +109,36 @@ def test_receipt_requires_exactly_one_active_target_and_no_runnable_peers():
     assert not sole_active_target([paused], 'b')
     assert not sole_active_target([active, dict(paused, next_run_at='unexpected')], 'a')
     assert not sole_active_target([active, dict(paused, status='unknown')], 'a')
+
+
+def test_direct_projection_keeps_context_and_only_removes_matching_work():
+    due = '2026-12-28T19:00:00+00:00'
+    request = 'Me dijo “cancela el aviso de la cena”. No lo canceles.'
+    row = dict(scheduled_task_id='a', prompt='Avísame de la cena.', next_run_at=due, status='active',
+               last_result_due_at=None, timezone='UTC', schedule_json=json.dumps(dict(kind='once', run_at=due)))
+    target = dict(id='a', prompt=row['prompt'], name='Cocina', next_run_at=due,
+                  message='Revisar cena.', status='active')
+    action = dict(operation='cancel', scheduled_task_id='a', request_quote=request)
+    evidence = dict(owner_request=request, proposed_action=action, target=target, existing_commitments=[row],
+                    owner_timezone='UTC', owner_time=dict(timezone='UTC', sampled_local=due),
+                    recent_conversation=[dict(role='user', content='Espera…', content_truncated=True)],
+                    receipt_if_cancelled='Cancelé.', receipt_if_already_accepted='Ya era tarde.')
+    projection = direct_cancel_evidence(evidence)
+    assert projection['owner_request'] == request
+    assert projection['only_pending_reminder']['name'] == 'Cocina'
+    assert projection['recent_conversation'] == evidence['recent_conversation']
+    assert 'existing_commitments' not in projection
+    assert evidence['proposed_action']['request_quote'] == request
+    for changed in (
+        dict(corrections=['No lo canceles.']),
+        dict(subsequent_messages=['Espera.']),
+        dict(proposed_action=dict(action, request_quote='cancela el aviso de la cena')),
+        dict(target=dict(target, delivery='accepted')),
+        dict(target=dict(target, id='b')),
+        dict(existing_commitments=[row, dict(row, status='paused')]),
+        dict(existing_commitments=[dict(row, prompt='Otro aviso')]),
+        dict(existing_commitments=[dict(row, timezone='Europe/Madrid')]),
+        dict(existing_commitments=[dict(row, schedule_json=json.dumps(dict(kind='daily')))]),
+    ):
+        full = evidence | changed
+        assert direct_cancel_evidence(full) is full

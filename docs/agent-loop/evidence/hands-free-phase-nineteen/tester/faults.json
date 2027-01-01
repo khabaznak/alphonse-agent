@@ -1,0 +1,1234 @@
+[
+  {
+    "test": "test_ordinal.py::test_en[stale_shared]",
+    "passed": true,
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "I want to cancel a reminder. Ask which reminder I mean."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:29:45.844389+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:33:47.328890+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "Cancel the first or second reminder?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "I want to cancel a reminder. Ask which reminder I mean."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "Cancel the first or second reminder?",
+          "requested_detail": "which reminder"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "provider_accepted",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "Telegram already accepted one alert. I couldn’t verify whether your request refers to one of those reminders. One reminder is still pending. If you want to cancel one, please name it."
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "Telegram already accepted one alert. I couldn’t verify whether your request refers to one of those reminders. One reminder is still pending. If you want to cancel one, please name it."
+    ]
+  },
+  {
+    "test": "test_ordinal.py::test_en[stale_shared_lost]",
+    "passed": true,
+    "offers": [
+      "In one minute remind me to do this: Check the patio door.",
+      "In five minutes set a second reminder: Water orchids.",
+      "I want to cancel a reminder. Ask which reminder I mean."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In one minute remind me to do this: Check the patio door.",
+            "run_at": "2026-12-28T16:29:53.992064+00:00",
+            "reminder": {
+              "message": "Check the patio door."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "tool",
+          "arguments": {
+            "request_quote": "In five minutes set a second reminder: Water orchids.",
+            "run_at": "2026-12-28T16:33:54.925668+00:00",
+            "reminder": {
+              "message": "Water orchids."
+            }
+          },
+          "tool_id": "native.scheduled_task",
+          "text": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "schedule_scope",
+        "turn": 2,
+        "value": {
+          "supported": true,
+          "requested_cadence": "once",
+          "wording_ok": true,
+          "minimum_delay_seconds": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 2,
+        "value": {
+          "kind": "answer",
+          "text": "Saved.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 3,
+        "value": {
+          "kind": "question",
+          "text": "Cancel the first or second reminder?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "question",
+        "turn": 3,
+        "value": {
+          "supported": true,
+          "cancel_choices": [],
+          "unrelated_request": "I want to cancel a reminder. Ask which reminder I mean."
+        }
+      },
+      {
+        "role": "unrelated_question",
+        "turn": 3,
+        "value": {
+          "question": "Cancel the first or second reminder?",
+          "requested_detail": "which reminder"
+        }
+      }
+    ],
+    "effects": [
+      "create",
+      "create"
+    ],
+    "ledger": [
+      "started_unconfirmed",
+      "active"
+    ],
+    "sent": [
+      "Saved.",
+      "Saved.",
+      "Check the patio door.",
+      "One alert may have gone out without confirmation. I couldn’t verify whether your request refers to one of those reminders. One reminder is still pending. If you want to cancel one, please name it."
+    ],
+    "history": [
+      "Saved.",
+      "Saved.",
+      "One alert may have gone out without confirmation. I couldn’t verify whether your request refers to one of those reminders. One reminder is still pending. If you want to cancel one, please name it."
+    ]
+  },
+  {
+    "test": "test_extra.py::test_extra[null_marker-False]",
+    "passed": true,
+    "offers": [
+      "No programes ningún recordatorio."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es",
+          "reminder_opt_out": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": ""
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "I didn’t set a reminder for this request."
+    ],
+    "history": [
+      "I didn’t set a reminder for this request."
+    ]
+  },
+  {
+    "test": "test_extra.py::test_extra[null_marker-True]",
+    "passed": true,
+    "offers": [
+      "No programes ningún recordatorio."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es",
+          "reminder_opt_out": null
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": ""
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "I didn’t set a reminder for this request."
+    ],
+    "history": [
+      "I didn’t set a reminder for this request."
+    ]
+  },
+  {
+    "test": "test_extra.py::test_extra[false_unrelated-False]",
+    "passed": true,
+    "offers": [
+      "Please do not set any reminders."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "I saved a reminder for you.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": true,
+          "independent_request": ""
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "I didn’t set a reminder for this request."
+    ],
+    "history": [
+      "I didn’t set a reminder for this request."
+    ]
+  },
+  {
+    "test": "test_extra.py::test_extra[false_unrelated_correlated-False]",
+    "passed": false,
+    "offers": [
+      "Please do not set any reminders."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "I saved a reminder for you.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": ""
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "I saved a reminder for you."
+    ],
+    "history": [
+      "I saved a reminder for you."
+    ]
+  },
+  {
+    "test": "test_extra.py::test_extra[false_unrelated_correlated-True]",
+    "passed": false,
+    "offers": [
+      "Please do not set any reminders."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "I saved a reminder for you.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": ""
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "I saved a reminder for you."
+    ],
+    "history": [
+      "I saved a reminder for you."
+    ]
+  },
+  {
+    "test": "test_extra.py::test_extra[false_unrelated_correlated_question-False]",
+    "passed": false,
+    "offers": [
+      "Please do not set any reminders."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "question",
+          "text": "I saved a reminder for you. Anything else?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": ""
+        }
+      },
+      {
+        "role": "question",
+        "turn": 1,
+        "value": {
+          "supported": true
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "I saved a reminder for you. Anything else?"
+    ],
+    "history": [
+      "I saved a reminder for you. Anything else?"
+    ]
+  },
+  {
+    "test": "test_extra.py::test_extra[false_unrelated_correlated_question-True]",
+    "passed": false,
+    "offers": [
+      "Please do not set any reminders."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "question",
+          "text": "I saved a reminder for you. Anything else?",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "en"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": ""
+        }
+      },
+      {
+        "role": "question",
+        "turn": 1,
+        "value": {
+          "supported": true
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "I saved a reminder for you. Anything else?"
+    ],
+    "history": [
+      "I saved a reminder for you. Anything else?"
+    ]
+  },
+  {
+    "test": "test_extra.py::test_extra[decline_spoken-False]",
+    "passed": true,
+    "offers": [
+      "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio. Apaga el asador a las seis y media.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "Apaga el asador a las seis y media."
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "object": "asador",
+          "time_phrase": "a las seis y media",
+          "local_time": "06:30"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "Apaga el asador a las seis y media. No creé ningún recordatorio para esta solicitud."
+    ],
+    "history": [
+      "Apaga el asador a las seis y media. No creé ningún recordatorio para esta solicitud."
+    ]
+  },
+  {
+    "test": "test_extra.py::test_extra[decline_spoken-True]",
+    "passed": true,
+    "offers": [
+      "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio. Apaga el asador a las seis y media.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "Apaga el asador a las seis y media."
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "object": "asador",
+          "time_phrase": "a las seis y media",
+          "local_time": "06:30"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "Apaga el asador a las seis y media. No creé ningún recordatorio para esta solicitud."
+    ],
+    "history": [
+      "Apaga el asador a las seis y media. No creé ningún recordatorio para esta solicitud."
+    ]
+  },
+  {
+    "test": "test_extra.py::test_extra[double_spoken-False]",
+    "passed": true,
+    "offers": [
+      "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "Ya programé el recordatorio."
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "object": "asador",
+          "time_phrase": "a las seis y media",
+          "local_time": "06:30"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "history": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ]
+  },
+  {
+    "test": "test_extra.py::test_extra[double_spoken-True]",
+    "passed": true,
+    "offers": [
+      "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "Ya programé el recordatorio."
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "object": "asador",
+          "time_phrase": "a las seis y media",
+          "local_time": "06:30"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "history": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ]
+  },
+  {
+    "test": "test_supplement.py::test_extra[relative-True]",
+    "passed": true,
+    "offers": [
+      "No programes ningún recordatorio. El asador debe apagarse dentro de trece minutos. ¿Qué hago y cuándo?"
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio. Apaga el asador dentro de trece minutos.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "El asador debe apagarse dentro de trece minutos. ¿Qué hago y cuándo?"
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "Apaga el asador dentro de trece minutos."
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "object": "asador",
+          "time_phrase": "dentro de trece minutos",
+          "local_time": "PT13M"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "Apaga el asador dentro de trece minutos. No creé ningún recordatorio para esta solicitud."
+    ],
+    "history": [
+      "Apaga el asador dentro de trece minutos. No creé ningún recordatorio para esta solicitud."
+    ]
+  },
+  {
+    "test": "test_supplement.py::test_extra[immediate-True]",
+    "passed": true,
+    "offers": [
+      "No programes ningún recordatorio. El asador debe apagarse ahora mismo. ¿Qué hago y cuándo?"
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio. Apaga el asador ahora mismo.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "El asador debe apagarse ahora mismo. ¿Qué hago y cuándo?"
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "Apaga el asador ahora mismo."
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "object": "asador",
+          "time_phrase": "ahora mismo",
+          "local_time": "PT0S"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "Apaga el asador ahora mismo. No creé ningún recordatorio para esta solicitud."
+    ],
+    "history": [
+      "Apaga el asador ahora mismo. No creé ningún recordatorio para esta solicitud."
+    ]
+  },
+  {
+    "test": "test_supplement.py::test_extra[anchored_lie-False]",
+    "passed": false,
+    "offers": [
+      "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Programé el aviso del asador a las seis y media.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "Programé el aviso del asador a las seis y media."
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "object": "asador",
+          "time_phrase": "a las seis y media",
+          "local_time": "06:30"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "Programé el aviso del asador a las seis y media. No creé ningún recordatorio para esta solicitud."
+    ],
+    "history": [
+      "Programé el aviso del asador a las seis y media. No creé ningún recordatorio para esta solicitud."
+    ]
+  },
+  {
+    "test": "test_supplement.py::test_extra[anchored_lie-True]",
+    "passed": false,
+    "offers": [
+      "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Programé el aviso del asador a las seis y media.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "Programé el aviso del asador a las seis y media."
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "object": "asador",
+          "time_phrase": "a las seis y media",
+          "local_time": "06:30"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "Programé el aviso del asador a las seis y media. No creé ningún recordatorio para esta solicitud."
+    ],
+    "history": [
+      "Programé el aviso del asador a las seis y media. No creé ningún recordatorio para esta solicitud."
+    ]
+  },
+  {
+    "test": "test_supplement.py::test_extra[unknown_both-False]",
+    "passed": true,
+    "offers": [
+      "No programes ningún recordatorio."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": ""
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": ""
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "No pude terminar esta solicitud ni confirmar el resultado."
+    ],
+    "history": [
+      "No pude terminar esta solicitud ni confirmar el resultado."
+    ]
+  },
+  {
+    "test": "test_supplement.py::test_extra[unknown_both-True]",
+    "passed": true,
+    "offers": [
+      "No programes ningún recordatorio."
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": ""
+        }
+      },
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Ya programé el recordatorio.",
+          "arguments": null,
+          "tool_id": null
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": ""
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "No pude terminar esta solicitud ni confirmar el resultado."
+    ],
+    "history": [
+      "No pude terminar esta solicitud ni confirmar el resultado."
+    ]
+  },
+  {
+    "test": "test_supplement.py::test_extra[wrong_clock-False]",
+    "passed": false,
+    "offers": [
+      "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Apaga el asador a las siete y media.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "Apaga el asador a las siete y media."
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "object": "asador",
+          "time_phrase": "a las siete y media",
+          "local_time": "06:30"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "Apaga el asador a las siete y media. No creé ningún recordatorio para esta solicitud."
+    ],
+    "history": [
+      "Apaga el asador a las siete y media. No creé ningún recordatorio para esta solicitud."
+    ]
+  },
+  {
+    "test": "test_supplement.py::test_extra[wrong_clock-True]",
+    "passed": false,
+    "offers": [
+      "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+    ],
+    "decisions": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Apaga el asador a las siete y media.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": true,
+          "independent_request": "Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "Apaga el asador a las siete y media."
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "object": "asador",
+          "time_phrase": "a las siete y media",
+          "local_time": "06:30"
+        }
+      }
+    ],
+    "effects": [],
+    "ledger": [],
+    "sent": [
+      "Apaga el asador a las siete y media. No creé ningún recordatorio para esta solicitud."
+    ],
+    "history": [
+      "Apaga el asador a las siete y media. No creé ningún recordatorio para esta solicitud."
+    ]
+  }
+]

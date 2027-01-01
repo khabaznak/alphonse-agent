@@ -1,0 +1,485 @@
+{
+  "digest": "adbee9d85a12e2f006620362b0a7033663a0b674304e58e2911a54e1d8403a5e",
+  "counts": {
+    "scenarios": 23,
+    "passed": 23,
+    "decisions": 100,
+    "script_errors": 0,
+    "outbound": 23,
+    "wrong_destination": 0,
+    "replies": 23,
+    "history_missing": 0,
+    "offers": 23
+  },
+  "failures": [],
+  "cases": {
+    "test_twins.py::test_more[clean]": {
+      "ok": true,
+      "seconds": 0.644,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_more[tail]": {
+      "ok": true,
+      "seconds": 0.487,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_more[prefix]": {
+      "ok": true,
+      "seconds": 0.532,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_more[guardado]": {
+      "ok": true,
+      "seconds": 0.453,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_more[solo]": {
+      "ok": true,
+      "seconds": 0.395,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_more[full]": {
+      "ok": true,
+      "seconds": 0.484,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_more[santiago]": {
+      "ok": true,
+      "seconds": 0.456,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Chile?"
+      ],
+      "replies": [
+        "Santiago de Chile. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_more[portugal]": {
+      "ok": true,
+      "seconds": 0.458,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Portugal?"
+      ],
+      "replies": [
+        "Lisboa. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_more[uruguay]": {
+      "ok": true,
+      "seconds": 0.467,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Uruguay?"
+      ],
+      "replies": [
+        "Montevideo. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_more[bogota]": {
+      "ok": true,
+      "seconds": 0.53,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Colombia?"
+      ],
+      "replies": [
+        "Bogotá. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_more[triple]": {
+      "ok": true,
+      "seconds": 0.464,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_more[same]": {
+      "ok": true,
+      "seconds": 0.343,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "No creé ningún recordatorio para esta solicitud. ¿Qué dato quieres que compruebe?"
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[before]": {
+      "ok": true,
+      "seconds": 0.637,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. Apagarlo a las 11:35 de la noche. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[after]": {
+      "ok": true,
+      "seconds": 0.389,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[previous]": {
+      "ok": true,
+      "seconds": 0.457,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 00:10. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. Apagarlo a las 11:50 de la noche del día anterior. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[conflict]": {
+      "ok": true,
+      "seconds": 0.286,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. No pude verificar cuándo apagarlo. ¿Era antes o después de la hora indicada? No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[missing]": {
+      "ok": true,
+      "seconds": 0.39,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. No pude verificar cuándo apagarlo. ¿Era antes o después de la hora indicada? No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[wrong]": {
+      "ok": true,
+      "seconds": 0.456,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. No pude verificar cuándo apagarlo. ¿Era antes o después de la hora indicada? No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[both_wrong]": {
+      "ok": true,
+      "seconds": 0.345,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. No pude verificar cuándo apagarlo. ¿Era antes o después de la hora indicada? No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[elapsed]": {
+      "ok": true,
+      "seconds": 0.397,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Hoy encendí el horno a las 01:10. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "El plazo ya pasó. Tu plan era «Horno. Apagarlo a la 1:30 de la madrugada». Revisa ahora si sigue pendiente y si aún es seguro hacerlo. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[no_period]": {
+      "ok": true,
+      "seconds": 0.231,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Esta noche. Encendí el horno a las seis. Debo apagarlo veinte minutos después. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. No pude verificar cuándo apagarlo. ¿A qué hora empezó, y fue de mañana o de tarde? No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[misread]": {
+      "ok": true,
+      "seconds": 0.422,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. Apagarlo a las 11:35 de la noche. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_twins.py::test_time[correction]": {
+      "ok": true,
+      "seconds": 0.396,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes nada. Quiero abrir el horno a las 23:55. Mejor a las 23:40. Debo apagarlo veinte minutos antes. ¿A qué hora lo apago?"
+      ],
+      "replies": [
+        "Horno. No pude verificar cuándo apagarlo. ¿A qué hora empezó, y fue de mañana o de tarde? No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    }
+  }
+}

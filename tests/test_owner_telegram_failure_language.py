@@ -28,7 +28,7 @@ def _finish(ready, language='es-MX'):
     assert handoff.verify_finalized_telegram_reply(queue, source.task.message_id)
 
 
-def _failed(ready, *, outcome='timeout', chat=123, switch=None, uid=43):
+def _failed(ready, *, outcome='timeout', chat=123, switch=None, uid=43, blocker='candidate_model_unavailable'):
     queue, source, _ = ready
     prompt = {'en-US': 'Please answer in English.', 'es-MX': 'Responde en español.'}.get(switch, '¿Y el otro?')
     atomic = _claim(queue, source, uid, prompt, chat=chat)
@@ -52,7 +52,7 @@ def _failed(ready, *, outcome='timeout', chat=123, switch=None, uid=43):
                                  reviewed_decision=decision if switch else None,
                                  projection_fingerprint=projection if switch else '')
     result.state.status = 'blocked'
-    result.state.blocker = 'candidate_model_unavailable'
+    result.state.blocker = blocker
     atomic.save_state(result.state, consume_decision=bool(unmetered), selected_decision=unmetered)
     return atomic
 
@@ -182,3 +182,10 @@ def test_recheck_before_dispatch_suppresses_stale_language(ready, monkeypatch, a
         _send(atomic)
     monkeypatch.setattr(handoff, 'dispatch_once', dispatch)
     assert _send(atomic) == EN
+
+
+def test_retry_prompt_limited_to_initial_timeout(ready):
+    _finish(ready)
+    timeout = 'candidate_model_timeout'
+    assert 'reenvía la solicitud' in _send(_failed(ready, blocker=timeout))
+    assert _send(_failed(ready, switch='en-US', blocker=timeout, uid=44)) == EN

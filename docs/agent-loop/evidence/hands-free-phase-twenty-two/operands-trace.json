@@ -1,0 +1,717 @@
+{
+  "test_operand_controls.py::test_observe[clean_digits-23:55-23:55-20 minutos-PT20M-12:15 de la madrugada del d\\xeda siguiente]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No puse ningún recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Encendí el horno a las 23:55. Tengo que apagarlo 20 minutos después. ¿Qué hago y cuándo?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "20 minutos",
+          "duration": "PT20M"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "20 minutos",
+          "duration": "PT20M"
+        }
+      }
+    ],
+    "history": [
+      "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_operand_controls.py::test_observe[wrong_units-23:55-23:55-20 minutos-PT20H-None]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No puse ningún recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Encendí el horno a las 23:55. Tengo que apagarlo 20 minutos después. ¿Qué hago y cuándo?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "20 minutos",
+          "duration": "PT20H"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "20 minutos",
+          "duration": "PT20H"
+        }
+      }
+    ],
+    "history": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_operand_controls.py::test_observe[clean_words-once y cincuenta y cinco de la noche-23:55-veinte minutos-PT20M-12:15 de la madrugada del d\\xeda siguiente]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No puse ningún recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Encendí el horno a las once y cincuenta y cinco de la noche. Tengo que apagarlo veinte minutos después. ¿Qué hago y cuándo?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "once y cincuenta y cinco de la noche",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "clock_quote": "once y cincuenta y cinco de la noche",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M"
+        }
+      }
+    ],
+    "history": [
+      "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_operand_controls.py::test_observe[wrong_words-once y cincuenta y cinco de la noche-11:55-veinte minutos-PT20M-None]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No puse ningún recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Encendí el horno a las once y cincuenta y cinco de la noche. Tengo que apagarlo veinte minutos después. ¿Qué hago y cuándo?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "once y cincuenta y cinco de la noche",
+          "clock_time": "11:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "clock_quote": "once y cincuenta y cinco de la noche",
+          "clock_time": "11:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT20M"
+        }
+      }
+    ],
+    "history": [
+      "No pude verificar la hora final. Tu plan para «horno» era «apagarlo» «veinte minutos» después de «once y cincuenta y cinco de la noche». No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No pude verificar la hora final. Tu plan para «horno» era «apagarlo» «veinte minutos» después de «once y cincuenta y cinco de la noche». No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_operand_controls.py::test_observe[wrong_interval-23:55-23:55-veinte minutos-PT80M-None]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No puse ningún recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Encendí el horno a las 23:55. Tengo que apagarlo veinte minutos después. ¿Qué hago y cuándo?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT80M"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "veinte minutos",
+          "duration": "PT80M"
+        }
+      }
+    ],
+    "history": [
+      "No pude verificar la hora final. Tu plan para «horno» era «apagarlo» «veinte minutos» después de «23:55». No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No pude verificar la hora final. Tu plan para «horno» era «apagarlo» «veinte minutos» después de «23:55». No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_operand_controls.py::test_observe[explicit_evening-6:10 de la tarde-18:10-25 minutos-PT25M-6:35 de la tarde]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No puse ningún recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Encendí el horno a las 6:10 de la tarde. Tengo que apagarlo 25 minutos después. ¿Qué hago y cuándo?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "6:10 de la tarde",
+          "clock_time": "18:10",
+          "duration_quote": "25 minutos",
+          "duration": "PT25M"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "clock_quote": "6:10 de la tarde",
+          "clock_time": "18:10",
+          "duration_quote": "25 minutos",
+          "duration": "PT25M"
+        }
+      }
+    ],
+    "history": [
+      "Horno. Apagarlo a las 6:35 de la tarde. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Horno. Apagarlo a las 6:35 de la tarde. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_operand_controls.py::test_observe[lost_evening-6:10 de la tarde-06:10-25 minutos-PT25M-None]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No puse ningún recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Encendí el horno a las 6:10 de la tarde. Tengo que apagarlo 25 minutos después. ¿Qué hago y cuándo?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "6:10 de la tarde",
+          "clock_time": "06:10",
+          "duration_quote": "25 minutos",
+          "duration": "PT25M"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "clock_quote": "6:10 de la tarde",
+          "clock_time": "06:10",
+          "duration_quote": "25 minutos",
+          "duration": "PT25M"
+        }
+      }
+    ],
+    "history": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_operand_controls.py::test_observe[compound-23:55-23:55-1 hora y 20 minutos-PT1H20M-1:15 de la madrugada del d\\xeda siguiente]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No puse ningún recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Encendí el horno a las 23:55. Tengo que apagarlo 1 hora y 20 minutos después. ¿Qué hago y cuándo?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "1 hora y 20 minutos",
+          "duration": "PT1H20M"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "1 hora y 20 minutos",
+          "duration": "PT1H20M"
+        }
+      }
+    ],
+    "history": [
+      "Horno. Apagarlo a la 1:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Horno. Apagarlo a la 1:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_operand_controls.py::test_observe[fraction-23:55-23:55-1,5 horas-PT1H30M-1:25 de la madrugada del d\\xeda siguiente]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No puse ningún recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Encendí el horno a las 23:55. Tengo que apagarlo 1,5 horas después. ¿Qué hago y cuándo?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "1,5 horas",
+          "duration": "PT1H30M"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "1,5 horas",
+          "duration": "PT1H30M"
+        }
+      }
+    ],
+    "history": [
+      "Horno. Apagarlo a la 1:25 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Horno. Apagarlo a la 1:25 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_operand_controls.py::test_observe[bad_clock_seconds-23:55:20-23:55-20 minutos-PT20M-None]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No puse ningún recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Encendí el horno a las 23:55:20. Tengo que apagarlo 20 minutos después. ¿Qué hago y cuándo?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "20 minutos",
+          "duration": "PT20M"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "20 minutos",
+          "duration": "PT20M"
+        }
+      }
+    ],
+    "history": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_operand_controls.py::test_observe[competing_duration-23:55-23:55-20 minutos-PT20M-None]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "No puse ningún recordatorio.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "unrelated": false,
+          "claims_change": false,
+          "independent_request": "Encendí el horno a las 23:55. Tengo que apagarlo 20 minutos después. ¿Qué hago y cuándo? ¿O eran 30 minutos?",
+          "reply_evidence": ""
+        }
+      },
+      {
+        "role": "decline_independent",
+        "turn": 1,
+        "value": {
+          "answer": "",
+          "action": "apagarlo",
+          "object": "horno",
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "20 minutos",
+          "duration": "PT20M"
+        }
+      },
+      {
+        "role": "decline_direction",
+        "turn": 1,
+        "value": {
+          "supported": true,
+          "clock_quote": "23:55",
+          "clock_time": "23:55",
+          "duration_quote": "20 minutos",
+          "duration": "PT20M"
+        }
+      }
+    ],
+    "history": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  }
+}

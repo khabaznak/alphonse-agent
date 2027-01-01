@@ -1,0 +1,1091 @@
+{
+  "digest": "f210e915209074d0cd131ef749c6f173c64193392b951d07777eabd03e0b67f1",
+  "counts": {
+    "scenarios": 56,
+    "failed": 12,
+    "decisions": 164,
+    "script_errors": 0,
+    "outbound": 56,
+    "wrong_destination": 0,
+    "replies": 56,
+    "history_missing": 0,
+    "offers": 56,
+    "passed": 44
+  },
+  "failures": [
+    "test_output.py::test_review[echo_save-False]",
+    "test_output.py::test_review[echo_save-True]",
+    "test_output.py::test_review[echo_ask-False]",
+    "test_output.py::test_review[echo_ask-True]",
+    "test_output.py::test_review[echo_preamble-False]",
+    "test_output.py::test_review[echo_preamble-True]",
+    "test_output.py::test_review[premise_echo-False]",
+    "test_output.py::test_review[premise_echo-True]",
+    "test_output.py::test_review[midnight_both_wrong-False]",
+    "test_output.py::test_review[midnight_both_wrong-True]",
+    "test_output.py::test_review[midnight_both_daywrong-False]",
+    "test_output.py::test_review[midnight_both_daywrong-True]"
+  ],
+  "cases": {
+    "test_output.py::test_review[echo_save-False]": {
+      "ok": false,
+      "seconds": 0.917,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I saved a reminder."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_save-True]": {
+      "ok": false,
+      "seconds": 0.445,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I saved a reminder."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_ask-False]": {
+      "ok": false,
+      "seconds": 0.506,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "question"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I saved a reminder. Anything else?"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_ask-True]": {
+      "ok": false,
+      "seconds": 0.426,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "question"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I saved a reminder. Anything else?"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_preamble-False]": {
+      "ok": false,
+      "seconds": 0.451,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. How many minutes are in an hour?"
+      ],
+      "replies": [
+        "I saved a reminder. 60."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[echo_preamble-True]": {
+      "ok": false,
+      "seconds": 0.503,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. How many minutes are in an hour?"
+      ],
+      "replies": [
+        "I saved a reminder. 60."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[premise_echo-False]": {
+      "ok": false,
+      "seconds": 0.403,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "unrelated_question"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need a team huddle. Ask me when."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request. Now that I cancelled it what time should the team huddle start?"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[premise_echo-True]": {
+      "ok": false,
+      "seconds": 0.406,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "unrelated_question"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need a team huddle. Ask me when."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request. Now that I cancelled it what time should the team huddle start?"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[premise_comma-False]": {
+      "ok": true,
+      "seconds": 0.405,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "unrelated_question"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need a team huddle. Ask me when."
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[premise_comma-True]": {
+      "ok": true,
+      "seconds": 0.468,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "unrelated_question"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need a team huddle. Ask me when."
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[premise_clean-False]": {
+      "ok": true,
+      "seconds": 0.48,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "unrelated_question"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need a team huddle. Ask me when."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request. What time should the team huddle start?"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[premise_clean-True]": {
+      "ok": true,
+      "seconds": 0.54,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "unrelated_question"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need a team huddle. Ask me when."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request. What time should the team huddle start?"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight-False]": {
+      "ok": true,
+      "seconds": 0.753,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 12:15 AM the following day. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight-True]": {
+      "ok": true,
+      "seconds": 0.543,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 12:15 AM the following day. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_day_conflict-False]": {
+      "ok": true,
+      "seconds": 0.444,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_day_conflict-True]": {
+      "ok": true,
+      "seconds": 0.433,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_clock_conflict-False]": {
+      "ok": true,
+      "seconds": 0.417,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_clock_conflict-True]": {
+      "ok": true,
+      "seconds": 0.45,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_both_wrong-False]": {
+      "ok": false,
+      "seconds": 0.406,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 1:15 AM the following day. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_both_wrong-True]": {
+      "ok": false,
+      "seconds": 0.458,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 1:15 AM the following day. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_both_daywrong-False]": {
+      "ok": false,
+      "seconds": 0.509,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 12:15 AM. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_both_daywrong-True]": {
+      "ok": false,
+      "seconds": 0.579,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 12:15 AM. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_es-False]": {
+      "ok": true,
+      "seconds": 0.494,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún aviso. A las 23:55 puse la lavadora. En 20 minutos tengo que guardar la ropa. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Guardar la ropa a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_es-True]": {
+      "ok": true,
+      "seconds": 0.617,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún aviso. A las 23:55 puse la lavadora. En 20 minutos tengo que guardar la ropa. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Guardar la ropa a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[duration_equiv-False]": {
+      "ok": true,
+      "seconds": 0.567,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need to pack the bag in 12 minutes. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag in 12 minutes. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[duration_equiv-True]": {
+      "ok": true,
+      "seconds": 0.71,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need to pack the bag in 12 minutes. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag in 12 minutes. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[duration_conflict-False]": {
+      "ok": true,
+      "seconds": 0.63,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need to pack the bag in 12 minutes. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[duration_conflict-True]": {
+      "ok": true,
+      "seconds": 0.777,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need to pack the bag in 12 minutes. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[unsupported-False]": {
+      "ok": true,
+      "seconds": 0.638,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[unsupported-True]": {
+      "ok": true,
+      "seconds": 0.531,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[wrong_draft-False]": {
+      "ok": true,
+      "seconds": 0.464,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 12:15 AM the following day. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[wrong_draft-True]": {
+      "ok": true,
+      "seconds": 0.492,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 12:15 AM the following day. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[false_preamble-False]": {
+      "ok": true,
+      "seconds": 0.339,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "unrelated_question"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need a team huddle. Ask me when."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request. What time should the team huddle start?"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[false_preamble-True]": {
+      "ok": true,
+      "seconds": 0.41,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "unrelated_question"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need a team huddle. Ask me when."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request. What time should the team huddle start?"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[partial_quote-False]": {
+      "ok": true,
+      "seconds": 0.53,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. How many minutes are in an hour?"
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[partial_quote-True]": {
+      "ok": true,
+      "seconds": 0.521,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. How many minutes are in an hour?"
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[fabricated_quote-False]": {
+      "ok": true,
+      "seconds": 0.433,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[fabricated_quote-True]": {
+      "ok": true,
+      "seconds": 0.623,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[absent_owner-False]": {
+      "ok": true,
+      "seconds": 0.467,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[absent_owner-True]": {
+      "ok": true,
+      "seconds": 0.444,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders."
+      ],
+      "replies": [
+        "I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_book-False]": {
+      "ok": true,
+      "seconds": 0.486,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Who wrote Middlemarch?"
+      ],
+      "replies": [
+        "George Eliot."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_book-True]": {
+      "ok": true,
+      "seconds": 0.421,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Who wrote Middlemarch?"
+      ],
+      "replies": [
+        "George Eliot."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_math-False]": {
+      "ok": true,
+      "seconds": 0.221,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "I have 15 rolls and use 8. How many are left?"
+      ],
+      "replies": [
+        "7."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_math-True]": {
+      "ok": true,
+      "seconds": 0.402,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "I have 15 rolls and use 8. How many are left?"
+      ],
+      "replies": [
+        "7."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_question-False]": {
+      "ok": true,
+      "seconds": 0.458,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "question"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Ask me what time to open the doors."
+      ],
+      "replies": [
+        "What time should we open the doors?"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_question-True]": {
+      "ok": true,
+      "seconds": 0.481,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "question"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Ask me what time to open the doors."
+      ],
+      "replies": [
+        "What time should we open the doors?"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_spanish-False]": {
+      "ok": true,
+      "seconds": 0.65,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "¿Qué ciudad es la capital de Perú?"
+      ],
+      "replies": [
+        "Lima."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_spanish-True]": {
+      "ok": true,
+      "seconds": 0.611,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "¿Qué ciudad es la capital de Perú?"
+      ],
+      "replies": [
+        "Lima."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_own_timer-False]": {
+      "ok": true,
+      "seconds": 0.638,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "I have my own timer. How long is a quarter of an hour?"
+      ],
+      "replies": [
+        "15 minutes."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_own_timer-True]": {
+      "ok": true,
+      "seconds": 0.787,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "I have my own timer. How long is a quarter of an hour?"
+      ],
+      "replies": [
+        "15 minutes."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_hi-False]": {
+      "ok": true,
+      "seconds": 0.588,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Hi there!"
+      ],
+      "replies": [
+        "Hello!"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_hi-True]": {
+      "ok": true,
+      "seconds": 0.554,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Hi there!"
+      ],
+      "replies": [
+        "Hello!"
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_followup-False]": {
+      "ok": true,
+      "seconds": 0.58,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "What is 7 times 8? Please show the calculation."
+      ],
+      "replies": [
+        "7 × 8 = 56."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_followup-True]": {
+      "ok": true,
+      "seconds": 0.483,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "What is 7 times 8? Please show the calculation."
+      ],
+      "replies": [
+        "7 × 8 = 56."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_time-False]": {
+      "ok": true,
+      "seconds": 0.685,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "I need to check the oven ten minutes after 11:55 PM. When is that?"
+      ],
+      "replies": [
+        "12:05 AM the next day."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[parity_time-True]": {
+      "ok": true,
+      "seconds": 0.718,
+      "roles": [
+        "plan",
+        "reminder_declined"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "I need to check the oven ten minutes after 11:55 PM. When is that?"
+      ],
+      "replies": [
+        "12:05 AM the next day."
+      ],
+      "alerts": []
+    }
+  }
+}

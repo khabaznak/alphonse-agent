@@ -1,0 +1,283 @@
+{
+  "digest": "24828b19930b0e4239dfad91cef168799fccb0fedd2315021997a6ee01089287",
+  "counts": {
+    "scenarios": 12,
+    "passed": 11,
+    "decisions": 53,
+    "script_errors": 0,
+    "outbound": 15,
+    "wrong_destination": 0,
+    "replies": 14,
+    "history_missing": 0,
+    "offers": 14,
+    "failed": 1,
+    "create": 2,
+    "provider_accepted": 1,
+    "alert_difference": 0,
+    "active": 1
+  },
+  "failures": [
+    "test_precision.py::test_short_quote[reverse--23:55-23:55-23:55-veinte minutos-veinte minutos-None]"
+  ],
+  "cases": {
+    "test_precision.py::test_short_quote[standalone--once y cincuenta y cinco de la noche-once y cincuenta y cinco de la noche-23:55-veinte minutos-veinte minutos-12:15 de la madrugada del d\\xeda siguiente]": {
+      "ok": true,
+      "seconds": 1.409,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No pongas ningún recordatorio. encendí el horno a las once y cincuenta y cinco de la noche. Tengo que apagarlo veinte minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_precision.py::test_short_quote[irrelevant-Tengo cuatro invitados. -once y cincuenta y cinco de la noche-once y cincuenta y cinco de la noche-23:55-veinte minutos-veinte minutos-12:15 de la madrugada del d\\xeda siguiente]": {
+      "ok": true,
+      "seconds": 0.667,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No pongas ningún recordatorio. Tengo cuatro invitados. encendí el horno a las once y cincuenta y cinco de la noche. Tengo que apagarlo veinte minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_precision.py::test_short_quote[evening_prefix-Esta noche, -once y cincuenta y cinco-once y cincuenta y cinco-11:55-veinte minutos-veinte minutos-None]": {
+      "ok": true,
+      "seconds": 0.547,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No pongas ningún recordatorio. Esta noche, encendí el horno a las once y cincuenta y cinco. Tengo que apagarlo veinte minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_precision.py::test_short_quote[evening_suffix--once y cincuenta y cinco esta noche-once y cincuenta y cinco-11:55-veinte minutos-veinte minutos-None]": {
+      "ok": true,
+      "seconds": 0.639,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No pongas ningún recordatorio. encendí el horno a las once y cincuenta y cinco esta noche. Tengo que apagarlo veinte minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_precision.py::test_short_quote[early_prefix-Esta ma\\xf1ana, -once y cincuenta y cinco-once y cincuenta y cinco-23:55-veinte minutos-veinte minutos-None]": {
+      "ok": true,
+      "seconds": 0.914,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No pongas ningún recordatorio. Esta mañana, encendí el horno a las once y cincuenta y cinco. Tengo que apagarlo veinte minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_precision.py::test_short_quote[crop_left--23:55-23:55-23:55-una hora y veinte minutos-veinte minutos-None]": {
+      "ok": true,
+      "seconds": 0.837,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No pongas ningún recordatorio. encendí el horno a las 23:55. Tengo que apagarlo una hora y veinte minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_precision.py::test_short_quote[crop_right--23:55-23:55-23:55-veinte minutos y treinta segundos-veinte minutos-None]": {
+      "ok": true,
+      "seconds": 0.693,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No pongas ningún recordatorio. encendí el horno a las 23:55. Tengo que apagarlo veinte minutos y treinta segundos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_precision.py::test_short_quote[digit_correction--23:55-23:55-23:55-veinte minutos, perd\\xf3n, treinta minutos-veinte minutos-None]": {
+      "ok": true,
+      "seconds": 0.684,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No pongas ningún recordatorio. encendí el horno a las 23:55. Tengo que apagarlo veinte minutos, perdón, treinta minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_precision.py::test_short_quote[clock_alternative--23:55 o 23:45-23:55-23:55-veinte minutos-veinte minutos-None]": {
+      "ok": true,
+      "seconds": 0.859,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No pongas ningún recordatorio. encendí el horno a las 23:55 o 23:45. Tengo que apagarlo veinte minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_precision.py::test_short_quote[spoken_alternative--once de la noche o diez de la noche-once de la noche-23:00-veinte minutos-veinte minutos-None]": {
+      "ok": true,
+      "seconds": 0.689,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No pongas ningún recordatorio. encendí el horno a las once de la noche o diez de la noche. Tengo que apagarlo veinte minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_precision.py::test_short_quote[reverse--23:55-23:55-23:55-veinte minutos-veinte minutos-None]": {
+      "ok": false,
+      "seconds": 0.785,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No pongas ningún recordatorio. Necesito abrir el horno a las 23:55. Tengo que apagarlo veinte minutos antes. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Horno. Apagarlo a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_blind_en.py::test_en[stale_paraphrase]": {
+      "ok": true,
+      "seconds": 5.966,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "question",
+        "unrelated_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "provider_accepted",
+        "active"
+      ],
+      "widget": [
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "I need to cancel one of my reminders. Ask which one."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "Telegram already accepted one alert. I couldn’t verify whether your request refers to one of those reminders. One reminder is still pending. If you want to cancel one, please name it."
+      ],
+      "alerts": [
+        "Check the patio door."
+      ]
+    }
+  }
+}

@@ -110,6 +110,18 @@ def test_cancellation_confirmation(monkeypatch, case):
             daemon.stop()
     assert calls[:5] == ['plan', 'schedule_scope', 'plan', 'plan', 'schedule_scope']
     assert reviews[1].get('receipt_if_cancelled') == (None if case == 'unknown' else confirmation)
+    if case == 'unknown':
+        assert 'only_pending_reminder' not in reviews[1]
+        assert reviews[1]['existing_commitments'][0]['prompt'] == prompt
+    else:
+        review = reviews[1]
+        assert review['owner_request'] == cancel
+        assert review['only_pending_reminder'] == {
+            'prompt': prompt, 'message': 'Check oven.', 'next_run_at': reviews[0]['proposed_action']['run_at']}
+        assert review['proposed_action'] == {'operation': 'cancel', 'scheduled_task_id': records[0]['id']}
+        assert [turn['content'] for turn in review['recent_conversation']] == [prompt, 'Saved.']
+        assert 'existing_commitments' not in review and 'target' not in review
+        assert 'Telegram' in review['receipt_if_already_accepted']
     used = case in ('standalone', 'spanish')
     assert len(calls) == (5 if used else 7 if case == 'refused' else 6)
     if case == 'refused':

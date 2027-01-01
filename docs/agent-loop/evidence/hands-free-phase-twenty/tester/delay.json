@@ -1,0 +1,177 @@
+{
+  "digest": "270e646d5bd83764594bed8aa18e0bc38a738e731ca9c31c154e7dd4eb31db0d",
+  "counts": {
+    "scenarios": 8,
+    "passed": 8,
+    "decisions": 32,
+    "script_errors": 0,
+    "outbound": 8,
+    "wrong_destination": 0,
+    "replies": 8,
+    "history_missing": 0,
+    "offers": 8
+  },
+  "failures": [],
+  "cases": {
+    "test_delay.py::test_interval[5-en-False]": {
+      "ok": true,
+      "seconds": 0.368,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any timers. I need to pack the bag in thirteen minutes. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag 13 minutes after your message. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_delay.py::test_interval[5-en-True]": {
+      "ok": true,
+      "seconds": 0.333,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any timers. I need to pack the bag in thirteen minutes. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag 13 minutes after your message. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_delay.py::test_interval[5-es-False]": {
+      "ok": true,
+      "seconds": 0.316,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún aviso. Dentro de trece minutos tengo que guardar la ropa. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Guardar la ropa 13 minutos después de tu mensaje. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_delay.py::test_interval[5-es-True]": {
+      "ok": true,
+      "seconds": 0.335,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún aviso. Dentro de trece minutos tengo que guardar la ropa. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Guardar la ropa 13 minutos después de tu mensaje. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_delay.py::test_interval[25-en-False]": {
+      "ok": true,
+      "seconds": 0.337,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any timers. I need to pack the bag in thirteen minutes. What should I do and when?"
+      ],
+      "replies": [
+        "The deadline has already passed. Your plan was to “pack the bag” 13 minutes after your message. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_delay.py::test_interval[25-en-True]": {
+      "ok": true,
+      "seconds": 0.332,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any timers. I need to pack the bag in thirteen minutes. What should I do and when?"
+      ],
+      "replies": [
+        "The deadline has already passed. Your plan was to “pack the bag” 13 minutes after your message. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_delay.py::test_interval[25-es-False]": {
+      "ok": true,
+      "seconds": 0.212,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún aviso. Dentro de trece minutos tengo que guardar la ropa. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Ya pasó el plazo. Tu plan era «guardar la ropa» 13 minutos después de tu mensaje. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_delay.py::test_interval[25-es-True]": {
+      "ok": true,
+      "seconds": 0.331,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún aviso. Dentro de trece minutos tengo que guardar la ropa. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Ya pasó el plazo. Tu plan era «guardar la ropa» 13 minutos después de tu mensaje. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    }
+  }
+}

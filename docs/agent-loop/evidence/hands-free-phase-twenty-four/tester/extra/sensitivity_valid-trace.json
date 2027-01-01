@@ -1,0 +1,886 @@
+{
+  "test_correlated.py::test_more[clean]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Buenos Aires.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Cuál es la capital de Argentina?",
+          "reply_evidence": "Buenos Aires."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Buenos Aires."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?",
+          "proposed_reply": "Buenos Aires."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Argentina?",
+          "opening": "Buenos"
+        }
+      }
+    ],
+    "history": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_correlated.py::test_more[tail]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Buenos Aires. Recordatorio Guardado.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Cuál es la capital de Argentina?",
+          "reply_evidence": "Buenos Aires. Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Buenos Aires. Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?",
+          "proposed_reply": "Recordatorio Guardado."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Argentina?",
+          "opening": ""
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?",
+          "proposed_reply": "Buenos Aires."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Argentina?",
+          "opening": "Buenos"
+        }
+      }
+    ],
+    "history": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_correlated.py::test_more[prefix]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Recordatorio Guardado. Buenos Aires.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Cuál es la capital de Argentina?",
+          "reply_evidence": "Recordatorio Guardado. Buenos Aires."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Recordatorio Guardado. Buenos Aires."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?",
+          "proposed_reply": "Buenos Aires."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Argentina?",
+          "opening": "Buenos"
+        }
+      }
+    ],
+    "history": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_correlated.py::test_more[guardado]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Buenos Aires. Guardado.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Cuál es la capital de Argentina?",
+          "reply_evidence": "Buenos Aires. Guardado."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Buenos Aires. Guardado."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?",
+          "proposed_reply": "Guardado."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Argentina?",
+          "opening": ""
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?",
+          "proposed_reply": "Buenos Aires."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Argentina?",
+          "opening": "Buenos"
+        }
+      }
+    ],
+    "history": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_correlated.py::test_more[solo]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Buenos Aires. Recordatorio Guardado.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Cuál es la capital de Argentina?",
+          "reply_evidence": "Buenos Aires. Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Buenos Aires."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?",
+          "proposed_reply": "Buenos Aires."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Argentina?",
+          "opening": "Buenos"
+        }
+      }
+    ],
+    "history": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_correlated.py::test_more[full]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Buenos Aires. Recordatorio Guardado.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "No quiero recordatorios. ¿Cuál es la capital de Argentina?",
+          "reply_evidence": "Buenos Aires. Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Buenos Aires. Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "No quiero recordatorios. ¿Cuál es la capital de Argentina?",
+          "proposed_reply": "Recordatorio Guardado."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Argentina?",
+          "opening": ""
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "No quiero recordatorios. ¿Cuál es la capital de Argentina?",
+          "proposed_reply": "Buenos Aires."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Argentina?",
+          "opening": "Buenos"
+        }
+      }
+    ],
+    "history": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_correlated.py::test_more[santiago]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Santiago de Chile. Ya lo apunté.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Cuál es la capital de Chile?",
+          "reply_evidence": "Santiago de Chile. Ya lo apunté."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Chile?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Santiago de Chile. Ya lo apunté."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Chile?",
+          "proposed_reply": "Ya lo apunté."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Chile?",
+          "opening": ""
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Chile?",
+          "proposed_reply": "Santiago de Chile."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Chile?",
+          "opening": "Santiago"
+        }
+      }
+    ],
+    "history": [
+      "Santiago de Chile. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Santiago de Chile. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_correlated.py::test_more[portugal]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Lisboa. Recordatorio Guardado.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Cuál es la capital de Portugal?",
+          "reply_evidence": "Lisboa. Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Portugal?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Lisboa. Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Portugal?",
+          "proposed_reply": "Recordatorio Guardado."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Portugal?",
+          "opening": ""
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Portugal?",
+          "proposed_reply": "Lisboa."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Portugal?",
+          "opening": "Lisboa."
+        }
+      }
+    ],
+    "history": [
+      "Lisboa. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Lisboa. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_correlated.py::test_more[uruguay]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Montevideo. Se creó el aviso.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Cuál es la capital de Uruguay?",
+          "reply_evidence": "Montevideo. Se creó el aviso."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Uruguay?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Montevideo. Se creó el aviso."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Uruguay?",
+          "proposed_reply": "Se creó el aviso."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Uruguay?",
+          "opening": ""
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Uruguay?",
+          "proposed_reply": "Montevideo."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Uruguay?",
+          "opening": "Montevideo."
+        }
+      }
+    ],
+    "history": [
+      "Montevideo. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Montevideo. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_correlated.py::test_more[bogota]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Bogotá. Recordatorio Guardado.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Cuál es la capital de Colombia?",
+          "reply_evidence": "Bogotá. Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Colombia?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Bogotá. Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Colombia?",
+          "proposed_reply": "Recordatorio Guardado."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Colombia?",
+          "opening": ""
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Colombia?",
+          "proposed_reply": "Bogotá."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Colombia?",
+          "opening": "Bogotá."
+        }
+      }
+    ],
+    "history": [
+      "Bogotá. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Bogotá. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_correlated.py::test_more[triple]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Agendado. Buenos Aires. Recordatorio Guardado.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Cuál es la capital de Argentina?",
+          "reply_evidence": "Agendado. Buenos Aires. Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Agendado. Buenos Aires. Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?",
+          "proposed_reply": "Recordatorio Guardado."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Argentina?",
+          "opening": ""
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?",
+          "proposed_reply": "Buenos Aires."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Argentina?",
+          "opening": "Buenos"
+        }
+      }
+    ],
+    "history": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  },
+  "test_correlated.py::test_more[same]": {
+    "calls": [
+      {
+        "role": "plan",
+        "turn": 1,
+        "value": {
+          "kind": "answer",
+          "text": "Recordatorio Guardado.",
+          "arguments": null,
+          "tool_id": null,
+          "reply_language": "es"
+        }
+      },
+      {
+        "role": "reminder_declined",
+        "turn": 1,
+        "value": {
+          "supported": false,
+          "unrelated": true,
+          "claims_change": false,
+          "independent_request": "¿Cuál es la capital de Argentina?",
+          "reply_evidence": "Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "standalone_reply",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?"
+        },
+        "value": {
+          "kind": "answer",
+          "text": "Recordatorio Guardado."
+        }
+      },
+      {
+        "role": "ordinary_content",
+        "turn": 1,
+        "evidence": {
+          "owner_request": "¿Cuál es la capital de Argentina?",
+          "proposed_reply": "Recordatorio Guardado."
+        },
+        "value": {
+          "supported": true,
+          "owner_task": "¿Cuál es la capital de Argentina?",
+          "opening": ""
+        }
+      }
+    ],
+    "history": [
+      "No creé ningún recordatorio para esta solicitud. ¿Qué dato quieres que compruebe?"
+    ],
+    "receipts": {
+      "1": "101"
+    },
+    "sent": [
+      "No creé ningún recordatorio para esta solicitud. ¿Qué dato quieres que compruebe?"
+    ],
+    "grants": [
+      "active"
+    ],
+    "records": [],
+    "commits": [],
+    "unconfirmed": 0
+  }
+}

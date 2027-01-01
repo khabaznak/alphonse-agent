@@ -10,7 +10,11 @@ name = "alphonse-agent"
 version = "2.0.0.dev0"
 description = "Alphonse personal agent"
 requires-python = ">=3.11"
-dependencies = ["tiktoken==0.14.0"]
+dependencies = [
+    "tiktoken==0.14.0",
+    "dateparser==1.2.1",
+    "text2num==3.1.0",
+]
 
 [project.scripts]
 alphonse = "alphonse.agent_v2.cli:main"

@@ -827,7 +827,8 @@ def _interrupted_text(conn, raw, task, now):
 
     md = raw['metadata']
     message_id = task.message_id
-    language = _opening_reply_language(raw, TaskBudget.from_dict(md[STATE_KEY]['budget']))
+    budget = TaskBudget.from_dict(md[STATE_KEY]['budget'])
+    language = _opening_reply_language(raw, budget)
     if language is None and not task.metadata.get('owner_media'):
         language = _prior_reply_language_locked(conn, task)
     spanish = language and language.split('-')[0] == 'es'
@@ -841,6 +842,40 @@ def _interrupted_text(conn, raw, task, now):
                         'No la repetí. Revisa si hubo cambios antes de volver a intentarlo.' if spanish else
                         'An operation on the Mac was interrupted. I couldn’t verify its outcome. '
                         'I didn’t repeat it. Check for changes before trying again.')
+    def retry_still_relevant():
+        # A later correction retains its own turn. Never ask the owner to
+        # resubmit an older request while the correction is being processed.
+        from .owner_schedule_cancel import subsequent_updates_locked
+        from .prerequisite import ActionRejected
+
+        try:
+            return not subsequent_updates_locked(conn, task)
+        except ActionRejected:
+            return False
+
+    from .owner_cancel_pair import discarded_review_blocked_locked
+    if not schedule and discarded_review_blocked_locked(conn, raw, task) and retry_still_relevant():
+        return ('No pude completar la verificación. No hice cambios con este mensaje. '
+                'Revisa el aviso original y reenvía tu pregunta si aún necesitas ayuda.' if spanish else
+                'I couldn’t finish checking this request. I made no changes from this message. '
+                'Check the original reminder and please resend your question if you still need help.')
+    # Only invite a timeout retry if the first planning call failed before dispatch.
+    # A later timeout may have followed a committed action or uncertain delivery.
+    state = md[STATE_KEY]['state']
+    if (state.get('blocker') == 'candidate_model_timeout' and state['status'] == 'blocked'
+            and not schedule and not task.metadata.get('owner_media')
+            and not md.get('owner_read_observations') and not md.get('owner_read_selected_draft')
+            and raw['message_id'] == message_id and raw['user'] == task.user and raw['goal'] == task.goal):
+        usage = budget.usage()
+        scheduled = conn.execute("SELECT 1 FROM sqlite_master WHERE name='v2_scheduled_tasks'").fetchone()
+        if (usage['charged']['model_calls'] == 1 and usage['charged']['actions'] == 0
+                and not usage['in_flight'] and retry_still_relevant() and not (scheduled and conn.execute(
+                    'SELECT 1 FROM v2_scheduled_tasks WHERE owner_user_id=? AND idempotency_key=?',
+                    (task.user, 'owner-schedule:' + message_id)).fetchone())):
+            return ('Se agotó el tiempo antes de que pudiera actuar. Si todavía lo necesitas, '
+                    'reenvía la solicitud y actualiza la hora si hace falta.' if spanish else
+                    'I ran out of time before I could act on this message. If you still need it, '
+                    'please resend the request and update the time if needed.')
     selected = md.get('owner_read_selected_draft', {})
     if (selected.get('kind') == 'question' and (selected.get('reminder_choices') or selected.get('reminder_context'))
             and md.get('owner_read_ready_handoff', {}).get('selected_sha256') == _decision_digest(selected)

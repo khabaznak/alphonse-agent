@@ -310,6 +310,7 @@ class CandidateHost:
     compact_source: Callable[[str, str, int], str] | None = None
     coalesce_observations: Callable[[dict[str, str]], dict[str, str]] | None = None
     record_projection_coverage: Callable[[Any], dict] | None = None
+    prepare_cancel_review: Callable | None = None
     observe_tool_outcomes: bool = False
     refresh_observations: Callable[[], None] | None = None
     # Host-owned opt-in for narrowly scoped, current reads. Their dispatch
@@ -725,6 +726,7 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 return host.atomic_checkpoint.complete_fixed_reply(
                     prepared.text, cancellation_checker=host.context.cancellation_checker).state
             call_id = 'model-' + uuid4().hex
+            pair = None
             forecast = host.model_context.request_tokens if host.model_context else host.input_reservation
             if host.model_context:
                 host.model_context.decision_tokens = forecast
@@ -737,8 +739,11 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 host.budgets.reserve(state.task_id, expected_revision=budget.revision, reservation_id=call_id,
                                      kind='model', amounts=amounts, now_ms=host.now_ms())
             else:
+                if host.prepare_cancel_review:
+                    pair = host.prepare_cancel_review()
                 host.atomic_checkpoint.reserve(expected_version=host.atomic_checkpoint.version,
                     reservation_id=call_id, kind='model', amounts=amounts, now_ms=host.now_ms(),
+                    **({'pair': pair} if pair else {}),
                     projection_fingerprint=fingerprint,
                     **({'conversation_projection_gaps': projection_coverage} if projection_coverage is not None else {}))
             state.inflight = call_id
@@ -760,7 +765,10 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
         parse_error = None
         refusal = None
         try:
-            decision = prepared()
+            if pair and pair.active:
+                decision = pair.run(prepared, host.atomic_checkpoint, call_id)
+            else:
+                decision = prepared()
         except ModelContextRejected as exc:
             refusal = exc
             decision = None
@@ -796,7 +804,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                 settled = host.atomic_checkpoint.settle_model(expected_version=host.atomic_checkpoint.version,
                     reservation_id=call_id, outcome=outcome, input_tokens=usage.get('input_tokens'),
                     output_tokens=usage.get('output_tokens'), decision=decision, projection_fingerprint=fingerprint,
-                    parse_stage=parse_stage, recovery_scope=recovery_scope)
+                    parse_stage=parse_stage, recovery_scope=recovery_scope,
+                    **({'pair': pair} if pair and pair.active else {}))
                 budget = settled.budget
                 if parse_error is not None:
                     # The refusal and opportunity to repair share settlement.
@@ -844,6 +853,8 @@ def run_candidate(state: CandidateState, host: CandidateHost) -> CandidateState:
                or (value is None and not host.synthetic_allow_unreported_usage)
                for value in (usage.get('input_tokens'), usage.get('output_tokens'))):
             return _terminal(host, state, 'blocked', repair_failure or 'candidate_model_usage_unknown_or_overrun')
+        if pair and pair.active and budget.usage()['unknown_usage']:
+            return _terminal(host, state, 'blocked', 'candidate_model_usage_unknown_or_overrun')
         if not budget.within_work_limits():
             return _terminal(host, state, 'blocked', repair_failure or 'candidate_model_usage_overrun')
         if stale:

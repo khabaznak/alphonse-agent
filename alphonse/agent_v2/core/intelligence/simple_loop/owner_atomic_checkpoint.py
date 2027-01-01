@@ -286,8 +286,10 @@ class OwnerAtomicCheckpoint:
         self._household_view = None
         self._opening_language_candidate = None
         self.reminder_choices = ()
+        self.separate_question = None
         self.reminder_context = ()
         self.refused_reply = None
+        self.declined_reminder = None
         self.private_gmail_web_summary = None
 
     def household_defaults(self):
@@ -435,6 +437,19 @@ class OwnerAtomicCheckpoint:
             raise CheckpointConflict('owner_budget_limit_mismatch')
         pending = budget.usage()['in_flight']
         expected_pending = {state.inflight} if state.inflight else set()
+        if 'paired_cancel_review' in raw['metadata']:
+            marker = raw['metadata']['paired_cancel_review']
+            review_id = marker.get('reservation_id') if isinstance(marker, dict) else None
+            requests = budget.to_dict()['reservations']
+            parent = raw['metadata'].get('owner_read_pending_action')
+            if (not self.telegram_origin or not state.inflight or not isinstance(review_id, str)
+                    or review_id == state.inflight or marker.get('parent_id') != state.inflight
+                    or not isinstance(parent, dict) or parent.get('kind') != 'model'
+                    or parent.get('reservation_id') != state.inflight
+                    or any(requests.get(k, {}).get('kind') != 'model' or requests[k]['lane'] != 'work'
+                           for k in (review_id, state.inflight))):
+                raise CheckpointConflict('owner_parallel_review_invalid')
+            expected_pending.add(review_id)
         if _GMAIL_BATCH_MODEL in raw['metadata']:
             marker = raw['metadata'][_GMAIL_BATCH_MODEL]
             parent = raw['metadata'].get('owner_read_pending_action')
@@ -1413,7 +1428,52 @@ class OwnerAtomicCheckpoint:
                                      and raw['metadata'].get('owner_cancel_review')
                                      and self.refused_reply is None
                                      and not any(item['tool_id'] == 'native.scheduled_task' for item in observations.values()))
-                if (grounded_question and not self.reminder_choices
+                if self.declined_reminder:
+                    # Even a mistaken review cannot publish an unverified save.
+                    from .owner_failure_recovery import _opening_reply_language
+                    from .owner_reasoning_review import ClarifyAnswer, StandaloneReply, TimeQuestion, decline_review_allowed
+                    digest, projection, extra, ask = self.declined_reminder
+                    if (not self.telegram_origin or observations or not decline_review_allowed(state)
+                            or (digest, projection) != (marker['decision_sha256'], marker['projection_sha256'])
+                            or conn.execute('SELECT 1 FROM v2_scheduled_tasks WHERE owner_user_id=? AND idempotency_key=?',
+                                            (state.actor, 'owner-schedule:' + state.task_id)).fetchone()):
+                        raise CheckpointConflict('owner_reminder_decline_unverified')
+                    language = _opening_reply_language(raw, budget) or 'en'
+                    if isinstance(extra, (ClarifyAnswer, TimeQuestion)):
+                        extra = extra.render(language)
+                    if not ask:
+                        state.status, state.blocker, expected_kind = 'completed', '', 'answer'
+                    state.response = ('No creé ningún recordatorio para esta solicitud.'
+                                      if language.split('-')[0] == 'es' else
+                                      'I didn’t set a reminder for this request.')
+                    from .owner_decline_direction import OwnerDirection
+                    if isinstance(extra, OwnerDirection):
+                        from datetime import datetime
+                        received = conn.execute(
+                            'SELECT m.timestamp, t.timezone FROM v2_inbound_messages m '
+                            'LEFT JOIN v2_user_timezones t ON t.user_id=m.user_id '
+                            'WHERE m.message_id=? AND m.user_id=?',
+                            (self.task.message_id, state.actor)).fetchone()
+                        if not received:
+                            raise CheckpointConflict('owner_reminder_decline_unverified')
+                        extra = extra.render_at(language.split('-')[0] == 'es',
+                                                received=datetime.fromisoformat(received[0]),
+                                                now=self.queue._owner_schedule_clock(), zone=received[1])
+                    if extra is None:
+                        extra = ('No pude verificar la respuesta a tu otra pregunta.'
+                                 if language.split('-')[0] == 'es' else
+                                 'I couldn’t verify the answer to your other question.')
+                    if isinstance(extra, StandaloneReply):
+                        state.response = extra.text
+                    elif extra:
+                        state.response = (state.response + ' ' + extra if ask else extra + ' ' + state.response)
+                elif self.telegram_origin and expected_kind == 'question' and self.separate_question:
+                    digest, projection, independent = self.separate_question
+                    if ((digest, projection) != (marker['decision_sha256'], marker['projection_sha256'])
+                            or self.reminder_choices or self.reminder_context or self.refused_reply):
+                        raise CheckpointConflict('owner_reminder_question_mismatch')
+                    state.response = independent
+                elif (grounded_question and not self.reminder_choices
                         and self.reminder_context == (raw['metadata']['owner_cancel_review']['target'],)):
                     # A single verified refusal with no offered choices has
                     # no selection to make. Recheck this status at handoff.
@@ -1448,6 +1508,22 @@ class OwnerAtomicCheckpoint:
                         conn, raw, self.task, self.queue._owner_schedule_clock(), selecting=True)
                     if not refusal_status:
                         raise CheckpointConflict('owner_cancel_review_unavailable')
+                    from .owner_reasoning_review import TimeQuestion
+                    if isinstance(independent, TimeQuestion):
+                        from .owner_failure_recovery import _opening_reply_language
+                        independent = independent.render(_opening_reply_language(raw, budget) or 'en')
+                    if expected_kind == 'question' and not independent:
+                        from .owner_failure_recovery import _opening_reply_language
+                        state.status, state.blocker, expected_kind = 'completed', '', 'answer'
+                        tag = _opening_reply_language(raw, budget) or 'en'
+                        independent = ('No pude verificar la pregunta de seguimiento.' if tag.split('-')[0] == 'es'
+                                       else 'I couldn’t verify the follow-up question.')
+                    if independent is None:
+                        from .owner_failure_recovery import _opening_reply_language
+                        language = _opening_reply_language(raw, budget) or 'en'
+                        independent = ('No pude verificar la respuesta a tu otra pregunta.'
+                                       if language.split('-')[0] == 'es' else
+                                       'I couldn’t verify the answer to your other question.')
                     state.response = ' '.join(filter(None, (refusal_status, independent)))
                 # This records provenance of an undelivered selection only.
                 # It does not establish semantic support or current access to
@@ -1560,7 +1636,7 @@ class OwnerAtomicCheckpoint:
     def reserve(self, *, expected_version: int, reservation_id: str, kind: str,
                 amounts: dict, now_ms: int, tool_id: str = '', arguments: dict | None = None,
                 selected_decision: dict | None = None, projection_fingerprint: str = '',
-                conversation_projection_gaps: dict | None = None) -> Checkpoint:
+                conversation_projection_gaps: dict | None = None, pair=None) -> Checkpoint:
         if (not isinstance(reservation_id, str) or not reservation_id.strip()
                 or kind not in {'model', 'tool'}
                 or (kind == 'model' and (tool_id or arguments is not None))
@@ -1592,7 +1668,16 @@ class OwnerAtomicCheckpoint:
                     raise CheckpointConflict('owner_atomic_pending_decision_unresolved')
             old_revision = budget.revision
             try:
-                budget.reserve(reservation_id, kind=kind, amounts=amounts, now_ms=now_ms)
+                if pair is None:
+                    budget.reserve(reservation_id, kind=kind, amounts=amounts, now_ms=now_ms)
+                else:
+                    if (not self.telegram_origin or kind != 'model' or reviewing
+                            or budget.usage()['charged']['model_calls']):
+                        raise CheckpointConflict('owner_parallel_review_invalid')
+                    pair.active = budget.reserve_planner_and_review(
+                        reservation_id, amounts, pair.id, pair.amounts, now_ms=now_ms)
+                    if pair.active:
+                        raw['metadata']['paired_cancel_review'] = pair.marker(reservation_id, projection_fingerprint)
             except BudgetExhausted as exc:
                 rejection = exc
                 if budget.revision != old_revision:
@@ -1675,7 +1760,7 @@ class OwnerAtomicCheckpoint:
     def settle_model(self, *, expected_version: int, reservation_id: str, outcome: str,
                      input_tokens: int | None, output_tokens: int | None, decision: Any = None,
                      projection_fingerprint: str = '', parse_stage: str | None = None,
-                     reviewed_decision: dict | None = None, recovery_scope: str = '') -> Checkpoint:
+                     reviewed_decision: dict | None = None, recovery_scope: str = '', pair=None) -> Checkpoint:
         if outcome not in {'success', 'failure', 'timeout'}:
             raise ValueError('owner_atomic_outcome_invalid')
         decision_digest = _decision_digest(decision)
@@ -1697,6 +1782,22 @@ class OwnerAtomicCheckpoint:
                 raise CheckpointConflict('owner_atomic_pending_decision_unresolved')
             budget.settle(reservation_id, outcome=outcome, input_tokens=input_tokens, output_tokens=output_tokens,
                           parse_stage=parse_stage)
+            if pair is not None or 'paired_cancel_review' in raw['metadata']:
+                if (not pair or not pair.active or reviewed_decision is not None
+                        or raw['metadata'].pop('paired_cancel_review', None) != pair.marker(reservation_id, projection_fingerprint)):
+                    raise CheckpointConflict('owner_parallel_review_invalid')
+                budget.settle(pair.id, **pair.settlement)
+                if pair.matches(decision):
+                    from .prerequisite import proposal_key
+                    raw['metadata']['owner_cancel_review'] = {
+                        'target': pair.action['scheduled_task_id'], 'reservation_id': pair.id,
+                        'binding': _decision_digest([self.task.message_id, self.task.user, pair.id, proposal_key(decision)])}
+                elif (outcome == 'success' and isinstance(decision, dict)
+                      and budget.usage()['unknown_usage'] == [pair.id]):
+                    # Preserve no answer or proposed effect. A failure notice
+                    # can explain why the unrelated turn must be retried.
+                    raw['metadata']['discarded_cancel_review'] = _decision_digest(
+                        [self.task.message_id, self.task.user, self.task.goal, reservation_id, pair.id])
             # Preserve a locator only. A failed review proves no effect and
             # recovery must re-read the exact authorized check before reporting.
             if (self.telegram_origin and reviewed_decision

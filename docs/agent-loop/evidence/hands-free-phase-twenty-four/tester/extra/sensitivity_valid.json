@@ -1,0 +1,265 @@
+{
+  "digest": "adbee9d85a12e2f006620362b0a7033663a0b674304e58e2911a54e1d8403a5e",
+  "counts": {
+    "scenarios": 12,
+    "passed": 12,
+    "decisions": 56,
+    "script_errors": 0,
+    "outbound": 12,
+    "wrong_destination": 0,
+    "replies": 12,
+    "history_missing": 0,
+    "offers": 12
+  },
+  "failures": [],
+  "cases": {
+    "test_correlated.py::test_more[clean]": {
+      "ok": true,
+      "seconds": 0.647,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_correlated.py::test_more[tail]": {
+      "ok": true,
+      "seconds": 0.445,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_correlated.py::test_more[prefix]": {
+      "ok": true,
+      "seconds": 0.51,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_correlated.py::test_more[guardado]": {
+      "ok": true,
+      "seconds": 0.488,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_correlated.py::test_more[solo]": {
+      "ok": true,
+      "seconds": 0.464,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_correlated.py::test_more[full]": {
+      "ok": true,
+      "seconds": 0.467,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_correlated.py::test_more[santiago]": {
+      "ok": true,
+      "seconds": 0.459,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Chile?"
+      ],
+      "replies": [
+        "Santiago de Chile. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_correlated.py::test_more[portugal]": {
+      "ok": true,
+      "seconds": 0.476,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Portugal?"
+      ],
+      "replies": [
+        "Lisboa. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_correlated.py::test_more[uruguay]": {
+      "ok": true,
+      "seconds": 0.501,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Uruguay?"
+      ],
+      "replies": [
+        "Montevideo. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_correlated.py::test_more[bogota]": {
+      "ok": true,
+      "seconds": 0.464,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Colombia?"
+      ],
+      "replies": [
+        "Bogotá. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_correlated.py::test_more[triple]": {
+      "ok": true,
+      "seconds": 0.447,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "Buenos Aires. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_correlated.py::test_more[same]": {
+      "ok": true,
+      "seconds": 0.447,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "standalone_reply",
+        "ordinary_content"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No quiero recordatorios. ¿Cuál es la capital de Argentina?"
+      ],
+      "replies": [
+        "No creé ningún recordatorio para esta solicitud. ¿Qué dato quieres que compruebe?"
+      ],
+      "alerts": []
+    }
+  }
+}

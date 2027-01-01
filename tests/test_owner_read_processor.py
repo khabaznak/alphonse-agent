@@ -112,6 +112,11 @@ def test_owner_candidate_uses_real_memory_and_blocks_replay(tmp_path):
     assert all(request.purpose is InferencePurpose.SIMPLE_LOOP_ACTION
                and request.user == owner.user_id and request.task_id == task.task_id
                for request in provider.requests)
+    # Spoken directions can depend on evidence that only arrives after a lookup.
+    for request in provider.requests:
+        assert 'For hands-free directions' in request.prompt
+        assert 'supported by the conversation' in request.prompt
+        assert 'wording the owner wants repeated exactly' in request.prompt
     assert 'Synthetic apples.' in provider.requests[2].prompt
     catalog, _ = json.JSONDecoder().raw_decode(provider.requests[0].prompt.split('host tools available: ', 1)[1])
     search = next(item['argument_schema'] for item in catalog if item['tool_id'] == 'native.search_memory')
@@ -323,7 +328,7 @@ def test_owner_non_draft_outcomes_cannot_enter_legacy_outbox(tmp_path, monkeypat
         authorize_claim=lambda *_: outcome != 'failed', save_checkpoint=lambda *_: None)
     if outcome == 'cancelled':
         monkeypatch.setattr('alphonse.agent_v2.core.intelligence.simple_loop.owner_read_processor.run_candidate',
-                            lambda *_: SimpleNamespace(status='cancelled'))
+                            lambda *_: SimpleNamespace(status='cancelled', blocker=None))
     result = processor.process(task, ctx)
     assert result.status == (ProcessingStatus.FAILED if outcome == 'failed' else ProcessingStatus.CANCELLED)
     with pytest.raises(ValueError, match='candidate_response_publication_unavailable'):

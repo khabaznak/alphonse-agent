@@ -1,0 +1,71 @@
+--- a/tests/test_owner_declined_reminder.py
++++ b/tests/test_owner_declined_reminder.py
+@@ -33,7 +33,7 @@
+                 assert json.loads(request.prompt.split('\n\n', 1)[1]) == {
+                     'owner_request': goal, 'proposed_reply': 'I set it and cancelled the previous one.'}
+                 value = dict(supported=approved, unrelated=False, independent_request='',
+-                             claims_change=False, reply_evidence='')
++                             claims_change=False, reply_evidence='', direction=None)
+             else:
+                 value = dict(kind='answer', text='I set it and cancelled the previous one.',
+                              arguments=None, tool_id=None)
+@@ -94,6 +94,8 @@
+      'Apaga el asador a las siete y media.', 'Apaga el asador a las siete y media.'),
+     ('spoken', 'es', 'No quiero avisos.', 'A las seis y media quiero apagar el asador. ¿Qué hago?',
+      'Apaga el asador a las siete y media.', 'Asador. Apagar a las 6:30 de la mañana.'),
++    ('fallback', 'es', 'No quiero avisos.', 'A las seis y media quiero apagar el asador. ¿Qué hago?',
++     'Apaga el asador a las siete y media.', 'Asador. Apagar a las 6:30 de la mañana.'),
+     ('wrong', 'es', 'Nada de avisos.', 'Encendí el horno a las tres. ¿Cómo lo apago diez minutos después?',
+      'Sí, creé la alarma.', 'Ya programé el horno.'),
+     ('unrelated', 'en', '', 'What is the capital of Peru?', 'Lima.', ''),
+@@ -114,6 +116,14 @@
+             roles.append(role)
+             if role:
+                 evidence = json.loads(call.prompt.split('\n\n', 1)[1])
++            action, target, clock = {
++                'directions': ('apagarlo', 'horno', '03:10'),
++                'relative': ('pack it', 'coat', 'PT13M'),
++                'anchored': ('Programé el aviso', 'asador', '06:30'),
++                'clock': ('apagar', 'asador', '07:30'),
++                'fallback': ('apagar', 'asador', '06:30'),
++                'spoken': ('apagar', 'asador', '06:30'),
++            }.get(case, ('', '', ''))
+             if role == 'reminder_declined':
+                 assert evidence == {'owner_request': goal, 'proposed_reply': draft}
+                 queue._owner_schedule_clock = lambda: now + timedelta(minutes=25)
+@@ -123,19 +133,15 @@
+                              unrelated=ordinary or misread, independent_request=separate,
+                              reply_evidence=draft if ordinary else '',
+                              claims_change=case in {'question', 'plain', 'misclassified'})
++                value['direction'] = (dict(action=action, object=target, local_time=clock, day_offset=0)
++                                      if action and case != 'fallback' else None)
+                 if misread:
+                     value['independent_request'] = '' if case == 'missing_quote' else goal
+                 if case == 'preamble':
+                     value['reply_evidence'] = '7.'
+             elif role == 'decline_independent':
+                 assert evidence == {'owner_request': separate}
+-                action, target, clock = {
+-                    'directions': ('apagarlo', 'horno', '03:10'),
+-                    'relative': ('pack it', 'coat', 'PT13M'),
+-                    'anchored': ('Programé el aviso', 'asador', '06:30'),
+-                    'clock': ('apagar', 'asador', '07:30'),
+-                    'spoken': ('apagar', 'asador', '06:30'),
+-                }.get(case, ('', '', ''))
++                assert not action or case == 'fallback'
+                 value = dict(answer='' if action else standalone, action=action, object=target,
+                              local_time=clock, day_offset=0)
+             elif role == 'decline_direction':
+@@ -190,8 +196,10 @@
+         assert reply == receipt and len(roles) == 2
+     elif case == 'ask':
+         assert reply == receipt + ' ' + standalone
+-    elif case in {'mixed', 'directions', 'relative', 'spoken'}:
++    elif case in {'mixed', 'directions', 'relative', 'spoken', 'fallback'}:
+         assert reply == standalone.removesuffix('.') + '. ' + receipt
+     else:
+         assert reply.endswith(receipt) and draft not in reply and standalone not in reply
+-    assert ('decline_direction' in roles) == (case in {'directions', 'relative', 'clock', 'spoken'})
++    assert ('decline_direction' in roles) == (case in {'directions', 'relative', 'clock', 'spoken', 'fallback'})
++    if case in {'directions', 'relative', 'anchored', 'clock', 'spoken', 'fallback'}:
++        assert ('decline_independent' in roles) == (case == 'fallback')

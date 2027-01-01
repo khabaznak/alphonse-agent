@@ -71,8 +71,16 @@ def test_verify_options_before_asking(monkeypatch, case):
                 value = dict(supported=False)
             elif review == 'schedule_scope':
                 value = dict(supported=True, requested_cadence='once', wording_ok=True, minimum_delay_seconds=None)
+            elif review == 'ordinary_content':
+                assert json.loads(request.prompt.split('\n\n', 1)[1]) == {
+                    'owner_request': prompts[-1], 'proposed_reply': question}
+                value = dict(supported=case == 'other', owner_task=prompts[-1], opening=question.split()[0])
+            elif review == 'standalone_reply':
+                assert json.loads(request.prompt.split('\n\n', 1)[1]) == {
+                    'owner_request': prompts[-1]}
+                value = dict(kind='question', text=question)
             elif review == 'unrelated_question':
-                value = dict(supported=case == 'other')
+                value = dict(question=question if case == 'other' else '', requested_detail='name')
             elif review in ('question', 'schedule_recovery'):
                 data = json.loads(request.prompt.split('\n\n', 1)[1])
                 ids = [r['scheduled_task_id'] for r in data['reminder_options']]

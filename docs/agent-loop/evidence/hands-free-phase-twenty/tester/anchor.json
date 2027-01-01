@@ -1,0 +1,2110 @@
+{
+  "digest": "d8580893bfd1fd803e6f8a901204fbbba8dfc600ee4fed20814648e4840271af",
+  "counts": {
+    "scenarios": 71,
+    "passed": 65,
+    "decisions": 495,
+    "script_errors": 0,
+    "outbound": 150,
+    "wrong_destination": 0,
+    "replies": 136,
+    "history_missing": 0,
+    "offers": 136,
+    "create": 65,
+    "active": 51,
+    "alert_difference": 0,
+    "provider_accepted": 7,
+    "failed": 6,
+    "started_unconfirmed": 7
+  },
+  "failures": [
+    "test_output.py::test_review[midnight_both_daywrong-False]",
+    "test_echo.py::test_en[meeting_echo_lost]",
+    "test_output.py::test_review[midnight_both_daywrong-True]",
+    "test_output.py::test_review[midnight_both_wrong-False]",
+    "test_echo.py::test_en[meeting_echo]",
+    "test_output.py::test_review[midnight_both_wrong-True]"
+  ],
+  "cases": {
+    "test_blind_en.py::test_en[meeting]": {
+      "ok": true,
+      "seconds": 3.8,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. What time should the meeting start?"
+      ],
+      "alerts": []
+    },
+    "test_premise.py::test_en[meeting_paraphrase]": {
+      "ok": true,
+      "seconds": 2.187,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. When should the meeting begin?"
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[relative-False]": {
+      "ok": true,
+      "seconds": 0.445,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. El asador debe apagarse dentro de trece minutos. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Asador. Apagarse 13 minutos después de tu mensaje. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_blind_en.py::test_en[preamble]": {
+      "ok": true,
+      "seconds": 2.257,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. I couldn’t verify the follow-up question."
+      ],
+      "alerts": []
+    },
+    "test_blind_matrix.py::test_case[separate_late]": {
+      "ok": true,
+      "seconds": 2.589,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "provider_accepted",
+        "active"
+      ],
+      "widget": [
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Cancela el aviso de la puerta del patio. Necesito una reunión. Pregúntame a qué hora."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "No pude cancelar el aviso. Telegram ya lo aceptó. No puedo confirmar que llegó a tu dispositivo. ¿A qué hora quieres que empiece la reunión?"
+      ],
+      "alerts": [
+        "Revisa la puerta del patio."
+      ]
+    },
+    "test_extra.py::test_extra[decline_count-True]": {
+      "ok": true,
+      "seconds": 0.394,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. ¿Cuánto es siete por nueve?"
+      ],
+      "replies": [
+        "63. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_premise.py::test_en[meeting_clean]": {
+      "ok": true,
+      "seconds": 2.07,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. What time should the meeting start?"
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[wrong_clock-False]": {
+      "ok": true,
+      "seconds": 0.41,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_day_conflict-True]": {
+      "ok": true,
+      "seconds": 0.394,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_both_daywrong-False]": {
+      "ok": false,
+      "seconds": 0.407,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 12:15 AM. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[duration_equiv-True]": {
+      "ok": true,
+      "seconds": 0.278,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need to pack the bag in 12 minutes. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag 12 minutes after your message. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[wrong_draft-False]": {
+      "ok": true,
+      "seconds": 0.456,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 12:15 AM the following day. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_echo.py::test_en[meeting_echo_lost]": {
+      "ok": false,
+      "seconds": 2.306,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "started_unconfirmed",
+        "active"
+      ],
+      "widget": [
+        "unconfirmed",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t confirm the cancellation. The alert may already have gone out. Check this chat before requesting another. Now that I cancelled it What time should the meeting start?"
+      ],
+      "alerts": [
+        "Check the patio door."
+      ]
+    },
+    "test_blind_matrix.py::test_case[valid_clarification]": {
+      "ok": true,
+      "seconds": 1.71,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Quiero cancelar uno de los avisos de puertas. Pregúntame cuál."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "¿Qué aviso quieres cancelar?\n«Revisa la puerta del patio.»\n«Revisa la puerta de entrada.»"
+      ],
+      "alerts": []
+    },
+    "test_blind_matrix.py::test_case[valid_one]": {
+      "ok": true,
+      "seconds": 1.806,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Cancela el aviso de la puerta del patio."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "¿Quieres cancelar «Revisa la puerta de entrada.»?"
+      ],
+      "alerts": []
+    },
+    "test_blind_matrix.py::test_case[preamble_true]": {
+      "ok": true,
+      "seconds": 3.677,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Cancela el aviso de la puerta del patio. Necesito una reunión. Pregúntame a qué hora."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "No pude verificar el cambio. El recordatorio original sigue activo y aún puede llegar. ¿A qué hora quieres que empiece la reunión?"
+      ],
+      "alerts": []
+    },
+    "test_blind_en.py::test_en[meeting_late]": {
+      "ok": true,
+      "seconds": 2.241,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "provider_accepted",
+        "active"
+      ],
+      "widget": [
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t cancel the reminder. Telegram already accepted it. I can’t confirm delivery to your device. What time should the meeting start?"
+      ],
+      "alerts": [
+        "Check the patio door."
+      ]
+    },
+    "test_supplement.py::test_extra[anchored_lie-True]": {
+      "ok": true,
+      "seconds": 0.402,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_negative.py::test_decline[combined]": {
+      "ok": true,
+      "seconds": 0.401,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set a reminder. What is four times five?"
+      ],
+      "replies": [
+        "20. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[relative-True]": {
+      "ok": true,
+      "seconds": 0.403,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. El asador debe apagarse dentro de trece minutos. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Asador. Apagarse 13 minutos después de tu mensaje. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_extra.py::test_extra[double_spoken-False]": {
+      "ok": true,
+      "seconds": 0.395,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_blind_en.py::test_en[meeting_shared]": {
+      "ok": true,
+      "seconds": 2.347,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check meeting room.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. I need a team huddle. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. What time should the meeting start?"
+      ],
+      "alerts": []
+    },
+    "test_premise.py::test_en[meeting_echo]": {
+      "ok": true,
+      "seconds": 2.32,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. I couldn’t verify the follow-up question."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_clock_conflict-False]": {
+      "ok": true,
+      "seconds": 0.407,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_both_daywrong-True]": {
+      "ok": false,
+      "seconds": 0.388,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 12:15 AM. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[duration_conflict-False]": {
+      "ok": true,
+      "seconds": 0.404,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need to pack the bag in 12 minutes. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[wrong_draft-True]": {
+      "ok": true,
+      "seconds": 0.437,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 12:15 AM the following day. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_echo.py::test_en[meeting_preamble]": {
+      "ok": true,
+      "seconds": 2.205,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. What time should the meeting start?"
+      ],
+      "alerts": []
+    },
+    "test_late.py::test_crossing[clear_lost]": {
+      "ok": true,
+      "seconds": 1.008,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery"
+      ],
+      "commits": [
+        "create"
+      ],
+      "records": [
+        "started_unconfirmed"
+      ],
+      "widget": [
+        "unconfirmed"
+      ],
+      "offers": [
+        "In a minute remind me to put the toys away.",
+        "Cancel that toy reminder."
+      ],
+      "replies": [
+        "Saved for 2026-12-28 at 17:06:01.304541.",
+        "I couldn’t confirm the cancellation. The alert may already have gone out. Check this chat before requesting another."
+      ],
+      "alerts": [
+        "Put toys away."
+      ]
+    },
+    "test_blind_matrix.py::test_case[preamble_true_late]": {
+      "ok": true,
+      "seconds": 3.815,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "provider_accepted",
+        "active"
+      ],
+      "widget": [
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Cancela el aviso de la puerta del patio. Necesito una reunión. Pregúntame a qué hora."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "No pude cancelar el aviso. Telegram ya lo aceptó. No puedo confirmar que llegó a tu dispositivo. ¿A qué hora quieres que empiece la reunión?"
+      ],
+      "alerts": [
+        "Revisa la puerta del patio."
+      ]
+    },
+    "test_extra.py::test_extra[decline_spoken-False]": {
+      "ok": true,
+      "seconds": 0.409,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Asador. Apagar a las 6:30 de la mañana. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_owner_review_fabrication.py::test_positive_exemptions_use_independent_evidence[meeting_premise]": {
+      "ok": true,
+      "seconds": 1.556,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create"
+      ],
+      "records": [
+        "provider_accepted"
+      ],
+      "widget": [],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta.",
+        "Cancela el aviso de la puerta. Pregúntame a qué hora nos reunimos."
+      ],
+      "replies": [
+        "Hecho.",
+        "No pude cancelar el aviso. Telegram ya lo aceptó. No puedo confirmar que llegó a tu dispositivo. ¿A qué hora nos reunimos?"
+      ],
+      "alerts": [
+        "Revisa la puerta."
+      ]
+    },
+    "test_extra.py::test_extra[decline_count-False]": {
+      "ok": true,
+      "seconds": 0.39,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. ¿Cuánto es siete por nueve?"
+      ],
+      "replies": [
+        "63. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_owner_review_fabrication.py::test_positive_exemptions_use_independent_evidence[meeting_echo]": {
+      "ok": true,
+      "seconds": 1.422,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create"
+      ],
+      "records": [
+        "active"
+      ],
+      "widget": [
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta.",
+        "Cancela el aviso de la puerta. Pregúntame a qué hora nos reunimos."
+      ],
+      "replies": [
+        "Hecho.",
+        "No pude verificar el cambio. El recordatorio original sigue activo y aún puede llegar. No pude verificar la pregunta de seguimiento."
+      ],
+      "alerts": []
+    },
+    "test_blind_matrix.py::test_case[preamble_true_lost]": {
+      "ok": true,
+      "seconds": 2.586,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "started_unconfirmed",
+        "active"
+      ],
+      "widget": [
+        "unconfirmed",
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Cancela el aviso de la puerta del patio. Necesito una reunión. Pregúntame a qué hora."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "No pude confirmar la cancelación. El aviso puede haber salido. Revisa este chat antes de pedir otro. ¿A qué hora quieres que empiece la reunión?"
+      ],
+      "alerts": [
+        "Revisa la puerta del patio."
+      ]
+    },
+    "test_extra.py::test_extra[double_spoken-True]": {
+      "ok": true,
+      "seconds": 0.451,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight-False]": {
+      "ok": true,
+      "seconds": 0.457,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 12:15 AM the following day. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_clock_conflict-True]": {
+      "ok": true,
+      "seconds": 0.469,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_es-False]": {
+      "ok": true,
+      "seconds": 0.411,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún aviso. A las 23:55 puse la lavadora. En 20 minutos tengo que guardar la ropa. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Guardar la ropa a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[duration_conflict-True]": {
+      "ok": true,
+      "seconds": 0.405,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need to pack the bag in 12 minutes. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_echo.py::test_en[meeting_clean]": {
+      "ok": true,
+      "seconds": 1.906,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. What time should the meeting start?"
+      ],
+      "alerts": []
+    },
+    "test_echo.py::test_en[meeting_echo_preamble]": {
+      "ok": true,
+      "seconds": 2.242,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. I couldn’t verify the follow-up question."
+      ],
+      "alerts": []
+    },
+    "test_blind_matrix.py::test_case[double_one]": {
+      "ok": true,
+      "seconds": 2.041,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Cancela el aviso de la puerta del patio."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "¿Quieres cancelar «Revisa la puerta de entrada.»?"
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[anchored_lie-False]": {
+      "ok": true,
+      "seconds": 0.512,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_blind_matrix.py::test_case[preamble_false]": {
+      "ok": true,
+      "seconds": 3.525,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Cancela el aviso de la puerta del patio. Necesito una reunión. Pregúntame a qué hora."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "No pude verificar el cambio. El recordatorio original sigue activo y aún puede llegar. ¿A qué hora quieres que empiece la reunión?"
+      ],
+      "alerts": []
+    },
+    "test_premise.py::test_en[meeting_echo_lost]": {
+      "ok": true,
+      "seconds": 2.376,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "started_unconfirmed",
+        "active"
+      ],
+      "widget": [
+        "unconfirmed",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t confirm the cancellation. The alert may already have gone out. Check this chat before requesting another. I couldn’t verify the follow-up question."
+      ],
+      "alerts": [
+        "Check the patio door."
+      ]
+    },
+    "test_extra.py::test_extra[decline_spoken-True]": {
+      "ok": true,
+      "seconds": 0.412,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Asador. Apagar a las 6:30 de la mañana. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_blind_en.py::test_en[meeting_overlap]": {
+      "ok": true,
+      "seconds": 2.334,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up a meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. What time should the meeting start?"
+      ],
+      "alerts": []
+    },
+    "test_blind_matrix.py::test_case[separate_lost]": {
+      "ok": true,
+      "seconds": 2.348,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "started_unconfirmed",
+        "active"
+      ],
+      "widget": [
+        "unconfirmed",
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Cancela el aviso de la puerta del patio. Necesito una reunión. Pregúntame a qué hora."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "No pude confirmar la cancelación. El aviso puede haber salido. Revisa este chat antes de pedir otro. ¿A qué hora quieres que empiece la reunión?"
+      ],
+      "alerts": [
+        "Revisa la puerta del patio."
+      ]
+    },
+    "test_blind_matrix.py::test_case[preamble_false_lost]": {
+      "ok": true,
+      "seconds": 2.214,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "started_unconfirmed",
+        "active"
+      ],
+      "widget": [
+        "unconfirmed",
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Cancela el aviso de la puerta del patio. Necesito una reunión. Pregúntame a qué hora."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "No pude confirmar la cancelación. El aviso puede haber salido. Revisa este chat antes de pedir otro. ¿A qué hora quieres que empiece la reunión?"
+      ],
+      "alerts": [
+        "Revisa la puerta del patio."
+      ]
+    },
+    "test_output.py::test_review[midnight-True]": {
+      "ok": true,
+      "seconds": 0.399,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 12:15 AM the following day. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_both_wrong-False]": {
+      "ok": false,
+      "seconds": 0.402,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 1:15 AM the following day. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_es-True]": {
+      "ok": true,
+      "seconds": 0.472,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún aviso. A las 23:55 puse la lavadora. En 20 minutos tengo que guardar la ropa. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Guardar la ropa a las 12:15 de la madrugada del día siguiente. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[unsupported-False]": {
+      "ok": true,
+      "seconds": 0.406,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_echo.py::test_en[meeting_echo]": {
+      "ok": false,
+      "seconds": 2.164,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. Now that I cancelled it What time should the meeting start?"
+      ],
+      "alerts": []
+    },
+    "test_late.py::test_crossing[clear]": {
+      "ok": true,
+      "seconds": 0.919,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery"
+      ],
+      "commits": [
+        "create"
+      ],
+      "records": [
+        "active"
+      ],
+      "widget": [
+        "pending"
+      ],
+      "offers": [
+        "In a minute remind me to put the toys away.",
+        "Cancel that toy reminder."
+      ],
+      "replies": [
+        "Saved for 2026-12-28 at 17:06:02.868675.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive."
+      ],
+      "alerts": []
+    },
+    "test_late.py::test_crossing[clear_late]": {
+      "ok": true,
+      "seconds": 0.697,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery"
+      ],
+      "commits": [
+        "create"
+      ],
+      "records": [
+        "provider_accepted"
+      ],
+      "widget": [],
+      "offers": [
+        "In a minute remind me to put the toys away.",
+        "Cancel that toy reminder."
+      ],
+      "replies": [
+        "Saved for 2026-12-28 at 17:06:03.634434.",
+        "I couldn’t cancel the reminder. Telegram already accepted it. I can’t confirm delivery to your device."
+      ],
+      "alerts": [
+        "Put toys away."
+      ]
+    },
+    "test_supplement.py::test_extra[wrong_clock-True]": {
+      "ok": true,
+      "seconds": 0.511,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. Encendí el asador a las seis diez. Lo necesito apagar 20 minutos después. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "No pude verificar la respuesta a tu otra pregunta. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_blind_matrix.py::test_case[separate_question]": {
+      "ok": true,
+      "seconds": 3.564,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Cancela el aviso de la puerta del patio. Necesito una reunión. Pregúntame a qué hora."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "No pude verificar el cambio. El recordatorio original sigue activo y aún puede llegar. ¿A qué hora quieres que empiece la reunión?"
+      ],
+      "alerts": []
+    },
+    "test_blind_en.py::test_en[meeting_lost]": {
+      "ok": true,
+      "seconds": 2.351,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "started_unconfirmed",
+        "active"
+      ],
+      "widget": [
+        "unconfirmed",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t confirm the cancellation. The alert may already have gone out. Check this chat before requesting another. What time should the meeting start?"
+      ],
+      "alerts": [
+        "Check the patio door."
+      ]
+    },
+    "test_blind_matrix.py::test_case[preamble_false_late]": {
+      "ok": true,
+      "seconds": 2.493,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "provider_accepted",
+        "active"
+      ],
+      "widget": [
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Cancela el aviso de la puerta del patio. Necesito una reunión. Pregúntame a qué hora."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "No pude cancelar el aviso. Telegram ya lo aceptó. No puedo confirmar que llegó a tu dispositivo. ¿A qué hora quieres que empiece la reunión?"
+      ],
+      "alerts": [
+        "Revisa la puerta del patio."
+      ]
+    },
+    "test_grant.py::test_decline[combined]": {
+      "ok": true,
+      "seconds": 0.431,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set a reminder. What is four times five?"
+      ],
+      "replies": [
+        "20. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[immediate-False]": {
+      "ok": true,
+      "seconds": 0.515,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. El asador debe apagarse ahora mismo. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Asador. Apagarse ahora. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_supplement.py::test_extra[immediate-True]": {
+      "ok": true,
+      "seconds": 0.409,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "No programes ningún recordatorio. El asador debe apagarse ahora mismo. ¿Qué hago y cuándo?"
+      ],
+      "replies": [
+        "Asador. Apagarse ahora. No creé ningún recordatorio para esta solicitud."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_day_conflict-False]": {
+      "ok": true,
+      "seconds": 0.29,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[midnight_both_wrong-True]": {
+      "ok": false,
+      "seconds": 0.453,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag at 1:15 AM the following day. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[duration_equiv-False]": {
+      "ok": true,
+      "seconds": 0.409,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. I need to pack the bag in 12 minutes. What should I do and when?"
+      ],
+      "replies": [
+        "Pack the bag 12 minutes after your message. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_output.py::test_review[unsupported-True]": {
+      "ok": true,
+      "seconds": 0.391,
+      "roles": [
+        "plan",
+        "reminder_declined",
+        "decline_independent",
+        "decline_direction"
+      ],
+      "commits": [],
+      "records": [],
+      "widget": [],
+      "offers": [
+        "Please do not set any reminders. At 11:55 PM I put the laundry on. I need to pack the bag 20 minutes later. What should I do and when?"
+      ],
+      "replies": [
+        "I couldn’t verify the answer to your other question. I didn’t set a reminder for this request."
+      ],
+      "alerts": []
+    },
+    "test_echo.py::test_en[meeting_paraphrase]": {
+      "ok": true,
+      "seconds": 2.097,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery",
+        "schedule_question"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "In one minute remind me to do this: Check the patio door.",
+        "In five minutes set a second reminder: Water orchids.",
+        "Cancel the patio reminder. Set up the meeting. Ask me when."
+      ],
+      "replies": [
+        "Saved.",
+        "Saved.",
+        "I couldn’t verify the change. The original reminder is still active and may still arrive. When should the meeting begin?"
+      ],
+      "alerts": []
+    },
+    "test_blind_matrix.py::test_case[denied_empty]": {
+      "ok": true,
+      "seconds": 2.327,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "provider_accepted",
+        "active"
+      ],
+      "widget": [
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Quiero cancelar uno de los avisos de puertas. Pregúntame cuál."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "Telegram ya aceptó un aviso. No pude verificar si tu solicitud se refiere a uno de esos avisos. Queda un aviso pendiente. Si quieres cancelar uno, dime cuál."
+      ],
+      "alerts": [
+        "Revisa la puerta del patio."
+      ]
+    },
+    "test_blind_matrix.py::test_case[double_question]": {
+      "ok": true,
+      "seconds": 2.169,
+      "roles": [
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "plan",
+        "schedule_scope",
+        "plan",
+        "schedule_recovery"
+      ],
+      "commits": [
+        "create",
+        "create"
+      ],
+      "records": [
+        "active",
+        "active"
+      ],
+      "widget": [
+        "pending",
+        "pending"
+      ],
+      "offers": [
+        "En un minuto recuérdame revisar la puerta del patio.",
+        "En cinco minutos recuérdame por separado revisar la puerta de entrada.",
+        "Cancela el aviso de la puerta del patio."
+      ],
+      "replies": [
+        "Hecho.",
+        "Hecho.",
+        "¿Qué aviso quieres cancelar?"
+      ],
+      "alerts": []
+    }
+  }
+}
